@@ -141,6 +141,9 @@ namespace gamestate {bool RunOnUi(D2RL::Threads::Callback callback);}
 #include "hand_role.h"
 #include "render_resolution.h"
 #include "scene_depth.h"
+#ifdef D2RVR_COMPARE_DEPTH_BARRIERS
+#include "depth_barrier_compare.h"
+#endif
 #include "light_bounds.h"
 #include "game_device_only.h"
 #include "menu_controls.h"
@@ -519,6 +522,8 @@ struct Settings {
     std::atomic<int>   facingSource{1};     // [hands] facing_source: 1 the hero's TransformComponent (structural), 0 the memory search
     std::atomic<float> facingHoldMs{4000.0f};   // [hands] facing_hold_ms: the last facing kept this long while none reads
     std::atomic<float> handUp{0.0f}, handFwd{0.0f}, handSide{0.0f};   // cm, both hands
+    std::atomic<bool>  armStretch{true};    // [arms] stretch: an arm too short for its controller is drawn longer (vr/hand_reach.h)
+    std::atomic<float> handAlongCm{0.0f};   // [arms] hand_along: the hand moved along itself on its controller, cm, + toward the fingers
     std::atomic<float> handsFollowCam{1.0f}; // [arms] follow_camera: 1 = hands hang off the camera, 0 = off the eye point ([camera] distance not applied)
     std::atomic<int>   bowMode{4};          // attack aim: 0 off, 1 stick while held (ignored), 2 shift+click (flips the UI to mouse), 3 turn first, then A, 4 the game's target vector turned to the hand
     std::atomic<float> turnMs{80.0f};
@@ -2019,6 +2024,8 @@ void LoadSettings() {
     g_set.handUp.store(std::clamp(IniF(L"arms", L"up", 0.0f), -50.0f, 50.0f));
     g_set.handFwd.store(std::clamp(IniF(L"arms", L"forward", 0.0f), -50.0f, 50.0f));
     g_set.handSide.store(std::clamp(IniF(L"arms", L"side", 0.0f), -50.0f, 50.0f));
+    g_set.armStretch.store(IniB(L"arms", L"stretch", true));
+    g_set.handAlongCm.store(std::clamp(IniF(L"arms", L"hand_along", 0.0f), -5.0f, 5.0f));
     g_set.handsFollowCam.store(std::clamp(IniF(L"arms", L"follow_camera", 100.0f), 0.0f, 100.0f) / 100.0f);
     g_set.bowMode.store(std::clamp((int)IniF(L"bow", L"mode", 4.0f), 0, 4));
     g_set.turnMs.store(std::clamp(IniF(L"bow", L"turn_ms", 80.0f), 20.0f, 400.0f));
@@ -8043,6 +8050,12 @@ struct GameDrawSpan {
     explicit GameDrawSpan(bool o) : outer(o) { if (outer) { g_gameDrawSerial.fetch_add(1); g_inGameDraw.store(true); } }
     ~GameDrawSpan() { if (outer) g_inGameDraw.store(false); }
 };
+// The game draw now, for what is posed on the render workers inside it (vr/skeletons.cpp: a flail's chain steps once a
+// game frame and both eyes of a pair get the same chain): its serial, and false outside one.
+bool GameDrawNow(uint32_t* serial) {
+    *serial = g_gameDrawSerial.load(std::memory_order_relaxed);
+    return g_inGameDraw.load(std::memory_order_relaxed);
+}
 uintptr_t HookDrawGameScreen(int a) {
     static thread_local int depth = 0;
     const GameDrawSpan span(depth == 0);
@@ -8225,6 +8238,9 @@ uintptr_t HookDrawGameScreen(int a) {
     if(lastEnd>0) {
         const double cycle=ended-lastEnd;
         maxPair=std::max(maxPair,cycle);
+#if defined(D2RVR_COMPARE_DEPTH_BARRIERS) && defined(D2RVR_NATIVE_OPENXR)
+        framevr::scenedepth::compare::FinishPair(cycle*.001,(t2-t0)*.001);
+#endif
 #ifdef D2RVR_NATIVE_OPENXR
         ++cycleBins[binOf(cycleEdges,cycle*.001)];
         ++workBins[binOf(workEdges,cycle*.001-xr.waitFrameMs)];
@@ -10134,6 +10150,8 @@ void PushArms() {
     in.handOffset[0] = g_set.handSide.load() * 0.01f;
     in.handOffset[1] = g_set.handUp.load() * 0.01f;
     in.handOffset[2] = -g_set.handFwd.load() * 0.01f;
+    in.armStretch = g_set.armStretch.load();
+    in.handAlongM = g_set.handAlongCm.load() * 0.01f;
     bool eyeOk = false;
     in.haveYaw = on && (in.mode == 2 || in.bodyTurn > 0) && CameraYawInModel(&yaw, in.eyeModel, &eyeOk);
     in.haveEye = in.haveYaw && eyeOk;
@@ -10220,13 +10238,14 @@ void PushArms() {
 }
 #ifdef D2RVR_NATIVE_OPENXR
 // Held items collide: a first touch that clanked, from the skeleton hook - a clank in both controllers, or in the one
-// whose item struck a wall or the floor (the input thread plays it), and, met fast enough, the game's metal sound at
-// the hero ([gameplay] held_collision_sound).
+// whose item struck a wall or the floor (the input thread plays it), and, on a hard knock of the two items (held::
+// KnockSoundSpeed, at most every KnockSoundGap) or the world met at SoundSpeed, the game's metal sound at the hero
+// ([gameplay] held_collision_sound).
 void HeldClankTick() {
-    float strength = 0, speed = 0; unsigned arms = 0;
-    if (!skel::TakeHeldClank(strength, speed, arms)) return;
+    float strength = 0; unsigned arms = 0; bool sound = false;
+    if (!skel::TakeHeldClank(strength, arms, sound)) return;
     framevr::HeldClank(strength, arms);
-    if (speed >= framevr::held::SoundSpeed) melee::QueueHeldClankSound();
+    if (sound) melee::QueueHeldClankSound();
 }
 #endif
 
@@ -11934,9 +11953,10 @@ void OnBind(command_list* cl, uint32_t count, const resource_view* rtvs, resourc
     t_dsW = t_dsH = 0;
     if (dsv.handle) {
         device* dev = cl->get_device();
-        const resource_desc d = framevr::resources::Describe(dev,framevr::resources::Resolve(dev,dsv));
+        const resource depth = framevr::resources::Resolve(dev,dsv);
+        const resource_desc d = framevr::resources::Describe(dev,depth);
 #ifdef D2RVR_NATIVE_OPENXR
-        framevr::scenedepth::Observe(cl,count,rtvs,framevr::resources::Resolve(dev,dsv),d);
+        framevr::scenedepth::Observe(cl,count,rtvs,depth,d);
 #endif
         t_dsW = d.texture.width; t_dsH = d.texture.height;
     }
@@ -13605,6 +13625,10 @@ DWORD WINAPI UpdateThread(void*) {
 
 }  // namespace
 
+namespace gamedraw {
+// The game draw being posed for (vr/skeletons.cpp: a flail's chain steps once a game frame): its serial; false outside one.
+bool Now(uint32_t* serial) {return GameDrawNow(serial);}
+}
 namespace monsterimmunity {
 bool ReadPosition(uint32_t id,float out[3]) {return worldobj::MonsterPosition(id,out);}
 }
