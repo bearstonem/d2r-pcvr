@@ -79,7 +79,9 @@ void Name(uint32_t code,char* out,size_t size) {
 struct Collect {QuickInventory& result;const ClientItems& client;};
 Inventory::IterationAction __cdecl CollectItem(const PluginContext*,const Items::ItemInfo* i,void* user) noexcept {
     auto& c=*static_cast<Collect*>(user);auto& q=c.result;
-    if(!i||!Carried(*i)||!c.client.Find(*i))return Inventory::IterationAction::Continue;
+    if(!i||!Carried(*i))return Inventory::IterationAction::Continue;
+    if(i->code==Code('b','o','x'))q.hasCube=true; // ownership, independent of quick-use eligibility
+    if(!c.client.Find(*i))return Inventory::IterationAction::Continue;
     auto* row=const_cast<QuickItem*>(q.Find(i->code));
     if(!row){if(q.count==q.items.size())return Inventory::IterationAction::Continue;row=&q.items[q.count++];row->item=Copy(*i);Name(i->code,row->name,sizeof row->name);}
     const int count=Quantity(*i);

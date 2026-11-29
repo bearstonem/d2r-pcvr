@@ -55,6 +55,17 @@ int main(int argc,char** argv) {
         if(framevr::ReadText(0x1000,name,cap,copy)!=-1)return 27;
         if(!VirtualFree(text,0,MEM_RELEASE))return 28;
     }
+    {   // Camera-facing candidates retain a 64-byte matrix address across poses.
+        auto* matrix=static_cast<float*>(VirtualAlloc(nullptr,page,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
+        if(!matrix)return 30;
+        matrix[0]=matrix[5]=matrix[10]=matrix[15]=1.0f;
+        float pose[16]{};
+        if(!framevr::ReadMemory(pose,matrix,sizeof pose)||pose[15]!=1.0f)return 31;
+        if(!VirtualFree(matrix,0,MEM_RELEASE))return 32;
+        // Repeated stale candidates must fail without reaching a vectored handler.
+        for(int i=0;i<64;++i)
+            if(framevr::ReadMemory(pose,matrix,sizeof pose))return 33;
+    }
     if(exceptions.load()!=0)return 19; // errors stay inside the OS, not D2R's crash handler
     RemoveVectoredExceptionHandler(observer);
     // A caller may request a result file when stdout is not forwarded.
