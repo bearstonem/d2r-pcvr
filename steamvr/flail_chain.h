@@ -113,9 +113,13 @@ inline Rig Find(std::span<const std::string_view> names,std::span<const int> par
 
 // ---- the swing: its tuning ----
 constexpr float Gravity=9.81f;          // m/s^2, down the world's -Y
-// A steel ball of about a kilogram on links of about 40 g. The ball leads a swing and pulls the chain straight behind
+// A steel ball of about a kilogram on links of about 5 g. The ball leads a swing and pulls the chain straight behind
 // it; the links, light beside it, ripple and fold when it comes back toward the hand.
-constexpr float LinkMass=1,BallMass=25;
+// (25 to 1 until 2026-11-29: the 18 links then weighed 42% of the whole, so the chain flopped and whipped the ball
+// round like a light bob on a rope - the owner: "they fly and dangle around like they are made out of foam". At 200
+// to 1 the chain is under a tenth of it: a shaky hand keeps it at 91% of its reach, not 43%, and swings it 12 deg,
+// not 35.)
+constexpr float LinkMass=1,BallMass=200;
 // The ball, a share of the chain's length (its first joint to its last). The game's models: the ball's centre
 // 0.30-0.31 model units past the last joint and its radius 0.29-0.32, on chains of 1.45 (Khalim's Will), 1.52
 // (Flail) and 1.70 (Khalim's Flail): 0.18-0.21 of the chain both.
@@ -125,7 +129,10 @@ constexpr float HandleRadius=.05f;      // the handle's, a share of the chain's 
 constexpr float HeadRadius=.13f;        // m about the player's eyes: the chain swings around his head, not through it
 constexpr float HeadClear=.03f;         // m: the head kept this far from the chain's top (the hand at the face)
 constexpr float Tidy=.01f;              // a link still off its length by this share after the solves is set to it
-constexpr float SwingDrag=.7f;          // 1/s: rub at the handle's ring and in the links - a swing halves in two seconds
+// 1/s: the arm steadying the ball, the rub at the handle's ring and in the links - a swing about the hand halves in
+// 0.7 s and is still after about two. (0.7 until 2026-11-29, halving in two seconds: a heavy ball dangled on for
+// four.)
+constexpr float SwingDrag=2;
 constexpr float ChainDrag=25;           // 1/s: the links' rub on each other - a ripple along the chain is gone in 0.1 s
 constexpr float FloorDrag=12;           // 1/s: what rests on the floor slides to a stop
 constexpr float MaxBend=1.0472f;        // rad: one link turns on the next by up to 60 deg
@@ -134,13 +141,17 @@ constexpr float TwistLimit=1.0472f;     // rad: the chain twists about itself up
 constexpr float Unwind=4;               // rad/s: twisted further (an overhead swing), it turns back this fast
 constexpr float SubstepSeconds=1.f/480; // a step is cut into substeps this long (5 at 90 Hz), at most MaxSubsteps
 // A substep: Passes of the links, the bends and what the chain meets by turns, then Solves of the links and the floor.
-// Settles: those turns, hanging afresh. (19 us a Flail's pose at 90 Hz, 45 us Khalim's three chains.)
+// Settles: those turns, hanging afresh. (23 us a Flail's pose at 90 Hz, 55 us Khalim's three chains; 19 and 45 before
+// the last solve also kept the chain out of the handle, 2026-11-29.)
 constexpr int MaxSubsteps=48,Passes=2,Solves=2,Settles=24;
 constexpr double MinStep=.002;          // s: a pose sooner than this after the last step reuses it (several poses a frame)
 constexpr double MaxStep=.1;            // s: longer (a pause, a menu, a hitch): the chain is carried on, not stepped
 constexpr float Jump=1;                 // m the chain's top moved in one step: a teleport, a load - carried on
 constexpr float Resized=.1f;            // the chain's length changed by this share: another item or scale - hung afresh
 constexpr float MaxSpeed=30;            // m/s: no point faster (a bad frame is not thrown about)
+// m/s: no point faster about the hand. Nobody swings a kilo of steel on a chain faster than this, and a controller,
+// weighing nothing, is flicked far faster: the owner's 2026-11-25 session had the ball at 12 to 35 m/s about the hand.
+constexpr float SwingSpeed=10;
 constexpr float MinChain=.05f,MaxChain=3;   // m: a chain shorter (an item the game hid by shrinking) or longer is left
 constexpr float MaxUnits=1e7f;          // the world's units: an item placed farther out than this is not read
 
@@ -488,6 +499,9 @@ private:
             Apart();
             for(int c=0;c<chains;++c){Rope& r=rope[size_t(c)];Lengths(r);Floor(r,floor);}
         }
+        // As a step ends: a link the settles left off its length set to it. (Since 2026-11-29: Khalim's three balls,
+        // hung on each other and pushed apart, drew their light links up to 2% long.)
+        for(int c=0;c<chains;++c){Rope& r=rope[size_t(c)];Straighten(r);Floor(r,floor);}
         for(int c=0;c<chains;++c){Rope& r=rope[size_t(c)];for(int i=0;i<=r.count;++i)r.v[size_t(i)]={};}
     }
 
@@ -605,16 +619,19 @@ private:
                 Apart();
             }
             for(int c=0;c<chains;++c) {
-                Rope& r=rope[size_t(c)];const int n=r.count;
+                Rope& r=rope[size_t(c)];const int n=r.count;const Vec hand=carried[size_t(c)];
                 // The links back to length and the points up out of the floor, by turns: what lies on the floor spreads
-                // along it at its length instead of being squashed into it.
-                for(int k=0;k<Solves;++k){Lengths(r);Floor(r,floorAt);}
+                // along it at its length instead of being squashed into it. After the last, out of the handle and the
+                // head as well (since 2026-11-29: the heavier ball pulls the chain straight, and the last solve drew
+                // its top links 3 mm into the handle held upright; once, not every solve: 4 us a Flail's pose).
+                for(int k=0;k<Solves;++k){Lengths(r);if(k+1<Solves)Floor(r,floorAt);else Collide(r,gripNow,topNow,headNow,haveHead,floorAt);}
                 Straighten(r);Floor(r,floorAt);
                 for(int k=1;k<=n;++k) {
                     const float lowest=floorAt+(k==n?r.ball:LinkRadius);
                     const bool resting=r.x[size_t(k)].y<=lowest+1e-4f;
                     Vec v=(r.x[size_t(k)]-r.previous[size_t(k)])*(1/h);
                     if(resting){v.x*=slide;v.z*=slide;}
+                    if(const float swing=Length(v-hand);swing>SwingSpeed)v=hand+(v-hand)*(SwingSpeed/swing);
                     if(const float speed=Length(v);speed>MaxSpeed)v=v*(MaxSpeed/speed);
                     r.v[size_t(k)]=v;
                 }
