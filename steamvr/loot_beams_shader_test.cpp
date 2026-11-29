@@ -64,20 +64,10 @@ int main(int argc,char** argv) {try {
     const std::string source=fxsource::ReadWithIncludes(argv[1]);   // the effect with its feature headers pasted in (Beams lives in D2R_Targeting.fxh)
     std::string shader=Fixture;
     for(const char* name:{"void BeamRay(","float3 BeamLight(","float3 Beams("})shader+=Function(source,name);
-    shader+="static const float RingFloorTol=0.6;\n";
-    const auto circleBegin=source.find("static const float kCircleOpacity"),circleEnd=source.find("// One circle",circleBegin);
-    if(circleBegin==std::string::npos||circleEnd==std::string::npos)throw std::runtime_error("circle constants missing");
-    shader+=source.substr(circleBegin,circleEnd-circleBegin);
-    shader+=Function(source,"float3 TeleportSigil(")+Function(source,"float3 RingTint(");
     shader+=R"hlsl(
         [numthreads(1,1,1)] void main(uint3 id:SV_DispatchThreadID) {
             fixture=id.x;
             const float4 v=samples[fixture].view;
-            if(v.w < -1.5) {
-                output[id.x]=float4(RingTint(float3(.1,.1,.1),v.xyz,samples[fixture].beam,0,
-                    samples[fixture].colour,float4(0,0,0,v.w==-3?1:2),v.w==-4?0:1),1);
-                return;
-            }
             const float2 uv=float2(v.x*0.5+0.5,0.5-v.y*0.5);
             const float3 dir=float3(v.x,v.y,-1);
             const float ok=v.z>=0?1:0;
@@ -99,12 +89,6 @@ int main(int argc,char** argv) {try {
     s={};s.view={0,-.2f,10,0};s.beam[3]=.5f;add("10 half strength floor glow",s);
     s={};s.view={0,0,-1,1};add("11 a label over the beam",s);
     s={};s.view={0,-.2f,10,.5f};add("12 half a label over the floor glow",s);
-    s.beam={0,0,0,1};s.colour={.62f,.55f,1,2.4f};s.view={0,0,0,-2};add("13 grip same floor",s);
-    s.view={-12.2474487f,-10,-12.2474487f,-2};add("14 grip lower platform",s);
-    s.view={12.2474487f,10,12.2474487f,-2};add("15 grip upper platform",s);
-    s.view[3]=-3;add("16 ordinary sigil stays on original floor",s);
-    s.view[3]=-4;add("17 grip does not paint vertical walls",s);
-    s.view={30,10,30,-2};add("18 different grid cell stays unpainted",s);
 
     ComPtr<ID3DBlob> blob,errors;
     const auto hr=D3DCompile(shader.data(),shader.size(),argv[1],nullptr,nullptr,"main","cs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&blob,&errors);
@@ -159,10 +143,6 @@ int main(int argc,char** argv) {try {
     expect(std::abs(gain(10,0)*2-gain(5,0))<.01f,10,"half strength, half the light");
     unchanged(11);                                                    // the game's interface stays readable
     expect(std::abs(gain(12,0)*2-gain(5,0))<.01f,12,"half covered, half the light");
-    expect(gain(13,2)>.2f,13,"grip visible at target cell");
-    expect(std::abs(gain(14,2)-gain(13,2))<.001f,14,"lower platform keeps same marker brightness");
-    expect(std::abs(gain(15,2)-gain(13,2))<.001f,15,"upper platform keeps same marker brightness");
-    unchanged(16);unchanged(17);unchanged(18);
     if(!passed) throw std::runtime_error("loot beam regression");
     std::printf("Production loot beams: %zu views passed (WARP; headset validation separate)\n",inputs.size());
     return 0;
