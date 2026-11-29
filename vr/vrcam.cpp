@@ -12955,7 +12955,8 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
                 const bool teleport = mark.skill == TeleportMark;
                 // an aimed throw's (TossMark): the same sigil in its skill's color, without the pillar
                 const bool sigil = teleport || framevr::telegraph::TossSigil(mark.skill) || framevr::telegraph::GripMark(mark.skill);
-                const float dir[4] = {mark.dirX, mark.dirY, mark.halfLength * 2.0f, sigil ? 1.0f : 0.0f};
+                const float dir[4] = {mark.dirX, mark.dirY, mark.halfLength * 2.0f,
+                    framevr::telegraph::GripMark(mark.skill) ? 2.0f : sigil ? 1.0f : 0.0f};
                 if (teleport && draw.on && tele[3] <= 0.0f) { tele[0] = ring[0]; tele[1] = ring[1]; tele[2] = ring[2]; tele[3] = ring[3]; }
                 snprintf(n, sizeof n, "RingDir%d", k); SetFloats(rt, n, dir, 4);
             }
