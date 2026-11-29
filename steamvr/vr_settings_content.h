@@ -497,7 +497,7 @@ inline constexpr Override Overrides[]={
      .help="Your hand dips as you let go. This lifts javelins, knives, axes and thrown potions above that path. Minus lowers them; Off follows your hand.",
      .format={.unit=Degrees,.sign=true},FRAMEVR_NAMES(OffAtZero),.classes=Amazon|Barbarian|Assassin|WithThrown},
     {.id="gameplay.teleport_skill_aiming",.page=View::Combat,.section="Skills and throws",.kind=RowKind::Choice,.label="Movement skill aiming",
-     .help="Aim Teleport, Leap, Leap Attack, Blade Warp and Whirlwind toward the marker. Continuous Whirlwind keeps joystick steering. Native movement rules apply. Off keeps existing aim.",
+     .help="Grip aims Teleport, Leap, Leap Attack, Blade Warp and Whirlwind at the marker. Continuous Whirlwind keeps joystick steering. Off keeps existing aim.",
      FRAMEVR_OPTIONS(GripAimOptions)},
     // Targeting: Target selection
     {.id="gameplay.spell_lock",.page=View::Targeting,.section="Target selection",.kind=RowKind::Choice,.label="Skills go to the aimed monster",
