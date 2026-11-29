@@ -123,7 +123,8 @@ static const GoldenRow Golden[]={
     {"loot.beams_unique",View::Labels,1,content::RowKind::Toggle,"Unique",0,0},           // (2026-11-01) and a Filter button whose
     {"loot.beams_set",View::Labels,1,content::RowKind::Toggle,"Set",0,0},                 // card holds Unique, Set, Rare and Runes
     {"loot.beams_rare",View::Labels,1,content::RowKind::Toggle,"Rare",0,0},               // (inFilter: no rows of their own)
-    {"loot.beams_runes",View::Labels,1,content::RowKind::Toggle,"Runes",0,0},
+    {"loot.beams_runes",View::Labels,1,content::RowKind::Choice,"Runes",3,0},
+    {"loot.rune_min",View::Labels,1,content::RowKind::Stepper,"High runes start at",0,33},
     {"gameplay.target_outline_pct",View::Outlines,0,content::RowKind::Slider,"Monster outline",0,1},
     {"gameplay.aim_highlights",View::Outlines,0,content::RowKind::Choice,"Outlines shown",2,0},
     {"gameplay.highlight_left_hue",View::Outlines,0,content::RowKind::Swatch,"Left hand outline color",0,1},
@@ -271,7 +272,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==134,"130 existing settings plus three map controls and Movement skill aiming");
+        Check(tables.rowCount==135,"130 existing settings plus three map controls, Movement skill aiming and the high rune cutoff");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};
@@ -760,9 +761,19 @@ int main(int argc,char** argv){
             const char* words[]={"Unique","Set","Rare","Runes"};int labels=0;
             for(const auto& e:card.elements)if(e.role==L::Role::PopoverLabel&&labels<4&&e.text==words[labels])++labels;
             Check(labels==4,"Unique, Set, Rare, Runes, in that order");
+            const auto* cutoff=tables.Row(LootBeamRuneMin);
+            Check(cutoff&&Defaults()[LootBeamRuneMin]==26&&L::ValueOf(*cutoff,26,{})=="Vex","High defaults to Vex");
+            for(int mode=0;mode<3;++mode){
+                Model modes=f;modes.Set(LootBeamRunes,float(mode));
+                Check(L::RowVisible(*cutoff,modes.Get(),{})==(mode==1),"cutoff shown only for High");
+                const auto view=L::Build(modes,{},armedAt);const L::Element* rune=nullptr;
+                for(const auto& el:view.elements)if(el.role==L::Role::PopoverSwitch&&el.key==LootBeamRunes)rune=&el;
+                Check(rune&&rune->text==(mode==0?"Off":mode==1?"High":"All runes"),"rune filter has three distinct labels");
+            }
+
             for(size_t i=0;i<switches.size();++i){
                 const auto& e=*switches[i];
-                Check(e.hit.kind==Kind::Set&&e.hit.index==LootBeamUnique+int(i)&&e.hit.value==0&&e.Has(L::Selected)&&e.Has(L::Enabled)&&e.text=="On","each its own setting, On");
+                Check(e.hit.kind==Kind::Set&&e.hit.index==LootBeamUnique+int(i)&&e.hit.value==(i==3?2:0)&&e.Has(L::Selected)&&e.Has(L::Enabled)&&e.text==(i==3?"High":"On"),"each its own setting, On");
                 Check(L::HitTest(card,float(e.HitBox().x+8),float(e.rect.y+e.rect.h/2))==e.hit,"the whole line presses its switch");
                 if(i)Check(e.HitBox().y==switches[i-1]->HitBox().y+switches[i-1]->HitBox().h,"lines meet: no dead zone");
             }
