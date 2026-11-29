@@ -29,7 +29,8 @@ preferences carry over. Native range, movement and skill restrictions still appl
 Blade Warp (390, the repository's native skill-name table) and Whirlwind (151)
 use the same explicit destination override while the selected grip is held.
 Blade Warp retains its native projectile/impact behavior; Whirlwind retains its
-native movement path. Grip aiming takes priority over stick steering for the
-current Whirlwind command; releasing grip restores existing steering. Charge
+native movement path. Continuous Whirlwind mode always keeps joystick steering,
+even while a grip is held or the stick is at rest; its grip marker is hidden.
+Grip aiming applies to Whirlwind only outside that mode. Charge
 and Dragon Flight retain their enemy-targeting behavior. Other Warlock skills
 remain on their existing native aiming path.

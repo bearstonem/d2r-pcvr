@@ -34,6 +34,8 @@ inline bool Cell(float& x,float& y){
     x=float(int(x));y=float(int(y));return true;
 }
 inline constexpr bool Supported(int skill){return skill==54||skill==132||skill==143||skill==151||skill==390;} // Teleport, Leap, Leap Attack, Whirlwind, Blade Warp
+// Main's continuous Whirlwind mode owns its destination, including at stick rest.
+inline constexpr bool OwnsAim(int skill,bool whirlwindOn){return Supported(skill)&&!(skill==151&&whirlwindOn);}
 inline bool CastAt(int skill,int mode,bool grip,float x,float y,spellaim::Cast& cast){
     if(!Supported(skill)||(mode!=1&&mode!=2)||!grip||!std::isfinite(x+y))return false;
     cast={true,x,y,true};return true;

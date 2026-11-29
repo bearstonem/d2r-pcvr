@@ -5,6 +5,10 @@
 #include <cstdio>
 int main(){
  using namespace framevr;
+ // Holding a grip must never replace continuous Whirlwind's joystick destination.
+ assert(!gripaim::OwnsAim(151,true));assert(gripaim::OwnsAim(151,false));
+ for(int skill:{54,132,143,390})assert(gripaim::OwnsAim(skill,true)&&gripaim::OwnsAim(skill,false));
+ assert(!gripaim::OwnsAim(53,false));
  assert(settings::Defaults()[settings::TeleportSkillAiming]==0);
  assert(settings::Normalize(settings::TeleportSkillAiming,1.5f)==0);
  for(int m=0;m<4;++m){assert(gripaim::Selected(m,0)==(m==2));assert(gripaim::Selected(m,1)==(m==1));}
