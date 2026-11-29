@@ -5469,7 +5469,7 @@ uintptr_t HookSpellControllerTarget(uintptr_t manager,int id) {
     if(g_spellCast.directed&&uintptr_t(_ReturnAddress())==d2rsig::Addr(spellaimabi::ControllerCallRva+5))return 0;
     uintptr_t target=OrigSpellControllerTarget(manager,id);
     if(const uintptr_t unit=RulesUnit(id))return unit;   // the aim rules: the aimed monster itself
-    if(id==kInteractSkill) {
+    if(id==kInteractSkill||id==370) { // native Loot to Cube uses the same pointed item and reach
         // Past the pick-up reach no item at all: neither walking to the picked item
         // nor the game's nearest instead. A door, waypoint or NPC it chose still works.
         if(const uintptr_t pick=lootaimvr::Selected()) {
@@ -5477,6 +5477,7 @@ uintptr_t HookSpellControllerTarget(uintptr_t manager,int id) {
             else target=pick;
         }
     }
+    if(id==370&&!lootaimvr::IsItem(target))return 0; // cube pickup never opens doors or talks
     // Interact's common query feeds BOTH the native prompt and its action.
     // Other skills and every target already selected by the game keep priority.
     return !target&&id==kInteractSkill?NearbySewerInteraction():target;

@@ -329,6 +329,13 @@ add_executable(weapon-reach-test weapon_reach_test.cpp)   # Melee contact by wea
 add_executable(flail-chain-test flail_chain_test.cpp)   # A flail's chain swings: the five flails' rigs, far from the world's origin, hanging, a swing's lag and overshoot, long runs, head, handle, floor, twist, one step a stereo pair
 add_executable(walk-direction-test walk_direction_test.cpp)   # Walk direction: the stick turned to where the left controller points
 add_executable(whirl-steer-test whirl_steer_test.cpp)   # Whirlwind aimed along the walk stick: its dead zone, the way as walked, the T's spot
+add_executable(cube-pickup-test cube_pickup_test.cpp)
+add_test(NAME cube-pickup-test COMMAND cube-pickup-test)
+if(MSVC)
+  target_compile_options(cube-pickup-test PRIVATE /UNDEBUG)
+else()
+  target_compile_options(cube-pickup-test PRIVATE -UNDEBUG)
+endif()
 add_executable(whirl-on-test whirl_on_test.cpp)   # Whirlwind on: its time by level, a whirl's mana and length, the chain, starts and stops
 add_executable(whirl-turn-test whirl_turn_test.cpp)   # Whirlwind on: a whirl under way turned with the stick, ended short when let go, the client following
 add_executable(room-scale-test room_scale_test.cpp)   # room-scale: a turn pivots at the head
