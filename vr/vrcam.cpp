@@ -186,7 +186,6 @@ namespace gamestate {bool RunOnUi(D2RL::Threads::Callback callback);}
 #include "prop_scan.h"
 #include "spell_impacts.h"
 #include "crossbow.h"
-#include "memory.h"
 #include "environment_cutaway.h"
 #include "roof_materials.h"
 #include "stereo_prop_physics.h"
@@ -212,6 +211,7 @@ namespace gamestate {bool RunOnUi(D2RL::Threads::Callback callback);}
 #include "../steamvr/room_stitch.h"
 #include "../steamvr/ceiling_top.h"
 #include "../steamvr/cinema_screen.h"
+#include "../steamvr/memory.h"
 namespace gamestate {uint32_t TalkOpens();}   // NPC conversations opened (talk_stop.h)
 
 #pragma intrinsic(_ReturnAddress)
@@ -226,7 +226,9 @@ uintptr_t g_base = 0;
 HMODULE g_self = nullptr;
 
 #pragma optimize("", off)
-bool SafeRead(void* d, const void* s, size_t n) noexcept { __try { memcpy(d, s, n); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; } }
+// Facing candidates can outlive the game's model allocation. SEH around memcpy
+// still exposes that fault to the game's exception handlers before recovery.
+bool SafeRead(void* d, const void* s, size_t n) noexcept { return framevr::ReadMemory(d, s, n); }
 bool SafeWriteMem(void* d, const void* s, size_t n) noexcept { __try { memcpy(d, s, n); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; } }
 #pragma optimize("", on)
 
