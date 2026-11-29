@@ -91,6 +91,10 @@ inline std::array<Lying,MaxBeams> Select(const Lying* items,size_t n,int hx,int 
     return out;
 }
 struct Wanted {bool rare=true,set=true,unique=true,runes=true;int highRune=DefaultHighRune;};
+inline constexpr void RuneMode(Wanted& wanted,float mode){
+    wanted.runes=mode==1||mode==2;
+    wanted.highRune=mode==2?FirstRune:DefaultHighRune;
+}
 // rune: RuneNumber of the item's code (0 when it is not a rune).
 inline constexpr Beam Classify(uint32_t quality,int rune,const Wanted& wanted) {
     if(rune) return wanted.runes&&rune>=wanted.highRune&&rune<=LastRune?Beam::Rune:Beam::None;

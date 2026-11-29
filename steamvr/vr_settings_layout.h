@@ -1614,27 +1614,32 @@ struct Builder {
         auto heightFor=[&]{return PopPad*2+titleH+n*cellP+hintH;};
         if(!PopoverFits(heightFor()))titleH=0;
         if(!PopoverFits(heightFor())){cellP=PopCellMin;hintH=PopHintCompact;}
+        const int controlW=180;
         float widest=0;for(int i=0;i<n;++i)widest=std::max(widest,W(SwitchWord(*f.rows[size_t(i)]),draw::TextStyle::Label));
-        const int w=std::clamp(int(std::ceil(widest))+ToggleW+3*PopPad+48,PopMinW,ContentW),h=heightFor();
+        const int w=std::clamp(int(std::ceil(widest))+controlW+3*PopPad+48,PopMinW,ContentW),h=heightFor();
         const Rect card{ContentRight-w,PopoverTop(h),w,h};
         out.popover=card;
         Add(Role::PopoverDim,PanelInner,{Kind::PopoverClose},k,Enabled);
         Add(Role::Popover,card,{Kind::Card},k,Enabled);
         if(titleH)Add(Role::PopoverTitle,{card.x+PopPad,card.y+PopPad,card.w-2*PopPad,titleH},{},k,0,LabelOf(r,c));
         const int top=card.y+PopPad+titleH;const int drawnH=cellP-PopCellGap;
-        std::string hint="Turn each kind On or Off. All Off: no beams. Apply keeps it.";
+        std::string hint="Choose each filter. Runes: Off, High (Vex+), or All. Apply keeps it.";
         for(int i=0;i<n;++i){
             const auto& s=*f.rows[size_t(i)];const Key key=s.key;const float v=m.Get()[key];
             const char* locked=LockReason(m,key);
             const bool on=v>.5f&&!locked,armed=in.nowMs>=m.popoverAt+Model::PopoverGuardMs&&Editable(m,key);
             const Rect cell{card.x+PopPad,top+i*cellP,card.w-2*PopPad,cellP};
-            auto& label=Add(Role::PopoverLabel,{cell.x+12,cell.y+PopCellGap/2,cell.w-ToggleW-36,drawnH},{},k,uint16_t(Dirty(key)?Changed:0),SwitchWord(s));
+            auto& label=Add(Role::PopoverLabel,{cell.x+12,cell.y+PopCellGap/2,cell.w-controlW-36,drawnH},{},k,uint16_t(Dirty(key)?Changed:0),SwitchWord(s));
             label.key=key;
-            const Hit hit{Kind::Set,key,0,on?0.f:1.f};
-            auto& e=Add(Role::PopoverSwitch,{cell.x+cell.w-12-ToggleW,cell.y+PopCellGap/2,ToggleW,drawnH},hit,k,
-                        uint16_t((armed?Enabled:0)|(on?Selected:0)|(Same(v,Definitions[key].defaultValue)?IsDefault:0)|(Dirty(key)?Changed:0)|(locked?Locked:0)),on?"On":"Off");
+            const bool choice=s.kind==content::RowKind::Choice;
+            const float next=choice?(v>=Definitions[key].max?0.f:v+1.f):(on?0.f:1.f);
+            const auto text=choice?ValueOf(s,v,c):std::string(on?"On":"Off");
+            const Hit hit{Kind::Set,key,0,next};
+            auto& e=Add(Role::PopoverSwitch,{cell.x+cell.w-12-controlW,cell.y+PopCellGap/2,controlW,drawnH},hit,k,
+                        uint16_t((armed?Enabled:0)|(on?Selected:0)|(Same(v,Definitions[key].defaultValue)?IsDefault:0)|(Dirty(key)?Changed:0)|(locked?Locked:0)),text);
             e.key=key;e.option=i;e.hitRect=cell;
-            if(in.hover==hit)hint=std::string(SwitchWord(s))+(on?": On. Press to turn it Off.":": Off. Press to turn it On.");
+            if(choice&&in.hover==hit)hint=s.help;
+            else if(in.hover==hit)hint=std::string(SwitchWord(s))+(on?": On. Press to turn it Off.":": Off. Press to turn it On.");
         }
         Add(Role::PopoverHint,{card.x+PopPad,card.y+card.h-PopPad-hintH,card.w-2*PopPad,hintH},{},k,0,hint);
     }

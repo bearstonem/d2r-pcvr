@@ -190,7 +190,7 @@ inline constexpr std::array<Definition,Count> Definitions{{
     {"Unique beams", "A gold beam over unique items lying near you", L"loot",L"beams_unique",1,0,1,1},
     {"Set beams", "A green beam over set items lying near you", L"loot",L"beams_set",1,0,1,1},
     {"Rare beams", "A yellow beam over rare items lying near you", L"loot",L"beams_rare",1,0,1,1},
-    {"Rune beams", "An orange beam over high runes (Vex and up) lying near you", L"loot",L"beams_runes",1,0,1,1},
+    {"Rune beams", "Rune beams: Off, High (Vex to Zod), or All (El to Zod)", L"loot",L"beams_runes",1,0,2,1},
     {"Loot beam brightness", "How bright the loot beams and their floor glow are; 100% is full", L"loot",L"beams_brightness",100,10,100,10},
     // Dungeon torchlight (owner 2026-11-01: "this should be a setting"): the game's own torches, braziers and lit
     // objects light the dungeon round them (vrcam worldobj::Gather, the shader's game lights); beside Dungeon

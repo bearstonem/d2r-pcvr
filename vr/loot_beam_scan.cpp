@@ -75,11 +75,11 @@ void __cdecl Scan(const D2RL::PluginContext*,void*) noexcept {
     KnowRunes(game);
     // VR Settings > Interface > Labels > Loot beams: which rarities, read live (Apply takes at the next scan).
     const auto values=vrsettings::Read().values;
-    beams::Wanted want=wanted;   // the rune threshold from [loot] rune_min
+    beams::Wanted want=wanted;   // rune mode below defines the displayed cutoff
     want.unique=values[framevr::settings::LootBeamUnique]>.5f;
     want.set=values[framevr::settings::LootBeamSet]>.5f;
     want.rare=values[framevr::settings::LootBeamRare]>.5f;
-    want.runes=values[framevr::settings::LootBeamRunes]>.5f;
+    beams::RuneMode(want,values[framevr::settings::LootBeamRunes]);
     const float strength=beams::Strength(values[framevr::settings::LootBeamBrightness]);
     // Item units in the server's item table, the floor's beam-worthy ones within range of the
     // hero (bounded walk). The range is checked here, before the 64 slots fill: rares left
@@ -134,7 +134,7 @@ void TickNetwork(uint64_t session,uint32_t unit) {
     want.rare=values[framevr::settings::LootBeamRare]>.5f;
     want.set=values[framevr::settings::LootBeamSet]>.5f;
     want.unique=values[framevr::settings::LootBeamUnique]>.5f;
-    want.runes=values[framevr::settings::LootBeamRunes]>.5f&&want.highRune<=beams::LastRune;
+    beams::RuneMode(want,values[framevr::settings::LootBeamRunes]);
     want.highRune=std::clamp(want.highRune,beams::FirstRune,beams::LastRune);
     lootreports::Tick(session,unit,enabled.load()&&clientcombat::NativeOnly(session),want);
 }
@@ -146,8 +146,8 @@ void Init(const D2RL::PluginContext* ctx,bool on,const beams::Wanted& want) {
        !D2RL::HasDataTableServiceField(tables,D2RL::DataTableServiceRequiredSize))tables=nullptr;
     enabled.store(on&&threads&&threads->runOnGameThread);
     char line[160];
-    snprintf(line,sizeof line,"Frame loot beams: %s (runes from r%02d; rarities: VR Settings > Interface > Labels)",
-             enabled.load()?"on":on?"off: no game-thread service":"off ([loot] beams=0)",wanted.highRune);
+    snprintf(line,sizeof line,"Frame loot beams: %s (rune mode and rarities: VR Settings > Interface > Labels)",
+             enabled.load()?"on":on?"off: no game-thread service":"off ([loot] beams=0)");
     framevr::logging::Write(line);
 }
 void Tick(uint64_t now) {

@@ -2742,7 +2742,7 @@ the inventory (see DEVELOPMENT_SCENARIOS.md); drop them.
 | `beams_unique`, `beams_set`, `beams_rare`, `beams_runes` | `1` | The four VR Settings switches. |
 | `beams_brightness` | `100` | The VR Settings slider, `10` to `100` (%). |
 | `beams` | `1` | `0` = no loot beams at all (read at start; not in the menu). |
-| `rune_min` | `26` | The lowest rune with a beam: 26 = Vex, 20 = Lem (read at start; not in the menu). |
+| `beams_runes` | `1` | 0 = Off, 1 = High (Vex through Zod), 2 = All (El through Zod). Labels > Loot beams > Filter replaces the old `rune_min` cutoff. |
 
 ## Aim with your eyes
 

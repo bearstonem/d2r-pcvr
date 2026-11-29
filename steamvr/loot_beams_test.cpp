@@ -47,6 +47,10 @@ int main() {
     assert(Classify(2,25,all)==Beam::None&&Classify(2,26,all)==Beam::Rune&&Classify(2,33,all)==Beam::Rune);
     Wanted lem{};lem.highRune=20;
     assert(Classify(2,20,lem)==Beam::Rune&&Classify(2,19,lem)==Beam::None);
+    Wanted mode{};
+    RuneMode(mode,2);for(int rune=1;rune<=33;++rune)assert(Classify(2,rune,mode)==Beam::Rune);
+    RuneMode(mode,1);assert(Classify(2,25,mode)==Beam::None&&Classify(2,26,mode)==Beam::Rune&&Classify(2,33,mode)==Beam::Rune);
+    RuneMode(mode,0);assert(Classify(2,33,mode)==Beam::None);
     Wanted noRunes{};noRunes.runes=false;
     assert(Classify(2,33,noRunes)==Beam::None);
 

@@ -121,7 +121,7 @@ static const GoldenRow Golden[]={
     {"loot.beams_unique",View::Labels,1,content::RowKind::Toggle,"Unique",0,0},           // (2026-11-01) and a Filter button whose
     {"loot.beams_set",View::Labels,1,content::RowKind::Toggle,"Set",0,0},                 // card holds Unique, Set, Rare and Runes
     {"loot.beams_rare",View::Labels,1,content::RowKind::Toggle,"Rare",0,0},               // (inFilter: no rows of their own)
-    {"loot.beams_runes",View::Labels,1,content::RowKind::Toggle,"Runes",0,0},
+    {"loot.beams_runes",View::Labels,1,content::RowKind::Choice,"Runes",3,0},
     {"gameplay.target_outline_pct",View::Outlines,0,content::RowKind::Slider,"Monster outline",0,1},
     {"gameplay.aim_highlights",View::Outlines,0,content::RowKind::Choice,"Outlines shown",2,0},
     {"gameplay.highlight_left_hue",View::Outlines,0,content::RowKind::Swatch,"Left hand outline color",0,1},
@@ -760,7 +760,7 @@ int main(int argc,char** argv){
             Check(labels==4,"Unique, Set, Rare, Runes, in that order");
             for(size_t i=0;i<switches.size();++i){
                 const auto& e=*switches[i];
-                Check(e.hit.kind==Kind::Set&&e.hit.index==LootBeamUnique+int(i)&&e.hit.value==0&&e.Has(L::Selected)&&e.Has(L::Enabled)&&e.text=="On","each its own setting, On");
+                Check(e.hit.kind==Kind::Set&&e.hit.index==LootBeamUnique+int(i)&&e.hit.value==(i==3?2:0)&&e.Has(L::Selected)&&e.Has(L::Enabled)&&e.text==(i==3?"High (Vex+)":"On"),"each its own setting, On");
                 Check(L::HitTest(card,float(e.HitBox().x+8),float(e.rect.y+e.rect.h/2))==e.hit,"the whole line presses its switch");
                 if(i)Check(e.HitBox().y==switches[i-1]->HitBox().y+switches[i-1]->HitBox().h,"lines meet: no dead zone");
             }
