@@ -71,6 +71,7 @@
 #include "../vr/ally_health_state.h"
 #include "arcane_decay.h"
 #include "glyph_cast.h"
+#include "cube_pickup.h"
 #include "voice_bridge.h"
 #include "voice_runtime.h"
 #include "glyph_trail.h"
@@ -5274,6 +5275,23 @@ void Input() {
     motionInput.bowSlot=gestureSettings[settings::SkillGestures]>.5f&&shieldSkill.known&&shieldSkill.available&&shieldSkill.motion&&weaponskills::Bow(shieldSkill.id)?shieldSlot:-1;
     motionInput.bowSkill=motionInput.bowSlot>=0?shieldSkill.id:-1;motionInput.bowOwner=shieldSkill.owner;
     int requested=handOutput.slot;
+    bool cubePickup=false;
+    {
+        const int left=RoleHand(1),plain=skills::HandSlot(left,1);
+        const bool chord=quickFresh&&motionInput.active&&!handInput.occupied&&handOutput.wheel<0&&
+            cubepickup::Chord(requested,left,quickSnapshot.skills[plain].id,motionInput.grip[left]>.6f,
+                requested>=0&&requested<skills::Count?quickSnapshot.skills[requested].id:-1);
+        static cubepickup::Press press;
+        const bool edge=press.Step(chord);
+        if(chord){
+            if(quickSnapshot.quick.known&&quickSnapshot.quick.hasCube){
+                requested=-1;handOutput.slot=-1;cubePickup=edge; // consume the grip layer; one native cube attempt per press
+            }else {
+                if(edge)Say(quickSnapshot.quick.known?"Frame cube pickup: no carried cube; normal pickup":"Frame cube pickup: inventory unavailable; normal pickup");
+                if(requested==skills::HandSlot(left,3))requested=plain;
+            }
+        }
+    }
     {
         // A held face button whose skill is a quiver arrow loads, swaps or
         // unloads it once per press, instead of a native animated cast.
@@ -6045,6 +6063,23 @@ void Input() {
             Say(line);
         }
         glyphPressRt=false;
+        if(cubePickup&&quickFresh&&motionInput.active&&!motionOutput.block&&!glyphCast.Busy()&&!glyphStroke.Drawing()){
+            auto known=interaction::GlyphSkill(quickSnapshot,cubepickup::Skill);
+            // Loot to Cube is a controller utility action, not a learned spell.
+            known.id=cubepickup::Skill;known.owner=-1;known.known=known.available=true;
+            std::snprintf(known.name,sizeof known.name,"Loot to Cube");
+            const bool record=quickSnapshot.glyphRecord>=0;
+            if(known.known&&known.available&&record&&
+               interactionstate::Park(interactionInput.session,cubepickup::Skill,-1)){
+                glyphCast.Begin({glyphcast::How::Park,-1},cubepickup::Skill,-1,now);
+                glyphPress={};glyphPress.skill=known;
+                Say("Frame cube pickup: native Loot to Cube requested");
+            }else{
+                MotionPulse(RoleHand(1),haptics::Category::Interaction,.25f,60000000);
+                Say("Frame cube pickup: native action unavailable; no normal pickup sent");
+            }
+        }
+        else if(cubePickup)Say("Frame cube pickup: blocked by another action; release and press pickup again");
         if(!quickFresh||!motionInput.active)glyphCast.Cancel();
         if(glyphCast.Busy()) {
             const bool record=quickSnapshot.glyphRecord>=0;
