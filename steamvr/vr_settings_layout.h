@@ -338,6 +338,7 @@ struct ViewRows {
 // Whether a row shows now: its rule, its class, and an offer (Defer GPU wait)
 // only while its setting is still Off.
 inline bool RowVisible(const content::ContentRow& r,const Values& values,const Context& context){
+    if(r.key==LootBeamRuneMin&&values[LootBeamRunes]!=1)return false;
     if(r.kind==content::RowKind::Offer&&values[r.key]>=.5f)return false;
     return RowShown(r.key,values,context)&&content::ForCharacter(r,context);
 }
@@ -1623,7 +1624,7 @@ struct Builder {
         Add(Role::Popover,card,{Kind::Card},k,Enabled);
         if(titleH)Add(Role::PopoverTitle,{card.x+PopPad,card.y+PopPad,card.w-2*PopPad,titleH},{},k,0,LabelOf(r,c));
         const int top=card.y+PopPad+titleH;const int drawnH=cellP-PopCellGap;
-        std::string hint="Choose each filter. Runes: Off, High (Vex+), or All. Apply keeps it.";
+        std::string hint="Choose each filter. Runes: Off, High, or All. Apply keeps it.";
         for(int i=0;i<n;++i){
             const auto& s=*f.rows[size_t(i)];const Key key=s.key;const float v=m.Get()[key];
             const char* locked=LockReason(m,key);

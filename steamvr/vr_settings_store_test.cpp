@@ -590,6 +590,11 @@ int main(){
         Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"ward saves through Apply");
         Check(vrsettings::Read().values[PsychicWardVisual]==choice&&Int(path,L"render",L"psychic_ward_mode")==choice&&Int(path,L"custom",L"keep")==12345,"ward choice persists without changing unrelated keys");
     }
+    Check(vrsettings::Read().values[LootBeamRuneMin]==26,"high rune cutoff defaults to Vex");
+    model.Open(vrsettings::Read());model.Set(LootBeamRuneMin,30);model.Set(LootBeamRunes,2);request=model.Click({Kind::Apply});
+    Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"rune choices save through Apply");
+    Check(Int(path,L"loot",L"rune_min")==30&&Int(path,L"loot",L"beams_runes")==2&&
+          vrsettings::Read().values[LootBeamRuneMin]==30&&vrsettings::Read().values[LootBeamRunes]==2,"Ber cutoff and All mode persist independently");
     model.Open(vrsettings::Read());model.Click({Kind::Change,Motion,-1});request=model.Click({Kind::Apply});
     Check(DeleteFileW(name)&&vrsettings::Submit(request)&&!vrsettings::Poll(name),"missing file fails safely");
     Check(!vrsettings::Read().ready&&vrsettings::Read().result==Result::Failed,"failure status published");

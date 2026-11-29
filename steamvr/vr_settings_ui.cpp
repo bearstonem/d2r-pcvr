@@ -217,7 +217,10 @@ void Draw(Painter& p,const Layout& l,bool monoAudio){
             case Role::ColorDot:p.Dot(r,e.hue,s);break;
             case Role::PopoverHint:p.TextFit(e.text,TextStyle::Help,r,Color::TipBody,Align::Center,true);break;
             case Role::PopoverLabel:p.Label(r,e.text,"",s,Icon::None,Color::Quiet);break;   // a Filter card's switch word (its ember when changed)
-            case Role::PopoverSwitch:p.Toggle(r,e.Has(Selected),s);break;
+            case Role::PopoverSwitch:
+                if(e.text=="On"||e.text=="Off")p.Toggle(r,e.Has(Selected),s);
+                else p.Socket(r,e.text,s); // filter choices must show their value, not the boolean On
+                break;
             default:break;   // unused roles (Slider, Swatch, FooterRecenter, PresetLine) and calibration's
         }
     }

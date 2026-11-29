@@ -79,7 +79,7 @@ void __cdecl Scan(const D2RL::PluginContext*,void*) noexcept {
     want.unique=values[framevr::settings::LootBeamUnique]>.5f;
     want.set=values[framevr::settings::LootBeamSet]>.5f;
     want.rare=values[framevr::settings::LootBeamRare]>.5f;
-    beams::RuneMode(want,values[framevr::settings::LootBeamRunes]);
+    beams::RuneMode(want,values[framevr::settings::LootBeamRunes],int(values[framevr::settings::LootBeamRuneMin]));
     const float strength=beams::Strength(values[framevr::settings::LootBeamBrightness]);
     // Item units in the server's item table, the floor's beam-worthy ones within range of the
     // hero (bounded walk). The range is checked here, before the 64 slots fill: rares left
@@ -134,7 +134,7 @@ void TickNetwork(uint64_t session,uint32_t unit) {
     want.rare=values[framevr::settings::LootBeamRare]>.5f;
     want.set=values[framevr::settings::LootBeamSet]>.5f;
     want.unique=values[framevr::settings::LootBeamUnique]>.5f;
-    beams::RuneMode(want,values[framevr::settings::LootBeamRunes]);
+    beams::RuneMode(want,values[framevr::settings::LootBeamRunes],int(values[framevr::settings::LootBeamRuneMin]));
     want.highRune=std::clamp(want.highRune,beams::FirstRune,beams::LastRune);
     lootreports::Tick(session,unit,enabled.load()&&clientcombat::NativeOnly(session),want);
 }

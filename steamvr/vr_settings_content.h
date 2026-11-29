@@ -314,7 +314,8 @@ inline constexpr ContentSection SectionTable[]={
 // ---- options and value words (ini order: option i has value min + i) ----
 
 // Skills go to the aimed monster, spell_lock bits: 1 spells, 2 bow skills.
-inline constexpr Option RuneBeamOptions[]={{0,"Off","No rune beams."},{1,"High (Vex+)","Vex through Zod."},{2,"All runes","El through Zod."}};
+inline constexpr ValueName RuneNames[]={{1,"El"},{2,"Eld"},{3,"Tir"},{4,"Nef"},{5,"Eth"},{6,"Ith"},{7,"Tal"},{8,"Ral"},{9,"Ort"},{10,"Thul"},{11,"Amn"},{12,"Sol"},{13,"Shael"},{14,"Dol"},{15,"Hel"},{16,"Io"},{17,"Lum"},{18,"Ko"},{19,"Fal"},{20,"Lem"},{21,"Pul"},{22,"Um"},{23,"Mal"},{24,"Ist"},{25,"Gul"},{26,"Vex"},{27,"Ohm"},{28,"Lo"},{29,"Sur"},{30,"Ber"},{31,"Jah"},{32,"Cham"},{33,"Zod"}};
+inline constexpr Option RuneBeamOptions[]={{0,"Off","No rune beams."},{1,"High","From your selected rune through Zod."},{2,"All runes","El through Zod."}};
 inline constexpr Option SpellLockOptions[]={
     {0,"Off","Spells and bow skills fly along your casting hand."},
     {1,"Spells","Spells go to the monster you aim at; bow skills fly along your hand."},
@@ -745,7 +746,7 @@ inline constexpr Override Overrides[]={
     // then the button says filter", a sub-menu "selecting on or off for each type of beam";
     // 2026-11-01: a slider on that row "so players can decrease the current vibrancy").
     {.id="loot.beams_brightness",.page=View::Labels,.section="Loot beams",.kind=RowKind::Filter,.label="Loot beams",
-     .help="Pillars over unique, set and rare items and runes. Filter selects High (Vex+) or All runes; the slider sets brightness.",
+     .help="Pillars over unique, set and rare items and runes. Filter selects High or All runes; the slider sets brightness.",
      .format={.unit="%"}},
     {.id="loot.beams_unique",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Unique",
      .help="A gold beam over unique items lying near you, until you pick them up.",.inFilter=true},
@@ -754,7 +755,9 @@ inline constexpr Override Overrides[]={
     {.id="loot.beams_rare",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Rare",
      .help="A yellow beam over rare items lying near you. Rares drop often: Off lights only the rarer finds.",.inFilter=true},
     {.id="loot.beams_runes",.page=View::Labels,.section="Loot beams",.kind=RowKind::Choice,.label="Runes",
-     .help="Choose Off, High (Vex through Zod), or All runes (El through Zod).",FRAMEVR_OPTIONS(RuneBeamOptions),.inFilter=true},
+     .help="Choose Off, High (your chosen rune through Zod), or All runes (El through Zod).",FRAMEVR_OPTIONS(RuneBeamOptions),.inFilter=true},
+    {.id="loot.rune_min",.page=View::Labels,.section="Loot beams",.kind=RowKind::Stepper,.label="High runes start at",
+     .help="Choose the lowest rune for High beams. Includes that rune through Zod. Default: Vex. All runes ignores this cutoff.",FRAMEVR_NAMES(RuneNames)},
     // Outlines: Monster outline
     {.id="gameplay.target_outline_pct",.page=View::Outlines,.section="Monster outline",.kind=RowKind::Slider,.label="Monster outline",
      .help="Outlines the monster you aim at, as strongly as the percentage. A hand held out picks its monster; otherwise the one you look at.",

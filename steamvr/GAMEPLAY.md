@@ -2742,7 +2742,7 @@ the inventory (see DEVELOPMENT_SCENARIOS.md); drop them.
 | `beams_unique`, `beams_set`, `beams_rare`, `beams_runes` | `1` | The four VR Settings switches. |
 | `beams_brightness` | `100` | The VR Settings slider, `10` to `100` (%). |
 | `beams` | `1` | `0` = no loot beams at all (read at start; not in the menu). |
-| `beams_runes` | `1` | 0 = Off, 1 = High (Vex through Zod), 2 = All (El through Zod). Labels > Loot beams > Filter replaces the old `rune_min` cutoff. |
+| `beams_runes` | `1` | 0 = Off, 1 = High (chosen rune through Zod), 2 = All (El through Zod). Choose in Labels > Loot beams > Filter. |
 
 ## Aim with your eyes
 
@@ -3646,3 +3646,5 @@ commands without retries, and unchanged desktop routing. On 2026-10-14 the owner
 confirmed drinking works on Steam Frame / SteamVR (Steam edition, offline
 Paladin). Runtime logs confirmed the hidden belt owner changed from -1/type 6
 to the local player, followed by consumption of the exact captured mana potion.
+
+With rune beams set to **High**, **High runes start at** selects the first rune, from El through Zod (default Vex). It saves `[loot] rune_min` and applies to both local and network loot scans. All runes ignores this cutoff.
