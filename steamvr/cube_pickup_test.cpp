@@ -12,6 +12,13 @@ int main(){
         assert(!cubepickup::Chord(skills::HandSlot(left,1),left,357,true));
         assert(!cubepickup::Chord(skills::HandSlot(left,4),left,357,true));
         assert(!cubepickup::Chord(skills::HandSlot(1-left,3),left,357,true));
+        // Pickup may be on either hand and either layer; the left grip is a modifier.
+        for(int slot=0;slot<skills::Count;++slot)for(int pickup:{357,358}){
+            assert(cubepickup::Chord(slot,left,54,true,pickup));
+            assert(!cubepickup::Chord(slot,left,54,false,pickup));
+            assert(!cubepickup::Chord(slot,left,54,true,54));
+        }
+        assert(!cubepickup::Chord(-1,left,357,true,357));
     }
     cubepickup::Press press;
     assert(press.Step(true));assert(!press.Step(true));assert(!press.Step(false));assert(press.Step(true));

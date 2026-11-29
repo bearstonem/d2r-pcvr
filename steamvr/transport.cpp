@@ -5279,13 +5279,17 @@ void Input() {
     {
         const int left=RoleHand(1),plain=skills::HandSlot(left,1);
         const bool chord=quickFresh&&motionInput.active&&!handInput.occupied&&handOutput.wheel<0&&
-            cubepickup::Chord(requested,left,quickSnapshot.skills[plain].id,motionInput.grip[left]>.6f);
+            cubepickup::Chord(requested,left,quickSnapshot.skills[plain].id,motionInput.grip[left]>.6f,
+                requested>=0&&requested<skills::Count?quickSnapshot.skills[requested].id:-1);
         static cubepickup::Press press;
         const bool edge=press.Step(chord);
         if(chord){
-            if(quickSnapshot.quick.known&&quickSnapshot.quick.Find(interaction::Code('b','o','x'))){
+            if(quickSnapshot.quick.known&&quickSnapshot.quick.hasCube){
                 requested=-1;handOutput.slot=-1;cubePickup=edge; // consume the grip layer; one native cube attempt per press
-            }else requested=plain;
+            }else {
+                if(edge)Say(quickSnapshot.quick.known?"Frame cube pickup: no carried cube; normal pickup":"Frame cube pickup: inventory unavailable; normal pickup");
+                if(requested==skills::HandSlot(left,3))requested=plain;
+            }
         }
     }
     {
@@ -6060,7 +6064,10 @@ void Input() {
         }
         glyphPressRt=false;
         if(cubePickup&&quickFresh&&motionInput.active&&!motionOutput.block&&!glyphCast.Busy()&&!glyphStroke.Drawing()){
-            const auto known=interaction::GlyphSkill(quickSnapshot,cubepickup::Skill);
+            auto known=interaction::GlyphSkill(quickSnapshot,cubepickup::Skill);
+            // Loot to Cube is a controller utility action, not a learned spell.
+            known.id=cubepickup::Skill;known.owner=-1;known.known=known.available=true;
+            std::snprintf(known.name,sizeof known.name,"Loot to Cube");
             const bool record=quickSnapshot.glyphRecord>=0;
             if(known.known&&known.available&&record&&
                interactionstate::Park(interactionInput.session,cubepickup::Skill,-1)){
@@ -6072,6 +6079,7 @@ void Input() {
                 Say("Frame cube pickup: native action unavailable; no normal pickup sent");
             }
         }
+        else if(cubePickup)Say("Frame cube pickup: blocked by another action; release and press pickup again");
         if(!quickFresh||!motionInput.active)glyphCast.Cancel();
         if(glyphCast.Busy()) {
             const bool record=quickSnapshot.glyphRecord>=0;

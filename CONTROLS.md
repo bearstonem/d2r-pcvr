@@ -23,8 +23,9 @@ hidden in ordinary play; launch with `--frame-vr --frame-dev` for isolated offli
 **Left primary** below means **Quest X / Index A / Frame D-pad Down**.
 **Left secondary** means **Quest Y / Index B / Frame D-pad Up**.
 
-When left primary (Quest **X**) is assigned to **Interact / pick up** or **Loot**,
-hold the **left grip** and press it to try **Loot to Cube**. This uses a Horadric
+Hold the **left grip** and press your **Interact / pick up** or **Loot** button
+to try **Loot to Cube**, on either hand. Left primary (Quest **X**) also uses
+its plain pickup binding while gripped. This uses a Horadric
 Cube carried in inventory; without one, normal pickup applies. The game checks
 space and item restrictions. A full cube does not fall back to inventory pickup.
 The shortcut takes priority over that button's grip-layer skill; plain X is unchanged.
