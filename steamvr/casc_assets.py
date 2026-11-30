@@ -73,7 +73,9 @@ class CascAssets:
                 if entry.name_type == 0:
                     original = bytes(entry.name)
                     name = canonical(original.decode('utf-8'))
-                    if name.startswith(('data/hd/', 'data/global/excel/')):
+                    if (name.startswith(('data/hd/', 'data/global/excel/')) or name in (
+                            'data/global/ui/layouts/cinematicsmodalhd.json',
+                            'data/global/ui/layouts/confirmationmodalhd.json')):
                         self.files[name] = original
                 if not self.dll.CascFindNextFile(search, C.byref(entry)):
                     if self.dll.GetCascError() not in (0, 18):  # end of index

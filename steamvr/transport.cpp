@@ -170,7 +170,7 @@
 #include "hit_reactions.h"
 
 namespace gamestate {bool CinemaPlaying();}
-namespace gamestate {bool FrontSettingsOpen();bool FrontOverlayOpen();bool CloseFrontSettings();bool FrontMultiplayerOpen();bool CloseFrontMultiplayer();}
+namespace gamestate {bool FrontOptionsOpen();bool CloseFrontOptions();bool StoneMenuOpen();bool FrontSettingsOpen();bool FrontOverlayOpen();bool CloseFrontSettings();bool FrontMultiplayerOpen();bool CloseFrontMultiplayer();}
 namespace gamestate {bool MenuOpen();uint32_t WeaponType();uint32_t HandsKey();uint32_t WeaponSet();uint32_t WeaponClass();uint32_t TwoHanded();uint64_t LocalPlayer();uint32_t MenuEpoch();int AttackWsm(int hand);}
 namespace gamecmd {void RequestPotion(int slot);void CancelPotion();}
 namespace gamestate {void MenuMap(bool wanted);uint32_t QuestNotices();bool NoticePanelOpen();bool NoticeText(int kind,char* out,uint32_t size);}
@@ -4435,7 +4435,9 @@ void Input() {
         // menu, nothing: Escape there is Quit.
         const bool nameKeyboard=gamestate::KeyboardShown()&&!gamestate::KeyboardText();
         if(campfirePointer.load()&&down&&!boardBackWas&&!settingsOwned&&!settingsChord&&!nameKeyboard) {
-            if(gamestate::FrontSettingsOpen()) {
+            if(gamestate::FrontOptionsOpen()) {
+                Say(gamestate::CloseFrontOptions()?"Frame campfire: Right B - Options check changes and close":"Frame campfire: Options close unavailable");
+            } else if(gamestate::FrontSettingsOpen()) {
                 Say(gamestate::CloseFrontSettings()?"Frame campfire: Right B - closing the cog's panel (D2RLoaderSettingsPanel)":
                                                      "Frame campfire: Right B - the cog's panel could not be asked to close");
             } else if(gamestate::FrontMultiplayerOpen()) {
@@ -7843,7 +7845,7 @@ bool CopyUi(reshade::api::command_queue* rq) {
     // On the leather the game's translucent backdrop under the menu is taken out, so the hide
     // shows round the menu's art ([interactions] leather_backdrop=1 keeps it).
     const bool undim=leatherMode&&!leatherBackdrop.load();
-    if(!uiBlit.Render(device.Get(),e.commands.Get(),src,dest,opaqueMenuMode,false,0,0,1.f,1.f,0.f,0.f,0.f,0.f,undim?crop:nullptr)) {
+    if(!uiBlit.Render(device.Get(),e.commands.Get(),src,dest,opaqueMenuMode,false,(!chat&&gamestate::StoneMenuOpen())?64u:0u,0,1.f,1.f,0.f,0.f,0.f,0.f,undim?crop:nullptr)) {
         e.commands->Close();uiSupported=false;
         Say("Frame panels: conversion rejected; native flat menu fallback next frame");return true;
     }

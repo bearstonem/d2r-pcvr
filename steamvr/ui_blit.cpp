@@ -284,6 +284,9 @@ float4 Square(float4 position) {
         if(any(pixel<0)||pixel.x>=w||pixel.y>=h)return clearBack?0:float4(.006,.006,.006,backAlpha);
     }
     float4 c=mapSide?nativeUi.SampleLevel(mapSampler,pixel/mapSize,0):nativeUi.Load(int3(uint2(pixel),0));
+    // Native fullscreen black rectangle: 70% coverage, 30% transmittance.
+    // Do not discard opaque black ink, text, stone, or other translucent shades.
+    if(!mapSide && (mapFlags&64u) && abs(c.a-.30)<.008 && all(abs(c.rgb)<.001))return float4(0,0,0,0);
     if(!mapSide&&undim.z>0&&undim.w>0)c=Undim(c);
     // with the arrow, the game's X itself painted over (the backing shows)
     if(markerReach>0&&distance(pixel,heroAt)<markerReach&&IsMarker(c))return float4(.006,.006,.006,wallAlpha*backAlpha);
@@ -447,7 +450,7 @@ bool UiBlit::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D12R
     list->SetGraphicsRoot32BitConstant(1,blackBackground?1:0,0);
     list->SetGraphicsRoot32BitConstant(1,squareMap?UINT(t.Width):0,1);
     UINT bearingBits=0;std::memcpy(&bearingBits,&bearing,sizeof bearingBits);
-    list->SetGraphicsRoot32BitConstant(1,squareMap?mapFlags:0,2);
+    list->SetGraphicsRoot32BitConstant(1,squareMap?mapFlags:(mapFlags&64u),2);
     list->SetGraphicsRoot32BitConstant(1,bearingBits,3);
     UINT alphaBits=0;std::memcpy(&alphaBits,&wallAlpha,sizeof alphaBits);
     list->SetGraphicsRoot32BitConstant(1,alphaBits,4);
