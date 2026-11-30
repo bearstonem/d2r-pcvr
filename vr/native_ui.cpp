@@ -384,6 +384,17 @@ void Capture(framevr::interaction::Snapshot& s) {
     auto stat=reinterpret_cast<int(*)(uintptr_t,int,int)>(d2rsig::Addr(abi::StatRva));
     s.health=stat(player,6,0)/256.f;s.maxHealth=stat(player,7,0)/256.f;
     s.mana=stat(player,8,0)/256.f;s.maxMana=stat(player,9,0)/256.f;
+    // Sample on the same UI thread and client unit as the live vitals. This
+    // works while HUDPanel is hidden; no widget visibility lease or stale draw.
+    static bool orbReady=false;
+    if(!orbReady) {
+        orbReady=d2rsig::Check(abi::OrbStateRva,abi::OrbStateSig,sizeof abi::OrbStateSig);
+        if(orbReady)framevr::logging::Write("Frame wrist orbs: native poison and potion recovery state reader verified");
+    }
+    if(orbReady) {
+        const auto state=reinterpret_cast<int(*)(uintptr_t,int)>(d2rsig::Addr(abi::OrbStateRva));
+        s.orbStatus=framevr::orbs::Read([&](int id){return state(player,id);},[&](int id){return stat(player,id,0);});
+    }
     s.vitalsKnown=s.health>=0&&s.maxHealth>0&&s.health<=s.maxHealth*2&&s.maxHealth<1000000&&
         s.mana>=0&&s.maxMana>=0&&s.mana<=std::max(1.f,s.maxMana)*2&&s.maxMana<1000000;
     if(s.vitalsKnown&&s.health<=s.maxHealth) {
