@@ -1024,6 +1024,9 @@ SharedEvents::UiMessageAction __cdecl OnUiMessage(const PluginContext* ctx, cons
                 else if(!strcmp(command,"UnloadPanel")||!strcmp(command,"ClosePanel"))gearOpen=false;
             }
             if(priorGear!=gearOpen || gearOpen)mpframeart::gear.Sync(ctx,g_widgets,gearOpen);
+        } else if(gearOpen && !strcmp(target,"D2RLoaderSettingsPanelMessage") && !strcmp(command,"SetWideItemDropEnabled")) {
+            // Cold open: the loader populates the gear controls after OpenPanel.
+            mpframeart::gear.Sync(ctx,g_widgets,true);
         }
         g_stoneMenu.store(optionsOpen||gearOpen||g_multiplayer.Shown());
         if(prior!=optionsOpen || (optionsOpen&&!strcmp(target,"PanelManager")))mpframeart::options.Sync(ctx,g_widgets,optionsOpen);
