@@ -62,7 +62,7 @@ struct LaserClick {
 // Sticks/face buttons select native navigation. A deliberate change in aim
 // returns to the laser after native controls are released. Tracking jitter
 // cannot steal focus; a drag keeps its pointer even outside the canvas.
-// A started from laser aim temporarily owns input, retaining the visible ray
+// A or X started from laser aim temporarily owns input, retaining the visible ray
 // and restoring laser control on release without requiring hand movement.
 class Navigation {
     bool native=false,anchor=false,confirmHold=false;
@@ -75,13 +75,13 @@ public:
     Pad Step(bool active,Pad p,bool hit,float x,float y,bool dragging) {
         if(!active){Reset();return {};}
         const bool intent=(p.buttons&~(LeftBumper|RightBumper))||Tilted(p.lx,p.ly)||Tilted(p.rx,p.ry);
-        const bool confirmOnly=(p.buttons&A)&&!(p.buttons&~(A|LeftBumper|RightBumper))&&
+        const bool confirmOnly=(p.buttons&(A|X))&&!(p.buttons&~(A|X|LeftBumper|RightBumper))&&
             !Tilted(p.lx,p.ly)&&!Tilted(p.rx,p.ry);
         if(!dragging&&intent){
             if(!native){nativeGate.Suspend();native=true;confirmHold=confirmOnly;}
             else if(!confirmOnly)confirmHold=false;
             anchor=hit;u=x;v=y;
-        }else if(native&&((confirmHold&&!(p.buttons&A))||
+        }else if(native&&((confirmHold&&!(p.buttons&(A|X)))||
                  (!Busy(p)&&hit&&(!anchor||std::hypot(x-u,y-v)>.045f)))) {
             native=false;anchor=false;confirmHold=false;
         }
