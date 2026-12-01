@@ -204,7 +204,7 @@ class SteamSetupTests(unittest.TestCase):
                     file.write_bytes(b'fixture')
                 # Quest: headset 2, VD 2, shortcut-only 3, continue 1, open later 2.
                 # Frame: headset 1, preserve upgrade 1, continue 1, open later 2.
-                answers = ['2', '2', '3', '1', '2'] if quest else ['1', '1', '1', '2']
+                answers = ['2', '2', '2', '3', '1', '2'] if quest else ['1', '', '1', '1', '2']
                 if battlenet_in_package:
                     answers.insert(0, '1')  # Select Steam in a package that offers both editions.
                 manifest = {'release_tag': 'fixture', 'sha256': {'bin/CascLib.dll': 'fixture'} if battlenet_in_package else {}}
@@ -224,7 +224,7 @@ class SteamSetupTests(unittest.TestCase):
                 self.assertEqual(state['previous_launch_options'], 'old option')
                 self.assertEqual(state['installed_launch_options'], result['launch_options'])
                 self.assertEqual('Which game installation?' in output.getvalue(), battlenet_in_package)
-                self.assertEqual(result['connections'], ['vdxr' if quest else 'steamvr', 'flatscreen'])
+                self.assertEqual(result['connections'], (['vdxr', 'flatscreen'] if quest else ['steamvr']))
                 entries = config.decode_binary((profile / 'config/shortcuts.vdf').read_bytes())['shortcuts']
                 self.assertEqual(entries['0']['OpenVR'], 0 if quest else 1)
                 if quest:

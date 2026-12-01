@@ -386,6 +386,8 @@ class NativeSetupTests(unittest.TestCase):
                     selected = native.validate_choices(values, app)
                     self.assertEqual(selected['store'], store)
                     self.assertEqual(selected['profile'], profile)
+                    self.assertEqual(selected['connections'], ['steamvr'])
+                    self.assertEqual(native.validate_choices({**values, 'flatscreen': '1'}, app)['connections'], ['steamvr', 'flatscreen'])
                     for edits, message in [({'profile': '../other'}, 'Steam account'),
                                            ({'connections': 'vdxr'}, 'SteamVR for Steam Frame'),
                                            ({'game': str(app)}, 'separate'),
@@ -397,7 +399,7 @@ class NativeSetupTests(unittest.TestCase):
                             native.validate_choices({**values, 'headset': 'Quest 3', 'connections': 'vdxr'}, app)
                     with patch('launch_windows.vdxr_manifest', return_value=client / 'steamapps/common/SteamVR/steamxr_win64.json'):
                         selected = native.validate_choices({**values, 'headset': 'Quest 3', 'connections': 'steamvr,vdxr'}, app)
-                        self.assertEqual(selected['connections'], ['steamvr', 'vdxr', 'flatscreen'])
+                        self.assertEqual(selected['connections'], ['steamvr', 'vdxr'])
 
     def test_rejects_missing_battlenet_payload_but_no_game_build_before_writes(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -773,7 +775,7 @@ class NativeSetupTests(unittest.TestCase):
                     patch.object(setup.sys, 'executable', str(runtime_python)), \
                     patch.object(setup, 'run_installer', side_effect=install_files), \
                     contextlib.redirect_stdout(io.StringIO()):
-                result = native.install_selected(values, app)
+                result = native.install_selected({**values, 'flatscreen': '1'}, app)
                 self.assertIn(str(runtime_python), result['launch_options'])
                 record = install.read_record(game)
                 self.assertEqual(record['steam_profiles'][str(profile.resolve())]['previous_launch_options'], '-original-option')
