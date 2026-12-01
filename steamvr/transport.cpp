@@ -1202,6 +1202,7 @@ std::atomic<float> leatherMenuWidth{leather::DefaultMenuWidth},leatherTilt{leath
 bool leatherMode=false;
 // The tabbed menu's Advanced Stats button (stats_button.h): painted into the static
 // image; shown and lit this frame (MenuPointer); its press sends the game one View.
+bool menuAlertReady=false;
 bool statsIconReady=false,statsShown=false,statsLit=false;
 statsbutton::Press statsPress;
 // The floating map's grab hint (grab_hint.h): its glows painted into the static image this session; its sign too.
@@ -2291,6 +2292,7 @@ bool SetupStatic(DXGI_FORMAT eyeFormat) {
     }();
     // The tabbed menu's Advanced Stats button, plain and lit (stats_button.h); premultiplied, as its quad blends.
     const bool statsPainted=put(statsbutton::Paint(StatsSize,false),Stats)&&put(statsbutton::Paint(StatsSize,true),StatsLit);
+    menuAlertReady=put(menualerts::Paint(StatsSize),MenuAlert);
     // Reset Skills & Stats: each face on the stone plaque, Reset and Confirm? lit as well.
     static_assert(RespecWidth==respecbutton::TexelWidth&&RespecHeight==respecbutton::TexelHeight&&
                   RespecPictures==respecbutton::Faces+2,"one atlas picture per face, two lit");
@@ -8563,6 +8565,19 @@ void EndPair() {
             motionQuad(caption,XrPosef{{q.x,q.y,q.z,q.w},{captionBase.position.x,captionBase.position.y,captionBase.position.z}},w,h,
                 {{x0,y0},{x1-x0,y1-y0}},uiEye.chain);
             caption.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        }
+    }
+    std::array<XrCompositionLayerQuad,menualerts::Count> tabAlertQuads{};
+    if(book.subImage.swapchain&&menuAlertReady&&staticChain&&!journalMode) {
+        const auto alerts=gamestate::MenuAlerts();const auto size=UiSurfaceSize();
+        const auto at=UiSurfacePose();const auto q=Q(at.orientation);
+        if(alerts.width>0&&alerts.height>0)for(int i=0;i<menualerts::Count;++i) {
+            const auto m=alerts.marks[i];if(m.size<=0)continue;
+            const float units=size.width/alerts.width;
+            const auto p=V(at.position)+math::Rotate(q,{(m.x-alerts.width*.5f)*units,size.height*.5f-m.y*units,.005f});
+            auto& quad=tabAlertQuads[i];quad.type=XR_TYPE_COMPOSITION_LAYER_QUAD;
+            motionQuad(quad,XrPose({p,q}),m.size*units,m.size*units,Rect(panelatlas::MenuAlert),staticChain);
+            quad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
         }
     }
     // The Advanced Stats button, a hair in front of the menu below its hint row (MenuPointer).
