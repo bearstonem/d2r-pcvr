@@ -238,7 +238,7 @@ begin
   AccountPage := CreateInputOptionPage(RuntimePage.ID, 'Choose your Steam account',
     'Steam library shortcuts', 'VR shortcuts will be added to this local account. Other games and shortcuts are kept.', True, True);
   ShortcutPage := CreateInputOptionPage(AccountPage.ID, 'Steam shortcuts',
-    'Optional shortcut', 'Your VR shortcuts will be added either way. Tick the box below if you wish to play flatscreen with VR people.', False, False);
+    'Optional shortcut', 'Your VR shortcuts will be added either way.' + #13#10 + 'Tick the box below if you wish to play flatscreen with VR players.', False, False);
   ShortcutPage.Add('Add a Flatscreen shortcut to Steam');
   ShortcutPage.Values[0] := False;
   ModePage := CreateInputOptionPage(ShortcutPage.ID, 'Install or update',
