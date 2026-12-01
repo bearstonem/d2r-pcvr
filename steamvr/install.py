@@ -15,6 +15,7 @@ import shutil
 import ssl
 import subprocess
 import tempfile
+import time
 import urllib.request
 import zipfile
 from prepare_icons import prepare as prepare_icons
@@ -215,6 +216,68 @@ def dependency_checksum_error(source, expected, actual):
 
 
 USER_AGENT = 'D2R-PCVR-installer/0.1'
+DOWNLOAD_TRIES = 4
+# Seconds to wait before the second, third and fourth tries.
+DOWNLOAD_WAITS = (2, 5, 10)
+
+
+def network_reason(error):
+    """The error as a traceback's last line names it, once."""
+    name, text = type(error).__name__, str(error)
+    return text if text.startswith(name) else f'{name}: {text}'
+
+
+def dependency_download_error(url, path, error):
+    # Keep this on one line: the graphical setup surfaces the last child line.
+    return SystemExit(
+        f'Could not download {url} ({network_reason(error)}). Check the internet connection and that no '
+        'firewall or security software blocks the download, then run Setup again; or download that file '
+        f'in a browser and save it as {path}: Setup checks it and uses it. No game files changed.')
+
+
+def python_download(url, max_bytes):
+    """Download with Python's own certificates, trying again after a stall
+    (60 s without a byte) or a dropped connection: a player's only try timed
+    out reading D2RLoader (2026-11-28) from a site that serves it in seconds.
+    A later try asks only for the missing bytes; a server that sends the whole
+    file instead starts afresh. Raises the last error once every try failed,
+    and an untrusted certificate or a refused request (HTTP 4xx) at once."""
+    data = bytearray()
+    for attempt in range(1, DOWNLOAD_TRIES + 1):
+        headers = {'User-Agent': USER_AGENT}
+        if data:
+            headers['Range'] = f'bytes={len(data)}-'
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as response:
+                head = getattr(response, 'headers', {})
+                if data and not (getattr(response, 'status', 200) == 206 and
+                                 str(head.get('Content-Range', '')).startswith(f'bytes {len(data)}-')):
+                    data.clear()
+                start = len(data)
+                while len(data) <= max_bytes:
+                    piece = response.read(min(1 << 20, max_bytes + 1 - len(data)))
+                    if not piece:
+                        break
+                    data += piece
+                # Python ends a read early, without an error, when the server
+                # closes the connection: the length it announced tells.
+                length = str(head.get('Content-Length', ''))
+                if length.isdigit() and len(data) <= max_bytes and len(data) - start < int(length):
+                    raise http.client.IncompleteRead(bytes(data[start:]), int(length) - (len(data) - start))
+            return bytes(data)
+        except urllib.error.URLError as error:
+            refused = isinstance(error, urllib.error.HTTPError) and error.code < 500
+            if refused or isinstance(error.reason, ssl.SSLCertVerificationError) or attempt == DOWNLOAD_TRIES:
+                raise
+            failure = error
+        except (OSError, http.client.HTTPException) as error:
+            if attempt == DOWNLOAD_TRIES:
+                raise
+            failure = error
+        wait = DOWNLOAD_WAITS[attempt - 1]
+        print(f'Download stopped at {len(data) / 2**20:.1f} MB ({network_reason(failure)}); '
+              f'trying again in {wait} s ({attempt + 1} of {DOWNLOAD_TRIES})', flush=True)
+        time.sleep(wait)
 
 
 def windows_download(url, max_bytes, python_error):
@@ -254,14 +317,14 @@ def download_verified(url, path, digest, max_bytes=100 * 1024 * 1024):
         print(f'Using verified cached dependency: {path.name}')
         return
     print(f'Downloading {url}')
-    request = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            data = response.read(max_bytes + 1)
+        data = python_download(url, max_bytes)
     except urllib.error.URLError as error:
         if os.name != 'nt' or not isinstance(error.reason, ssl.SSLCertVerificationError):
-            raise
+            raise dependency_download_error(url, path, error) from error
         data = windows_download(url, max_bytes, error.reason)
+    except (OSError, http.client.HTTPException) as error:
+        raise dependency_download_error(url, path, error) from error
     received = hashlib.sha256(data).hexdigest()
     if received not in expected:
         raise dependency_checksum_error(url, expected, received)

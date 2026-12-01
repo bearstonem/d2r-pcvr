@@ -808,6 +808,7 @@ class FrameGenerationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             archive = Path(temporary) / install.OFXR_ARCHIVE
             with patch.object(install.urllib.request, 'urlopen', side_effect=install.urllib.error.URLError('offline')), \
+                    patch.object(install.time, 'sleep'), \
                     contextlib.redirect_stdout(io.StringIO()) as output:
                 self.assertFalse(install.download_frame_generation(archive))
             self.assertIn('frame generation will be unavailable', output.getvalue())
@@ -956,15 +957,129 @@ class DependencyDownloadTests(unittest.TestCase):
             self.assertNotIn('\n', message)
             self.assertFalse(target.exists())
 
-    def test_other_network_errors_do_not_retry(self):
+    def test_other_network_errors_try_again_but_not_through_windows(self):
         with tempfile.TemporaryDirectory() as temporary:
             target = Path(temporary) / 'fixture.zip'
-            with patch.object(install.urllib.request, 'urlopen', side_effect=install.urllib.error.URLError('offline')), \
+            with patch.object(install.urllib.request, 'urlopen', side_effect=install.urllib.error.URLError('offline')) as download, \
                     patch.object(install.subprocess, 'run') as run, \
-                    contextlib.redirect_stdout(io.StringIO()):
-                with self.assertRaisesRegex(install.urllib.error.URLError, 'offline'):
+                    patch.object(install.time, 'sleep') as sleep, \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                with self.assertRaises(SystemExit) as caught:
                     install.download_verified(self.url, target, self.digest)
             run.assert_not_called()
+            self.assertEqual(download.call_count, install.DOWNLOAD_TRIES)
+            self.assertEqual([c.args[0] for c in sleep.call_args_list], list(install.DOWNLOAD_WAITS))
+            self.assertIn(f'trying again in 2 s (2 of {install.DOWNLOAD_TRIES})', output.getvalue())
+            # The wizard shows the last line: the reason, the file and the way out.
+            message = str(caught.exception)
+            self.assertIn('Could not download', message)
+            self.assertIn(self.url, message)
+            self.assertIn('offline', message)
+            self.assertIn(str(target), message)
+            self.assertIn('run Setup again', message)
+            self.assertIn('No game files changed', message)
+            self.assertNotIn('\n', message)
+            self.assertFalse(target.exists())
+
+    class Response(io.BytesIO):
+        """An HTTP response announcing `length` bytes; once the body is read,
+        raises `stall` (or ends quietly, as a dropped connection does)."""
+        def __init__(self, body, length=None, status=200, start=None, stall=None):
+            super().__init__(body)
+            self.status, self.stall = status, stall
+            self.headers = {'Content-Length': str(len(body) if length is None else length)}
+            if start is not None:
+                self.headers['Content-Range'] = f'bytes {start}-{start + len(body) - 1}/*'
+
+        def read(self, size=-1):
+            piece = super().read(size)
+            if not piece and self.stall:
+                raise self.stall
+            return piece
+
+    def serve(self, *responses):
+        """urlopen answering with each response in turn, noting each Range asked."""
+        asked = []
+        def urlopen(request, timeout):
+            self.assertEqual(timeout, 60)
+            asked.append(request.get_header('Range'))
+            answer = responses[len(asked) - 1]
+            if isinstance(answer, BaseException):
+                raise answer
+            return answer
+        return urlopen, asked
+
+    def test_stalled_download_resumes_where_it_stopped(self):
+        # The player's log (2026-11-28): TimeoutError: The read operation timed out.
+        half = len(self.payload) // 2
+        stalled = self.Response(self.payload[:half], length=len(self.payload),
+                                stall=TimeoutError('The read operation timed out'))
+        rest = self.Response(self.payload[half:], status=206, start=half)
+        urlopen, asked = self.serve(stalled, rest)
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary) / 'fixture.zip'
+            with patch.object(install.urllib.request, 'urlopen', urlopen), \
+                    patch.object(install.time, 'sleep'), \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                install.download_verified(self.url, target, self.digest)
+            self.assertEqual(target.read_bytes(), self.payload)
+        self.assertEqual(asked, [None, f'bytes={half}-'])
+        self.assertIn('TimeoutError: The read operation timed out', output.getvalue())
+
+    def test_dropped_connection_is_noticed_and_resumed(self):
+        # The connection closes early without an error: the announced length tells.
+        half = len(self.payload) // 2
+        urlopen, asked = self.serve(self.Response(self.payload[:half], length=len(self.payload)),
+                                    self.Response(self.payload[half:], status=206, start=half))
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary) / 'fixture.zip'
+            with patch.object(install.urllib.request, 'urlopen', urlopen), \
+                    patch.object(install.time, 'sleep'), \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                install.download_verified(self.url, target, self.digest)
+            self.assertEqual(target.read_bytes(), self.payload)
+        self.assertEqual(asked, [None, f'bytes={half}-'])
+        self.assertIn('IncompleteRead', output.getvalue())
+
+    def test_server_ignoring_the_range_starts_afresh(self):
+        half = len(self.payload) // 2
+        for answer in (self.Response(self.payload),  # the whole file again (200)
+                       self.Response(self.payload, status=206, start=0)):  # a range from elsewhere
+            with self.subTest(status=answer.status), tempfile.TemporaryDirectory() as temporary:
+                target = Path(temporary) / 'fixture.zip'
+                urlopen, asked = self.serve(self.Response(self.payload[:half], length=len(self.payload),
+                                                          stall=ConnectionResetError(10054, 'reset')), answer)
+                with patch.object(install.urllib.request, 'urlopen', urlopen), \
+                        patch.object(install.time, 'sleep'), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    install.download_verified(self.url, target, self.digest)
+                self.assertEqual(target.read_bytes(), self.payload)
+                self.assertEqual(asked, [None, f'bytes={half}-'])
+
+    def test_server_errors_try_again_and_refusals_do_not(self):
+        def http_error(code):
+            return install.urllib.error.HTTPError(self.url, code, 'fixture', {}, None)
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary) / 'fixture.zip'
+            urlopen, asked = self.serve(http_error(503), install.urllib.error.URLError(TimeoutError('timed out')),
+                                        self.Response(self.payload))
+            with patch.object(install.urllib.request, 'urlopen', urlopen), \
+                    patch.object(install.time, 'sleep'), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                install.download_verified(self.url, target, self.digest)
+            self.assertEqual(target.read_bytes(), self.payload)
+            self.assertEqual(len(asked), 3)
+            target.unlink()
+            urlopen, asked = self.serve(http_error(404), self.Response(self.payload))
+            with patch.object(install.urllib.request, 'urlopen', urlopen), \
+                    patch.object(install.time, 'sleep') as sleep, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaises(SystemExit) as caught:
+                    install.download_verified(self.url, target, self.digest)
+            self.assertEqual(len(asked), 1)
+            sleep.assert_not_called()
+            self.assertIn('HTTP Error 404', str(caught.exception))
+            self.assertFalse(target.exists())
 
     def test_valid_download_replaces_invalid_cache(self):
         with tempfile.TemporaryDirectory() as temporary:
