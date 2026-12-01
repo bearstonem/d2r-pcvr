@@ -314,6 +314,8 @@ inline constexpr ContentSection SectionTable[]={
 // ---- options and value words (ini order: option i has value min + i) ----
 
 // Skills go to the aimed monster, spell_lock bits: 1 spells, 2 bow skills.
+inline constexpr ValueName RuneNames[]={{1,"El"},{2,"Eld"},{3,"Tir"},{4,"Nef"},{5,"Eth"},{6,"Ith"},{7,"Tal"},{8,"Ral"},{9,"Ort"},{10,"Thul"},{11,"Amn"},{12,"Sol"},{13,"Shael"},{14,"Dol"},{15,"Hel"},{16,"Io"},{17,"Lum"},{18,"Ko"},{19,"Fal"},{20,"Lem"},{21,"Pul"},{22,"Um"},{23,"Mal"},{24,"Ist"},{25,"Gul"},{26,"Vex"},{27,"Ohm"},{28,"Lo"},{29,"Sur"},{30,"Ber"},{31,"Jah"},{32,"Cham"},{33,"Zod"}};
+inline constexpr Option RuneBeamOptions[]={{0,"Off","No rune beams."},{1,"High","From your selected rune through Zod."},{2,"All runes","El through Zod."}};
 inline constexpr Option SpellLockOptions[]={
     {0,"Off","Spells and bow skills fly along your casting hand."},
     {1,"Spells","Spells go to the monster you aim at; bow skills fly along your hand."},
@@ -326,6 +328,9 @@ inline constexpr Option SpellLockSpellsOnly[]={
     {0,"Off","Spells fly along your casting hand."},
     {1,"On","Spells go to the monster you aim at."},
 };
+inline constexpr Option GripAimOptions[]={
+    {0,"Off","Keep existing skill behavior"},{1,"Left grip","Aim movement skills with the left grip held"},
+    {2,"Right grip","Aim movement skills with the right grip held"}};
 inline constexpr Option AimAssistOptions[]={
     {0,"Off","Spells fly exactly where your hand aims."},
     {1,"Light","A launch within 4\xc2\xb0 of a monster turns toward it."},
@@ -489,10 +494,13 @@ inline constexpr Override Overrides[]={
     {.id="gameplay.skill_gestures",.page=View::Combat,.section="Skills and throws",.kind=RowKind::Toggle,.label="Skills on your moves",
      .help="A trigger skill powers your real move: melee skills on a landed strike, Smite on a bash, arrow skills on a release. Off, every swing is plain."},
     {.id="interactions.weapon_skill_indicators",.page=View::Combat,.section="Skills and throws",.kind=RowKind::Toggle,.label="Skill icons on weapons",
-     .help="Shows each trigger skill's icon and name beside the weapon that casts it. Turn it On while you learn your setup."},
+     .help="Shows each trigger skill's icon and name beside the weapon that casts it. Turn it On while you learn your setup.",.beside=true,.besideLabel="Weapon icons"},
     {.id="gameplay.throw_lift_deg",.page=View::Combat,.section="Skills and throws",.kind=RowKind::Stepper,.label="Thrown weapon lift",
      .help="Your hand dips as you let go. This lifts javelins, knives, axes and thrown potions above that path. Minus lowers them; Off follows your hand.",
      .format={.unit=Degrees,.sign=true},FRAMEVR_NAMES(OffAtZero),.classes=Amazon|Barbarian|Assassin|WithThrown},
+    {.id="gameplay.teleport_skill_aiming",.page=View::Combat,.section="Skills and throws",.kind=RowKind::Choice,.label="Movement skill aiming",
+     .help="Grip aims Teleport, Leap, Leap Attack, Blade Warp and Whirlwind at the marker. Continuous Whirlwind keeps joystick steering. Off keeps existing aim.",
+     FRAMEVR_OPTIONS(GripAimOptions)},
     // Targeting: Target selection
     {.id="gameplay.spell_lock",.page=View::Targeting,.section="Target selection",.kind=RowKind::Choice,.label="Skills go to the aimed monster",
      .help="Casts go to the monster your hand points at, else the other hand's, else the one you look at, and stay on it until you let go.",
@@ -603,6 +611,7 @@ inline constexpr Override Overrides[]={
      .help="Walk, or run from Base run (your class's run, no speed bonus) up to Full run (default: your gear's and skills' speed). Movement skills keep their own speed.",
      FRAMEVR_NAMES(RunSpeedNames)},
     // Body: Play space
+
     {.id="interactions.seated",.page=View::Body,.section="Play space",.kind=RowKind::Toggle,.label="Seated play",
      .help="Raises the potion belt so you can reach it sitting down. Your body measurements still come from standing."},
     // Room follows you (room_steps.h; Discord, 2026-11-04: "my character's feet stay anchored near the calibration
@@ -744,7 +753,7 @@ inline constexpr Override Overrides[]={
     // then the button says filter", a sub-menu "selecting on or off for each type of beam";
     // 2026-11-01: a slider on that row "so players can decrease the current vibrancy").
     {.id="loot.beams_brightness",.page=View::Labels,.section="Loot beams",.kind=RowKind::Filter,.label="Loot beams",
-     .help="Pillars of light over unique, set and rare items and runes Vex and up. The slider sets their brightness; Filter chooses which.",
+     .help="Pillars over unique, set and rare items and runes. Filter selects High or All runes; the slider sets brightness.",
      .format={.unit="%"}},
     {.id="loot.beams_unique",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Unique",
      .help="A gold beam over unique items lying near you, until you pick them up.",.inFilter=true},
@@ -752,8 +761,10 @@ inline constexpr Override Overrides[]={
      .help="A green beam over set items lying near you, until you pick them up.",.inFilter=true},
     {.id="loot.beams_rare",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Rare",
      .help="A yellow beam over rare items lying near you. Rares drop often: Off lights only the rarer finds.",.inFilter=true},
-    {.id="loot.beams_runes",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Runes",
-     .help="An orange beam over high runes lying near you, Vex and up.",.inFilter=true},
+    {.id="loot.beams_runes",.page=View::Labels,.section="Loot beams",.kind=RowKind::Choice,.label="Runes",
+     .help="Choose Off, High (your chosen rune through Zod), or All runes (El through Zod).",FRAMEVR_OPTIONS(RuneBeamOptions),.inFilter=true},
+    {.id="loot.rune_min",.page=View::Labels,.section="Loot beams",.kind=RowKind::Stepper,.label="High runes start at",
+     .help="Choose the lowest rune for High beams. Includes that rune through Zod. Default: Vex. All runes ignores this cutoff.",FRAMEVR_NAMES(RuneNames)},
     // Outlines: Monster outline
     {.id="gameplay.target_outline_pct",.page=View::Outlines,.section="Monster outline",.kind=RowKind::Slider,.label="Monster outline",
      .help="Outlines the monster you aim at, as strongly as the percentage. A hand held out picks its monster; otherwise the one you look at.",
@@ -1159,7 +1170,7 @@ inline MenuData BuildMenu(const Override* overrides,size_t overrideCount,const P
         r.label=o.label?o.label:d.label;r.warn=o.warn;
         r.help=o.help?o.help:HelpText(k)[0]?HelpText(k):d.detail;   // no words of ours: upstream's long help, else its detail
         r.classes=o.classes;r.wraps=o.wraps;r.warnWhen=o.warnWhen;r.beside=o.beside&&(r.kind==RowKind::Toggle||r.kind==RowKind::Slider||r.kind==RowKind::Stepper);r.besideLabel=o.besideLabel;
-        r.inFilter=o.inFilter&&r.kind==RowKind::Toggle;r.alsoOn=o.alsoOn;
+        r.inFilter=o.inFilter&&(r.kind==RowKind::Toggle||r.kind==RowKind::Choice);r.alsoOn=o.alsoOn;
         r.recommended=o.recommended==o.recommended&&o.recommended>=d.min&&o.recommended<=d.max?o.recommended:std::numeric_limits<float>::quiet_NaN();
         // Value words in range only.
         if(o.nameCount){
@@ -1480,7 +1491,7 @@ constexpr bool OrderOk(){
     // a Filter row has 1 to 6 of them (its card); neither is beside nor instead.
     for(size_t i=0;i<std::size(Overrides);++i){
         const auto& r=Overrides[i];
-        if(r.inFilter&&(!i||r.kind!=RowKind::Toggle||r.beside||r.instead||(Overrides[i-1].kind!=RowKind::Filter&&!Overrides[i-1].inFilter)||
+        if(r.inFilter&&(!i||(r.kind!=RowKind::Toggle&&r.kind!=RowKind::Choice)||r.beside||r.instead||(Overrides[i-1].kind!=RowKind::Filter&&!Overrides[i-1].inFilter)||
                         Overrides[i-1].page!=r.page||!SameText(Overrides[i-1].section,r.section)))return false;
         if(r.kind==RowKind::Filter){
             if(r.beside||r.inFilter||r.instead)return false;

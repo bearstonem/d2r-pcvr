@@ -102,7 +102,7 @@ int GlyphRecord(){return reinterpret_cast<int(*)(int,bool)>(d2rsig::Addr(abi::Bu
 // Cube loot); false when the hero has no such skill.
 bool LeftSkill(int skill,int owner,bool& left) {
     left=skill==357||skill==358||skill==370;
-    if(skill<0||skill==357)return true;
+    if(skill<0||skill==357||skill==370)return true; // controller utility actions need no learned skill node
     const int index=reinterpret_cast<int(*)()>(d2rsig::Addr(abi::LocalIndexRva))();
     if(index<0||index>=8)return false;
     const auto player=reinterpret_cast<uintptr_t(*)(int)>(d2rsig::Addr(abi::ClientPlayerRva))(index);

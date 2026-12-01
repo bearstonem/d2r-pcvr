@@ -71,6 +71,7 @@
 #include "../vr/ally_health_state.h"
 #include "arcane_decay.h"
 #include "glyph_cast.h"
+#include "cube_pickup.h"
 #include "voice_bridge.h"
 #include "voice_runtime.h"
 #include "glyph_trail.h"
@@ -113,6 +114,7 @@
 #include "../vr/companion_ai.h"
 #include "telegraph.h"
 #include "teleport_arc.h"
+#include "grip_aim.h"
 #include "tactical_chord.h"
 #include "../vr/target_lock.h" 
 #include "vr_settings_ui.h"
@@ -5274,6 +5276,23 @@ void Input() {
     motionInput.bowSlot=gestureSettings[settings::SkillGestures]>.5f&&shieldSkill.known&&shieldSkill.available&&shieldSkill.motion&&weaponskills::Bow(shieldSkill.id)?shieldSlot:-1;
     motionInput.bowSkill=motionInput.bowSlot>=0?shieldSkill.id:-1;motionInput.bowOwner=shieldSkill.owner;
     int requested=handOutput.slot;
+    bool cubePickup=false;
+    {
+        const int left=RoleHand(1),plain=skills::HandSlot(left,1);
+        const bool chord=quickFresh&&motionInput.active&&!handInput.occupied&&handOutput.wheel<0&&
+            cubepickup::Chord(requested,left,quickSnapshot.skills[plain].id,motionInput.grip[left]>.6f,
+                requested>=0&&requested<skills::Count?quickSnapshot.skills[requested].id:-1);
+        static cubepickup::Press press;
+        const bool edge=press.Step(chord);
+        if(chord){
+            if(quickSnapshot.quick.known&&quickSnapshot.quick.hasCube){
+                requested=-1;handOutput.slot=-1;cubePickup=edge; // consume the grip layer; one native cube attempt per press
+            }else {
+                if(edge)Say(quickSnapshot.quick.known?"Frame cube pickup: no carried cube; normal pickup":"Frame cube pickup: inventory unavailable; normal pickup");
+                if(requested==skills::HandSlot(left,3))requested=plain;
+            }
+        }
+    }
     {
         // A held face button whose skill is a quiver arrow loads, swaps or
         // unloads it once per press, instead of a native animated cast.
@@ -6045,6 +6064,23 @@ void Input() {
             Say(line);
         }
         glyphPressRt=false;
+        if(cubePickup&&quickFresh&&motionInput.active&&!motionOutput.block&&!glyphCast.Busy()&&!glyphStroke.Drawing()){
+            auto known=interaction::GlyphSkill(quickSnapshot,cubepickup::Skill);
+            // Loot to Cube is a controller utility action, not a learned spell.
+            known.id=cubepickup::Skill;known.owner=-1;known.known=known.available=true;
+            std::snprintf(known.name,sizeof known.name,"Loot to Cube");
+            const bool record=quickSnapshot.glyphRecord>=0;
+            if(known.known&&known.available&&record&&
+               interactionstate::Park(interactionInput.session,cubepickup::Skill,-1)){
+                glyphCast.Begin({glyphcast::How::Park,-1},cubepickup::Skill,-1,now);
+                glyphPress={};glyphPress.skill=known;
+                Say("Frame cube pickup: native Loot to Cube requested");
+            }else{
+                MotionPulse(RoleHand(1),haptics::Category::Interaction,.25f,60000000);
+                Say("Frame cube pickup: native action unavailable; no normal pickup sent");
+            }
+        }
+        else if(cubePickup)Say("Frame cube pickup: blocked by another action; release and press pickup again");
         if(!quickFresh||!motionInput.active)glyphCast.Cancel();
         if(glyphCast.Busy()) {
             const bool record=quickSnapshot.glyphRecord>=0;
@@ -6766,6 +6802,13 @@ void Input() {
             walkdir::ToView(x,y,walkPointing.heading,math::Heading(Q(head.orientation)));
             walkLx=int16_t(std::clamp(x,-1.f,1.f)*32767);walkLy=int16_t(std::clamp(y,-1.f,1.f)*32767);
         }
+    }
+    {
+        unsigned bits=0;
+        const int mode=int(vrsettings::Read().values[settings::TeleportSkillAiming]);
+        if(interactionInput.active&&!interactionOutput.block&&!interactionOutput.wheel&&!settingsOwned)
+            for(int h=0;h<2;++h)if(gripaim::Selected(mode,PhysicalHand(h))&&handAimTracked[h]&&motionInput.grip[h]>.6f)bits|=1u<<h;
+        gripaim::held.store(bits);gripaim::updated.store(GetTickCount64());
     }
     // Whirlwind steers by this same stick (whirl_steer.h): the motions above read last frame's, vrcam's aim the newest.
     whirlStick={walkLx/32767.f,walkLy/32767.f,GetTickCount64()};
@@ -9041,7 +9084,7 @@ bool GameplayRay(float outOrigin[3],float outDirection[3]) {
 // Aim rules: each hand's own aim, in GameplayRay's frame (the head's turn
 // undone). The left hand holding a bow aims along the bow (the arrow is in
 // its model).
-bool HandAimRay(int hand,float outOrigin[3],float outDirection[3]) {
+bool HandAimRay(int hand,float outOrigin[3],float outDirection[3],bool pointerOnly) {
     std::lock_guard lock(mutex);
     // The campfire: the hand's own aim even with the menu's board up (the board takes the motion
     // layer off; without this the pointer at the heroes fell back to another hand source, off by a hero or three).
@@ -9049,7 +9092,7 @@ bool HandAimRay(int hand,float outOrigin[3],float outDirection[3]) {
     if(hand<0||hand>1||!motionControls.load()||(!campfire&&(!motionInput.active||GetTickCount64()-motionAt>150)))return false;
     math::Vec p,d;
     if(campfire){p=handAim[hand].p;d=math::Rotate(handAim[hand].q,{0,0,-1});}
-    else if(hand==1&&motionInput.weapon==gameplay::Weapon::Bow&&motionInput.tracked[1]){p=motionInput.hand[1].p;d=gameplay::BowForward(motionInput.hand[1]);}
+    else if(!pointerOnly&&hand==1&&motionInput.weapon==gameplay::Weapon::Bow&&motionInput.tracked[1]){p=motionInput.hand[1].p;d=gameplay::BowForward(motionInput.hand[1]);}
     else if(handAimTracked[hand]){p=handAim[hand].p;d=math::Rotate(handAim[hand].q,{0,0,-1});}
     else return false;
     const auto undo=math::Conjugate(math::Yaw(math::Heading(Q(head.orientation))));

@@ -263,6 +263,7 @@ struct QuickItem {
 };
 struct QuickInventory {
     bool known=false;
+    bool hasCube=false;
     uint32_t assigned=0;
     std::array<QuickItem,128> items{};
     unsigned count=0;
