@@ -3,7 +3,6 @@
 #include "../steamvr/menu_alerts.h"
 namespace gamestate {
 void MenuPoints(uint64_t session,int stats,int skills); // UI thread, native unspent points
-framevr::menualerts::View MenuAlerts(); // copied geometry only; no native handles
 bool JournalOnly();
 bool CinemaPlaying();     // a cinematic plays, for the cinema screen ([cinema] enabled): steamvr/cinema_screen.h
 bool OpaqueMenuOpen();
