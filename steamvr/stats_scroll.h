@@ -17,8 +17,8 @@ inline Rect NativeContent(Rect panel,Rect list,uint64_t nativeSize){
     return Content(panel,list,int(uint32_t(nativeSize)),int(uint32_t(nativeSize>>32)));
 }
 inline bool Hit(Rect r,int x,int y){return r.w>0&&r.h>0&&x>=r.x&&y>=r.y&&x<r.x+r.w&&y<r.y+r.h;}
-// One native wheel notch per deliberate sixth-of-list drag, independent of resolution.
-inline float DragStep(int height){return std::max(16.f,height/6.f);}
+// One native wheel notch per deliberate twelfth-of-list drag, independent of resolution.
+inline float DragStep(int height){return std::max(8.f,height/12.f);}
 struct Result {bool consume=false;int wheel=0;};
 class Drag {
     bool was=true,held=false,tracking=false;float last=0,remainder=0;

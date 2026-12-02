@@ -13,10 +13,10 @@ int main(){
  auto big=Content({-1386,-237,0,0},{71,151,2587,819},3072,1728);assert(big.w>=r.w*2);
  Drag small;const float step=DragStep(327);
  small.Step(true,true,false,200,step);small.Step(true,true,true,200,step);
- assert(small.Step(true,true,true,195,step).wheel==0); // small drag must not jump the list
- assert(small.Step(true,true,true,150,step).wheel==0);
- assert(small.Step(true,true,true,140,step).wheel==-120);
- assert(small.Step(true,true,true,140,step).wheel==0); // no inertial/queued wheel events
+ assert(small.Step(true,true,true,198,step).wheel==0); // small drag must not jump the list
+ assert(small.Step(true,true,true,175,step).wheel==0);
+ assert(small.Step(true,true,true,170,step).wheel==-120);
+ assert(small.Step(true,true,true,170,step).wheel==0); // no inertial/queued wheel events
  assert(DragStep(654)==2*step); // same physical gesture at doubled UI resolution
  Drag d;assert(!d.Step(true,true,true,100,20).consume); // already held on entry
  d.Step(true,true,false,100,20);

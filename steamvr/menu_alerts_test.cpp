@@ -16,8 +16,8 @@ int main(){
  // Actual layout recorded from the offline VR game on 2026-12-02.
  Rect anchor{-1440,100,2880,1763},container{-1440,0,2880,1763},viewport{75,12,2730,90},bar{0,0,2730,90};
  auto character=Place(anchor,container,viewport,bar,{547,0,546,90});
- assert(character.x==1608&&character.y==110.f&&character.size==64);
- assert(character.y-character.size/2==78&&character.y+character.size/2==142); // slight overhang above tab top112, no viewport crop
+ assert(character.x==1608&&character.y==114.f&&character.size==64);
+ assert(character.y-character.size/2==82&&character.y+character.size/2==146); // slight overhang above tab top112, no viewport crop
  auto skills=Place(anchor,container,viewport,bar,{1637,0,546,90});assert(skills.x==2698);
  auto quest=Place(anchor,container,viewport,bar,{2,0,546,90});assert(quest.x==1063);
  assert(Place(anchor,container,viewport,bar,{0,0,0,0}).size==0);

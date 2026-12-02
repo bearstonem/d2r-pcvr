@@ -8,7 +8,7 @@ class MenuBadge(unittest.TestCase):
         with patch('prepare_menu_badge.open_assets',return_value=assets), patch('prepare_menu_badge.sprite_frame',return_value=(1,1,bytes((180,22,17,255)))) as frame:
             payload('fixture')
         assets.read.assert_called_once_with(SOURCE)
-        frame.assert_called_once_with(assets.read.return_value,0)
+        frame.assert_called_once_with(assets.read.return_value,1)
     def test_native_pixels_preserved(self):
         data=bytes((180,22,17,255))*SIZE*SIZE
         self.assertEqual(encode(SIZE,SIZE,data),b'PMB1'+data)

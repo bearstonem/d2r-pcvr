@@ -29,4 +29,4 @@ def encode(width, height, rgba):
 
 def payload(game, casclib=None):
     with open_assets(game, casclib) as assets:
-        return encode(*sprite_frame(assets.read(SOURCE), 0))
+        return encode(*sprite_frame(assets.read(SOURCE), 1))
