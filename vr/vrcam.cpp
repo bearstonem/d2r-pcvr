@@ -12986,6 +12986,7 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
             uint32_t nextIds[lb::MaxBeams] = {};
             uint64_t nextSince[lb::MaxBeams] = {};
             const uint64_t now = GetTickCount64();
+            const auto beamSettings=vrsettings::Read().values;
             for (size_t k = 0; k < lb::MaxBeams; ++k) {
                 float pos[4] = {}, col[4] = {1.0f, 1.0f, 1.0f, 0.0f};
                 if (k < loot.count) {
@@ -12999,6 +13000,8 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
                     pos[1] = floor - sv[0].hero[1];
                     pos[2] = float(item.y) * 2.0f + floor * shear - sv[0].hero[2];
                     pos[3] = std::min(1.0f, float(now - start) / 400.0f);
+                    if(item.beam==lb::Beam::Magic)pos[3]*=lb::Strength(beamSettings[framevr::settings::LootBeamMagicBrightness]);
+                    if(item.beam==lb::Beam::Base)pos[3]*=lb::Strength(beamSettings[framevr::settings::LootBeamBaseBrightness]);
                     const auto rgb = lb::Colour(item.beam);
                     col[0] = rgb.r / 255.0f; col[1] = rgb.g / 255.0f; col[2] = rgb.b / 255.0f;
                     col[3] = float(item.id % 97u) * 0.37f;   // each its own shimmer phase

@@ -13,6 +13,23 @@ constexpr uint32_t Code(const char* s) {
 }
 
 int main() {
+    Wanted extra{};
+    for(auto k:{Kind::Jewel,Kind::SmallCharm,Kind::LargeCharm,Kind::GrandCharm})assert(Classify(4,0,extra,k)==Beam::None);
+    for(int i=0;i<4;++i){
+        extra.magic=1u<<i;extra.bases=1u<<i;
+        for(int j=0;j<4;++j){
+            const auto magic=Kind(unsigned(Kind::Jewel)+j),base=Kind(unsigned(Kind::Armor)+j);
+            assert(Classify(4,0,extra,magic)==(i==j?Beam::Magic:Beam::None));
+            for(unsigned q:{1u,2u,3u})assert(Classify(q,0,extra,base,true)==(i==j?Beam::Base:Beam::None));
+            assert(Classify(2,0,extra,base,false)==Beam::None);
+            assert(Classify(2,0,extra,base,true,true)==Beam::None);
+            assert(Classify(4,0,extra,base,true)==Beam::None);
+            assert(Classify(7,0,extra,magic)==Beam::Unique);
+        }
+    }
+    assert(Colour(Beam::Magic).b>Colour(Beam::Magic).r);
+    assert(Colour(Beam::Base).r==Colour(Beam::Base).g&&Colour(Beam::Base).g==Colour(Beam::Base).b);
+
     // The game's label colours.
     assert(Colour(Beam::Unique).r==199&&Colour(Beam::Unique).g==179&&Colour(Beam::Unique).b==119);
     assert(Colour(Beam::Set).r==0&&Colour(Beam::Set).g==252&&Colour(Beam::Set).b==0);
