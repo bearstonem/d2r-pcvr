@@ -985,35 +985,39 @@ uint64_t ApplyDamage(uintptr_t game,uintptr_t attacker,uintptr_t defender,int fl
     // A damage application nested in a Life Tap scope (e.g. a reflect onto the player
     // from the struck unit's events) is its own hit: its heals (absorb) stay native.
     const TapScope savedTap=tapScope;tapScope={};
-    // Unleashed (Cal, 2026-10-30): a monster flinches only when it should. A contact the
-    // native roll would have missed, or a gated stroke (not a full cycle, a cleave
-    // follow-up, a trigger hit inside a swing's cycle), still lands its scaled damage, but
+    // Unleashed (Cal, 2026-10-30): a monster flinches only when it should. A gated stroke
+    // (not a full cycle, a cleave follow-up, a trigger hit inside a swing's cycle), or an
+    // arrow or throw the native roll would have missed, still lands its scaled damage, but
     // the monster does not react: GetHit 0x4, knockback 0x8 and soft hit 0x4000 are
     // cleared from the result flags (+4) after 44CE80, before the executor hands this record
     // to the mode change (D2MOO SUnitDmg.cpp 2084-2170, where Lightning Enchanted's
     // on-damaged bolts and the reaction AI also hang). Native for a would-hit full stroke.
+    // A melee contact the roll would have missed reacts as one that hit (owner, 2026-12-02):
+    // only its knockback, an on-hit proc, is cleared (hit_reactions.h QuietFlags).
     // The player's own contact only (a merc's arrow on the same monster is not), and a
     // missile record only under its own shot's verdict (not an aura or spell in the window).
     uint32_t attackerType=~0u,defenderType=~0u;
-    const bool gated=!flag?MissGated(attacker,defender)||OnHitOff(attacker,defender):
-                           missScope.missile&&MissGated(attacker,defender);
-    const bool quiet=gated&&hitReactions&&damage&&Read(attacker,attackerType)&&attackerType==0&&
+    const bool missed=!flag?MissGated(attacker,defender):missScope.missile&&MissGated(attacker,defender);
+    const bool gatedStroke=!flag&&OnHitOff(attacker,defender);
+    const bool gated=missed||gatedStroke;
+    const uint16_t quietFlags=framevr::hitreact::QuietFlags(!flag,missed,gatedStroke);
+    const bool quiet=quietFlags&&hitReactions&&damage&&Read(attacker,attackerType)&&attackerType==0&&
                      Read(defender,defenderType)&&defenderType==1;
     // Cleared before too, in case this build reacts inside 44CE80 (D2MOO doesn't read them there).
     const auto clearReactions=[&]{
-        constexpr uint16_t Reactions=0x4|0x8|0x4000;
         uint16_t flags=0;
-        if(!Read(damage+4,flags)||!(flags&Reactions))return false;
-        const uint16_t kept=uint16_t(flags&~Reactions);
+        if(!Read(damage+4,flags)||!(flags&quietFlags))return false;
+        const uint16_t kept=uint16_t(flags&~quietFlags);
         return framevr::WriteMemory(reinterpret_cast<void*>(damage+4),&kept,sizeof kept);
     };
     bool cleared=quiet&&clearReactions();
     const auto result=originalApplyDamage(game,attacker,defender,flag,damage);
     if(quiet&&clearReactions())cleared=true;
-    // Hit reactions (hit_reactions.h): a physical swing's own landed, ungated hit on its monster asks the
-    // executor for the stagger or the knockback its stroke earned, the same two flags, set where a quiet
-    // contact's are cleared. Never a dying monster's, a missile's, or another unit's record.
-    if(!flag&&!gated&&hitReactions&&damage&&swingReaction&&swingTarget!=NoSwing&&
+    // Hit reactions (hit_reactions.h): a physical swing's own landed hit on its monster, not a gated stroke
+    // (one the roll would have missed too), asks the executor for the stagger or the knockback its stroke
+    // earned, the same two flags, set where a quiet contact's are cleared. Never a dying monster's, a
+    // missile's, or another unit's record.
+    if(!flag&&!gatedStroke&&hitReactions&&damage&&swingReaction&&swingTarget!=NoSwing&&
        Read(attacker,attackerType)&&attackerType==0&&Read(defender,defenderType)&&defenderType==1) {
         uint32_t id=0;int dealt=0;uint16_t flags=0;
         if(Read(defender+8,id)&&id==swingTarget&&Read(damage+0x134,dealt)&&dealt>0&&Read(damage+4,flags)) {
@@ -1873,7 +1877,7 @@ void Install() {
         char line[400];snprintf(line,sizeof line,"Frame on-hit gate: crit/deadly strike=%s proc events=%s leech=%s life tap=%s prevent heal=%s defense per hit=%s (Unleashed: a full-cycle stroke's first contact only; off = native on every contact)",
             critGate?"ready":"off",triggerIn?"ready":"off",leechGate?"ready":"off",triggerIn&&setStatIn?"ready":"off",curseIn?"ready":"off",defenseGate?"ready":"off");
         framevr::logging::Write(line);
-        snprintf(line,sizeof line,"Frame stroke share: monster reactions=%s thorns=%s weapon wear=%s iron maiden=%s (Unleashed: a would-miss contact or gated stroke doesn't make monsters react; thorns, Iron Maiden and wear follow the damage a stroke dealt)",
+        snprintf(line,sizeof line,"Frame stroke share: monster reactions=%s thorns=%s weapon wear=%s iron maiden=%s (Unleashed: a gated stroke or a would-miss shot doesn't make monsters react, a would-miss swing does; thorns, Iron Maiden and wear follow the damage a stroke dealt)",
             hitReactions?"ready":"off",thornsIn?"ready":"off",struckWearIn?"ready":"off",maidenReady?"ready":"off");
         framevr::logging::Write(line);
     }
