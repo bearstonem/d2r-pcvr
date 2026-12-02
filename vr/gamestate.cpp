@@ -44,6 +44,7 @@
 #include "../steamvr/native_panels.h"
 #include "../steamvr/leather_menu.h"
 #include "../steamvr/stats_button.h"
+#include "../steamvr/stats_scroll.h"
 #include "../steamvr/respec_button.h"
 #include "../steamvr/stash_buttons.h"
 #include "../steamvr/vr_keyboard.h"
@@ -361,6 +362,13 @@ std::atomic<uint32_t> g_keyboardEpoch{0},g_fieldEpoch{0};
 std::atomic<int> g_field{-1}; std::atomic<bool> g_scanPending{false};
 std::atomic<uint32_t> g_panelChanges{0};   // every panel opened or closed (leather::Back)
 std::atomic<bool> g_npcChoices{false};
+std::mutex g_tabAlertsMutex;
+framevr::menualerts::View g_tabAlertView;
+std::mutex g_statsRectMutex;
+framevr::statsscroll::Rect g_statsRect;
+uint64_t g_statsRectAt=0;
+std::atomic<bool> g_advancedStatsOpen{false};
+void ReadAdvancedStats();
 framevr::menualerts::State g_tabAlerts; // UI-thread only, separate from transient notice cards
 std::atomic<uint32_t> g_questNotices{0};   // quest updates while the notification panel is hidden
 std::atomic<bool> g_noticePanel{false};     // the native NotificationPanel is open (hidden or not)
@@ -730,6 +738,7 @@ void __cdecl ReadItems(const PluginContext* ctx, void* token) noexcept {
     respec::Poll();   // Reset Skills & Stats: the minted token's native use (respec.cpp)
     panelinput::MaintainWorldController(havePlayer,g_menu.load()!=0);
     MaintainToolbar(ctx);
+    ReadAdvancedStats();
     ReadNoticeTexts();
     const auto now=GetTickCount64(),mapAt=g_menuMapAt.load();
     const bool mapWanted=mapAt&&now>=mapAt&&now-mapAt<400;
@@ -1019,6 +1028,12 @@ SharedEvents::UiMessageAction __cdecl OnUiMessage(const PluginContext* ctx, cons
         g_keyboardEpoch.store(g_nameBox.Epoch() + g_multiplayer.Epoch());
     }
     if (strcmp(target, "PanelManager") == 0) {
+        if(!strcmp(text,"AdvancedStatsPanel")) {
+            if(!strcmp(command,"TogglePanel"))g_advancedStatsOpen.store(!g_advancedStatsOpen.load());
+            else if(!strcmp(command,"OpenPanel")||!strcmp(command,"OpenExclusivePanel"))g_advancedStatsOpen.store(true);
+            else if(!strcmp(command,"ClosePanel")||!strcmp(command,"UnloadPanel"))g_advancedStatsOpen.store(false);
+        }
+        if(!strcmp(command,"CloseAll")||!strcmp(command,"UnloadAll"))g_advancedStatsOpen.store(false);
         const bool before = g_menu.load() != 0;
         if (!strcmp(command, "OpenPanel") || !strcmp(command, "OpenExclusivePanel")) { if (*text) g_panels.insert(text); }
         else if (!strcmp(command, "ClosePanel") || !strcmp(command, "UnloadPanel")) g_panels.erase(text);
@@ -1305,39 +1320,73 @@ bool OpaqueMenuOpen(){return g_opaqueMenu.load();}
 bool UpperBandMenuOpen(){return g_upperBandMenu.load();}
 bool LeatherMenuOpen(){return g_leatherMenu.load();}
 bool StashButtonsShown(){return g_stashButtons.load();}
-// Native Indicator children carry the original red + art and follow the
-// loader's tab viewport, native anchoring and scaling automatically.
+// All WidgetHandle values stay inside the SDK. Draw the persistent marks as
+// small XR layers so the loader's tab scissor cannot crop the overhanging +.
 void MenuPoints(uint64_t session,int stats,int skills) {
     using namespace framevr::menualerts;
-    g_tabAlerts.Session(session);
+    g_tabAlerts.Session(session);View view;view.session=session;
 #ifdef D2RVR_NATIVE_OPENXR
-    if(!session||!hud::NativeToolbarHidden()||!g_leatherMenu.load()||!g_panels.count("UISwitcher")||
-       !g_widgets||!g_widgets->findPanel||!g_widgets->findWidget||!g_widgets->getWidgetRect||!g_widgets->setWidgetVisible)return;
-    Widgets::WidgetHandle panel=0,bar=0;
-    if(g_widgets->findPanel(g_ctx,"ControllerOverlay",&panel)!=Widgets::Result::Success||
-       g_widgets->findWidget(g_ctx,panel,"UISwitcherTabs",&bar)!=Widgets::Result::Success)return;
-    const auto pending=g_tabAlerts.Pending(stats,skills);unsigned wanted=0,updated=0;
-    for(int i=0;i<Count;++i) {
-        if(pending[i])wanted|=1u<<i;
-        char name[24];std::snprintf(name,sizeof name,"Image%d",Tab[i]);
-        Widgets::WidgetHandle tab=0,icon=0;Widgets::Rect tabRect{},r{},check{};
-        if(g_widgets->findWidget(g_ctx,bar,name,&tab)!=Widgets::Result::Success||
-           g_widgets->findWidget(g_ctx,tab,"Indicator",&icon)!=Widgets::Result::Success||
-           g_widgets->getWidgetRect(g_ctx,tab,&tabRect)!=Widgets::Result::Success||
-           g_widgets->getWidgetRect(g_ctx,icon,&r)!=Widgets::Result::Success)continue;
-        // Live 2026-12-02: Indicator local rect (-65,-18,50,65), parent
-        // ImageN height90. Its top was outside D2RLoaderControllerTabViewport.
-        // Verify the SDK rectangle against common Widget layout before moving it.
-        if(!framevr::ReadMemory(&check,reinterpret_cast<void*>(icon+0x70),sizeof check)||
-           std::memcmp(&check,&r,sizeof r))continue;
-        const int y=BadgeY(r.y,r.height,tabRect.height);
-        if(y!=r.y&&!framevr::WriteMemory(reinterpret_cast<void*>(icon+0x74),&y,sizeof y))continue;
-        if(g_widgets->setWidgetVisible(g_ctx,icon,pending[i])==Widgets::Result::Success)updated|=1u<<i;
+    if(session&&hud::NativeToolbarHidden()&&g_leatherMenu.load()&&g_panels.count("UISwitcher")&&
+       g_widgets&&g_widgets->findPanel&&g_widgets->findWidget&&g_widgets->getWidgetRect&&g_widgets->setWidgetVisible) {
+        Widgets::WidgetHandle panel=0,anchor=0,container=0,viewport=0,bar=0;
+        auto child=[&](auto parent,const char* name,auto& out){return g_widgets->findWidget(g_ctx,parent,name,&out)==Widgets::Result::Success;};
+        auto rect=[&](auto widget,Rect& out){Widgets::Rect r{};if(g_widgets->getWidgetRect(g_ctx,widget,&r)!=Widgets::Result::Success)return false;
+            out={r.x,r.y,r.width,r.height};return true;};
+        Rect a{},c{},v{},b{};
+        if(g_widgets->findPanel(g_ctx,"ControllerOverlay",&panel)==Widgets::Result::Success&&
+           child(panel,"Anchor",anchor)&&child(anchor,"TopTabsContainer",container)&&
+           child(container,"UISwitcherTabs",bar)&&rect(anchor,a)&&rect(container,c)&&rect(bar,b)) {
+            // Older loader versions have no viewport wrapper.
+            if(child(container,"D2RLoaderControllerTabViewport",viewport)){if(!rect(viewport,v))v={};}
+            else v={0,0,c.w,c.h};
+            const auto pending=g_tabAlerts.Pending(stats,skills);unsigned wanted=0,shown=0;
+            for(int i=0;i<Count;++i) {
+                if(pending[i])wanted|=1u<<i;
+                char name[24];std::snprintf(name,sizeof name,"Image%d",Tab[i]);
+                Widgets::WidgetHandle tab=0,icon=0;Rect t{};
+                if(!child(bar,name,tab)||!rect(tab,t))continue;
+                if(pending[i])view.marks[i]=Place(a,c,v,b,t);
+                // Hide the native duplicate only once we can supply its replacement.
+                if(Place(a,c,v,b,t).size>0&&child(tab,"Indicator",icon))g_widgets->setWidgetVisible(g_ctx,icon,false);
+                if(view.marks[i].size>0)shown|=1u<<i;
+            }
+            view.at=GetTickCount64();
+            static unsigned previous=~0u;const unsigned status=wanted|(shown<<Count);
+            if(previous!=status){previous=status;char line[140];std::snprintf(line,sizeof line,
+                "Frame menu alerts: pending=%u placed=%u (quest=1 character=2 skills=4)",wanted,shown);Log(line);}
+        }
     }
-    static unsigned previous=~0u;const unsigned status=wanted|(updated<<Count);
-    if(previous!=status){previous=status;char line[160];std::snprintf(line,sizeof line,
-        "Frame menu alerts: native badges pending=%u updated=%u (quest=1 character=2 skills=4)",wanted,updated);Log(line);}
 #endif
+    std::lock_guard lock(g_tabAlertsMutex);g_tabAlertView=view;
+}
+framevr::menualerts::View MenuAlerts(){
+    std::lock_guard lock(g_tabAlertsMutex);
+    if(!g_leatherMenu.load()||!g_player.load()||g_tabAlertView.session!=g_player.load()||
+       !g_tabAlertView.at||GetTickCount64()-g_tabAlertView.at>650)return {};
+    return g_tabAlertView;
+}
+namespace {
+void ReadAdvancedStats(){
+    framevr::statsscroll::Rect result{};
+#ifdef D2RVR_NATIVE_OPENXR
+    if(g_leatherMenu.load()&&g_advancedStatsOpen.load()&&g_widgets&&g_widgets->findPanel&&g_widgets->findWidget&&g_widgets->getWidgetRect){
+        Widgets::WidgetHandle panel=0,list=0;Widgets::Rect p{},r{};
+        if(g_widgets->findPanel(g_ctx,"AdvancedStatsPanel",&panel)==Widgets::Result::Success&&
+           g_widgets->findWidget(g_ctx,panel,"ListContainer",&list)==Widgets::Result::Success&&
+           g_widgets->getWidgetRect(g_ctx,panel,&p)==Widgets::Result::Success&&
+           g_widgets->getWidgetRect(g_ctx,list,&r)==Widgets::Result::Success){
+            const auto canvas=framevr::resolution::Unpack(framevr::resolution::UiSize(0));
+            result=framevr::statsscroll::Content({p.x,p.y,p.width,p.height},{r.x,r.y,r.width,r.height},canvas.w,canvas.h);
+        }
+    }
+#endif
+    std::lock_guard lock(g_statsRectMutex);g_statsRect=result;g_statsRectAt=GetTickCount64();
+}
+}
+bool AdvancedStatsRect(int32_t out[4]){
+    std::lock_guard lock(g_statsRectMutex);
+    if(!g_leatherMenu.load()||!g_advancedStatsOpen.load()||!g_player.load()||!g_statsRect.h||GetTickCount64()-g_statsRectAt>650)return false;
+    out[0]=g_statsRect.x;out[1]=g_statsRect.y;out[2]=g_statsRect.w;out[3]=g_statsRect.h;return true;
 }
 bool StatsButtonShown(){return g_statsButton.load();}
 bool CursorItemHeld(){return g_cursorItem.load()&&GetTickCount64()-g_cursorItemAt.load()<600;}
