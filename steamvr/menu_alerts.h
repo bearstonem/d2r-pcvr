@@ -23,13 +23,20 @@ struct State {
 // and WidgetHandle is opaque: never dereference it.
 struct Rect {int x=0,y=0,w=0,h=0;};
 struct Mark {float x=0,y=0,size=0;};
-struct View {std::array<Mark,Count> marks{};uint64_t at=0,session=0;};
+struct View {std::array<Mark,Count> marks{};Rect source{};uint64_t at=0,session=0;};
 inline Mark Place(Rect anchor,Rect container,Rect viewport,Rect bar,Rect tab){
     if(anchor.w!=2880||container.w!=2880||viewport.w<=0||viewport.w>2880||bar.h!=90||tab.w<=0||tab.h!=90)return {};
     // Anchor is centred on the canvas; TopTabsContainer is centred on Anchor.
     const float left=1920+anchor.x+anchor.w*.5f+container.x+viewport.x+bar.x+tab.x;
     const float top=anchor.y+container.y+viewport.y+bar.y+tab.y;
     return {left+tab.w-40,top+10.f,64}; // upper half of the badge visibly overhangs the tab
+}
+// SDK rect belongs to the bottom-left anchored native reference widget.
+inline Rect SourceCrop(Rect source,int width,int height){
+    if(source.x!=0||source.y!=-104||source.w!=107||source.h!=104||width<=0||height<=0)return {};
+    const int w=int(std::ceil(source.w*width/3840.f)),h=int(std::ceil(source.h*width/3840.f));
+    if(h>=height||w>=width)return {};
+    return {0,height-h,w,h};
 }
 inline bool ParseArt(const std::vector<uint8_t>& data,std::vector<uint8_t>& rgba,bool srgb=true,bool nativeLinear=true){
     if(data.size()!=4+64*64*4||data[0]!='P'||data[1]!='M'||data[2]!='B'||data[3]!='1')return false;

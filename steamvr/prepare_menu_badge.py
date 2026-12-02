@@ -29,4 +29,5 @@ def encode(width, height, rgba):
 
 def payload(game, casclib=None):
     with open_assets(game, casclib) as assets:
-        return encode(*sprite_frame(assets.read(SOURCE), 1))
+        # Live CharacterStatLevelUpButtonWidget uses frame 0, white tint.
+        return encode(*sprite_frame(assets.read(SOURCE), 0))

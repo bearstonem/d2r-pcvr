@@ -136,6 +136,7 @@ class InstallationTests(unittest.TestCase):
                     patch('casc_assets.CascAssets', side_effect=ValueError('Fixture has no game archives')), \
                     patch.object(install, 'COMPILER_HASH', hashlib.sha256(compiler.read_bytes()).hexdigest()), \
                     patch.object(install, 'OFXR_HASH', ofxr_hash), \
+                    patch.object(install.prepare_native_badge, 'payload', return_value=b'{"children":[]}'), \
                     patch.object(install.prepare_stats_pages, 'payload', side_effect=ValueError('fixture: no archives')), \
                     patch.object(install, 'menu_badge_payload', return_value=b'PMB1'+bytes(64*64*4)), \
                     patch.object(install, 'prepare_icons', side_effect=icons), \
@@ -469,7 +470,8 @@ class RenameMigrationTests(unittest.TestCase):
         output = io.StringIO()
         with patch.object(install, 'require_game_closed'), patch.object(install, 'LOADER_HASHES', self.hashes['LOADER_HASHES']), \
                 patch.object(install, 'COMPILER_HASH', self.hashes['COMPILER_HASH']), \
-                patch.object(install.prepare_stats_pages, 'payload', side_effect=ValueError('fixture: no archives')), \
+                patch.object(install.prepare_native_badge, 'payload', return_value=b'{"children":[]}'), \
+                    patch.object(install.prepare_stats_pages, 'payload', side_effect=ValueError('fixture: no archives')), \
                     patch.object(install, 'menu_badge_payload', side_effect=ValueError('fixture: no game archives')), \
                 patch.object(install, 'prepare_icons', side_effect=ValueError('fixture: no game archives')), \
                 patch.object(install, 'prepare_potions', side_effect=ValueError('fixture: no game archives')), \

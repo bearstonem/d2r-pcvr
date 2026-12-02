@@ -37,6 +37,7 @@ import mod_identity
 import enemy_health_layout
 import area_banner_layout
 import prepare_stats_pages
+import prepare_native_badge
 
 ROOT = Path(__file__).resolve().parent.parent
 STEAM = Path.home() / '.local/share/Steam'
@@ -544,15 +545,13 @@ def main():
     payload[mod_identity.MODINFO.parent / enemy_health_layout.RELATIVE_PATH] = enemy_health_layout.payload()
     payload[mod_identity.MODINFO.parent / area_banner_layout.RELATIVE_PATH] = area_banner_layout.payload()
     try:
-        payload[mod_identity.PLUGIN.parent / 'd2r_vr_icons' / MENU_BADGE_FILE] = menu_badge_payload(game, args.casclib)
-    except (OSError, ValueError, KeyError) as error:
-        print(f'Native menu badge cache unavailable; retaining native tab indicators: {error}')
-    try:
         payload[mod_identity.MODINFO.parent / prepare_stats_pages.RELATIVE_PATH] = prepare_stats_pages.payload(game, args.casclib)
         for name, data in prepare_stats_pages.artwork(game, args.casclib).items():
             payload[mod_identity.PLUGIN.parent / 'd2r_vr_icons' / name] = data
     except (OSError, ValueError, KeyError) as error:
         print(f'Native Advanced Stats page buttons unavailable: {error}')
+    payload[mod_identity.PLUGIN.parent / 'd2r_vr_icons' / MENU_BADGE_FILE] = menu_badge_payload(game, args.casclib)
+    payload[mod_identity.MODINFO.parent / prepare_native_badge.RELATIVE_PATH] = prepare_native_badge.payload(game, args.casclib)
     # Native artwork is read locally, never downloaded/bundled with the mod.
     # Prepare before mutating the install and journal it with all other files.
     with tempfile.TemporaryDirectory(prefix='d2r-vr-icons-') as temporary:

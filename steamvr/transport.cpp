@@ -2269,7 +2269,7 @@ bool LoadMenuBadge(std::vector<uint8_t>& rgba,bool srgb,const wchar_t* name=L"me
     FILE* f=_wfopen(file.c_str(),L"rb");if(!f)return false;
     std::vector<uint8_t> data(4+64*64*4);const auto got=std::fread(data.data(),1,data.size(),f);
     const bool end=std::fgetc(f)==EOF;std::fclose(f);
-    return got==data.size()&&end&&menualerts::ParseArt(data,rgba,srgb);
+    return got==data.size()&&end&&menualerts::ParseArt(data,rgba,srgb,wcscmp(name,L"menu-stat-add.rgba")!=0);
 }
 // The painters' threads, and the pictures painted once into one static image
 // (panelatlas): false if it could not be made. The compass or the gameplay art
@@ -2308,13 +2308,12 @@ bool SetupStatic(DXGI_FORMAT eyeFormat) {
     }();
     // The tabbed menu's Advanced Stats button, plain and lit (stats_button.h); premultiplied, as its quad blends.
     const bool statsPainted=put(statsbutton::Paint(StatsSize,false),Stats)&&put(statsbutton::Paint(StatsSize,true),StatsLit);
-    std::vector<uint8_t> badgePixels;
-    menuAlertReady=LoadMenuBadge(badgePixels,eyeFormat==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB||eyeFormat==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB)&&put(badgePixels,MenuAlert);
     std::vector<uint8_t> pageUp,pageDown;
     const bool nativeSrgb=eyeFormat==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB||eyeFormat==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
-    statsPagesReady=LoadMenuBadge(pageUp,nativeSrgb,L"stats-page-up.rgba")&&LoadMenuBadge(pageDown,nativeSrgb,L"stats-page-down.rgba")&&put(pageUp,StatsPage(0))&&put(pageDown,StatsPage(1));
+    std::vector<uint8_t> badgePixels;
+    menuAlertReady=LoadMenuBadge(badgePixels,nativeSrgb)&&put(badgePixels,MenuAlert);
     gamestate::MenuBadgeArtReady(menuAlertReady);
-    if(!menuAlertReady)Say("Frame menu badges: native stat-add icon cache missing; rebuild/install the local icon cache");
+    statsPagesReady=LoadMenuBadge(pageUp,nativeSrgb,L"stats-page-up.rgba")&&LoadMenuBadge(pageDown,nativeSrgb,L"stats-page-down.rgba")&&put(pageUp,StatsPage(0))&&put(pageDown,StatsPage(1));
     // Reset Skills & Stats: each face on the stone plaque, Reset and Confirm? lit as well.
     static_assert(RespecWidth==respecbutton::TexelWidth&&RespecHeight==respecbutton::TexelHeight&&
                   RespecPictures==respecbutton::Faces+2,"one atlas picture per face, two lit");
