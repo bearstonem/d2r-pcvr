@@ -369,6 +369,7 @@ framevr::statsscroll::Rect g_statsRect;
 uint64_t g_statsRectAt=0;
 std::atomic<bool> g_advancedStatsOpen{false};
 void ReadAdvancedStats();
+std::atomic<bool> g_menuBadgeArtReady{false};
 framevr::menualerts::State g_tabAlerts; // UI-thread only, separate from transient notice cards
 std::atomic<uint32_t> g_questNotices{0};   // quest updates while the notification panel is hidden
 std::atomic<bool> g_noticePanel{false};     // the native NotificationPanel is open (hidden or not)
@@ -1322,6 +1323,7 @@ bool LeatherMenuOpen(){return g_leatherMenu.load();}
 bool StashButtonsShown(){return g_stashButtons.load();}
 // All WidgetHandle values stay inside the SDK. Draw the persistent marks as
 // small XR layers so the loader's tab scissor cannot crop the overhanging +.
+void MenuBadgeArtReady(bool ready){g_menuBadgeArtReady.store(ready);}
 void MenuPoints(uint64_t session,int stats,int skills) {
     using namespace framevr::menualerts;
     g_tabAlerts.Session(session);View view;view.session=session;
@@ -1347,7 +1349,7 @@ void MenuPoints(uint64_t session,int stats,int skills) {
                 if(!child(bar,name,tab)||!rect(tab,t))continue;
                 if(pending[i])view.marks[i]=Place(a,c,v,b,t);
                 // Hide the native duplicate only once we can supply its replacement.
-                if(Place(a,c,v,b,t).size>0&&child(tab,"Indicator",icon))g_widgets->setWidgetVisible(g_ctx,icon,false);
+                if(g_menuBadgeArtReady.load()&&Place(a,c,v,b,t).size>0&&child(tab,"Indicator",icon))g_widgets->setWidgetVisible(g_ctx,icon,false);
                 if(view.marks[i].size>0)shown|=1u<<i;
             }
             view.at=GetTickCount64();
@@ -1375,12 +1377,16 @@ void ReadAdvancedStats(){
            g_widgets->findWidget(g_ctx,panel,"ListContainer",&list)==Widgets::Result::Success&&
            g_widgets->getWidgetRect(g_ctx,panel,&p)==Widgets::Result::Success&&
            g_widgets->getWidgetRect(g_ctx,list,&r)==Widgets::Result::Success){
-            const auto canvas=framevr::resolution::Unpack(framevr::resolution::UiSize(0));
-            result=framevr::statsscroll::Content({p.x,p.y,p.width,p.height},{r.x,r.y,r.width,r.height},canvas.w,canvas.h);
+            result=framevr::statsscroll::NativeContent({p.x,p.y,p.width,p.height},{r.x,r.y,r.width,r.height},
+                framevr::resolution::UiSize(0));
         }
     }
 #endif
-    std::lock_guard lock(g_statsRectMutex);g_statsRect=result;g_statsRectAt=GetTickCount64();
+    std::lock_guard lock(g_statsRectMutex);
+    if(std::memcmp(&g_statsRect,&result,sizeof result)){
+        char line[140];std::snprintf(line,sizeof line,"Frame stats drag: content pixels %d,%d %dx%d",result.x,result.y,result.w,result.h);Log(line);
+    }
+    g_statsRect=result;g_statsRectAt=GetTickCount64();
 }
 }
 bool AdvancedStatsRect(int32_t out[4]){

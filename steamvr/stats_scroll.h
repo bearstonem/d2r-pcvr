@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 namespace framevr::statsscroll {
 struct Rect {int x=0,y=0,w=0,h=0;};
 // Controller AdvancedStatsPanel is centred on the same reference canvas.
@@ -10,6 +11,10 @@ inline Rect Content(Rect panel,Rect list,int width,int height){
     Rect r{int((1920+panel.x+list.x)*scale),int((1080+panel.y+list.y)*scale),int(list.w*scale),int(list.h*scale)};
     if(r.x<0||r.y<0||r.x+r.w>width||r.y+r.h>height)return {};
     return r;
+}
+// Native UiSize packs width LOW and height HIGH (unlike resolution::Pack).
+inline Rect NativeContent(Rect panel,Rect list,uint64_t nativeSize){
+    return Content(panel,list,int(uint32_t(nativeSize)),int(uint32_t(nativeSize>>32)));
 }
 inline bool Hit(Rect r,int x,int y){return r.w>0&&r.h>0&&x>=r.x&&y>=r.y&&x<r.x+r.w&&y<r.y+r.h;}
 struct Result {bool consume=false;int wheel=0;};

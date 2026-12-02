@@ -3,6 +3,7 @@
 #include "../steamvr/menu_alerts.h"
 namespace gamestate {
 framevr::menualerts::View MenuAlerts();
+void MenuBadgeArtReady(bool ready);
 bool AdvancedStatsRect(int32_t out[4]);
 void MenuPoints(uint64_t session,int stats,int skills); // UI thread, native unspent points
 bool JournalOnly();

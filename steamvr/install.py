@@ -18,6 +18,7 @@ import tempfile
 import urllib.request
 import zipfile
 from prepare_icons import prepare as prepare_icons
+from prepare_menu_badge import payload as menu_badge_payload, FILE as MENU_BADGE_FILE
 from prepare_potions import prepare as prepare_potions, CODES as POTION_CODES, FILES as POTION_FILES
 from bone_pieces import CODES as BONE_CODES
 from prepare_spell_sprites import prepare as prepare_spell_sprites, FILE as SPELL_SPRITES
@@ -541,6 +542,10 @@ def main():
     payload[mod_identity.MOD_DIR / 'launcher_icon.png'] = (ROOT / 'launcher_icon.png').read_bytes()
     payload[mod_identity.MODINFO.parent / enemy_health_layout.RELATIVE_PATH] = enemy_health_layout.payload()
     payload[mod_identity.MODINFO.parent / area_banner_layout.RELATIVE_PATH] = area_banner_layout.payload()
+    try:
+        payload[mod_identity.PLUGIN.parent / 'd2r_vr_icons' / MENU_BADGE_FILE] = menu_badge_payload(game, args.casclib)
+    except (OSError, ValueError, KeyError) as error:
+        print(f'Native menu badge cache unavailable; retaining native tab indicators: {error}')
     # Native artwork is read locally, never downloaded/bundled with the mod.
     # Prepare before mutating the install and journal it with all other files.
     with tempfile.TemporaryDirectory(prefix='d2r-vr-icons-') as temporary:

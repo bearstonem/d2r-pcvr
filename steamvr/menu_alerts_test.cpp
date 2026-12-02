@@ -16,11 +16,13 @@ int main(){
  // Actual layout recorded from the offline VR game on 2026-12-02.
  Rect anchor{-1440,100,2880,1763},container{-1440,0,2880,1763},viewport{75,12,2730,90},bar{0,0,2730,90};
  auto character=Place(anchor,container,viewport,bar,{547,0,546,90});
- assert(character.x==1608&&character.y==126.5f&&character.size==65);
- assert(character.y-character.size/2<112); // the badge intentionally overhangs the viewport
+ assert(character.x==1608&&character.y==157.f&&character.size==64);
+ assert(character.y-character.size/2>=112&&character.y+character.size/2<=202); // badge sits on the tab
  auto skills=Place(anchor,container,viewport,bar,{1637,0,546,90});assert(skills.x==2698);
  auto quest=Place(anchor,container,viewport,bar,{2,0,546,90});assert(quest.x==1063);
  assert(Place(anchor,container,viewport,bar,{0,0,0,0}).size==0);
- auto art=Paint(64);assert(art.size()==64*64*4&&art[3]==0);
- for(size_t i=0;i<art.size();i+=4)for(int c=0;c<3;++c)assert(art[i+c]<=art[i+3]);
+ std::vector<uint8_t> cache(4+64*64*4,0),art;
+ cache[0]='P';cache[1]='M';cache[2]='B';cache[3]='1';cache[4]=200;cache[5]=100;cache[6]=50;cache[7]=128;
+ assert(ParseArt(cache,art));assert(art.size()==64*64*4&&art[0]==100&&art[1]==50&&art[2]==25&&art[3]==128);
+ cache[0]='X';assert(!ParseArt(cache,art));cache.pop_back();assert(!ParseArt(cache,art));
 }

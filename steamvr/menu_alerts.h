@@ -29,17 +29,12 @@ inline Mark Place(Rect anchor,Rect container,Rect viewport,Rect bar,Rect tab){
     // Anchor is centred on the canvas; TopTabsContainer is centred on Anchor.
     const float left=1920+anchor.x+anchor.w*.5f+container.x+viewport.x+bar.x+tab.x;
     const float top=anchor.y+container.y+viewport.y+bar.y+tab.y;
-    return {left+tab.w-40,top+14.5f,65}; // native icon centre, including its overhang
+    return {left+tab.w-40,top+45.f,64}; // centred on the tab, not above its edge
 }
-inline std::vector<uint8_t> Paint(int size){
-    std::vector<uint8_t> out(size_t(size)*size*4);
-    for(int y=0;y<size;++y)for(int x=0;x<size;++x){
-        const float u=(x+.5f)/size*2-1,v=(y+.5f)/size*2-1;
-        if(std::fabs(u)+std::fabs(v)>1.25f||std::fabs(u)>.9f||std::fabs(v)>.9f)continue;
-        const bool rim=std::fabs(u)+std::fabs(v)>1.08f||std::fabs(u)>.75f||std::fabs(v)>.75f;
-        const bool plus=(std::fabs(u)<.13f&&std::fabs(v)<.55f)||(std::fabs(v)<.13f&&std::fabs(u)<.55f);
-        auto* p=&out[(size_t(y)*size+x)*4];p[0]=plus?255:rim?65:170;p[1]=plus?220:rim?12:22;p[2]=plus?190:rim?8:18;p[3]=255;
-    }
-    return out;
+inline bool ParseArt(const std::vector<uint8_t>& data,std::vector<uint8_t>& rgba){
+    if(data.size()!=4+64*64*4||data[0]!='P'||data[1]!='M'||data[2]!='B'||data[3]!='1')return false;
+    rgba.assign(data.begin()+4,data.end());
+    for(size_t i=0;i<rgba.size();i+=4)for(int c=0;c<3;++c)rgba[i+c]=uint8_t((unsigned(rgba[i+c])*rgba[i+3]+127)/255);
+    return true;
 }
 }

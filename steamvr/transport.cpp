@@ -2257,6 +2257,18 @@ leather::Art LoadLeather(std::vector<uint8_t>& rgba,std::wstring& from) {
     rgba=leather::PaintPlaceholder(art.width,art.height);from.clear();
     return art;
 }
+bool LoadMenuBadge(std::vector<uint8_t>& rgba){
+    HMODULE self=nullptr;wchar_t path[MAX_PATH]{};
+    if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        reinterpret_cast<LPCWSTR>(&LoadMenuBadge),&self))return false;
+    const DWORD n=GetModuleFileNameW(self,path,MAX_PATH);if(!n||n>=MAX_PATH)return false;
+    std::wstring file(path,n);const auto cut=file.find_last_of(L"\\/");if(cut==file.npos)return false;
+    file.resize(cut+1);file+=L"d2r_vr_icons\\menu-stat-add.rgba";
+    FILE* f=_wfopen(file.c_str(),L"rb");if(!f)return false;
+    std::vector<uint8_t> data(4+64*64*4);const auto got=std::fread(data.data(),1,data.size(),f);
+    const bool end=std::fgetc(f)==EOF;std::fclose(f);
+    return got==data.size()&&end&&menualerts::ParseArt(data,rgba);
+}
 // The painters' threads, and the pictures painted once into one static image
 // (panelatlas): false if it could not be made. The compass or the gameplay art
 // alone may be missing; their chains then stay none.
@@ -2294,7 +2306,10 @@ bool SetupStatic(DXGI_FORMAT eyeFormat) {
     }();
     // The tabbed menu's Advanced Stats button, plain and lit (stats_button.h); premultiplied, as its quad blends.
     const bool statsPainted=put(statsbutton::Paint(StatsSize,false),Stats)&&put(statsbutton::Paint(StatsSize,true),StatsLit);
-    menuAlertReady=put(menualerts::Paint(StatsSize),MenuAlert);
+    std::vector<uint8_t> badgePixels;
+    menuAlertReady=LoadMenuBadge(badgePixels)&&put(badgePixels,MenuAlert);
+    gamestate::MenuBadgeArtReady(menuAlertReady);
+    if(!menuAlertReady)Say("Frame menu badges: native stat-add icon cache missing; rebuild/install the local icon cache");
     // Reset Skills & Stats: each face on the stone plaque, Reset and Confirm? lit as well.
     static_assert(RespecWidth==respecbutton::TexelWidth&&RespecHeight==respecbutton::TexelHeight&&
                   RespecPictures==respecbutton::Faces+2,"one atlas picture per face, two lit");
@@ -2950,16 +2965,19 @@ void MenuPointer(const menus::Pad& controls) {
     }
     // On a button, or off the art with an item to drop, the dot shows and no game click is made there.
     const bool gamePointer=pointerHit&&!onButton&&!dropOwns&&!(offArt&&cursorItem);
-    const bool modifiers=active&&(gamePointer||mouseDown||rightMouseDown);
-    PanelModifier(VK_CONTROL,modifiers&&controls.lt>140,controlDown);
-    PanelModifier(VK_SHIFT,modifiers&&!grabbing&&(controls.buttons&menus::RightBumper),shiftDown);
-    laserClick.Step(pressed&&!grabbing&&!parkJump,(controls.buttons&menus::LeftBumper)!=0);   // a Jump's click the frame after
     int32_t statsBounds[4]{};const bool statsContent=gamestate::AdvancedStatsRect(statsBounds);
     const statsscroll::Rect statsArea{statsBounds[0],statsBounds[1],statsBounds[2],statsBounds[3]};
+    const bool insideStats=gamePointer&&statsContent&&statsscroll::Hit(statsArea,fieldX,fieldY);
+    const bool statsGrip=leatherMode&&insideStats&&(controls.buttons&menus::RightBumper);
+    const bool modifiers=active&&(gamePointer||mouseDown||rightMouseDown);
+    PanelModifier(VK_CONTROL,modifiers&&controls.lt>140,controlDown);
+    PanelModifier(VK_SHIFT,modifiers&&!grabbing&&!statsGrip&&(controls.buttons&menus::RightBumper),shiftDown);
+    laserClick.Step(pressed&&!grabbing&&!parkJump,(controls.buttons&menus::LeftBumper)!=0);   // a Jump's click the frame after
     const auto scroll=statsDrag.Step(active&&statsContent&&!grabbing&&!onButton&&!mouseDown&&!rightMouseDown,
-        gamePointer&&statsscroll::Hit(statsArea,fieldX,fieldY),laserClick.Left(),float(fieldY),std::max(6.f,statsArea.h/12.f));
+        insideStats,laserClick.Left()||statsGrip,float(fieldY),std::max(6.f,statsArea.h/12.f));
     if(scroll.wheel){INPUT wheel{};wheel.type=INPUT_MOUSE;wheel.mi.dwFlags=MOUSEEVENTF_WHEEL;
-        wheel.mi.mouseData=DWORD(scroll.wheel);SendInput(1,&wheel,sizeof wheel);}
+        wheel.mi.mouseData=DWORD(scroll.wheel);
+        if(SendInput(1,&wheel,sizeof wheel)!=1)Say("Frame stats drag: scroll input refused");}
     const auto edges=panelMouse.Step(active,gamePointer,laserClick.Left()&&!scroll.consume,laserClick.Right());
     panelinput::ItemHover(active,gamePointer,panelMouse.down[0]||panelMouse.down[1]);
     for(int i=0;i<2;++i) {
@@ -8580,7 +8598,7 @@ void EndPair() {
         const auto alerts=gamestate::MenuAlerts();const auto size=UiSurfaceSize();
         const auto at=UiSurfacePose();const auto q=Q(at.orientation);const float unit=size.width/3840.f;
         for(int i=0;i<menualerts::Count;++i){const auto m=alerts.marks[i];if(m.size<=0)continue;
-            const auto p=V(at.position)+math::Rotate(q,{(m.x-1920)*unit,size.height*.5f-m.y*unit,.005f});
+            const auto p=V(at.position)+math::Rotate(q,{(m.x-1920)*unit,size.height*.5f-m.y*unit,.0002f});
             auto& quad=tabAlertQuads[i];quad.type=XR_TYPE_COMPOSITION_LAYER_QUAD;
             motionQuad(quad,XrPose({p,q}),m.size*unit,m.size*unit,Rect(panelatlas::MenuAlert),staticChain);
             quad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;

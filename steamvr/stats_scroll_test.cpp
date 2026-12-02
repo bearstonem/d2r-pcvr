@@ -2,7 +2,11 @@
 #include <cassert>
 using namespace framevr::statsscroll;
 int main(){
- auto r=Content({-1386,-237,0,0},{71,151,2587,819},1536,864);
+ const uint64_t nativeSize=uint64_t(1536)|(uint64_t(864)<<32);
+ auto r=NativeContent({-1386,-237,0,0},{71,151,2587,819},nativeSize);
+ assert(Hit(r,768,500)); // visible middle of the stats list: previously missed after swapping width/height
+ auto wrong=NativeContent({-1386,-237,0,0},{71,151,2587,819},uint64_t(864)|(uint64_t(1536)<<32));
+ assert(!Hit(wrong,768,500));
  assert(r.x==242&&r.y==397&&r.w==1034&&r.h==327);
  assert(Hit(r,300,450)&&!Hit(r,1300,450)); // body, not scrollbar
  assert(!Hit(r,300,330)); // header
