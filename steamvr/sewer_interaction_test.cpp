@@ -50,6 +50,24 @@ int main() {
     for(uint32_t warp:{56u,58u,59u}) {
         auto bad=m;const uint32_t h[]={5,warp,20};bad.Put(Exit,h);assert(!Query(bad).unit);
     }
+    // General entrance assist accepts cave/stair warp tiles in every area,
+    // but still delegates reach and visibility to the native check.
+    auto entrance=[&](Memory& mem,float fx,float fy,bool allow=true) {
+        return Find(Player,6,fx,fy,[&](uintptr_t p,auto& v){return mem.Read(p,v);},
+                    [&](uintptr_t,uintptr_t){return allow;},true);
+    };
+    for(uint32_t warp:{0u,56u,58u,59u}) {
+        auto cave=m;const uint32_t h[]={5,warp,20};cave.Put(Exit,h);
+        assert(entrance(cave,1,0).unit==Exit);
+        assert(entrance(cave,1,1).unit==Exit); // Generous off-center aiming.
+        assert(!entrance(cave,-1,0).unit);
+        assert(!entrance(cave,0,1).unit);
+        assert(!entrance(cave,1,0,false).unit); // Wall or native reach refusal.
+    }
+    for(uint32_t type:{0u,1u,2u,4u}) {
+        auto object=m;const uint32_t h[]={type,57,20};object.Put(Exit,h);
+        assert(!entrance(object,1,0).unit);
+    }
     assert(!Query(m,80,-1,0).unit); // Behind the player.
     assert(!Query(m,80,0,1).unit); // Beside the player.
     assert(!Query(m,80,0,0).unit);

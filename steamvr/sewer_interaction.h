@@ -6,17 +6,18 @@
 
 namespace framevr::sewerinteraction {
 // D2R 3.3.93787: room lists use Unit+0x160, NOT the hash-list link +0x158.
-// Only the existing Kurast -> Sewers Level 1 warp (57), never arbitrary exits.
+// Default preserves the Kurast sewer fallback. allEntrances admits native warp
+// tiles only; ordinary objects, monsters and portals are never candidates.
 struct Result {
     uintptr_t unit=0;
     uint32_t id=0,visited=0,tiles=0,firstTileClass=UINT32_MAX,warps=0,facing=0;
     float distance=0;
 };
 template<class Read,class Allowed>
-Result Find(uintptr_t player,int level,float forwardX,float forwardY,Read read,Allowed allowed) {
+Result Find(uintptr_t player,int level,float forwardX,float forwardY,Read read,Allowed allowed,bool allEntrances=false) {
     Result result;
     const float length=std::hypot(forwardX,forwardY);
-    if((level!=80&&level!=81)||!std::isfinite(length)||length<.05f)return result;
+    if((!allEntrances&&level!=80&&level!=81)||level<=0||!std::isfinite(length)||length<.05f)return result;
     forwardX/=length;forwardY/=length;
     uint32_t header[4]{},xy[2]{};uintptr_t path=0,room=0;
     if(!read(player,header)||header[0]!=0||(header[3]!=1&&header[3]!=2&&header[3]!=3)||
@@ -41,7 +42,7 @@ Result Find(uintptr_t player,int level,float forwardX,float forwardY,Read read,A
             uintptr_t next=0;uint32_t h[3]{};
             if(!read(unit+0x160,next)||!read(unit,h))break;
             if(h[0]==5){++result.tiles;if(result.firstTileClass==UINT32_MAX)result.firstTileClass=h[1];}
-            if(h[0]==5&&h[1]==57) {
+            if(h[0]==5&&(allEntrances||h[1]==57)) {
                 uintptr_t staticPath=0,ownerRoom=0;uint32_t position[2]{};
                 if(read(unit+0x38,staticPath)&&read(staticPath,ownerRoom)&&ownerRoom==rooms[r]&&
                    read(staticPath+0x10,position)&&position[0]>0&&position[1]>0&&
