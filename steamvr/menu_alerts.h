@@ -29,7 +29,7 @@ inline Mark Place(Rect anchor,Rect container,Rect viewport,Rect bar,Rect tab){
     // Anchor is centred on the canvas; TopTabsContainer is centred on Anchor.
     const float left=1920+anchor.x+anchor.w*.5f+container.x+viewport.x+bar.x+tab.x;
     const float top=anchor.y+container.y+viewport.y+bar.y+tab.y;
-    return {left+tab.w-40,top+18.f,64}; // 14 reference pixels above the upper edge
+    return {left+tab.w-40,top-2.f,64}; // upper half of the badge visibly overhangs the tab
 }
 inline bool ParseArt(const std::vector<uint8_t>& data,std::vector<uint8_t>& rgba,bool srgb=true){
     if(data.size()!=4+64*64*4||data[0]!='P'||data[1]!='M'||data[2]!='B'||data[3]!='1')return false;

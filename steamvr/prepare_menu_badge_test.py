@@ -1,6 +1,14 @@
 import unittest
-from prepare_menu_badge import encode, SIZE
+from prepare_menu_badge import encode, SIZE, SOURCE, payload
+from unittest.mock import patch, MagicMock
 class MenuBadge(unittest.TestCase):
+    def test_controller_asset_not_desktop_variant(self):
+        self.assertEqual(SOURCE,'data/hd/global/ui/controller/panel/charactersheet/v2/levelupbutton.sprite')
+        assets=MagicMock();assets.__enter__.return_value=assets
+        with patch('prepare_menu_badge.open_assets',return_value=assets), patch('prepare_menu_badge.sprite_frame',return_value=(1,1,bytes((180,22,17,255)))) as frame:
+            payload('fixture')
+        assets.read.assert_called_once_with(SOURCE)
+        frame.assert_called_once_with(assets.read.return_value,0)
     def test_native_pixels_preserved(self):
         data=bytes((180,22,17,255))*SIZE*SIZE
         self.assertEqual(encode(SIZE,SIZE,data),b'PMB1'+data)

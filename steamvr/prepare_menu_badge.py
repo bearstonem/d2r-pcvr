@@ -3,7 +3,7 @@ from game_assets import open_assets
 from prepare_icons import sprite_frame
 
 FILE = 'menu-stat-add.rgba'
-SOURCE = 'data/hd/global/ui/panel/character_sheet/levelupbutton.sprite'
+SOURCE = 'data/hd/global/ui/controller/panel/charactersheet/v2/levelupbutton.sprite'
 SIZE = 64
 
 def encode(width, height, rgba):
