@@ -21,6 +21,7 @@ struct Result {bool consume=false;int wheel=0;};
 class Drag {
     bool was=true,held=false,tracking=false;float last=0,remainder=0;
 public:
+    bool Held()const{return held;}
     void Reset(){was=true;held=tracking=false;remainder=0;}
     Result Step(bool active,bool inside,bool down,float y,float step){
         if(!down){was=held=tracking=false;remainder=0;return {};}

@@ -13,14 +13,14 @@ int main(){
  auto big=Content({-1386,-237,0,0},{71,151,2587,819},3072,1728);assert(big.w>=r.w*2);
  Drag d;assert(!d.Step(true,true,true,100,20).consume); // already held on entry
  d.Step(true,true,false,100,20);
- assert(d.Step(true,true,true,100,20).consume);
+ assert(d.Step(true,true,true,100,20).consume);assert(d.Held());
  assert(d.Step(true,true,true,97,20).wheel==0); // jitter
  assert(d.Step(true,true,true,80,20).wheel==-120); // pull content up, scroll down
  assert(d.Step(true,true,true,120,20).wheel==240);
  assert(d.Step(true,false,true,-1,20).consume); // leaving content cannot leak a click
  assert(d.Step(true,true,true,300,20).wheel==0); // re-entry does not jump
  assert(d.Step(false,true,true,100,20).consume); // lost focus: no click or scroll
- assert(!d.Step(false,false,false,0,20).consume);
+ assert(!d.Step(false,false,false,0,20).consume);assert(!d.Held());
  assert(!d.Step(true,false,true,100,20).consume); // scrollbar press stays native
  assert(!d.Step(true,true,true,80,20).consume); // cannot steal existing scrollbar drag
  d.Reset();d.Step(true,true,false,100,20);d.Step(true,true,true,100,20);
