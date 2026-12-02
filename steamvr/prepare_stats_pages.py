@@ -8,15 +8,7 @@ DOWN = 'FrontEnd/HD/Final/FrontEnd_ScrollDownBtn'
 
 def patch_layout(data):
     text = data.decode('utf-8-sig')
-    replacements = {
-        '"upArrowFilepath": ""': '"upArrowFilepath": "' + UP + '"',
-        '"downArrowFilepath": ""': '"downArrowFilepath": "' + DOWN + '"',
-        '"buttonScrollAmount": 90': '"buttonScrollAmount": 720',
-    }
-    for old, new in replacements.items():
-        if text.count(old) != 1:
-            raise ValueError('Advanced Stats layout changed: ' + old)
-        text = text.replace(old, new)
+    # Restore the original native scrollbar: large VR page controls are separate.
     return text.encode('utf-8')
 
 def payload(game, casclib=None):
@@ -42,3 +34,11 @@ def payload(game, casclib=None):
         for path in (UP, DOWN):
             assets.read('data/hd/global/ui/' + path.lower() + '.sprite')
         return patch_layout(assets.read(source))
+
+FILES = ('stats-page-up.rgba', 'stats-page-down.rgba')
+def artwork(game, casclib=None):
+    from prepare_menu_badge import encode
+    from prepare_icons import sprite_frame
+    with open_assets(game, casclib) as assets:
+        return {name: encode(*sprite_frame(assets.read('data/hd/global/ui/'+path.lower()+'.sprite'),0))
+                for name,path in zip(FILES,(UP,DOWN))}

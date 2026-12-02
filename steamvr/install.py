@@ -549,6 +549,8 @@ def main():
         print(f'Native menu badge cache unavailable; retaining native tab indicators: {error}')
     try:
         payload[mod_identity.MODINFO.parent / prepare_stats_pages.RELATIVE_PATH] = prepare_stats_pages.payload(game, args.casclib)
+        for name, data in prepare_stats_pages.artwork(game, args.casclib).items():
+            payload[mod_identity.PLUGIN.parent / 'd2r_vr_icons' / name] = data
     except (OSError, ValueError, KeyError) as error:
         print(f'Native Advanced Stats page buttons unavailable: {error}')
     # Native artwork is read locally, never downloaded/bundled with the mod.

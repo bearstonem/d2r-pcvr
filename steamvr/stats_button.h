@@ -45,6 +45,12 @@ inline Spot Place(float width,float height) {
     const float band=std::min(height,width*9.f/16.f);
     return {0.f,height*.5f-Center*band,Size*band};
 }
+// Native page arrows below Advanced Stats, on either side of the View button.
+inline Spot PagePlace(float width,float height,int page){
+    auto s=Place(width,height);
+    s.x=(page?1.f:-1.f)*s.size*2.2f;s.size*=1.4f;
+    return s;
+}
 // The laser's hit on the surface (u, v from its top left, 0-1), inside the button.
 inline bool Hit(Spot s,float width,float height,float u,float v) {
     if(!(s.size>0))return false;

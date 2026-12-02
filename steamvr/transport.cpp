@@ -1205,6 +1205,8 @@ bool leatherMode=false;
 // The tabbed menu's Advanced Stats button (stats_button.h): painted into the static
 // image; shown and lit this frame (MenuPointer); its press sends the game one View.
 bool menuAlertReady=false;
+bool statsPagesReady=false,statsPagesShown=false,statsPageCapture=false;
+int statsPageHover=-1;
 bool statsIconReady=false,statsShown=false,statsLit=false;
 statsbutton::Press statsPress;
 // The floating map's grab hint (grab_hint.h): its glows painted into the static image this session; its sign too.
@@ -1504,7 +1506,7 @@ void ClearInput() {
     gamestate::MenuMap(false);
     menuControls.Suspend();menuNavigation.Reset();nativeMenuPad={};laserClick={};statsDrag.Reset();panelinput::UseController();
     stashInput.Reset();stashShown=false;stashPad=0;
-    statsPress.Reset();statsShown=statsLit=false;menuDrop.Reset();
+    statsPress.Reset();statsShown=statsLit=false;statsPagesShown=statsPageCapture=false;menuDrop.Reset();
     handControls.Suspend();
     bodyCalibration.Suspend();
     tCross.Reset();tCrossScan=false;tCrossAnswered=tCrossHostile=false;
@@ -2257,13 +2259,13 @@ leather::Art LoadLeather(std::vector<uint8_t>& rgba,std::wstring& from) {
     rgba=leather::PaintPlaceholder(art.width,art.height);from.clear();
     return art;
 }
-bool LoadMenuBadge(std::vector<uint8_t>& rgba,bool srgb){
+bool LoadMenuBadge(std::vector<uint8_t>& rgba,bool srgb,const wchar_t* name=L"menu-stat-add.rgba"){
     HMODULE self=nullptr;wchar_t path[MAX_PATH]{};
     if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
         reinterpret_cast<LPCWSTR>(&LoadMenuBadge),&self))return false;
     const DWORD n=GetModuleFileNameW(self,path,MAX_PATH);if(!n||n>=MAX_PATH)return false;
     std::wstring file(path,n);const auto cut=file.find_last_of(L"\\/");if(cut==file.npos)return false;
-    file.resize(cut+1);file+=L"d2r_vr_icons\\menu-stat-add.rgba";
+    file.resize(cut+1);file+=L"d2r_vr_icons\\";file+=name;
     FILE* f=_wfopen(file.c_str(),L"rb");if(!f)return false;
     std::vector<uint8_t> data(4+64*64*4);const auto got=std::fread(data.data(),1,data.size(),f);
     const bool end=std::fgetc(f)==EOF;std::fclose(f);
@@ -2308,6 +2310,9 @@ bool SetupStatic(DXGI_FORMAT eyeFormat) {
     const bool statsPainted=put(statsbutton::Paint(StatsSize,false),Stats)&&put(statsbutton::Paint(StatsSize,true),StatsLit);
     std::vector<uint8_t> badgePixels;
     menuAlertReady=LoadMenuBadge(badgePixels,eyeFormat==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB||eyeFormat==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB)&&put(badgePixels,MenuAlert);
+    std::vector<uint8_t> pageUp,pageDown;
+    const bool nativeSrgb=eyeFormat==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB||eyeFormat==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+    statsPagesReady=LoadMenuBadge(pageUp,nativeSrgb,L"stats-page-up.rgba")&&LoadMenuBadge(pageDown,nativeSrgb,L"stats-page-down.rgba")&&put(pageUp,StatsPage(0))&&put(pageDown,StatsPage(1));
     gamestate::MenuBadgeArtReady(menuAlertReady);
     if(!menuAlertReady)Say("Frame menu badges: native stat-add icon cache missing; rebuild/install the local icon cache");
     // Reset Skills & Stats: each face on the stone plaque, Reset and Confirm? lit as well.
@@ -2886,7 +2891,28 @@ void MenuPointer(const menus::Pad& controls) {
     }
     // The multiplayer panel's box lengths a moment after a key (gamestate logs a change only): did it land?
 
-    const bool onButton=onStats||onRespec||stashHover>=0||onKeyboard;   // a stamped button: no game cursor, no game trigger
+    int32_t pageBounds[4]{};
+    statsPagesShown=statsPagesReady&&spatialReady&&!journalMode&&gamestate::AdvancedStatsRect(pageBounds);
+    statsPageHover=-1;
+    if(statsPagesShown&&aimTracked&&pointerHit&&!mouseDown&&!rightMouseDown){
+        for(int i=0;i<2;++i)if(statsbutton::Hit(statsbutton::PagePlace(surface.width,surface.height,i),surface.width,surface.height,hit.u,hit.v))statsPageHover=i;
+    }
+    if(!pressed)statsPageCapture=false;
+    const bool pageClick=uiActive&&focused&&statsPageHover>=0&&pressed&&!triggerWasDown;
+    if(pageClick){
+        statsPageCapture=true;
+        // Put the native wheel over the list, never over the external arrow.
+        RECT client{};
+        if(GetClientRect(gameWindow,&client)&&uiWidth&&uiHeight){
+            POINT point{LONG((pageBounds[0]+pageBounds[2]/2.f)*(client.right-1)/uiWidth),LONG((pageBounds[1]+pageBounds[3]/2.f)*(client.bottom-1)/uiHeight)};
+            if(ClientToScreen(gameWindow,&point)&&SetCursorPos(point.x,point.y)){
+                INPUT wheel{};wheel.type=INPUT_MOUSE;wheel.mi.dwFlags=MOUSEEVENTF_WHEEL;
+                wheel.mi.mouseData=DWORD((statsPageHover? -1:1)*8*WHEEL_DELTA);
+                SendInput(1,&wheel,sizeof wheel);
+            }
+        }
+    }
+    const bool onButton=onStats||onRespec||stashHover>=0||onKeyboard||statsPageHover>=0||statsPageCapture;   // a stamped button: no game cursor, no game trigger
     // An item on the game's cursor and a trigger pull begun off the menu's art (past or on the
     // hide, or the band's see-through margins): the pad's X, the controller menu's own Drop for
     // the item held (menu_drop.h). The tabbed menu (and its cube) only; never without an item on
@@ -8605,6 +8631,17 @@ void EndPair() {
         }
     }
     // The Advanced Stats button, a hair in front of the menu below its hint row (MenuPointer).
+    std::array<XrCompositionLayerQuad,2> statsPageQuads{};
+    if(book.subImage.swapchain&&statsPagesShown&&staticChain){
+        const auto size=UiSurfaceSize();const auto at=UiSurfacePose();const auto q=Q(at.orientation);
+        for(int i=0;i<2;++i){
+            const auto spot=statsbutton::PagePlace(size.width,size.height,i);
+            const auto p=V(at.position)+math::Rotate(q,{spot.x,spot.y,.001f});
+            auto& quad=statsPageQuads[i];quad.type=XR_TYPE_COMPOSITION_LAYER_QUAD;
+            motionQuad(quad,XrPose({p,q}),spot.size,spot.size,Rect(panelatlas::StatsPage(i)),staticChain);
+            quad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        }
+    }
     XrCompositionLayerQuad statsQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
     if(book.subImage.swapchain&&statsShown&&staticChain) {
         const auto size=UiSurfaceSize();const auto spot=statsbutton::Place(size.width,size.height);
