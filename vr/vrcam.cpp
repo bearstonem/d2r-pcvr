@@ -13970,7 +13970,7 @@ D2RL_PLUGIN_EXPORT bool D2RLoaderLoadPlugin(const PluginContext* ctx) noexcept {
     // game folder, beside D2RLoader.exe, the process this runs in. Said in the log, and on the card once a start.
     {
         wchar_t exe[MAX_PATH]{};std::wstring record;
-        if(GetModuleFileNameW(nullptr,exe,MAX_PATH)){record=exe;record=record.substr(0,record.find_last_of(L"\/")+1)+L"d2rloader\pcvr-install.json";}
+        if(GetModuleFileNameW(nullptr,exe,MAX_PATH)){record=exe;record=record.substr(0,record.find_last_of(L"\\/")+1)+L"d2rloader\\pcvr-install.json";}
         std::string text;bool exists=false;
         if(FILE* in=record.empty()?nullptr:_wfopen(record.c_str(),L"rb")) {
             exists=true;char chunk[4096];size_t got=0;

@@ -10376,7 +10376,11 @@ void EndPair() {
     foveation::EndWorld();
     d2rcam::SetStereoUiEye(-1);
     std::lock_guard lock(mutex);pairDrawing=false;const bool turn=turnFrame;turnFrame=false;replayPair=false;if(!frame||!session)return;
-    {std::string queued;{std::lock_guard notices(pendingNoticeMutex);queued.swap(pendingNotice);}if(!queued.empty())TellPlayer(queued);}
+    // Held until a frame in the game with no menu open: on the title screen it came and went before the headset was on.
+    if(gamestate::LocalPlayer()!=0&&!gamestate::MenuOpen()) {
+        std::string queued;{std::lock_guard notices(pendingNoticeMutex);queued.swap(pendingNotice);}
+        if(!queued.empty())TellPlayer(queued);
+    }
     // A late wait still owed (no eye was copied, so nothing took an image): the frame is begun to be ended,
     // each xrEndFrame with its own xrWaitFrame and xrBeginFrame.
     if(waitOwed&&!SettleFrame())return;
