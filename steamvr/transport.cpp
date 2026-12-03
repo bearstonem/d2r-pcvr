@@ -431,6 +431,7 @@ panels::Placement noticePlacement{};
 uint64_t noticePaintRequest=0,noticeRequestedSequence=0,noticePaintedSequence=0;
 char noticeMessage[256]{};   // a notice::Message card's text (the mod's own words)
 // The mod's own message on the notice card, e.g. a VR Settings paint failure.
+std::mutex pendingNoticeMutex;std::string pendingNotice;   // QueuePlayerNotice: shown by the next EndPair
 void TellPlayer(const std::string& text) {
     std::snprintf(noticeMessage,sizeof noticeMessage,"%s",text.c_str());
     noticeCards.Push(notice::Message,GetTickCount64());
@@ -10178,6 +10179,7 @@ void ConfigureDeferredWait(bool on) {
     if(deferredWait.exchange(on)!=on)Say(on?"Frame OpenXR: GPU wait deferred until copy allocator reuse":"Frame OpenXR: conservative GPU wait before image release");
 }
 void ConfigureSymmetricProjection(bool on) {symmetricProjection.store(on);}
+void QueuePlayerNotice(const char* text){std::lock_guard lock(pendingNoticeMutex);pendingNotice=text?text:"";}
 std::atomic<bool> steadyPlaces{true};
 void ConfigureSteadyPlaces(bool on) {
     if(steadyPlaces.exchange(on)!=on)Say(on?"Frame layers: steady places on ([render] steady_places=1)"
@@ -10374,6 +10376,7 @@ void EndPair() {
     foveation::EndWorld();
     d2rcam::SetStereoUiEye(-1);
     std::lock_guard lock(mutex);pairDrawing=false;const bool turn=turnFrame;turnFrame=false;replayPair=false;if(!frame||!session)return;
+    {std::string queued;{std::lock_guard notices(pendingNoticeMutex);queued.swap(pendingNotice);}if(!queued.empty())TellPlayer(queued);}
     // A late wait still owed (no eye was copied, so nothing took an image): the frame is begun to be ended,
     // each xrEndFrame with its own xrWaitFrame and xrBeginFrame.
     if(waitOwed&&!SettleFrame())return;

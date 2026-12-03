@@ -124,6 +124,30 @@ something in the headset:
   create/resize ...'`.
 - `[render] steady_places=0` turns the steady places off for an A/B test only.
 
+### Setup generation: keeping developers' game folders current
+
+Setup does things the plugin DLL alone does not: it installs the reviewed
+D2RLoader, prepares layouts and art from the player's game, copies shaders,
+and checks Windows settings such as Control Flow Guard. A developer who syncs
+main and copies the built DLL misses all of that. So:
+
+- `steamvr/setup_generation.h` (and `setup_generation.py`, kept equal by its
+  test) hold one number, with a line per generation saying what it needs. When
+  a change makes Setup install or change anything outside the DLL, bump it.
+- Setup records the generation in `d2rloader\pcvr-install.json` when an install
+  completes. The plugin compares at start: a game folder behind it gets a log
+  warning and a notice in the headset.
+- **`Sync-Dev.cmd`** at the repository root checks a checkout and its game folder:
+  the pinned tools in `deps/`, D2RLoader's files against the reviewed release,
+  Control Flow Guard for `D2RLoader.exe`, and the recorded generation. It only
+  reports by default.
+  - `Sync-Dev.cmd --apply` fixes what it can: the tools script, CFG (Windows asks
+    for administrator rights), and `steamvr/install.py --download-deps
+    --preserve-settings`, so calibration, settings and saves stay. It asks first.
+  - `Sync-Dev.cmd --mark-current` records the generation for a game folder brought
+    up to date by hand, only when every requirement of that generation checks out.
+- After pulling main, run `Sync-Dev.cmd` before testing in the headset.
+
 ## Files, licensing and player data
 
 - You must own a legitimate copy of Diablo II: Resurrected for game testing.

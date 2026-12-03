@@ -15,6 +15,9 @@ void Register(LogFn log, PanelFn wantsPanel, PanelFn inWorld, PanelFn toggleMenu
 bool HandleWindowFocusMessage(void* window,uint32_t message,uint64_t token,int64_t deadline);
 void ConfigureDeferredWait(bool enabled);
 void ConfigureSymmetricProjection(bool enabled);
+// Any thread: the mod's own words on the notice card at the next headset frame (TellPlayer), e.g. a game folder set up
+// by an older Setup (setup_generation.h).
+void QueuePlayerNotice(const char* text);
 // [render] steady_places (default on): the frame's layers on fixed places that keep their size (layer_slots.h,
 // against the Steam Frame flash on SteamVR 2.19). Off: placed as before (composition::StablePlaces).
 void ConfigureSteadyPlaces(bool enabled);

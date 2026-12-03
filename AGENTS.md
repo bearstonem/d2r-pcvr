@@ -24,3 +24,7 @@ resuming an investigation. Keep these notes current when a workflow is verified.
   never submit a quad whose size changes at a place, or add one from another
   swapchain. In a headset test, `Frame layers: ten seconds: N copies made or
   remade by SteamVR` stays 0 in play. See CONTRIBUTING.md, "Panels in the headset".
+- When Setup installs or changes anything the plugin DLL alone does not carry
+  (the loader, layouts, shaders, prepared art, a Windows setting, a pinned tool),
+  bump the setup generation in `steamvr/setup_generation.h` and `.py` with a line
+  saying what it needs. Developers who sync main run `Sync-Dev.cmd` to catch up.
