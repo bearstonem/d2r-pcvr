@@ -248,6 +248,8 @@ std::atomic<double> maxPipelineMs{0};
 std::atomic<bool> deferredWait{false};
 // [render] frame_generation_late_wait (late_wait.h): the frame's xrWaitFrame after the first eye's draw.
 std::atomic<bool> lateWaitWanted{false};
+// [render] frame_generation_bridge_log: OFXR Bridge's own flight log, from its next start.
+std::atomic<bool> frameGenBridgeLog{false};
 std::atomic<bool> symmetricProjection{true};
 std::atomic<bool> turnsFromDrawnEye{true};
 std::atomic<int> turnsKeepOwn{3};   // ConfigureTurnsKeepOwn: 0 off, 1 near things only, 2 everywhere, 3 the game's effects, 4 near things and effects
@@ -1580,7 +1582,7 @@ bool FrameGenProfile(const framegen::Options& o) {
         CloseHandle(f);return ok;
     };
     if(!write(dir+L"\\"+framegen::GlobalFile,framegen::GlobalSettings())||
-       !write(profiles+L"\\"+name+L".ini",framegen::ProfileSettings(o,StereoRendering()==0)))return false;
+       !write(profiles+L"\\"+name+L".ini",framegen::ProfileSettings(o,StereoRendering()==0,frameGenBridgeLog.load())))return false;
     return SetEnvironmentVariableW(L"OFXR_BRIDGE_PROFILE_DIR",dir.c_str())!=FALSE;
 }
 // The runtime under the layers: the one loaded module that offers the
@@ -1774,7 +1776,8 @@ bool LoadFunctions() {
         frameGenStarted=framegen::Start::Failed;
     }
     if(frameGenLayer&&frameGenName==framegen::LayerName) {
-        if(FrameGenProfile(frameGen))Say("Frame generation: OFXR Bridge's settings written to plugins\\ofxr\\profile (its legacy pacing, lower VRAM, its meter off)");
+        if(FrameGenProfile(frameGen))Say(frameGenBridgeLog.load()?"Frame generation: OFXR Bridge's settings written to plugins\\ofxr\\profile (its default pacing, its meter off, its flight log on)":
+                                                                  "Frame generation: OFXR Bridge's settings written to plugins\\ofxr\\profile (its default pacing, its meter off)");
         else {
             Say("Frame generation: OFXR Bridge's settings could not be written to plugins\\ofxr\\profile; starting without it");
             frameGenLayer=false;frameGenStarted=framegen::Start::Failed;
@@ -8034,6 +8037,9 @@ void ConfigureSymmetricProjection(bool on) {symmetricProjection.store(on);}
 void ConfigureFrameGenerationLateWait(bool on) {
     if(lateWaitWanted.exchange(on)!=on)Say(on?"Frame generation: late wait wanted ([render] frame_generation_late_wait=1); used while OFXR Bridge makes frames on SteamVR"
                                              :"Frame generation: late wait not wanted ([render] frame_generation_late_wait=0)");
+}
+void ConfigureFrameGenerationBridgeLog(bool on) {
+    if(frameGenBridgeLog.exchange(on)!=on&&on)Say("Frame generation: OFXR Bridge's flight log wanted ([render] frame_generation_bridge_log=1), from its next start");
 }
 void ConfigureFrameGeneration(float mode,float preset,float scale) {
     const auto o=framegen::Read(mode,preset,scale);

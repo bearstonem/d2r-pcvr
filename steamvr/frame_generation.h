@@ -21,17 +21,22 @@
 // V1, mirrored below).
 // Since 0.3 the layer takes its settings from a global file and a profile per
 // game, which it makes itself in %LOCALAPPDATA%\ofxr-bridge with its own
-// defaults (its pacing that copies every swapchain, panels too, and stalled
-// SteamVR for seconds with 0.3.2; its meter on) and lays over ofxr_bridge.ini.
-// So before the instance the transport writes both into plugins\ofxr\profile
-// and points the layer there (OFXR_BRIDGE_PROFILE_DIR, this process only):
-// GlobalSettings and ProfileSettings below. Its own keys stay as it has them
-// (F10 its in-headset menu, F6 its FPS counter, F9 its logging, F11 Neural
-// Rendering): a change made there lasts the session, as the profile is written
-// anew at each start.
-// While it runs it doubles the frame time the game is given (xrWaitFrame's
-// predicted period): the game draws every other headset frame and the bridge
-// makes the rest. Both eyes at half the rate then shows each eye half its
+// defaults (its meter on, its NVIDIA engine of 0.3, flow quality by its own
+// rules) and lays over ofxr_bridge.ini. So before the instance the transport
+// writes both into plugins\ofxr\profile and points the layer there
+// (OFXR_BRIDGE_PROFILE_DIR, this process only): GlobalSettings and
+// ProfileSettings below. Its own keys stay as it has them (F10 its in-headset
+// menu, F6 its FPS counter, F9 its logging, F11 Neural Rendering): a change made
+// there lasts the session, as the profile is written anew at each start.
+// Pacing is its default since 0.4.0, Independent ("unified"): on SteamVR it
+// delivers through a private endpoint of its own, two swapchains of its own per
+// eye swapchain, and the panels' images come from it (FrameGenCheckPanelImages
+// finds the runtime's own list differs). Its legacy presenter (0.2.1's way,
+// [tray] pacing=force_vdxr) hung the GPU here as the world came up, 2026-12-02.
+// While it runs the game draws every other headset frame and the bridge makes
+// the rest (0.2.1 doubled xrWaitFrame's predicted period for it; Independent
+// holds the game to that rate by its own clock and reports the headset's
+// period, so the late wait stays off). Both eyes at half the rate then shows each eye half its
 // frames for real; By turns only a quarter (22 a second at 90 Hz, where By
 // turns alone ran 83-89 frames: owner's PC, 2026-10-23). So it runs with Both
 // eyes only: with By turns the loaded layer is asked to step aside, live, and
@@ -94,24 +99,24 @@ inline ControlSettingsV1 Control(const Options& o,bool bothEyes=true){
     return c;
 }
 // OFXR Bridge 0.4.0's global file (in ProfileFolder): AdvancedMode keeps the
-// profile's pacing choices (without it the layer forces its Independent pacing),
-// and pacing=force_vdxr takes the legacy path, its own presenter as in 0.2.1,
-// without the private SteamVR endpoint that copies every swapchain.
-inline std::string GlobalSettings(){return "[ofxr]\r\nAdvancedMode=1\r\n\r\n[tray]\r\npacing=force_vdxr\r\n";}
-// Its profile for this game (ProfileFolder\Profiles\<the process's exe>.ini), as 0.2.1
-// ran: optical flow at 2X, no game motion vectors, no Neural Rendering, no
-// alternate-eye generation, no logging or status file, its meter and FPS counter
-// off (overlay_position 0). lower_vram: two swapchains of its own per eye swapchain,
-// not four (SteamVR allows 16 a session). Numbers only: the layer skips any other value.
-inline std::string ProfileSettings(const Options& o,bool bothEyes=true){
+// profile's flow quality and scale (its basic mode sets them by its own rules);
+// its pacing stays its default (no [tray] pacing: Auto).
+inline std::string GlobalSettings(){return "[ofxr]\r\nAdvancedMode=1\r\n";}
+// Its profile for this game (ProfileFolder\Profiles\<the process's exe>.ini): its
+// default Independent pacing, optical flow at 2X with the backend, quality and scale
+// asked for, no game motion vectors, no Neural Rendering, no alternate-eye
+// generation, no status file, its meter and FPS counter off (overlay_position 0).
+// bridgeLog: its own flight log ([render] frame_generation_bridge_log, off unless
+// set; written beside the layer). Numbers only: the layer skips any other value.
+inline std::string ProfileSettings(const Options& o,bool bothEyes=true,bool bridgeLog=false){
     const auto c=Control(o,bothEyes);
     char text[640];
     std::snprintf(text,sizeof text,
-        "[ofxr]\r\nAdvancedMode=1\r\nenabled=%d\r\nindependent_pacing=0\r\npacing_mode=0\r\nframe_generation=0\r\n"
+        "[ofxr]\r\nAdvancedMode=1\r\nenabled=%d\r\nindependent_pacing=1\r\nframe_generation=0\r\n"
         "backend=%d\r\nmotion_vectors=0\r\npreset=%d\r\nscale=%d\r\nbackward=0\r\nframe_multiplier=2\r\n"
-        "triple_frame_gen=0\r\nlower_vram=1\r\nseparate_synthesis=1\r\nnr_enabled=0\r\nr19_camera=0\r\nofr_enabled=0\r\n"
-        "diagnostics=0\r\nstatus_json=0\r\noverlay_enabled=0\r\noverlay_position=0\r\n",
-        int(c.enabled),int(c.backend),int(c.preset),int(c.scale));
+        "triple_frame_gen=0\r\nnr_enabled=0\r\nr19_camera=0\r\nofr_enabled=0\r\n"
+        "diagnostics=%d\r\nstatus_json=0\r\noverlay_enabled=0\r\noverlay_position=0\r\n",
+        int(c.enabled),int(c.backend),int(c.preset),int(c.scale),int(bridgeLog));
     return text;
 }
 // The backend and options as the status names them: "FidelityFX", "NVIDIA Medium, 50% scale".

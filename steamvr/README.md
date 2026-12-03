@@ -263,11 +263,12 @@ is not installed and nothing is registered: while the setting is on, the mod
 adds that folder to `XR_API_LAYER_PATH` for its own process and names the layer
 in `xrCreateInstance` (`steamvr/frame_generation.h`). Before that it writes the
 layer's own settings into `plugins\ofxr\profile` and points the layer there
-(`OFXR_BRIDGE_PROFILE_DIR`): its legacy pacing (its own presenter, as 0.2.1
-had, not the endpoint that copies every swapchain), lower VRAM (two swapchains
-of its own per eye, as SteamVR allows 16 a session) and its meter off. Its own
-keys (F10 menu, F6 FPS counter) stay; a change made in its menu lasts the
-session. Turning it on or off takes a
+(`OFXR_BRIDGE_PROFILE_DIR`): its default pacing (Independent; on SteamVR two
+swapchains of its own per eye, and the panels go through it), optical flow at
+2X with the backend, quality and scale chosen here, and its meter off.
+`[render] frame_generation_bridge_log=1` turns its own flight log on (written
+beside the layer). Its own keys (F10 menu, F6 FPS counter) stay; a change made
+in its menu lasts the session. Turning it on or off takes a
 restart; Off while it is loaded asks it to step aside at once. FidelityFX runs
 on any graphics card; NVIDIA uses the optical flow hardware of RTX and GTX 1660
 cards, with its quality (Slow, Medium, Fast) and scale (100%, 75%, 50%) as
