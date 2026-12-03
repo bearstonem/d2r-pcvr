@@ -93,6 +93,37 @@ Separate automated results from actual headset testing. If you have not tested
 in a headset, state that explicitly so a maintainer can arrange verification.
 Test only with offline characters; do not test this injected mod in online play.
 
+### Panels in the headset: one size per place (the Steam Frame flash)
+
+SteamVR keeps its own copy of every layer the mod submits, one per place in the
+frame's layer list, sized to that layer's picture. When the picture at a place
+changes size, SteamVR remakes the copy, and on SteamVR 2.19 (the public branch
+since December 2026) every remake flashes the whole view on the Steam Frame:
+opening a spell wheel, looking at the belt, the laser's dot appearing. Players
+cannot roll SteamVR back, so this is a hard rule for every change that shows
+something in the headset:
+
+- The frame's layers go through `steamvr/layer_slots.h` (the steady places,
+  #646): fixed places, each with one size forever. A place nothing uses holds a
+  stand-in of its own size.
+- A new panel is a region of the static atlas (painted once) or the shared atlas
+  (repainted) in `steamvr/panel_atlas.h`. Its picture is copied into a cell of its
+  size class. A picture that must not be copied (the leather hide: its grown quad
+  fought with the menu in front of it, #650) gets a place of its own in
+  `layer_slots.h`, with a stand-in of the same rect.
+- Do not add a quad from another swapchain, and do not let a place's picture
+  change size. A quad the steady places do not know is left out of the frame and
+  logged (`Frame layers: N pictures left out`), so it shows up in testing, not as
+  a flash.
+- Keep the draw order: each place draws over the ones before it, so a picture
+  that sits under another (the hide under the tabbed menu) needs an earlier place.
+- To check a change in a headset, read `Frame layers: ten seconds: N copies made
+  or remade by SteamVR` in `d2r-vr-frame.log`: after the first seconds it stays 0
+  in play (a menu opening may remake the eyes' place once). SteamVR's
+  `xrclient_D2RLoader.txt` lists each remake as `Created shared texture 'Scene
+  create/resize ...'`.
+- `[render] steady_places=0` turns the steady places off for an A/B test only.
+
 ## Files, licensing and player data
 
 - You must own a legitimate copy of Diablo II: Resurrected for game testing.

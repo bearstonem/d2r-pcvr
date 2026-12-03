@@ -15,6 +15,9 @@ void Register(LogFn log, PanelFn wantsPanel, PanelFn inWorld, PanelFn toggleMenu
 bool HandleWindowFocusMessage(void* window,uint32_t message,uint64_t token,int64_t deadline);
 void ConfigureDeferredWait(bool enabled);
 void ConfigureSymmetricProjection(bool enabled);
+// [render] steady_places (default on): the frame's layers on fixed places that keep their size (layer_slots.h,
+// against the Steam Frame flash on SteamVR 2.19). Off: placed as before (composition::StablePlaces).
+void ConfigureSteadyPlaces(bool enabled);
 // [render] frame_generation (0 Off, 1 FidelityFX, 2 NVIDIA), frame_generation_preset
 // and frame_generation_scale: OFXR Bridge (frame_generation.h). On or off at
 // the next OpenXR start; the backend and NVIDIA's options reach a loaded layer
