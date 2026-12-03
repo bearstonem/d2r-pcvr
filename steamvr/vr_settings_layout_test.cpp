@@ -125,6 +125,16 @@ static const GoldenRow Golden[]={
     {"loot.beams_rare",View::Labels,1,content::RowKind::Toggle,"Rare",0,0},               // (inFilter: no rows of their own)
     {"loot.beams_runes",View::Labels,1,content::RowKind::Choice,"Runes",3,0},
     {"loot.rune_min",View::Labels,1,content::RowKind::Stepper,"High runes start at",0,33},
+    {"loot.beams_magic_brightness",View::Labels,1,content::RowKind::Filter,"Magic finds",0,0},
+    {"loot.beams_jewels",View::Labels,1,content::RowKind::Toggle,"Blue jewels",0,0},
+    {"loot.beams_small_charms",View::Labels,1,content::RowKind::Toggle,"Small charms",0,0},
+    {"loot.beams_large_charms",View::Labels,1,content::RowKind::Toggle,"Large charms",0,0},
+    {"loot.beams_grand_charms",View::Labels,1,content::RowKind::Toggle,"Grand charms",0,0},
+    {"loot.beams_base_brightness",View::Labels,1,content::RowKind::Filter,"Socketed bases",0,0},
+    {"loot.beams_armor",View::Labels,1,content::RowKind::Toggle,"Body armor",0,0},
+    {"loot.beams_weapons",View::Labels,1,content::RowKind::Toggle,"Weapons",0,0},
+    {"loot.beams_helms",View::Labels,1,content::RowKind::Toggle,"Helms",0,0},
+    {"loot.beams_shields",View::Labels,1,content::RowKind::Toggle,"Shields",0,0},
     {"gameplay.target_outline_pct",View::Outlines,0,content::RowKind::Slider,"Monster outline",0,1},
     {"gameplay.aim_highlights",View::Outlines,0,content::RowKind::Choice,"Outlines shown",2,0},
     {"gameplay.highlight_left_hue",View::Outlines,0,content::RowKind::Swatch,"Left hand outline color",0,1},
@@ -272,7 +282,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==135,"130 existing settings plus three map controls, Movement skill aiming and the high rune cutoff");
+        Check(tables.rowCount==145,"existing settings plus ten optional loot beam controls");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};
@@ -302,6 +312,12 @@ int main(int argc,char** argv){
         Check(L::FilterOf(LootBeamBrightness).count==4,"Loot beams with its 4 filter switches");
         int readouts=0;for(int v=0;v<int(View::Count);++v)if(L::HasReadout(View(v)))++readouts;
         Check(readouts==2&&L::HasReadout(View::Performance)&&L::HasReadout(View::Frames),"the frame times on Performance and Frames, nowhere else");
+    }
+    for(Key head:{LootBeamMagicBrightness,LootBeamBaseBrightness}){
+        Check(L::FilterOf(head).count==4,"four independent switches per new filter");
+        Model m;m.Open(Ready());m.view=View::Labels;m.popoverKey=head;m.popoverAt=0;
+        L::LayoutInput in;in.nowMs=1000;CheckLayout(L::Build(m,{},in),"new loot filter card");
+        for(int i=1;i<=4;++i)Check(m.Get()[int(head)+i]==0,"new filters default off");
     }
     // ---- golden: the merged rows equal the table they replaced ----
     {

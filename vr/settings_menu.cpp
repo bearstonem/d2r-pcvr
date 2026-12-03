@@ -14,6 +14,11 @@ std::mutex mutex;
 Snapshot published;
 Request queued;
 bool busy=false;
+std::wstring requestedCharacter;
+// Only Poll accesses the active key and profile files.
+std::wstring activeCharacter;
+bool LootKey(int i){return (i>=LootBeamUnique&&i<=LootBeamBrightness)||i==LootBeamRuneMin||i>=LootBeamMagicBrightness;}
+const wchar_t* Section(int i){return LootKey(i)&&!activeCharacter.empty()?activeCharacter.c_str():Definitions[i].section;}
 std::atomic<bool> depthActive{true},legacyHighlight{false};
 float Value(const wchar_t* path,const wchar_t* section,const wchar_t* key,float fallback){
     wchar_t def[64],text[128];std::swprintf(def,64,L"%.6g",double(fallback));
@@ -38,7 +43,7 @@ Values Load(const wchar_t* path){
                              i==IceArmorVisual?(Value(path,L"render",L"frozen_armor_graft",1)!=0?2.f:1.f):
                              i==BoneArmorVisual?(Value(path,L"render",L"bone_armor_graft",1)!=0?1.f:0.f):
                              d.defaultValue;
-        raw[i]=Value(path,d.section,d.key,fallback);v[i]=Normalize(Key(i),raw[i]);
+        raw[i]=Value(path,Section(i),d.key,(LootKey(i)&&i<LootBeamMagicBrightness)?Value(path,d.section,d.key,fallback):fallback);v[i]=Normalize(Key(i),raw[i]);
         if(HighlightKey(Key(i))&&fallback!=d.defaultValue&&Value(path,d.section,d.key,-1)<0)legacy=true;   // no own key: the old color counted
     }
     legacyHighlight.store(legacy);
@@ -76,7 +81,7 @@ Result Save(const wchar_t* path,const Request& r){
         else if(i==Snap)ok=write(d.section,d.key,r.values[i])&&write(L"turn",L"smooth",(r.changed&(ChangeMask{1}<<SmoothTurn))?r.values[SmoothTurn]:current[SmoothTurn]);
         // Monster names, and the older key beside it for a build from before it (1 only for All).
         else if(i==MonsterNames)ok=write(d.section,d.key,r.values[i])&&write(L"hud",L"ordinary_mob_bars",r.values[i]==0?1.f:0.f);
-        else ok=write(d.section,d.key,r.values[i]);
+        else ok=write(Section(i),d.key,r.values[i]);
     }
     WritePrivateProfileStringW(nullptr,nullptr,nullptr,temp.c_str());
     if(!ok){DeleteFileW(temp.c_str());return Result::Failed;}
@@ -109,12 +114,25 @@ bool Submit(const framevr::settings::Request& r){
     if(!r.sequence||!r.changed||(r.changed&~SupportedChanges)||r.changed!=Changed(r.base,r.values))return false;
     for(int i=0;i<Count;++i)if(!std::isfinite(r.base[i])||!std::isfinite(r.values[i])||Normalize(Key(i),r.values[i])!=r.values[i])return false;
     if(r.values[BodyCalibration]==1&&!framevr::calibration::Stored(r.values))return false;
-    std::lock_guard lock(mutex);if(busy)return false;
+    std::lock_guard lock(mutex);if(busy||requestedCharacter!=activeCharacter||r.lootProfile!=published.lootProfile)return false;
     queued=r;busy=true;published.sequence=r.sequence;published.result=Result::Saving;++published.revision;return true;
+}
+void SelectLootCharacter(const char* name,int cls,int bank){
+    std::wstring key;
+    if(name&&name[0]&&cls>=0&&bank>0){
+        key=L"loot.character."+std::to_wstring(bank)+L"."+std::to_wstring(cls)+L".";
+        constexpr wchar_t hex[]=L"0123456789abcdef";
+        for(size_t i=0;i<16&&name[i];++i){const auto c=static_cast<unsigned char>(name[i]);key+=hex[c>>4];key+=hex[c&15];}
+    }
+    std::lock_guard lock(mutex);requestedCharacter=key;
 }
 bool Poll(const wchar_t* path){
     using namespace framevr::settings;
-    Request request;{std::lock_guard lock(mutex);request=queued;queued={};}
+    Request request;bool characterChanged=false;uint64_t profile=0;
+    {std::lock_guard lock(mutex);request=queued;queued={};profile=published.lootProfile;
+     characterChanged=activeCharacter!=requestedCharacter;activeCharacter=requestedCharacter;}
+    // Never redirect a queued save to a newly selected character.
+    const bool rejected=request.sequence&&(characterChanged||request.lootProfile!=profile);
     // The update thread polls twice a second. Read profile values only when
     // the file changes or Apply queues a transaction, never on the XR thread.
     static std::wstring cachedPath;
@@ -122,13 +140,14 @@ bool Poll(const wchar_t* path){
     static bool cached=false;
     WIN32_FILE_ATTRIBUTE_DATA attributes{};
     const bool exists=GetFileAttributesExW(path,GetFileExInfoStandard,&attributes)&&!(attributes.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY);
-    if(!request.sequence&&cached&&exists&&cachedPath==path&&SameFile(cachedAttributes,attributes))return false;
-    const auto result=request.sequence?Save(path,request):Result::None;
+    if(!characterChanged&&!request.sequence&&cached&&exists&&cachedPath==path&&SameFile(cachedAttributes,attributes))return false;
+    const auto result=rejected?Result::Conflict:request.sequence?Save(path,request):Result::None;
     const auto values=Load(path);
     cached=GetFileAttributesExW(path,GetFileExInfoStandard,&cachedAttributes)&&!(cachedAttributes.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY);
     cachedPath=path;const bool ready=cached;
     std::lock_guard lock(mutex);
-    if(Changed(published.values,values)||published.ready!=ready||request.sequence)++published.revision;
+    if(characterChanged||Changed(published.values,values)||published.ready!=ready||request.sequence)++published.revision;
+    if(characterChanged)++published.lootProfile;
     published.values=values;published.ready=ready;
     if(request.sequence){published.sequence=request.sequence;published.result=result;busy=false;}
     return result==Result::Saved;

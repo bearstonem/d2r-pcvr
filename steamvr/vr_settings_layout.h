@@ -417,6 +417,11 @@ inline const char* SwitchWord(const content::ContentRow& r){return r.label;}
 // Runes"), or "Off: none" when every one is Off.
 inline std::string FilterSummary(Key head,const Values& values,const Tables& t=ContentTables()){
     const FilterSwitches f=FilterOf(head,t);std::string s;
+    if(head==LootBeamMagicBrightness||head==LootBeamBaseBrightness){
+        int on=0;const char* only=nullptr;
+        for(int i=0;i<f.count;++i)if(values[f.rows[size_t(i)]->key]>.5f){++on;only=SwitchWord(*f.rows[size_t(i)]);}
+        return on==0?"Off: none":on==1?std::string(only):on==f.count?"All four types":std::to_string(on)+" types enabled";
+    }
     for(int i=0;i<f.count;++i)if(values[f.rows[size_t(i)]->key]>.5f){if(!s.empty())s+=", ";s+=SwitchWord(*f.rows[size_t(i)]);}
     return s.empty()?std::string("Off: none"):s;
 }
