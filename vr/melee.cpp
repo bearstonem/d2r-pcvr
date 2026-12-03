@@ -1196,7 +1196,8 @@ void ResolveContacts(const Request* batch,size_t n,const Server& local,uintptr_t
                         }
                         const float swingRecoverySaved=combat::SwingRecovery(recovery*cleave*heft);
                         // Hit reactions (hit_reactions.h, Unleashed): what this stroke's force asks of this monster.
-                        // Its own native hit carries it (combat.cpp ApplyDamage); a quiet or missed contact carries none.
+                        // Its own native hit carries it (combat.cpp ApplyDamage); a gated stroke carries none, a
+                        // contact the native roll would have missed carries it like a hit.
                         uint8_t reaction=0;float force=0;uint32_t modes=0;auto rank=framevr::strain::Rank::Normal;
                         if(r.sample.reactions&&!attackSpeed.load()) {
                             using namespace framevr::hitreact;
@@ -1289,7 +1290,7 @@ void ResolveContacts(const Request* batch,size_t n,const Server& local,uintptr_t
                                 char line[300];snprintf(line,sizeof line,
                                     "Frame hit reaction: monster %u (class %u, %s) %s; asked %s, force=%.2f (hand travel %.2f m, weapon weight %.2f), record flags=%s0x%x, modes=0x%x",
                                     header[2],header[1],framevr::strain::RankName(rank),
-                                    reacted&framevr::hitreact::Knockback?"knocked back":reacted?"staggered":flags<0?"no reaction: the hit missed or was kept quiet":
+                                    reacted&framevr::hitreact::Knockback?"knocked back":reacted?"staggered":flags<0?"no reaction: the stroke was kept quiet or dealt no damage":
                                     (flags&framevr::hitreact::FlagDies)?"no reaction: it died":"no reaction: the record was not changed",
                                     reaction&framevr::hitreact::Knockback?"knockback":"stagger",force,r.sweep.travel,r.sample.weight,flags<0?"-":"",flags<0?0u:unsigned(flags),modes);
                                 framevr::logging::Write(line);

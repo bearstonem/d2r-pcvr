@@ -11,8 +11,9 @@
 // committed stroke that lands staggers the monster (the game's own hit recovery), and a heavy weapon's
 // full stroke knocks it back (the game's own knockback, away from the hero). Both are the result flags of
 // that stroke's own native attack (vr/combat.cpp ApplyDamage): no extra damage, attack or roll, and a
-// stroke the Unleashed rules keep quiet (a would-have-missed contact, a flail between cycles, a cleave
-// follow-up) stays quiet. Each monster waits before it reacts again, so a fast weapon cannot hold one
+// stroke the Unleashed rules keep quiet (a flail between cycles, a cleave follow-up) stays quiet. A
+// melee contact the native roll would have missed reacts as one that hit (QuietFlags). Each monster
+// waits before it reacts again, so a fast weapon cannot hold one
 // in place. [gameplay] hit_stagger and hit_knockback (VR Settings > Gameplay > Physics > Struck monsters).
 namespace framevr::hitreact {
 using strain::Rank;
@@ -83,5 +84,17 @@ inline uint16_t Flags(uint16_t flags,uint8_t reaction) {
     if(reaction&Knockback)return uint16_t((flags|FlagKnockback)&~FlagSoftHit);
     if(flags&(FlagGetHit|FlagKnockback))return flags;
     return uint16_t((flags|FlagGetHit)&~FlagSoftHit);
+}
+// The result flags the player's contact on a monster loses to the Unleashed rules (vr/combat.cpp
+// ApplyDamage clears them before and after 44CE80). A gated stroke (no on-hit effects: not a full
+// cycle, a cleave follow-up, a trigger hit inside a swing's cycle) and an arrow or throw the native
+// roll would have missed lose every reaction. A melee contact the roll would have missed still lands
+// its damage, so it reacts as one that hit (owner, 2026-12-02: such a hit "gets no reaction"; it was
+// silenced since 2026-10-30): it keeps the game's flinch and is asked for its stroke's stagger or
+// knockback; it loses only the knockback the game set, an on-hit proc (a weapon's knockback) like the
+// others the would-hit gate switches off.
+inline uint16_t QuietFlags(bool melee,bool wouldMiss,bool gatedStroke) {
+    if(melee?gatedStroke:wouldMiss)return FlagGetHit|FlagKnockback|FlagSoftHit;
+    return melee&&wouldMiss?FlagKnockback:0;
 }
 }
