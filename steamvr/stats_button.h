@@ -16,17 +16,18 @@
 // A controller whose menu button reaches the game still works as before.
 namespace framevr::statsbutton {
 
-// While the tabbed menu (or the Advanced Stats it opened) is the only menu
-// open: not over the stash, a merchant or other world panel, not with a cube,
-// where View is no Advanced Stats.
+// Only the Character page, or its Advanced Stats page (to close it again).
+// Never over a cube, merchant or other world panel.
 template<class Names> inline bool Shown(const Names& open) {
-    bool menu=false;
+    bool menu=false,character=false,advanced=false;
     for(const auto& name:open) {
         const std::string_view n(name);
         if(leather::RoomPanel(n)||n.starts_with("HoradricCube"))return false;
-        menu=menu||n==panels::TabbedMenu||n.starts_with("AdvancedStats");
+        menu=menu||n==panels::TabbedMenu;
+        character=character||n.starts_with("CharacterStats");
+        advanced=advanced||n.starts_with("AdvancedStats");
     }
-    return menu;
+    return (menu&&character)||advanced;
 }
 
 // Where it sits on the surface showing the menu: centred under the art, in the
@@ -43,6 +44,12 @@ inline Spot Place(float width,float height) {
     if(!(width>0)||!(height>0))return {};
     const float band=std::min(height,width*9.f/16.f);
     return {0.f,height*.5f-Center*band,Size*band};
+}
+// Native page arrows below Advanced Stats, on either side of the View button.
+inline Spot PagePlace(float width,float height,int page){
+    auto s=Place(width,height);
+    s.x=(page?1.f:-1.f)*s.size*2.2f;s.size*=1.4f;
+    return s;
 }
 // The laser's hit on the surface (u, v from its top left, 0-1), inside the button.
 inline bool Hit(Spot s,float width,float height,float u,float v) {

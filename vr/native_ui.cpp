@@ -9,6 +9,7 @@
 #include <map>
 #include <string>
 #include "native_ui.h"
+#include "journal_ui.h"
 #include "area_banner.h"
 #include "native_ui_signatures.h"
 #include "../steamvr/party_roster.h"
@@ -382,6 +383,7 @@ void Capture(framevr::interaction::Snapshot& s) {
     }
     spellvr::Feedback(s.session,player,id,!gamestate::MenuOpen()&&(h[3]==1||h[3]==2||h[3]==3));
     auto stat=reinterpret_cast<int(*)(uintptr_t,int,int)>(d2rsig::Addr(abi::StatRva));
+    gamestate::MenuPoints(s.session,stat(player,4,0),stat(player,5,0));
     s.health=stat(player,6,0)/256.f;s.maxHealth=stat(player,7,0)/256.f;
     s.mana=stat(player,8,0)/256.f;s.maxMana=stat(player,9,0)/256.f;
     // Sample on the same UI thread and client unit as the live vitals. This

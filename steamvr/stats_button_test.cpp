@@ -13,8 +13,10 @@ int main(){
     auto with=[&](std::initializer_list<const char*> extra){Names n=hud;for(auto e:extra)n.push_back(e);return n;};
     // When it shows (panel names from Cal's 2026-10 logs).
     Check(!Shown(hud),"no menu, no button");
-    for(auto page:{"PlayerInventoryExpansionLayout","CharacterStatsPanel","SkillsTreePanel","QuestLogPanelExpansion","DropGoldModal"})
-        Check(Shown(with({"UISwitcher","ControllerOverlay",page})),"every page of the tabbed menu");
+    Check(Shown(with({"UISwitcher","ControllerOverlay","CharacterStatsPanel"})),"Character page shows Advanced Stats");
+    for(auto page:{"PlayerInventoryExpansionLayout","SkillsTreePanel","QuestLogPanelExpansion","DropGoldModal"})
+        Check(!Shown(with({"UISwitcher","ControllerOverlay",page})),"other tabs do not show Advanced Stats");
+    Check(!Shown(with({"UISwitcher"}))&&!Shown(with({"CharacterStatsPanel"})),"needs the Character page in the tabbed menu");
     Check(Shown(with({"UISwitcher","CharacterStatsPanel","AdvancedStatsPanel"}))&&Shown(with({"AdvancedStatsPanel"})),
           "Advanced Stats open: the button stays, to close it again");
     Check(!Shown(with({"HoradricCubeLayout"}))&&!Shown(with({"UISwitcher","HoradricCubeLayout"})),"not with the cube");
@@ -78,6 +80,14 @@ int main(){
         Check(a[bar]>150&&a[bar]>a[bar+2]+60,"the bars are gold");
         Check(b[bar]>a[bar],"lit: brighter");
     }
-    std::puts("Stats button: shown with the tabbed menu only, below its hint row on the leather and the room panel alike, one View per pull begun on it, premultiplied icon passed");
+    std::puts("Stats button: shown on Character and Advanced Stats only, below its hint row on the leather and the room panel alike, one View per pull begun on it, premultiplied icon passed");
+    {
+        using namespace framevr::statsbutton;
+        const auto center=Place(1.f,.5625f),up=PagePlace(1.f,.5625f,0),down=PagePlace(1.f,.5625f,1);
+        Check(up.size>center.size&&down.size==up.size,"page buttons are larger than View");
+        Check(up.x+up.size/2<center.x-center.size/2&&down.x-down.size/2>center.x+center.size/2,"page controls do not overlap View");
+        Check(Hit(up,1.f,.5625f,up.x+.5f,.5f-up.y/.5625f),"up button can be aimed at");
+        Check(Hit(down,1.f,.5625f,down.x+.5f,.5f-down.y/.5625f),"down button can be aimed at");
+    }
     return 0;
 }
