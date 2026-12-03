@@ -126,6 +126,7 @@
 #include "journal.h"
 #include "leather_menu.h"
 #include "stats_button.h"
+#include "stats_scroll.h"
 #include "menu_drop.h"
 #include "respec_button.h"
 #include "stash_buttons.h"
@@ -170,7 +171,7 @@
 #include "hit_reactions.h"
 
 namespace gamestate {bool CinemaPlaying();}
-namespace gamestate {bool FrontSettingsOpen();bool FrontOverlayOpen();bool CloseFrontSettings();bool FrontMultiplayerOpen();bool CloseFrontMultiplayer();}
+namespace gamestate {bool FrontOptionsOpen();bool CloseFrontOptions();bool StoneMenuOpen();bool FrontSettingsOpen();bool FrontOverlayOpen();bool CloseFrontSettings();bool FrontMultiplayerOpen();bool CloseFrontMultiplayer();}
 namespace gamestate {bool MenuOpen();uint32_t WeaponType();uint32_t HandsKey();uint32_t WeaponSet();uint32_t WeaponClass();uint32_t TwoHanded();uint64_t LocalPlayer();uint32_t MenuEpoch();int AttackWsm(int hand);}
 namespace gamecmd {void RequestPotion(int slot);void CancelPotion();}
 namespace gamestate {void MenuMap(bool wanted);uint32_t QuestNotices();bool NoticePanelOpen();bool NoticeText(int kind,char* out,uint32_t size);}
@@ -1187,6 +1188,7 @@ menus::ReleaseGate menuControls;
 menus::Navigation menuNavigation;
 menus::Pad nativeMenuPad;
 menus::LaserClick laserClick;
+statsscroll::Drag statsDrag;
 panels::ScrollGate panelScroll;
 bool rightMouseDown=false,controlDown=false,shiftDown=false;
 unsigned uiMissingFrames=0;
@@ -1201,6 +1203,9 @@ std::atomic<float> leatherMenuWidth{leather::DefaultMenuWidth},leatherTilt{leath
 bool leatherMode=false;
 // The tabbed menu's Advanced Stats button (stats_button.h): painted into the static
 // image; shown and lit this frame (MenuPointer); its press sends the game one View.
+bool menuAlertReady=false;
+bool statsPagesReady=false,statsPagesShown=false,statsPageCapture=false;
+int statsPageHover=-1;
 bool statsIconReady=false,statsShown=false,statsLit=false;
 statsbutton::Press statsPress;
 // The floating map's grab hint (grab_hint.h): its glows painted into the static image this session; its sign too.
@@ -1498,9 +1503,9 @@ void ClearInput() {
     wristHeading.Reset();compassFrame=false;mapZoom.Reset();wristMapLooked=wristMapLookedOnly=false;floatMapWant=floatMapPointed=false;floatMapFrame=0;
     panelinput::WorldInput(false);
     gamestate::MenuMap(false);
-    menuControls.Suspend();menuNavigation.Reset();nativeMenuPad={};laserClick={};panelinput::UseController();
+    menuControls.Suspend();menuNavigation.Reset();nativeMenuPad={};laserClick={};statsDrag.Reset();panelinput::UseController();
     stashInput.Reset();stashShown=false;stashPad=0;
-    statsPress.Reset();statsShown=statsLit=false;menuDrop.Reset();
+    statsPress.Reset();statsShown=statsLit=false;statsPagesShown=statsPageCapture=false;menuDrop.Reset();
     handControls.Suspend();
     bodyCalibration.Suspend();
     tCross.Reset();tCrossScan=false;tCrossAnswered=tCrossHostile=false;
@@ -2253,6 +2258,18 @@ leather::Art LoadLeather(std::vector<uint8_t>& rgba,std::wstring& from) {
     rgba=leather::PaintPlaceholder(art.width,art.height);from.clear();
     return art;
 }
+bool LoadMenuBadge(std::vector<uint8_t>& rgba,bool srgb,const wchar_t* name=L"menu-stat-add.rgba"){
+    HMODULE self=nullptr;wchar_t path[MAX_PATH]{};
+    if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        reinterpret_cast<LPCWSTR>(&LoadMenuBadge),&self))return false;
+    const DWORD n=GetModuleFileNameW(self,path,MAX_PATH);if(!n||n>=MAX_PATH)return false;
+    std::wstring file(path,n);const auto cut=file.find_last_of(L"\\/");if(cut==file.npos)return false;
+    file.resize(cut+1);file+=L"d2r_vr_icons\\";file+=name;
+    FILE* f=_wfopen(file.c_str(),L"rb");if(!f)return false;
+    std::vector<uint8_t> data(4+64*64*4);const auto got=std::fread(data.data(),1,data.size(),f);
+    const bool end=std::fgetc(f)==EOF;std::fclose(f);
+    return got==data.size()&&end&&menualerts::ParseArt(data,rgba,srgb,wcscmp(name,L"menu-stat-add.rgba")!=0);
+}
 // The painters' threads, and the pictures painted once into one static image
 // (panelatlas): false if it could not be made. The compass or the gameplay art
 // alone may be missing; their chains then stay none.
@@ -2290,6 +2307,12 @@ bool SetupStatic(DXGI_FORMAT eyeFormat) {
     }();
     // The tabbed menu's Advanced Stats button, plain and lit (stats_button.h); premultiplied, as its quad blends.
     const bool statsPainted=put(statsbutton::Paint(StatsSize,false),Stats)&&put(statsbutton::Paint(StatsSize,true),StatsLit);
+    std::vector<uint8_t> pageUp,pageDown;
+    const bool nativeSrgb=eyeFormat==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB||eyeFormat==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+    std::vector<uint8_t> badgePixels;
+    menuAlertReady=LoadMenuBadge(badgePixels,nativeSrgb)&&put(badgePixels,MenuAlert);
+    gamestate::MenuBadgeArtReady(menuAlertReady);
+    statsPagesReady=LoadMenuBadge(pageUp,nativeSrgb,L"stats-page-up.rgba")&&LoadMenuBadge(pageDown,nativeSrgb,L"stats-page-down.rgba")&&put(pageUp,StatsPage(0))&&put(pageDown,StatsPage(1));
     // Reset Skills & Stats: each face on the stone plaque, Reset and Confirm? lit as well.
     static_assert(RespecWidth==respecbutton::TexelWidth&&RespecHeight==respecbutton::TexelHeight&&
                   RespecPictures==respecbutton::Faces+2,"one atlas picture per face, two lit");
@@ -2866,7 +2889,28 @@ void MenuPointer(const menus::Pad& controls) {
     }
     // The multiplayer panel's box lengths a moment after a key (gamestate logs a change only): did it land?
 
-    const bool onButton=onStats||onRespec||stashHover>=0||onKeyboard;   // a stamped button: no game cursor, no game trigger
+    int32_t pageBounds[4]{};
+    statsPagesShown=statsPagesReady&&spatialReady&&!journalMode&&gamestate::AdvancedStatsRect(pageBounds);
+    statsPageHover=-1;
+    if(statsPagesShown&&aimTracked&&pointerHit&&!mouseDown&&!rightMouseDown){
+        for(int i=0;i<2;++i)if(statsbutton::Hit(statsbutton::PagePlace(surface.width,surface.height,i),surface.width,surface.height,hit.u,hit.v))statsPageHover=i;
+    }
+    if(!pressed)statsPageCapture=false;
+    const bool pageClick=uiActive&&focused&&statsPageHover>=0&&pressed&&!triggerWasDown;
+    if(pageClick){
+        statsPageCapture=true;
+        // Put the native wheel over the list, never over the external arrow.
+        RECT client{};
+        if(GetClientRect(gameWindow,&client)&&uiWidth&&uiHeight){
+            POINT point{LONG((pageBounds[0]+pageBounds[2]/2.f)*(client.right-1)/uiWidth),LONG((pageBounds[1]+pageBounds[3]/2.f)*(client.bottom-1)/uiHeight)};
+            if(ClientToScreen(gameWindow,&point)&&SetCursorPos(point.x,point.y)){
+                INPUT wheel{};wheel.type=INPUT_MOUSE;wheel.mi.dwFlags=MOUSEEVENTF_WHEEL;
+                wheel.mi.mouseData=DWORD((statsPageHover? -1:1)*8*WHEEL_DELTA);
+                SendInput(1,&wheel,sizeof wheel);
+            }
+        }
+    }
+    const bool onButton=onStats||onRespec||stashHover>=0||onKeyboard||statsPageHover>=0||statsPageCapture;   // a stamped button: no game cursor, no game trigger
     // An item on the game's cursor and a trigger pull begun off the menu's art (past or on the
     // hide, or the band's see-through margins): the pad's X, the controller menu's own Drop for
     // the item held (menu_drop.h). The tabbed menu (and its cube) only; never without an item on
@@ -2898,7 +2942,7 @@ void MenuPointer(const menus::Pad& controls) {
     menus::Pad navigation=controls;
     if(leatherMode&&leatherShown.load())navigation.lx=navigation.ly=navigation.rx=navigation.ry=0;
     if(onButton||statsPress.Held()||respecPress.Held()||stashInput.Held()||keyboardPress.Held()||dropOwns)navigation.rt=0;   // a button's or the drop's trigger is never the game's RT
-    nativeMenuPad=menuNavigation.Step(uiActive&&focused,navigation,pointerHit&&!onButton,hit.u,hit.v,mouseDown||rightMouseDown);
+    nativeMenuPad=menuNavigation.Step(uiActive&&focused,navigation,pointerHit&&!onButton,hit.u,hit.v,mouseDown||rightMouseDown||statsDrag.Held());
     nativeMenuPad.buttons|=stashPad;
     if(statsPress.Held())nativeMenuPad.buttons|=menus::Back;   // View: Advanced Stats (Start closes the menu)
     if(menuDrop.Down())nativeMenuPad.buttons|=menus::X;   // X: the controller menu's Drop for the item on the cursor
@@ -2907,7 +2951,7 @@ void MenuPointer(const menus::Pad& controls) {
     const bool laser=!menuNavigation.Native();
     if(!laser){
         panelinput::UseController();
-        // A's native hold action owns input, but does not hide the aiming ray.
+        // A/X native hold actions own input, but do not hide the aiming ray.
         // No mouse movement/click is dispatched until laser control resumes.
         if(!menuNavigation.LaserVisible())pointerVisible=pointerHit=keyboardPointer=false;
     }
@@ -2945,11 +2989,20 @@ void MenuPointer(const menus::Pad& controls) {
     }
     // On a button, or off the art with an item to drop, the dot shows and no game click is made there.
     const bool gamePointer=pointerHit&&!onButton&&!dropOwns&&!(offArt&&cursorItem);
+    int32_t statsBounds[4]{};const bool statsContent=gamestate::AdvancedStatsRect(statsBounds);
+    const statsscroll::Rect statsArea{statsBounds[0],statsBounds[1],statsBounds[2],statsBounds[3]};
+    const bool insideStats=gamePointer&&statsContent&&statsscroll::Hit(statsArea,fieldX,fieldY);
+    const bool statsGrip=leatherMode&&(controls.buttons&menus::RightBumper);
     const bool modifiers=active&&(gamePointer||mouseDown||rightMouseDown);
     PanelModifier(VK_CONTROL,modifiers&&controls.lt>140,controlDown);
-    PanelModifier(VK_SHIFT,modifiers&&!grabbing&&(controls.buttons&menus::RightBumper),shiftDown);
+    PanelModifier(VK_SHIFT,modifiers&&!grabbing&&!(statsGrip&&(insideStats||statsDrag.Held()))&&(controls.buttons&menus::RightBumper),shiftDown);
     laserClick.Step(pressed&&!grabbing&&!parkJump,(controls.buttons&menus::LeftBumper)!=0);   // a Jump's click the frame after
-    const auto edges=panelMouse.Step(active,gamePointer,laserClick.Left(),laserClick.Right());
+    const auto scroll=statsDrag.Step(active&&statsContent&&!grabbing&&!onButton&&!mouseDown&&!rightMouseDown,
+        insideStats||(statsDrag.Held()&&gamePointer),laserClick.Left()||statsGrip,float(fieldY),statsscroll::DragStep(statsArea.h));
+    if(scroll.wheel){INPUT wheel{};wheel.type=INPUT_MOUSE;wheel.mi.dwFlags=MOUSEEVENTF_WHEEL;
+        wheel.mi.mouseData=DWORD(scroll.wheel);
+        if(SendInput(1,&wheel,sizeof wheel)!=1)Say("Frame stats drag: scroll input refused");}
+    const auto edges=panelMouse.Step(active,gamePointer,laserClick.Left()&&!scroll.consume,laserClick.Right());
     panelinput::ItemHover(active,gamePointer,panelMouse.down[0]||panelMouse.down[1]);
     for(int i=0;i<2;++i) {
         bool& held=i?rightMouseDown:mouseDown;
@@ -4434,7 +4487,9 @@ void Input() {
         // menu, nothing: Escape there is Quit.
         const bool nameKeyboard=gamestate::KeyboardShown()&&!gamestate::KeyboardText();
         if(campfirePointer.load()&&down&&!boardBackWas&&!settingsOwned&&!settingsChord&&!nameKeyboard) {
-            if(gamestate::FrontSettingsOpen()) {
+            if(gamestate::FrontOptionsOpen()) {
+                Say(gamestate::CloseFrontOptions()?"Frame campfire: Right B - Options check changes and close":"Frame campfire: Options close unavailable");
+            } else if(gamestate::FrontSettingsOpen()) {
                 Say(gamestate::CloseFrontSettings()?"Frame campfire: Right B - closing the cog's panel (D2RLoaderSettingsPanel)":
                                                      "Frame campfire: Right B - the cog's panel could not be asked to close");
             } else if(gamestate::FrontMultiplayerOpen()) {
@@ -4493,7 +4548,7 @@ void Input() {
         }
     } else leatherStow.Reset();
     if(!settingsOwned&&!settingsChord)MenuPointer(laserPad(controls));
-    else {stashInput.Reset();stashShown=false;stashPad=0;menuDrop.Reset();nativeMenuPad={};menuNavigation.Reset();panelinput::UseController();pointerVisible=pointerHit=false;triggerWasDown=UiFloat(trigger,0)>.2f;cancelWasDown=Bool(secondary,0);}
+    else {stashInput.Reset();stashShown=false;stashPad=0;menuDrop.Reset();statsDrag.Reset();nativeMenuPad={};menuNavigation.Reset();panelinput::UseController();pointerVisible=pointerHit=false;triggerWasDown=UiFloat(trigger,0)>.2f;cancelWasDown=Bool(secondary,0);}
     // The native Back went to the game above; one it leaves unanswered closes the menu (leather::Back).
     if(leatherBack.Step(leatherMode&&!settingsOwned&&!settingsChord,(controls.buttons&menus::B)!=0,mouseDown||rightMouseDown,
                         gamestate::PanelChanges(),GetTickCount64())&&gamestate::CloseLeatherMenu())
@@ -5728,6 +5783,8 @@ void Input() {
     // Consume commands once, then use the same checked native dispatch as glyphs.
     {
         const auto at=GetTickCount64();
+        if((quickFresh&&quickSnapshot.voiceCharacter[0])||!gamestate::LocalPlayer())vrsettings::SelectLootCharacter(quickFresh?quickSnapshot.voiceCharacter.data():"",
+            quickFresh?quickSnapshot.skillClass:-1,quickFresh?quickSnapshot.voiceBank:0);
         if(voiceRuntime.SelectCharacter(settingsModel.voice,quickFresh?quickSnapshot.voiceCharacter.data():"",
                                        quickFresh?quickSnapshot.skillClass:-1,quickFresh?quickSnapshot.voiceBank:0)){
             voiceCatalogAt=0;++settingsModel.revision;
@@ -7842,7 +7899,7 @@ bool CopyUi(reshade::api::command_queue* rq) {
     // On the leather the game's translucent backdrop under the menu is taken out, so the hide
     // shows round the menu's art ([interactions] leather_backdrop=1 keeps it).
     const bool undim=leatherMode&&!leatherBackdrop.load();
-    if(!uiBlit.Render(device.Get(),e.commands.Get(),src,dest,opaqueMenuMode,false,0,0,1.f,1.f,0.f,0.f,0.f,0.f,undim?crop:nullptr)) {
+    if(!uiBlit.Render(device.Get(),e.commands.Get(),src,dest,opaqueMenuMode,false,(!chat&&gamestate::StoneMenuOpen())?64u:0u,0,1.f,1.f,0.f,0.f,0.f,0.f,undim?crop:nullptr)) {
         e.commands->Close();uiSupported=false;
         Say("Frame panels: conversion rejected; native flat menu fallback next frame");return true;
     }
@@ -8556,7 +8613,29 @@ void EndPair() {
             caption.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
         }
     }
+    std::array<XrCompositionLayerQuad,menualerts::Count> tabAlertQuads{};
+    if(book.subImage.swapchain&&menuAlertReady&&staticChain&&!journalMode){
+        const auto alerts=gamestate::MenuAlerts();const auto size=UiSurfaceSize();
+        const auto at=UiSurfacePose();const auto q=Q(at.orientation);const float unit=size.width/3840.f;
+        for(int i=0;i<menualerts::Count;++i){const auto m=alerts.marks[i];if(m.size<=0)continue;
+            const auto p=V(at.position)+math::Rotate(q,{(m.x-1920)*unit,size.height*.5f-m.y*unit,.0002f});
+            auto& quad=tabAlertQuads[i];quad.type=XR_TYPE_COMPOSITION_LAYER_QUAD;
+            motionQuad(quad,XrPose({p,q}),m.size*unit,m.size*unit,Rect(panelatlas::MenuAlert),staticChain);
+            quad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        }
+    }
     // The Advanced Stats button, a hair in front of the menu below its hint row (MenuPointer).
+    std::array<XrCompositionLayerQuad,2> statsPageQuads{};
+    if(book.subImage.swapchain&&statsPagesShown&&staticChain){
+        const auto size=UiSurfaceSize();const auto at=UiSurfacePose();const auto q=Q(at.orientation);
+        for(int i=0;i<2;++i){
+            const auto spot=statsbutton::PagePlace(size.width,size.height,i);
+            const auto p=V(at.position)+math::Rotate(q,{spot.x,spot.y,.001f});
+            auto& quad=statsPageQuads[i];quad.type=XR_TYPE_COMPOSITION_LAYER_QUAD;
+            motionQuad(quad,XrPose({p,q}),spot.size,spot.size,Rect(panelatlas::StatsPage(i)),staticChain);
+            quad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        }
+    }
     XrCompositionLayerQuad statsQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
     if(book.subImage.swapchain&&statsShown&&staticChain) {
         const auto size=UiSurfaceSize();const auto spot=statsbutton::Place(size.width,size.height);

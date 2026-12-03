@@ -39,11 +39,13 @@
 #include "journal_ui.h"
 #ifdef D2RVR_NATIVE_OPENXR
 #include "native_ui.h"
+#include "mp_frame_art.h"
 #include "../steamvr/desktop_mode.h"
 #endif
 #include "../steamvr/native_panels.h"
 #include "../steamvr/leather_menu.h"
 #include "../steamvr/stats_button.h"
+#include "../steamvr/stats_scroll.h"
 #include "../steamvr/respec_button.h"
 #include "../steamvr/stash_buttons.h"
 #include "../steamvr/vr_keyboard.h"
@@ -356,11 +358,21 @@ std::atomic<bool> g_keyboard{false}, g_keyboardText{false};
 // ClosePanel. So does D2RLoader's multiplayer panel (D2RLoaderMultiplayerPanel: Right B's Escape asked to
 // quit, owner's 2026-11-17 log) when nothing is over it. Anything else not of the menu itself (a dialog,
 // the game's options, character creation) gets Escape; with nothing over the menu B does nothing.
+std::atomic<bool> g_stoneMenu{false}, g_optionsBack{false};
 std::atomic<bool> g_frontSettings{false}, g_frontOver{false}, g_frontMultiplayer{false};
 std::atomic<uint32_t> g_keyboardEpoch{0},g_fieldEpoch{0};
 std::atomic<int> g_field{-1}; std::atomic<bool> g_scanPending{false};
 std::atomic<uint32_t> g_panelChanges{0};   // every panel opened or closed (leather::Back)
 std::atomic<bool> g_npcChoices{false};
+std::mutex g_tabAlertsMutex;
+framevr::menualerts::View g_tabAlertView;
+std::mutex g_statsRectMutex;
+framevr::statsscroll::Rect g_statsRect;
+uint64_t g_statsRectAt=0;
+std::atomic<bool> g_advancedStatsOpen{false};
+void ReadAdvancedStats();
+std::atomic<bool> g_menuBadgeArtReady{false};
+framevr::menualerts::State g_tabAlerts; // UI-thread only, separate from transient notice cards
 std::atomic<uint32_t> g_questNotices{0};   // quest updates while the notification panel is hidden
 std::atomic<bool> g_noticePanel{false};     // the native NotificationPanel is open (hidden or not)
 std::mutex noticeMutex;
@@ -715,6 +727,7 @@ void __cdecl ReadItems(const PluginContext* ctx, void* token) noexcept {
     PlayerHandle player = InvalidPlayerHandle;
     const bool havePlayer = g_inventory && g_inventory->getLocalPlayer(ctx, &player) == Inventory::Result::Success && player != InvalidPlayerHandle;
     g_player.store(havePlayer ? player : 0);
+    g_tabAlerts.Session(havePlayer?player:0);
 #ifdef D2RVR_NATIVE_OPENXR
     if(pcvrdesktop::Enabled())nativeui::CaptureDesktopPoseUnit(havePlayer?player:0);
 #endif
@@ -728,6 +741,7 @@ void __cdecl ReadItems(const PluginContext* ctx, void* token) noexcept {
     respec::Poll();   // Reset Skills & Stats: the minted token's native use (respec.cpp)
     panelinput::MaintainWorldController(havePlayer,g_menu.load()!=0);
     MaintainToolbar(ctx);
+    ReadAdvancedStats();
     ReadNoticeTexts();
     const auto now=GetTickCount64(),mapAt=g_menuMapAt.load();
     const bool mapWanted=mapAt&&now>=mapAt&&now-mapAt<400;
@@ -1000,7 +1014,38 @@ SharedEvents::UiMessageAction __cdecl OnUiMessage(const PluginContext* ctx, cons
     g_nameBox.Message(target, command, text);
     const auto oldEpoch=g_multiplayer.Epoch();const bool wasOpen=g_multiplayer.Open();
     g_multiplayer.Message(target, command, text);
+#ifdef D2RVR_NATIVE_OPENXR
+    if(!pcvrdesktop::Enabled()) {
+        if(target==framevr::keyboard::MultiplayerPanel::Channel || wasOpen!=g_multiplayer.Open() || (g_multiplayer.Open() && !strcmp(target,"PanelManager")))
+            mpframeart::mp.Sync(ctx,g_widgets,g_multiplayer.Shown());
+        static bool optionsOpen=false;
+        const bool prior=optionsOpen;
+        if(!strcmp(target,"PanelManager")) {
+            if(!strcmp(command,"UnloadAll")||!strcmp(command,"CloseAll")) optionsOpen=false;
+            if(!strcmp(text,"SettingsPanel")) {
+                if(!strcmp(command,"OpenPanel")||!strcmp(command,"OpenExclusivePanel"))optionsOpen=true;
+                if(!strcmp(command,"UnloadPanel")||!strcmp(command,"ClosePanel"))optionsOpen=false;
+            }
+        } else if(!strcmp(target,"FrontEndNavigation")&&(!strcmp(command,"ToGame")||!strcmp(command,"ToExit"))) optionsOpen=false;
+        static bool gearOpen=false;
+        if(!strcmp(target,"PanelManager")) {
+            const bool priorGear=gearOpen;
+            if(!strcmp(command,"UnloadAll")||!strcmp(command,"CloseAll"))gearOpen=false;
+            else if(!strcmp(text,"D2RLoaderSettingsPanel")) {
+                if(!strcmp(command,"OpenPanel")||!strcmp(command,"OpenExclusivePanel"))gearOpen=true;
+                else if(!strcmp(command,"UnloadPanel")||!strcmp(command,"ClosePanel"))gearOpen=false;
+            }
+            if(priorGear!=gearOpen || gearOpen)mpframeart::gear.Sync(ctx,g_widgets,gearOpen);
+        } else if(gearOpen && !strcmp(target,"D2RLoaderSettingsPanelMessage") && !strcmp(command,"SetWideItemDropEnabled")) {
+            // Cold open: the loader populates the gear controls after OpenPanel.
+            mpframeart::gear.Sync(ctx,g_widgets,true);
+        }
+        g_stoneMenu.store(optionsOpen||gearOpen||g_multiplayer.Shown());
+        if(prior!=optionsOpen || (optionsOpen&&!strcmp(target,"PanelManager")))mpframeart::options.Sync(ctx,g_widgets,optionsOpen);
+    }
+#endif
     if(oldEpoch!=g_multiplayer.Epoch()||wasOpen!=g_multiplayer.Open())g_field.store(-1);
+
     if (g_multiplayer.Open() && target == framevr::keyboard::MultiplayerPanel::Channel) TellMultiplayerPanel(command);
     CinemaMessage(target, command, text);
     {
@@ -1017,6 +1062,12 @@ SharedEvents::UiMessageAction __cdecl OnUiMessage(const PluginContext* ctx, cons
         g_keyboardEpoch.store(g_nameBox.Epoch() + g_multiplayer.Epoch());
     }
     if (strcmp(target, "PanelManager") == 0) {
+        if(!strcmp(text,"AdvancedStatsPanel")) {
+            if(!strcmp(command,"TogglePanel"))g_advancedStatsOpen.store(!g_advancedStatsOpen.load());
+            else if(!strcmp(command,"OpenPanel")||!strcmp(command,"OpenExclusivePanel"))g_advancedStatsOpen.store(true);
+            else if(!strcmp(command,"ClosePanel")||!strcmp(command,"UnloadPanel"))g_advancedStatsOpen.store(false);
+        }
+        if(!strcmp(command,"CloseAll")||!strcmp(command,"UnloadAll"))g_advancedStatsOpen.store(false);
         const bool before = g_menu.load() != 0;
         if (!strcmp(command, "OpenPanel") || !strcmp(command, "OpenExclusivePanel")) { if (*text) g_panels.insert(text); }
         else if (!strcmp(command, "ClosePanel") || !strcmp(command, "UnloadPanel")) g_panels.erase(text);
@@ -1032,6 +1083,7 @@ SharedEvents::UiMessageAction __cdecl OnUiMessage(const PluginContext* ctx, cons
             [](const auto& name){return framevr::panels::OpaqueBackground(name);}));
         g_leatherMenu.store(framevr::leather::OnSheet(g_panels));
         g_statsButton.store(framevr::statsbutton::Shown(g_panels));
+        if(std::any_of(g_panels.begin(),g_panels.end(),[](const auto& n){return n.starts_with("QuestLog");}))g_tabAlerts.VisitQuest();
         g_stashButtons.store(framevr::stashbuttons::Shown(g_panels));
         g_respecButton.store(framevr::respecbutton::Shown(g_panels));
         {
@@ -1047,6 +1099,7 @@ SharedEvents::UiMessageAction __cdecl OnUiMessage(const PluginContext* ctx, cons
                     if (n != framevr::keyboard::MultiplayerPanel::Panel) overMultiplayer = true;
                 }
             g_frontOver.store(over);
+            g_optionsBack.store(g_panels.count("SettingsPanel") && !std::any_of(g_panels.begin(),g_panels.end(),[](const std::string& n){return n.find("Modal")!=std::string::npos || n=="DropdownListContents" || n=="D2RLoaderSettingsPanel";}));
             g_frontSettings.store(g_panels.count("D2RLoaderSettingsPanel") != 0);
             g_frontMultiplayer.store(g_panels.count(std::string(framevr::keyboard::MultiplayerPanel::Panel)) != 0 && !overMultiplayer);
         }
@@ -1086,6 +1139,9 @@ SharedEvents::UiMessageAction __cdecl OnUiMessage(const PluginContext* ctx, cons
     // in the same UI tick (2026-10 logs); a queued one finds the panel open.
     // The journal may set the alert for its own reasons, so only an alert
     // beside the open panel counts, and none while the journal is up.
+    if(!strcmp(target,"QuestLogPanelMessage")&&!strcmp(command,"SetQuestAlert"))
+        g_tabAlerts.QuestAlert(std::any_of(g_panels.begin(),g_panels.end(),
+            [](const auto& n){return n.starts_with("QuestLog");}));
     if(!strcmp(target,"QuestLogPanelMessage")&&!strcmp(command,"SetQuestAlert")&&hud::NativeToolbarHidden()&&
        g_panels.count("NotificationPanel")&&std::none_of(g_panels.begin(),g_panels.end(),
            [](const std::string& name){return name.find("QuestLog")!=std::string::npos;}))
@@ -1167,6 +1223,7 @@ template <class S> const S* Query(const PluginContext* ctx) {
 void Init(const PluginContext* ctx) {
     g_ctx = ctx;
 #ifdef D2RVR_NATIVE_OPENXR
+    if(!pcvrdesktop::Enabled())mpframeart::Init(ctx);
     interactionstate::Init(ctx);
     targetlock::Init(ctx);
     respec::Init(ctx);
@@ -1299,6 +1356,79 @@ bool OpaqueMenuOpen(){return g_opaqueMenu.load();}
 bool UpperBandMenuOpen(){return g_upperBandMenu.load();}
 bool LeatherMenuOpen(){return g_leatherMenu.load();}
 bool StashButtonsShown(){return g_stashButtons.load();}
+// All WidgetHandle values stay inside the SDK. Draw the persistent marks as
+// small XR layers so the loader's tab scissor cannot crop the overhanging +.
+void MenuBadgeArtReady(bool ready){g_menuBadgeArtReady.store(ready);}
+void MenuPoints(uint64_t session,int stats,int skills) {
+    using namespace framevr::menualerts;
+    g_tabAlerts.Session(session);View view;view.session=session;
+#ifdef D2RVR_NATIVE_OPENXR
+    if(session&&hud::NativeToolbarHidden()&&g_leatherMenu.load()&&g_panels.count("UISwitcher")&&
+       g_widgets&&g_widgets->findPanel&&g_widgets->findWidget&&g_widgets->getWidgetRect&&g_widgets->setWidgetVisible) {
+        Widgets::WidgetHandle panel=0,anchor=0,container=0,viewport=0,bar=0;
+        auto child=[&](auto parent,const char* name,auto& out){return g_widgets->findWidget(g_ctx,parent,name,&out)==Widgets::Result::Success;};
+        auto rect=[&](auto widget,Rect& out){Widgets::Rect r{};if(g_widgets->getWidgetRect(g_ctx,widget,&r)!=Widgets::Result::Success)return false;
+            out={r.x,r.y,r.width,r.height};return true;};
+        Rect a{},c{},v{},b{};
+        if(g_widgets->findPanel(g_ctx,"ControllerOverlay",&panel)==Widgets::Result::Success&&
+           child(panel,"Anchor",anchor)&&child(anchor,"TopTabsContainer",container)&&
+           child(container,"UISwitcherTabs",bar)&&rect(anchor,a)&&rect(container,c)&&rect(bar,b)) {
+            // Older loader versions have no viewport wrapper.
+            if(child(container,"D2RLoaderControllerTabViewport",viewport)){if(!rect(viewport,v))v={};}
+            else v={0,0,c.w,c.h};
+            const auto pending=g_tabAlerts.Pending(stats,skills);unsigned wanted=0,shown=0;
+            for(int i=0;i<Count;++i) {
+                if(pending[i])wanted|=1u<<i;
+                char name[24];std::snprintf(name,sizeof name,"Image%d",Tab[i]);
+                Widgets::WidgetHandle tab=0,icon=0;Rect t{};
+                if(!child(bar,name,tab)||!rect(tab,t))continue;
+                if(pending[i])view.marks[i]=Place(a,c,v,b,t);
+                // Hide the native duplicate only once we can supply its replacement.
+                if(g_menuBadgeArtReady.load()&&Place(a,c,v,b,t).size>0&&child(tab,"Indicator",icon))g_widgets->setWidgetVisible(g_ctx,icon,false);
+                if(view.marks[i].size>0)shown|=1u<<i;
+            }
+            view.at=GetTickCount64();
+            static unsigned previous=~0u;const unsigned status=wanted|(shown<<Count);
+            if(previous!=status){previous=status;char line[140];std::snprintf(line,sizeof line,
+                "Frame menu alerts: pending=%u placed=%u (quest=1 character=2 skills=4)",wanted,shown);Log(line);}
+        }
+    }
+#endif
+    std::lock_guard lock(g_tabAlertsMutex);g_tabAlertView=view;
+}
+framevr::menualerts::View MenuAlerts(){
+    std::lock_guard lock(g_tabAlertsMutex);
+    if(!g_leatherMenu.load()||!g_player.load()||g_tabAlertView.session!=g_player.load()||
+       !g_tabAlertView.at||GetTickCount64()-g_tabAlertView.at>650)return {};
+    return g_tabAlertView;
+}
+namespace {
+void ReadAdvancedStats(){
+    framevr::statsscroll::Rect result{};
+#ifdef D2RVR_NATIVE_OPENXR
+    if(g_leatherMenu.load()&&g_advancedStatsOpen.load()&&g_widgets&&g_widgets->findPanel&&g_widgets->findWidget&&g_widgets->getWidgetRect){
+        Widgets::WidgetHandle panel=0,list=0;Widgets::Rect p{},r{};
+        if(g_widgets->findPanel(g_ctx,"AdvancedStatsPanel",&panel)==Widgets::Result::Success&&
+           g_widgets->findWidget(g_ctx,panel,"ListContainer",&list)==Widgets::Result::Success&&
+           g_widgets->getWidgetRect(g_ctx,panel,&p)==Widgets::Result::Success&&
+           g_widgets->getWidgetRect(g_ctx,list,&r)==Widgets::Result::Success){
+            result=framevr::statsscroll::NativeContent({p.x,p.y,p.width,p.height},{r.x,r.y,r.width,r.height},
+                framevr::resolution::UiSize(0));
+        }
+    }
+#endif
+    std::lock_guard lock(g_statsRectMutex);
+    if(std::memcmp(&g_statsRect,&result,sizeof result)){
+        char line[140];std::snprintf(line,sizeof line,"Frame stats drag: content pixels %d,%d %dx%d",result.x,result.y,result.w,result.h);Log(line);
+    }
+    g_statsRect=result;g_statsRectAt=GetTickCount64();
+}
+}
+bool AdvancedStatsRect(int32_t out[4]){
+    std::lock_guard lock(g_statsRectMutex);
+    if(!g_leatherMenu.load()||!g_advancedStatsOpen.load()||!g_player.load()||!g_statsRect.h||GetTickCount64()-g_statsRectAt>650)return false;
+    out[0]=g_statsRect.x;out[1]=g_statsRect.y;out[2]=g_statsRect.w;out[3]=g_statsRect.h;return true;
+}
 bool StatsButtonShown(){return g_statsButton.load();}
 bool CursorItemHeld(){return g_cursorItem.load()&&GetTickCount64()-g_cursorItemAt.load()<600;}
 uint64_t CursorItemReadAt(){return g_cursorItemAt.load();}
@@ -1310,6 +1440,7 @@ bool RespecButtonShown(){return false;}   // the reset engine is in the native O
 uint32_t PanelChanges(){return g_panelChanges.load();}
 bool KeyboardShown(){return g_keyboard.load();}
 bool KeyboardText(){return g_keyboardText.load();}
+bool StoneMenuOpen(){return g_stoneMenu.load();}
 bool FrontSettingsOpen(){return g_frontSettings.load();}
 bool FrontOverlayOpen(){return g_frontOver.load();}
 bool FrontMultiplayerOpen(){return g_frontMultiplayer.load();}
@@ -1514,7 +1645,10 @@ void __cdecl DispatchFrontClose(const PluginContext* ctx,void* user) noexcept {
     if(!g_widgets||!g_widgets->dispatchUiAction||!user)return;
     const char* name=static_cast<const char*>(user);
     Widgets::UiAction action{};action.structSize=sizeof action;
-    action.target="PanelManager";action.text=name;action.command="ClosePanel";
+    if(!strcmp(name,"SettingsPanel")){
+        if(!g_optionsBack.load())return;
+        action.target="SettingsPanelMessage";action.command="CheckChanges";action.text="Close";
+    }else{action.target="PanelManager";action.text=name;action.command="ClosePanel";}
     const auto result=g_widgets->dispatchUiAction(ctx,&action);
     char line[160];snprintf(line,sizeof line,"gamestate: Right B on the main menu - ClosePanel %s (result %u)",name,unsigned(result));Log(line);
 }
@@ -1522,6 +1656,8 @@ bool CloseFrontPanel(const char* name) {
     return g_ctx&&g_threads&&g_threads->runOnUiThread&&g_widgets&&g_widgets->dispatchUiAction&&
         g_threads->runOnUiThread(g_ctx,&DispatchFrontClose,const_cast<char*>(name))==Threads::Result::Success;
 }
+bool FrontOptionsOpen(){return g_optionsBack.load();}
+bool CloseFrontOptions(){return CloseFrontPanel("SettingsPanel");}
 bool CloseFrontSettings(){return CloseFrontPanel("D2RLoaderSettingsPanel");}
 bool CloseFrontMultiplayer(){return CloseFrontPanel("D2RLoaderMultiplayerPanel");}
 // What the multiplayer panel's boxes hold (the names D2RCore gives them), as lengths only - never the

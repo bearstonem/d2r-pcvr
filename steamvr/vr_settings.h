@@ -29,7 +29,7 @@ enum class View : uint8_t { Presets, Combat, Targeting, Shield, Monsters, Physic
 constexpr int MaxRailGroups=8;
 enum Key { Motion, Seated, Dominant, Snap, TurnSpeed, Waist, BeltForward,
            Foveation, Sky, Fog, Ceiling, DrawDistance, ObjectDistance,
-           EyeHeight, ArmSpan, BodyCalibration, SkillGestures, WristMap, WristCompass, ControllerLabels, WeaponSkillIndicators, PlanarSpellAim, VitalsLocation, CriticalAlerts, RenderResolution, NavigationLocation, SmoothTurn, OrdinaryMobBars, MenuDistance, TooltipTiming, ProjectileAimAssist, MeleeHitSpeed, VitalsTilt, HapticStrength, HapticMelee, HapticBowDraw, HapticBowRelease, HapticSpell, HapticInteraction, HapticAlert, HapticShortMelee, BloodVisor, BloodWipe, MeleeThrustSpeed, LootLabelSize, CompanionCounts, StrainVignette, OfflinePlayers, ShieldBashSpeed, DesktopOneEye, MapTopDown, MapRotate, FoveationStrength, StereoRendering, DeferGpuWait, TargetHighlight, HeartbeatStart, SpellLock, StaffPoint, LandingCircles, GroundAim, AimHighlights, HighlightRight, HighlightLeft, EnemySight, BowLaser, ThrowLift, BottlePhysics, PropPhysics, CompanionAi, ShieldGrip, ShieldOut, ShieldUp, ShieldFollow, ShieldRoll, AimFollowsView, CompanionTactical, LeftHandStrikes, TorchFlame, FrameGeneration, FrameGenPreset, FrameGenScale, RunSpeed, RunWalkToggle, BodyPhysics, BigObjectDistance, FogDistance, LeatherMenu, LootBeamUnique, LootBeamSet, LootBeamRare, LootBeamRunes, LootBeamBrightness, CeilingTorches, ArcaneDecay, ArcaneFade, ManaThreshold, ArcaneIntensity, GlyphDraw, GlyphCircle, GlyphTriangle, GlyphSquare, GlyphLightning, GlyphSpiral, GlyphV, GlyphStar, GlyphWave, LootPick, MotionsOff, MotionsPaladinOff, MotionsDruidOff, MotionsAmazonOff, MotionsNecromancerOff, MotionsBarbarianOff, MotionsAssassinOff, MotionsWarlockOff, GlyphDrawSecond, GlyphLeftCircle, GlyphLeftTriangle, GlyphLeftSquare, GlyphLeftLightning, GlyphLeftSpiral, GlyphLeftV, GlyphLeftStar, GlyphLeftWave, SpellHandLight, MeleeReach, WalkDirection, RoomSteps, LightRadiusBoost, WeaponHeft, BowBash, AimWithEyes, MercPotionAssist, ClickToDrink, SkillCooldowns, SummonRangeMultiplier, TCrossCalibrate, LookAtYou, ReverbEcho, HitStagger, HitKnockback, HapticSurfaces, HapticHeartbeat, LeftHanded, HeldCollisions, HeldWorldCollisions, LeftHandedSticks, PropHeft, FloatingMapBackground, MapGrabHint, PlayerAuraVisual, SummonAuraVisual, IceArmorVisual, CycloneArmorVisual, BoneArmorVisual, PlayerShoutVisual, SummonShoutVisual, SubscriptionRings, PsychicWardVisual, AssassinChargesVisual, ControllerMenuSize, AllyHealthBars, DetachedMapPlacement, GroundMapSize, GroundMapDistance, TeleportSkillAiming, LootBeamRuneMin, Count };
+           EyeHeight, ArmSpan, BodyCalibration, SkillGestures, WristMap, WristCompass, ControllerLabels, WeaponSkillIndicators, PlanarSpellAim, VitalsLocation, CriticalAlerts, RenderResolution, NavigationLocation, SmoothTurn, OrdinaryMobBars, MenuDistance, TooltipTiming, ProjectileAimAssist, MeleeHitSpeed, VitalsTilt, HapticStrength, HapticMelee, HapticBowDraw, HapticBowRelease, HapticSpell, HapticInteraction, HapticAlert, HapticShortMelee, BloodVisor, BloodWipe, MeleeThrustSpeed, LootLabelSize, CompanionCounts, StrainVignette, OfflinePlayers, ShieldBashSpeed, DesktopOneEye, MapTopDown, MapRotate, FoveationStrength, StereoRendering, DeferGpuWait, TargetHighlight, HeartbeatStart, SpellLock, StaffPoint, LandingCircles, GroundAim, AimHighlights, HighlightRight, HighlightLeft, EnemySight, BowLaser, ThrowLift, BottlePhysics, PropPhysics, CompanionAi, ShieldGrip, ShieldOut, ShieldUp, ShieldFollow, ShieldRoll, AimFollowsView, CompanionTactical, LeftHandStrikes, TorchFlame, FrameGeneration, FrameGenPreset, FrameGenScale, RunSpeed, RunWalkToggle, BodyPhysics, BigObjectDistance, FogDistance, LeatherMenu, LootBeamUnique, LootBeamSet, LootBeamRare, LootBeamRunes, LootBeamBrightness, CeilingTorches, ArcaneDecay, ArcaneFade, ManaThreshold, ArcaneIntensity, GlyphDraw, GlyphCircle, GlyphTriangle, GlyphSquare, GlyphLightning, GlyphSpiral, GlyphV, GlyphStar, GlyphWave, LootPick, MotionsOff, MotionsPaladinOff, MotionsDruidOff, MotionsAmazonOff, MotionsNecromancerOff, MotionsBarbarianOff, MotionsAssassinOff, MotionsWarlockOff, GlyphDrawSecond, GlyphLeftCircle, GlyphLeftTriangle, GlyphLeftSquare, GlyphLeftLightning, GlyphLeftSpiral, GlyphLeftV, GlyphLeftStar, GlyphLeftWave, SpellHandLight, MeleeReach, WalkDirection, RoomSteps, LightRadiusBoost, WeaponHeft, BowBash, AimWithEyes, MercPotionAssist, ClickToDrink, SkillCooldowns, SummonRangeMultiplier, TCrossCalibrate, LookAtYou, ReverbEcho, HitStagger, HitKnockback, HapticSurfaces, HapticHeartbeat, LeftHanded, HeldCollisions, HeldWorldCollisions, LeftHandedSticks, PropHeft, FloatingMapBackground, MapGrabHint, PlayerAuraVisual, SummonAuraVisual, IceArmorVisual, CycloneArmorVisual, BoneArmorVisual, PlayerShoutVisual, SummonShoutVisual, SubscriptionRings, PsychicWardVisual, AssassinChargesVisual, ControllerMenuSize, AllyHealthBars, DetachedMapPlacement, GroundMapSize, GroundMapDistance, TeleportSkillAiming, LootBeamRuneMin, LootBeamMagicBrightness, LootBeamJewels, LootBeamSmallCharms, LootBeamLargeCharms, LootBeamGrandCharms, LootBeamBaseBrightness, LootBeamArmor, LootBeamWeapons, LootBeamHelms, LootBeamShields, Count };
 // One bit per setting, 256 wide: four words, since MSVC has no wider integer.
 // (128 until 2026-11-08, when 126 were in use and more rows were coming.)
 
@@ -329,6 +329,16 @@ inline constexpr std::array<Definition,Count> Definitions{{
     {"Ground map distance", "Distance ahead to the centre of the floor map",L"interactions",L"ground_map_distance_cm",250,150,400,10},
     {"Movement skill aiming", "Aim Teleport, Leap, Leap Attack, Blade Warp and Whirlwind with the selected grip", L"gameplay",L"teleport_skill_aiming",0,0,2,1},
     {"High runes start at", "Lowest rune included by the High rune filter",L"loot",L"rune_min",26,1,33,1},
+    {"Magic find beams", "Saved separately for each character",L"loot",L"beams_magic_brightness",100,10,100,10},
+    {"Blue jewels", "Saved separately for each character",L"loot",L"beams_jewels",0,0,1,1},
+    {"Small charms", "Saved separately for each character",L"loot",L"beams_small_charms",0,0,1,1},
+    {"Large charms", "Saved separately for each character",L"loot",L"beams_large_charms",0,0,1,1},
+    {"Grand charms", "Saved separately for each character",L"loot",L"beams_grand_charms",0,0,1,1},
+    {"Socketed base beams", "Saved separately for each character",L"loot",L"beams_base_brightness",100,10,100,10},
+    {"Body armor", "Saved separately for each character",L"loot",L"beams_armor",0,0,1,1},
+    {"Weapons", "Saved separately for each character",L"loot",L"beams_weapons",0,0,1,1},
+    {"Helms", "Saved separately for each character",L"loot",L"beams_helms",0,0,1,1},
+    {"Shields", "Saved separately for each character",L"loot",L"beams_shields",0,0,1,1},
 }};
 using Values=std::array<float,Count>;
 // The setting holding the skill on glyph shape i (glyph_recognizer.h order): the right hand's (0), or the left's (1).
@@ -395,8 +405,8 @@ inline float EffectiveSnapAngle(float snap,float smooth){return SmoothTurning(sn
 inline ChangeMask Changed(const Values& a,const Values& b){ChangeMask mask=0;for(int i=0;i<Count;++i)if(std::fabs(a[i]-b[i])>.0001f)mask|=ChangeMask{1}<<i;return mask;}
 inline bool Conflict(const Values& current,const Values& base,ChangeMask mask){return (Changed(current,base)&mask)!=0;}
 enum class Result { None, Saving, Saved, Failed, Conflict };
-struct Snapshot {Values values=Defaults();bool ready=false,offlineDifficultyAvailable=false;uint64_t sequence=0,revision=0;Result result=Result::None;};
-struct Request {Values base{},values{};ChangeMask changed=0;uint64_t sequence=0;};
+struct Snapshot {Values values=Defaults();bool ready=false,offlineDifficultyAvailable=false;uint64_t sequence=0,revision=0;Result result=Result::None;uint64_t lootProfile=0;};
+struct Request {Values base{},values{};ChangeMask changed=0;uint64_t sequence=0,lootProfile=0;};
 struct Rect {
     int x,y,w,h;
     bool Contains(float px,float py)const{return px>=x&&px<x+w&&py>=y&&py<y+h;}
@@ -663,7 +673,7 @@ public:
     int morePage=0;                 // the More view's page (8 rows a page; layout::Press turns it)
     Context context;   // the character: SetContext each frame while open
     Result result=Result::None;
-    uint64_t revision=0;
+    uint64_t revision=0,lootProfile=0;
     const Values& Get()const{return draft;}
     // ---- the menu's state (layout::Press drives it) ----
     View view=View::Guide;          // the view shown; the panel opens on the Controller guide, as main opens on Controls
@@ -705,7 +715,7 @@ public:
     // to the Guide, page 1, and every group to its first page. A kept view with
     // nothing to show any more (More once it has no rows) falls back: layout::SettleView.
     void Open(const Snapshot& s){
-        open=true;base=draft=s.values;ready=s.ready;offlineDifficultyAvailable=s.offlineDifficultyAvailable;result=s.result;serial=std::max(serial,s.sequence);pending=s.result==Result::Saving?s.sequence:0;
+        lootProfile=s.lootProfile;open=true;base=draft=s.values;ready=s.ready;offlineDifficultyAvailable=s.offlineDifficultyAvailable;result=s.result;serial=std::max(serial,s.sequence);pending=s.result==Result::Saving?s.sequence:0;
         confirmClose=false;confirmAt=0;undoResetUntil=undoResetAt=0;beforeReset={};resetKeys=0;focusKey=-1;pickedPreset=-1;closeWhenSaved=false;popoverKey=-1;popoverAt=0;
         ++revision;
     }
@@ -713,6 +723,7 @@ public:
     void Close(){open=false;confirmClose=false;undoResetUntil=0;closeWhenSaved=false;popoverKey=-1;++revision;}
     void Observe(const Snapshot& s){
         if(!open)return;
+        if(lootProfile!=s.lootProfile){Open(s);return;}
         if(offlineDifficultyAvailable!=s.offlineDifficultyAvailable){offlineDifficultyAvailable=s.offlineDifficultyAvailable;++revision;}
         if(pending){
             if(s.sequence==pending&&s.result!=Result::Saving){
@@ -752,7 +763,7 @@ public:
         }
         if(hit.kind==Kind::Apply&&Dirty()){
             pending=++serial;result=Result::Saving;++revision;
-            return {base,draft,Changed(base,draft),pending};
+            return {base,draft,Changed(base,draft),pending,lootProfile};
         }
         return {};
     }

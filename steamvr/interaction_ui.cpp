@@ -98,13 +98,15 @@ const std::vector<uint8_t>& HandWheelArt() {
 bool KnownVital(bool known,float value,float maximum) {
     return known&&std::isfinite(value)&&std::isfinite(maximum)&&maximum>0&&value>=0;
 }
-void DrainOrb(std::vector<uint8_t>& rgba,bool mana,bool known,float value,float maximum) {
+void DrainOrb(std::vector<uint8_t>& rgba,bool mana,bool known,float value,float maximum,const orbs::Status& status) {
     // Measured glass interiors in the generated sprite, after 512x256 scaling.
     // Only glass is changed: carved frames/figures retain their original colors.
     const float cx=mana?364.0f:147.8f,cy=125.0f,rx=57.5f,ry=56.5f;
     const float fraction=KnownVital(known,value,maximum)?std::clamp(value/maximum,0.f,1.f):0;
-    if(fraction>=1)return;
+    const bool poisoned=known&&status.known&&status.poisoned&&!mana;
+    if(fraction>=1&&!poisoned)return;
     const float level=cy+ry-2*ry*fraction;
+    const float preview=cy+ry-2*ry*(KnownVital(known,value,maximum)?orbs::Preview(status,mana,fraction):fraction);
     for(int y=66;y<184;++y)for(int x=int(cx-rx-2);x<int(cx+rx+2);++x) {
         const float dx=(x+.5f-cx)/rx,dy=(y+.5f-cy)/ry;
         const float radius=std::sqrt(dx*dx+dy*dy);
@@ -114,12 +116,14 @@ void DrainOrb(std::vector<uint8_t>& rgba,bool mana,bool known,float value,float 
         // fringe, while leaving the neutral metal/stone (and any inset hands).
         const bool glass=radius<.92f||(radius<1.045f&&dominant>other+10);
         if(!glass||!p[3])continue;
+        if(poisoned)orbs::Poison(p);
         if(fraction==0||y+.5f<level) {
-            const float shade=p[0]*.2126f+p[1]*.7152f+p[2]*.0722f;
-            p[0]=uint8_t(7+shade*.21f);p[1]=uint8_t(9+shade*.23f);p[2]=uint8_t(12+shade*.26f);
+            // Native preview opacity: life .35, mana .5. Only the recovery
+            // band is translucent; the actual liquid stays fully saturated.
+            orbs::Empty(p,y+.5f>=preview?(mana?.5f:.35f):0.f);
         } else if(y+.5f<level+1.0f) {
             // A one-pixel meniscus makes the live level legible at wrist size.
-            for(int c=0;c<3;++c)p[c]=uint8_t(std::min(255,int(p[c])+((c==(mana?2:0))?45:12)));
+            for(int c=0;c<3;++c)p[c]=uint8_t(std::min(255,int(p[c])+((c==(mana?2:poisoned?1:0))?45:12)));
         }
     }
 }
@@ -679,8 +683,8 @@ std::vector<uint8_t> Paint(const Snapshot& s,const Output& o,int selection,const
     }
     auto wristArt=WristArt();
     if(!wristArt.empty()) {
-        DrainOrb(wristArt,false,s.vitalsKnown,s.health,s.maxHealth);
-        DrainOrb(wristArt,true,s.vitalsKnown,s.mana,s.maxMana);
+        DrainOrb(wristArt,false,s.vitalsKnown,s.health,s.maxHealth,s.orbStatus);
+        DrainOrb(wristArt,true,s.vitalsKnown,s.mana,s.maxMana,s.orbStatus);
         GdiFlush();auto* dst=static_cast<uint8_t*>(bits);
         for(int y=0;y<256;++y)for(int x=0;x<512;++x) {
             const auto* p=&wristArt[(y*512+x)*4];auto* d=&dst[((y+768)*size+x+512)*4];

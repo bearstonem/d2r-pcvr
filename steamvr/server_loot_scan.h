@@ -7,7 +7,8 @@ namespace framevr::serverloot {
 // values escape. This read-only report must never authorize game mutations.
 template<class Read,class Level,class Rune>
 int Scan(uintptr_t game,uintptr_t viewer,uint32_t player,const lootbeams::Wanted& wanted,
-         std::array<lootbeams::Lying,lootbeams::MaxBeams>& out,Read read,Level level,Rune rune) {
+         std::array<lootbeams::Lying,lootbeams::MaxBeams>& out,Read read,Level level,Rune rune,
+         lootbeams::Beam (*classify)(uintptr_t,uint32_t,uint32_t,const lootbeams::Wanted&)=nullptr) {
  out={};
  auto get=[&](uintptr_t a,auto&v){return a>=0x10000&&a<=UINTPTR_MAX-sizeof v&&read(a,&v,sizeof v);};
  uint32_t h[4]{};uintptr_t back=0,path=0;uint16_t hero[4]{};
@@ -23,7 +24,7 @@ int Scan(uintptr_t game,uintptr_t viewer,uint32_t player,const lootbeams::Wanted
   if(header[0]==4&&header[2]&&lootbeams::OnFloor(header[3])&&get(unit+0xd8,owner)&&owner==game&&
      get(unit+0x10,data)&&get(data,quality)&&get(unit+0x38,p)&&get(p+0x10,x)&&get(p+0x14,y)&&
      x>=0&&x<=65535&&y>=0&&y<=65535&&lootbeams::InRange(x,y,hero[1],hero[3])&&level(unit)==area){
-   const auto beam=lootbeams::Classify(quality,rune(header[1]),wanted);
+   const auto beam=classify?classify(unit,header[1],quality,wanted):lootbeams::Classify(quality,rune(header[1]),wanted);
    bool duplicate=false;for(size_t i=0;i<count;++i)if(out[i].id==header[2])duplicate=true;
    if(beam!=lootbeams::Beam::None&&!duplicate){
     std::array<lootbeams::Lying,lootbeams::MaxBeams+1> candidates{};

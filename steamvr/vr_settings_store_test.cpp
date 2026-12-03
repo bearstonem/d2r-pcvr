@@ -595,6 +595,18 @@ int main(){
     Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"rune choices save through Apply");
     Check(Int(path,L"loot",L"rune_min")==30&&Int(path,L"loot",L"beams_runes")==2&&
           vrsettings::Read().values[LootBeamRuneMin]==30&&vrsettings::Read().values[LootBeamRunes]==2,"Ber cutoff and All mode persist independently");
+
+    vrsettings::SelectLootCharacter("Barb",4,2);vrsettings::Poll(name);
+    Check(vrsettings::Read().values[LootBeamJewels]==0&&vrsettings::Read().values[LootBeamArmor]==0,"new character filters default off");
+    model.Open(vrsettings::Read());model.Set(LootBeamJewels,1);model.Set(LootBeamSmallCharms,1);model.Set(LootBeamShields,1);
+    request=model.Click({Kind::Apply});Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"character filters save");
+    const auto stale=request;
+    vrsettings::SelectLootCharacter("Sorc",1,2);vrsettings::Poll(name);
+    Check(!vrsettings::Submit(stale),"old character request cannot save into new character");
+    Check(vrsettings::Read().values[LootBeamJewels]==0&&vrsettings::Read().values[LootBeamShields]==0,"second character isolated");
+    vrsettings::SelectLootCharacter("Barb",4,2);vrsettings::Poll(name);
+    Check(vrsettings::Read().values[LootBeamJewels]==1&&vrsettings::Read().values[LootBeamSmallCharms]==1&&vrsettings::Read().values[LootBeamShields]==1,"first character restored");
+    vrsettings::SelectLootCharacter("",-1,0);vrsettings::Poll(name);
     model.Open(vrsettings::Read());model.Click({Kind::Change,Motion,-1});request=model.Click({Kind::Apply});
     Check(DeleteFileW(name)&&vrsettings::Submit(request)&&!vrsettings::Poll(name),"missing file fails safely");
     Check(!vrsettings::Read().ready&&vrsettings::Read().result==Result::Failed,"failure status published");

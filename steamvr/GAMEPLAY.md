@@ -1593,8 +1593,8 @@ and trigger/button melee were:
     Struck monsters; `[gameplay] hit_stagger` and `hit_knockback`, both 1 by
     default; `hit_reactions.h`): the game makes a struck monster flinch only when
     one hit takes a large share of its life, so most solid strokes drew nothing.
-    A stroke that carries its reactions (the next item: full cycle, would have
-    hit, first creature) now also carries its **force**: how committed the hand's
+    A stroke that carries its reactions (the next item: full cycle, first
+    creature) now also carries its **force**: how committed the hand's
     stroke was (its brisk travel, full at 35 cm) x (50% + 50% of the weapon's
     weight, `weapon_heft.h` Weight, read whatever Weapon heft is set to) x the
     stroke's damage share. At 0.5 the monster **staggers** (the game's hit
@@ -1611,11 +1611,17 @@ and trigger/button melee were:
     knockback's direction following the swing (the game pushes away from the
     hero) and corpses falling along the blow.
   - **Monster reactions and the stroke's share** (Cal, 2026-10-30): a monster
-    flinches only when it should. A contact that would have missed, or a stroke
-    without on-hit effects (not a full cycle, a cleave follow-up, a trigger hit
-    inside a swing's cycle), lands its scaled damage but the monster does not
-    react: no hit recovery, knockback or soft-hit reaction, and Lightning
-    Enchanted's on-hit bolts don't fire. A monster's Thorns aura and Iron Maiden
+    flinches only when it should. A stroke without on-hit effects (not a full
+    cycle, a cleave follow-up, a trigger hit inside a swing's cycle) lands its
+    scaled damage but the monster does not react: no hit recovery, knockback or
+    soft-hit reaction, and Lightning Enchanted's on-hit bolts don't fire. A
+    swing the native roll would have missed lands its damage too, and since
+    December 2 (owner: such a hit "gets no reaction") the monster reacts to it
+    as to one that hit: the game's own flinch, the stroke's stagger or
+    knockback, and with them Lightning Enchanted's bolts. It loses only a
+    weapon's knockback proc, with its other on-hit effects (the would-have-hit
+    gate below). An arrow or throw that would have missed still draws no
+    reaction. A monster's Thorns aura and Iron Maiden
     cursed on you return a % of the damage the stroke actually dealt (its
     recovery x cleave share), on every such stroke. Your weapon wears with a
     stroke's first creature only, at the native chance times that stroke's
@@ -2318,7 +2324,9 @@ the game would have compared. On a would-miss contact:
   burn, chill, freeze and stun lengths, absorb heal, monster mods' on-hit
   effects, Thorns' damage return, prevent monster heal, defense lowered per hit,
   item wear (your armor when struck, your weapon when you strike), and the
-  struck monster's reaction (hit recovery, knockback, Lightning Enchanted's bolts).
+  struck monster's reaction to an arrow or throw (hit recovery, knockback,
+  Lightning Enchanted's bolts). A swing's still makes it react, all but a
+  weapon's knockback proc (December 2, the stroke's share above).
 - **As a miss:** effects the game fires on a miss as well - chance to cast on
   attack and attacked-in-melee (attacker takes damage, Shiver Armor) - run as if
   the attack had missed.

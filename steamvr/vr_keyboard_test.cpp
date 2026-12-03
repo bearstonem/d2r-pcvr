@@ -259,6 +259,9 @@ int main(){
         Check(want()==Want::Name,"a hero picked there: the name keyboard");
         both("PanelManager","UnloadPanel","CharacterCreatePanel");
         Check(mp.Shown()&&want()==Want::Text,"creation left with the multiplayer panel still open: its keyboard back");
+        both("D2RLoaderMultiplayerPanelMessage","Close","");
+        Check(!mp.Open(),"native Close dismisses multiplayer without a PanelManager echo");
+        both("PanelManager","OpenPanel","D2RLoaderMultiplayerPanel");
         both("PanelManager","ClosePanel","D2RLoaderMultiplayerPanel");
         Check(!mp.Shown()&&want()==Want::None,"the panel closed (its own close, Right B, or a game made): gone");
         both("D2RLoaderMultiplayerPanelMessage","ShowHost","");

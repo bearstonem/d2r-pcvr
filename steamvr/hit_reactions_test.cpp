@@ -61,6 +61,20 @@ int main(){
         Check(Flags(0x1|FlagGetHit,Knockback)==(0x1|FlagGetHit|FlagKnockback),"and joins the game's stagger");
         Check(Flags(0x1|FlagDies,Knockback)==(0x1|FlagDies)&&Flags(0x1|FlagDies|FlagSoftHit,Stagger)==(0x1|FlagDies|FlagSoftHit),"a dying monster's record is left alone");
     }
+    {   // What the Unleashed rules take from a contact's record (owner, 2026-12-02).
+        constexpr uint16_t all=FlagGetHit|FlagKnockback|FlagSoftHit;
+        Check(QuietFlags(true,false,false)==0,"a melee hit that would have hit keeps every reaction");
+        Check(QuietFlags(true,true,false)==FlagKnockback,"one the roll would have missed keeps its flinch, not the knockback proc");
+        const auto kept=[](uint16_t flags,uint16_t quiet){return uint16_t(flags&~quiet);};
+        Check(kept(0x1|FlagGetHit,QuietFlags(true,true,false))==(0x1|FlagGetHit)&&
+              kept(0x1|FlagSoftHit,QuietFlags(true,true,false))==(0x1|FlagSoftHit),"the game's own flinch stays on a would-miss swing");
+        Check(Flags(kept(0x1|FlagSoftHit|FlagKnockback,QuietFlags(true,true,false)),Stagger)==(0x1|FlagGetHit),
+              "the would-miss swing then takes its stroke's stagger, and a weapon's knockback proc stays off");
+        Check(Flags(kept(0x1|FlagSoftHit,QuietFlags(true,true,false)),Knockback)==(0x1|FlagKnockback),"and its heavy stroke's own knockback");
+        Check(QuietFlags(true,false,true)==all&&QuietFlags(true,true,true)==all,"a gated stroke reacts to nothing, would-miss or not");
+        Check(QuietFlags(false,true,false)==all,"an arrow or throw that would have missed reacts to nothing");
+        Check(QuietFlags(false,false,false)==0,"one that would have hit reacts natively");
+    }
     std::puts("hit reactions: ok");
     return 0;
 }
