@@ -1141,7 +1141,35 @@ std::atomic<bool> campfireMenuHit{false};   // the laser on the campfire's menu 
 // The board's capture failed at this campfire: the menu stays as the game draws it until the
 // scene is left (never the session-wide fallback below, which would take the in-game boards too).
 std::atomic<bool> campfireBoardFailed{false};
-DeferredWindowFocus windowFocus;
+// The game window to the front, for a deliberate menu action (FocusGameForUi; on the window's own thread,
+// DeferredWindowFocus). Windows refuses SetForegroundWindow to a process that is not in front, and under
+// D2RLoader 1.4.0 the loader's own start-up window closes first, so the game is never given the focus
+// (owner 2026-12-03: the laser's presses on the title screen did nothing until an Alt-Tab). Then the call
+// is made again with the front window's input shared, and last with Alt-Tab's own switch.
+BOOL WINAPI TakeForeground(HWND window) {
+    static int said=0;
+    const auto say=[](int outcome,const char* line){if(outcome!=said){said=outcome;Say(line);}};
+    if(SetForegroundWindow(window)&&GetForegroundWindow()==window)return TRUE;
+    const HWND front=GetForegroundWindow();
+    const DWORD mine=GetCurrentThreadId(),theirs=front?GetWindowThreadProcessId(front,nullptr):0;
+    const bool shared=theirs&&theirs!=mine&&AttachThreadInput(mine,theirs,TRUE);
+    BringWindowToTop(window);SetForegroundWindow(window);
+    if(shared)AttachThreadInput(mine,theirs,FALSE);
+    if(GetForegroundWindow()==window) {
+        say(1,"Frame focus: Windows refused the game window the focus; taken with the front window's input shared");
+        return TRUE;
+    }
+    using SwitchFn=void(WINAPI*)(HWND,BOOL);
+    static const auto switchTo=reinterpret_cast<SwitchFn>(GetProcAddress(GetModuleHandleW(L"user32.dll"),"SwitchToThisWindow"));
+    if(switchTo)switchTo(window,TRUE);
+    if(GetForegroundWindow()==window) {
+        say(2,"Frame focus: Windows refused the game window the focus; taken with Alt-Tab's switch");
+        return TRUE;
+    }
+    say(3,"Frame focus: Windows refused the game window the focus; the laser's menu presses wait until the game is in front (Alt-Tab to it)");
+    return FALSE;
+}
+DeferredWindowFocus windowFocus(&TakeForeground);
 XrInstance instance=XR_NULL_HANDLE;
 XrSystemId system=XR_NULL_SYSTEM_ID;
 XrSession session=XR_NULL_HANDLE;
