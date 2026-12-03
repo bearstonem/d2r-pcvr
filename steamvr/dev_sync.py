@@ -167,6 +167,9 @@ def main(argv=None):
     ap.add_argument('--mark-current', action='store_true', help='record the current setup generation when its requirements check out')
     ap.add_argument('--yes', action='store_true', help='do not ask before running install.py')
     args = ap.parse_args(argv)
+    # Line by line, so the tools script's and install.py's own output falls in order between these lines.
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(line_buffering=True)
     deps = ROOT / 'deps'
     game = args.game or find_game()
     state = check(game, deps)
