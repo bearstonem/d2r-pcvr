@@ -7807,12 +7807,14 @@ uintptr_t HookSetBiome(const char* name) {
 void ApplyBackgroundSleep() {
     static const uint64_t kSites[2] = {0xB6C32, 0xB6C92};
     static const uint8_t kTen[5] = {0xB9, 0x0A, 0x00, 0x00, 0x00}, kZero[5] = {0xB9, 0x00, 0x00, 0x00, 0x00};   // mov ecx, 10 / 0
+    // D2RLoader 1.4.0 has already taken the first site's argument out (NOPs there): nothing of ours to do at it.
+    static const uint8_t kNops[5] = {0x90, 0x90, 0x90, 0x90, 0x90};
     static int told = -1;
     if (!g_ctx) return;
     const bool want = g_set.bgFullSpeed.load();
     int done = 0;
     for (uint64_t rva : kSites) {
-        if (Matches(rva, want ? kZero : kTen, 5)) { ++done; continue; }
+        if (Matches(rva, want ? kZero : kTen, 5) || Matches(rva, kNops, 5)) { ++done; continue; }
         if (Matches(rva, want ? kTen : kZero, 5) && d2rsig::Patch(rva, want ? kTen : kZero, 5, want ? kZero : kTen, 5)) ++done;
     }
     const int state = done == 2 ? (want ? 1 : 0) : 2;

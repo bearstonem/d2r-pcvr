@@ -550,6 +550,55 @@ void ReportMismatch(uint64_t rva, const void* expected, uint32_t size) {
 }
 }   // namespace
 
+namespace {
+// D2RLoader's own detour at the start of a game function, in place of the bytes this mod knows: a
+// `jmp [rip+X]` (FF 25) into D2RCore.dll where the mod expects one too, or a 5-byte `jmp rel32` (E9) over
+// the function's first instruction(s), to D2RCore.dll or a hook's trampoline. Each D2RLoader build moves
+// these jumps' targets (1.3.1 -> 1.4.0: the stat reader, skill level, mana check and curse stubs; the panel
+// dispatch newly detoured), so their offset bytes are not compared - everything after the jump still is.
+// live: the bytes there now, to hand the loader as the expected ones. Never for a patch (only checks and
+// hooks: a hook calls through the loader's jump, as the game does).
+bool InModule(uintptr_t address, const wchar_t* name) {
+	HMODULE module = nullptr;
+	wchar_t path[MAX_PATH] {};
+	if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+	                        reinterpret_cast<LPCWSTR>(address), &module) || !module || !GetModuleFileNameW(module, path, MAX_PATH)) return false;
+	const wchar_t* file = wcsrchr(path, L'\\') ? wcsrchr(path, L'\\') + 1 : path;
+	return _wcsicmp(file, name) == 0;
+}
+bool PrivateCode(uintptr_t address) {
+	MEMORY_BASIC_INFORMATION mi {};
+	return VirtualQuery(reinterpret_cast<void*>(address), &mi, sizeof mi) && mi.State == MEM_COMMIT && mi.Type == MEM_PRIVATE &&
+	       (mi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
+}
+bool LoaderStub(uint64_t rva, const void* expectedBytes, uint32_t size, std::vector<uint8_t>& live) {
+	const auto* expected = static_cast<const uint8_t*>(expectedBytes);
+	live.assign(size, 0);
+	if (size < 8 || !ReadLive(live.data(), rva, size)) return false;
+	if (expected[0] == 0xFF && expected[1] == 0x25 && live[0] == 0xFF && live[1] == 0x25) {
+		if (!std::equal(expected + 6, expected + size, live.begin() + 6)) return false;
+		const uintptr_t slot = g_base + rva + 6 + static_cast<int32_t>(live[2] | live[3] << 8 | live[4] << 16 | uint32_t(live[5]) << 24);
+		uintptr_t target = 0;
+		return SafeRead(&target, slot, sizeof target) && InModule(target, L"D2RCore.dll");
+	}
+	if (expected[0] != 0xE9 && live[0] == 0xE9) {
+		if (!std::equal(expected + 5, expected + size, live.begin() + 5)) return false;
+		const uintptr_t target = g_base + rva + 5 + static_cast<int32_t>(live[1] | live[2] << 8 | live[3] << 16 | uint32_t(live[4]) << 24);
+		return InModule(target, L"D2RCore.dll") || PrivateCode(target);
+	}
+	return false;
+}
+void SayStub(uint64_t rva, const char* what) {
+	static SRWLOCK lock = SRWLOCK_INIT;
+	static std::vector<uint64_t> told;
+	AcquireSRWLockExclusive(&lock);
+	const bool first = std::find(told.begin(), told.end(), rva) == told.end();
+	if (first) told.push_back(rva);
+	ReleaseSRWLockExclusive(&lock);
+	if (first) Logf(false, "game code: RVA 0x%llX %s through D2RLoader's own jump there", static_cast<unsigned long long>(rva), what);
+}
+}   // namespace
+
 bool Check(uint64_t rva, const void* expected, uint32_t size) {
 	if (g_ctx == nullptr) return false;
 	if (WasHookedWith(rva, expected, size)) return true;   // our own hook is what is there: the bytes it replaced were these
@@ -558,6 +607,13 @@ bool Check(uint64_t rva, const void* expected, uint32_t size) {
 	if (i < 0 || !g_resolved.load()) ok = g_ctx->CheckExpectedBytes(rva, expected, size);
 	else if (!Rva(rva)) ok = false;
 	else ok = Moved(i) ? CheckMoved(i, expected, size) : g_ctx->CheckExpectedBytes(rva, expected, size);
+	if (!ok && (i < 0 || !Moved(i))) {
+		std::vector<uint8_t> live;
+		if (LoaderStub(rva, expected, size, live) && g_ctx->CheckExpectedBytes(rva, live.data(), size)) {
+			SayStub(rva, "accepted");
+			return true;
+		}
+	}
 	if (!ok) ReportMismatch(rva, expected, size);
 	return ok;
 }
@@ -578,7 +634,16 @@ bool HookAt(uint64_t rva, const void* expected, uint32_t size, void* detour, voi
 bool Hook(uint64_t rva, const void* expected, uint32_t size, void* detour, void** original) {
 	if (g_ctx == nullptr) return false;
 	if (WasHookedWith(rva, expected, size)) return false;   // hooked here already: a patch on a patch is never asked for
-	const bool ok = HookAt(rva, expected, size, detour, original);
+	bool ok = HookAt(rva, expected, size, detour, original);
+	if (!ok) {
+		const int i = Index(rva);
+		std::vector<uint8_t> live;
+		if ((i < 0 || !Moved(i)) && LoaderStub(rva, expected, size, live) &&
+		    g_ctx->InstallInlineHook(rva, live.data(), size, detour, original)) {
+			SayStub(rva, "hooked");
+			ok = true;
+		}
+	}
 	if (ok) NoteHooked(rva, expected, size);
 	else ReportMismatch(rva, expected, size);
 	return ok;

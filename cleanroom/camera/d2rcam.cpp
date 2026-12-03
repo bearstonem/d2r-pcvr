@@ -630,9 +630,19 @@ bool InstallMonsterDrawOrder() {
     if(!d2rsig::Check(WidgetDraw.rva,WidgetDraw.bytes,WidgetDraw.size)||
        !d2rsig::Check(TooltipDraw.rva,TooltipDraw.bytes,TooltipDraw.size)||
        !d2rsig::Check(PanelDraw.rva,PanelDraw.bytes,PanelDraw.size))return false;
-    const uintptr_t nativeDraw=g_base+WidgetDraw.rva,loaderDraw=g_base+PanelManagerDrawThunk;
+    const uintptr_t nativeDraw=g_base+WidgetDraw.rva;
+    uintptr_t loaderDraw=g_base+PanelManagerDrawThunk;
     if(!d2rsig::Check(MonsterHealthDrawSlot,&nativeDraw,sizeof nativeDraw))return false;
     if(!g_drawPanelManager) {
+        // The slot holds D2RLoader's own thunk for PanelManager's draw, and each D2RLoader build puts it
+        // elsewhere (1.3.1 0x3E2B7F6, 1.4.0 0x3E2C292): whatever thunk is there now, when it is code that
+        // starts with a jump.
+        uintptr_t live=0;uint8_t head[2]{};MEMORY_BASIC_INFORMATION mi{};
+        if(framevr::ReadMemory(&live,reinterpret_cast<void*>(g_base+PanelManagerDrawSlot),sizeof live)&&live!=loaderDraw&&
+           VirtualQuery(reinterpret_cast<void*>(live),&mi,sizeof mi)&&mi.State==MEM_COMMIT&&
+           (mi.Protect&(PAGE_EXECUTE|PAGE_EXECUTE_READ|PAGE_EXECUTE_READWRITE|PAGE_EXECUTE_WRITECOPY))&&
+           framevr::ReadMemory(head,reinterpret_cast<void*>(live),sizeof head)&&(head[0]==0xE9||(head[0]==0xFF&&head[1]==0x25)))
+            loaderDraw=live;
         if(!d2rsig::Check(PanelManagerDrawSlot,&loaderDraw,sizeof loaderDraw))return false;
         g_drawPanelManager=reinterpret_cast<WidgetDrawFn>(loaderDraw);
         if(!g_ctx->PatchWriteU64(PanelManagerDrawSlot,&loaderDraw,sizeof loaderDraw,reinterpret_cast<uintptr_t>(&DrawPanelManager))) {
