@@ -588,6 +588,25 @@ bool LoaderStub(uint64_t rva, const void* expectedBytes, uint32_t size, std::vec
 	}
 	return false;
 }
+// Addresses accepted through the loader's jump, with the bytes that were there: later checks of the same address hand
+// the loader those (a hot reader such as the stat function is checked thousands of times a minute).
+struct Accepted { uint64_t rva; std::vector<uint8_t> live; };
+SRWLOCK g_acceptedLock = SRWLOCK_INIT;
+std::vector<Accepted> g_accepted;
+bool AcceptedBytes(uint64_t rva, uint32_t size, std::vector<uint8_t>& live) {
+	AcquireSRWLockShared(&g_acceptedLock);
+	bool found = false;
+	for (const auto& a : g_accepted) if (a.rva == rva && a.live.size() == size) { live = a.live; found = true; break; }
+	ReleaseSRWLockShared(&g_acceptedLock);
+	return found;
+}
+void Accept(uint64_t rva, const std::vector<uint8_t>& live) {
+	AcquireSRWLockExclusive(&g_acceptedLock);
+	bool found = false;
+	for (auto& a : g_accepted) if (a.rva == rva) { a.live = live; found = true; }
+	if (!found) g_accepted.push_back({rva, live});
+	ReleaseSRWLockExclusive(&g_acceptedLock);
+}
 void SayStub(uint64_t rva, const char* what) {
 	static SRWLOCK lock = SRWLOCK_INIT;
 	static std::vector<uint64_t> told;
@@ -602,6 +621,10 @@ void SayStub(uint64_t rva, const char* what) {
 bool Check(uint64_t rva, const void* expected, uint32_t size) {
 	if (g_ctx == nullptr) return false;
 	if (WasHookedWith(rva, expected, size)) return true;   // our own hook is what is there: the bytes it replaced were these
+	{
+		std::vector<uint8_t> known;
+		if (AcceptedBytes(rva, size, known) && g_ctx->CheckExpectedBytes(rva, known.data(), size)) return true;
+	}
 	const int i = Index(rva);
 	bool ok;
 	if (i < 0 || !g_resolved.load()) ok = g_ctx->CheckExpectedBytes(rva, expected, size);
@@ -610,6 +633,7 @@ bool Check(uint64_t rva, const void* expected, uint32_t size) {
 	if (!ok && (i < 0 || !Moved(i))) {
 		std::vector<uint8_t> live;
 		if (LoaderStub(rva, expected, size, live) && g_ctx->CheckExpectedBytes(rva, live.data(), size)) {
+			Accept(rva, live);
 			SayStub(rva, "accepted");
 			return true;
 		}

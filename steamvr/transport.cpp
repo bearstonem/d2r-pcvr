@@ -1161,7 +1161,7 @@ BOOL WINAPI TakeForeground(HWND window) {
     }
     using SwitchFn=void(WINAPI*)(HWND,BOOL);
     static const auto switchTo=reinterpret_cast<SwitchFn>(GetProcAddress(GetModuleHandleW(L"user32.dll"),"SwitchToThisWindow"));
-    if(switchTo)switchTo(window,TRUE);
+    if(switchTo)switchTo(window,FALSE);   // not as Alt-Tab: TRUE can bring up the switcher
     if(GetForegroundWindow()==window) {
         say(2,"Frame focus: Windows refused the game window the focus; taken with Alt-Tab's switch");
         return TRUE;
@@ -10079,6 +10079,20 @@ void AfterEffects(reshade::api::effect_runtime* rt) {
     static bool once=false;if(!once){once=true;Say("Frame OpenXR: first effects callback");}
     std::lock_guard lock(mutex);
     gameWindow=static_cast<HWND>(rt->get_hwnd());
+    // At start-up the game takes the focus, as any game does: under D2RLoader 1.4.0 its own start-up window closes after
+    // the game's is up and Windows leaves the focus elsewhere, so the mod's own key and mouse input (SendInput) went to
+    // whatever was in front (owner 2026-12-03: the title screen ignored the laser; Windows' app overview opened at
+    // launch). Asked once a second, on the window's own thread, until the game has had the focus, for a minute at most.
+    {
+        static HWND startWindow=nullptr;static ULONGLONG startAt=0,askAt=0;static bool startDone=false;
+        const ULONGLONG now=GetTickCount64();
+        if(gameWindow!=startWindow){startWindow=gameWindow;startAt=now;askAt=0;startDone=false;}
+        if(!startDone&&gameWindow&&IsWindowVisible(gameWindow)) {
+            if(GetForegroundWindow()==gameWindow)startDone=true;
+            else if(now-startAt>60000){startDone=true;Say("Frame focus: the game window never came to the front in its first minute");}
+            else if(now>=askAt){askAt=now+1000;windowFocus.Request(gameWindow);}
+        }
+    }
     if(gameSwapchain&&rt->get_current_back_buffer().handle==gameSwapchain->get_current_back_buffer().handle) {
         if(capturePair&&pairDrawing&&afr&&afr->enabled&&!panelMode) {
             const unsigned eye=(afr->eye^afr->swap)&1u;
