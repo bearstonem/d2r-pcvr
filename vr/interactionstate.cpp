@@ -181,7 +181,7 @@ void Publish(Snapshot s) {
     bool changed=s.developer!=snapshot.developer||s.devDebugDraws!=snapshot.devDebugDraws||s.devTurnsKeepOwn!=snapshot.devTurnsKeepOwn||s.devTurnsSharp!=snapshot.devTurnsSharp||s.devTurnsFill!=snapshot.devTurnsFill||s.devTurnsRims!=snapshot.devTurnsRims||s.devSkyRims!=snapshot.devSkyRims||s.devBodies!=snapshot.devBodies||s.devClass!=snapshot.devClass||s.skillClass!=snapshot.skillClass||s.session!=snapshot.session||s.activeSet!=snapshot.activeSet||s.equipmentKnown!=snapshot.equipmentKnown||
                  s.sets!=snapshot.sets||s.beltKnown!=snapshot.beltKnown||s.skills!=snapshot.skills||
                  s.catalog!=snapshot.catalog||s.skillCount!=snapshot.skillCount||s.bindingBank!=snapshot.bindingBank||s.bindingsEditable!=snapshot.bindingsEditable||
-                 s.vitalsKnown!=snapshot.vitalsKnown||int(s.health)!=int(snapshot.health)||int(s.mana)!=int(snapshot.mana)||
+                 s.vitalsKnown!=snapshot.vitalsKnown||s.orbStatus!=snapshot.orbStatus||int(s.health)!=int(snapshot.health)||int(s.mana)!=int(snapshot.mana)||
                  s.maxHealth!=snapshot.maxHealth||s.maxMana!=snapshot.maxMana||s.experience!=snapshot.experience||s.location!=snapshot.location||
                  s.actionKnown!=snapshot.actionKnown||s.actionMode!=snapshot.actionMode||s.companions!=snapshot.companions||s.effects!=snapshot.effects||s.quick!=snapshot.quick||
                  !s.cooldowns.SameSkills(snapshot.cooldowns);   // the skills, not each sample's timing

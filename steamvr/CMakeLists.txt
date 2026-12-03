@@ -387,6 +387,9 @@ add_executable(dev-scenarios-test dev_scenarios_test.cpp)
 target_include_directories(dev-scenarios-test PRIVATE ${D2RL_SDK}/include)
 target_link_libraries(dev-scenarios-test PRIVATE framevr-runtime)
 add_executable(wrist-hud-test wrist_hud_test.cpp)
+add_executable(orb-status-test orb_status_test.cpp)
+target_compile_options(orb-status-test PRIVATE -UNDEBUG)
+add_test(NAME orb-status-test COMMAND orb-status-test)
 add_executable(map-zoom-test map_zoom_test.cpp)
 add_executable(floating-map-test floating_map_test.cpp)   # Floating map: pull, grab, point, two-hand size, put away, never pulled
 add_executable(grab-hint-test grab_hint_test.cpp)   # Floating map grab hint: when it shows, the loop, the border strips, the pictures, the layer budget
