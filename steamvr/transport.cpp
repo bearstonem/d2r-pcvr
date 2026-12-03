@@ -2523,7 +2523,7 @@ bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uin
     // Left out (no free place of their size): said, a line per ten seconds at most.
     static ULONGLONG leftSaidAt=0;static int leftSince=0;leftSince+=left;
     if(leftSince&&GetTickCount64()>=leftSaidAt) {
-        char line[160];std::snprintf(line,sizeof line,"Frame layers: %d pictures left out over ten seconds (no free place of their size; this frame %d of %u)",leftSince,left,count);
+        char line[320];std::snprintf(line,sizeof line,"Frame layers: %d pictures left out over ten seconds (no free place of their size, or not from an atlas, the native menus or the map: CONTRIBUTING.md, Panels in the headset; this frame %d of %u)",leftSince,left,count);
         Say(line);leftSince=0;leftSaidAt=GetTickCount64()+10000;
     }
     layers=placed;count=uint32_t(places);
