@@ -5502,7 +5502,7 @@ void AlignAreaEntry(float cameraHeading) {
     LogF("Frame area entry: first destination view level=%d entrance=%p warp=%u player=%.3f,%.3f tile=%.0f,%.0f distance=%.2f facing=%.1f turn=%.1f",level,reinterpret_cast<void*>(tile),warp,px,py,tx,ty,best,heading,delta);
 }
 
-uintptr_t NearbySewerInteraction();
+uintptr_t NearbyEntranceInteraction();
 namespace lootaimvr { uintptr_t Selected(); bool PickInReach(); bool IsItem(uintptr_t unit); }
 // 0x18DDE0 (controller manager, skill) is the controller's own target for a
 // skill. A on an item casts Interact (357: the A press at 0x14A6F7 swaps it in
@@ -5525,7 +5525,7 @@ uintptr_t HookSpellControllerTarget(uintptr_t manager,int id) {
     if(id==370&&!lootaimvr::IsItem(target))return 0; // cube pickup never opens doors or talks
     // Interact's common query feeds BOTH the native prompt and its action.
     // Other skills and every target already selected by the game keep priority.
-    return !target&&id==kInteractSkill?NearbySewerInteraction():target;
+    return !target&&id==kInteractSkill?NearbyEntranceInteraction():target;
 }
 uintptr_t HookSpellHoverTarget(int player) {
     if(g_spellCast.directed&&uintptr_t(_ReturnAddress())==d2rsig::Addr(spellaimabi::HoverCallRva+5))return 0;
@@ -6474,11 +6474,11 @@ bool SewerInteractionLayoutReady() {
     else if(!told.exchange(true))Log("Frame sewer interaction: layout unavailable; keeping native selection");
     return found;
 }
-uintptr_t NearbySewerInteraction() {
+uintptr_t NearbyEntranceInteraction() {
     if(!g_enabled.load()||!g_inWorld.load()||!g_eyeOk.load()||!FullBody()||gamestate::MenuOpen())return 0;
     const auto now=GetTickCount64(),session=gamestate::LocalPlayer();
     const int level=interactionstate::CurrentLevel(session,now);
-    if(level!=80&&level!=81)return 0;
+    if(level<=0)return 0;
     uintptr_t player=0;if(!combat::LocalPlayerUnit(player)||!SewerInteractionLayoutReady())return 0;
     float fx=0,fy=0;
     AcquireSRWLockShared(&g_skyLock);
@@ -6491,11 +6491,11 @@ uintptr_t NearbySewerInteraction() {
             // Existing native reach AND collision line test. Do not select
             // stairs through walls, enlarge interaction reach or issue travel.
             return reinterpret_cast<int(*)(uintptr_t,uintptr_t,int,void*)>(d2rsig::Addr(0x348650))(local,tile,0,nullptr)!=0;
-        });
+        },true);
     static thread_local ULONGLONG reported=0;
     if(now-reported>=1000) {
         reported=now;
-        LogF("Frame sewer interaction: level=%d nearby=%u facing=%u selected=%p id=%u range=%.2f cells visited=%u tiles=%u first_class=%u",
+        LogF("Frame entrance interaction: level=%d nearby=%u facing=%u selected=%p id=%u range=%.2f cells visited=%u tiles=%u first_class=%u",
             level,result.warps,result.facing,reinterpret_cast<void*>(result.unit),result.id,result.distance,result.visited,result.tiles,result.firstTileClass);
     }
     return result.unit;
