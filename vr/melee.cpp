@@ -35,6 +35,7 @@
 #include "combat.h"
 #include "combat_rules.h"
 #include "sigscan.h"
+#include "unit_stats.h"
 #include "memory.h"
 #include "logging.h"
 #include "companion_ai.h"
@@ -901,7 +902,7 @@ uint32_t ArmCycle(uintptr_t player,uintptr_t weapon,int body,uint64_t session,ui
     const int classId=int(packed&0xff)-1;
     const int weaponClass[2]={int((packed>>8)&0xff),int((packed>>16)&0xff)};
     const int wsm[2]={int((packed>>24)&0xff)-128,int((packed>>32)&0xff)-128};
-    const auto stat=reinterpret_cast<int(*)(uintptr_t,int,int)>(d2rsig::Addr(nativeui::abi::StatRva));
+    const auto stat=&unitstats::GetStat;
     int ias=0,attackRate=0;
     {meleeweapon::Scope swinging(player,weapon);ias=stat(player,93,0);attackRate=stat(player,68,0);}
     auto& clean=cleanRates;
@@ -1812,7 +1813,7 @@ bool HirelingVitals(uint32_t hint,float& health,float& maxHealth,uint32_t& class
     uint32_t header[2]{};
     if(!Read(best,header)){reason="the hireling unread";return false;}
     classId=header[1];
-    auto stat=reinterpret_cast<int(*)(uintptr_t,int,int)>(d2rsig::Addr(nativeui::abi::StatRva));
+    auto stat=&unitstats::GetStat;
     health=stat(best,6,0)/256.f;maxHealth=stat(best,7,0)/256.f; // life, max life (8.8 fixed point)
     const bool sane=maxHealth>0&&health>=0&&health<=maxHealth*2&&maxHealth<1000000;
     if(!sane)reason="its life out of range";
