@@ -5,9 +5,16 @@
 using namespace framevr::layerslots;
 
 int main() {
-    // Sixteen places, SteamVR's limit: the eyes, the native menus, then the classes biggest first.
+    // Sixteen places, SteamVR's limit: the eyes, the largest class, the native menus over it (the hide under
+    // the tabbed menu), then the other classes biggest first.
     static_assert(PlaceCount==16);
-    assert(PlaceKind(0)==Kind::Eye&&PlaceKind(1)==Kind::Ui&&PlaceKind(15)==Kind::A&&PlaceKind(16)==Kind::None);
+    assert(PlaceKind(0)==Kind::Eye&&PlaceKind(1)==Kind::D&&PlaceKind(2)==Kind::D&&PlaceKind(3)==Kind::Ui&&PlaceKind(15)==Kind::A&&PlaceKind(16)==Kind::None);
+    {
+        // The frame's order with the inventory on the hide: the eyes, the hide (914 x 700), the menu, the laser's dot.
+        const Kind kinds[]={Kind::Eye,ClassFor(914,700),Kind::Ui,ClassFor(64,64)};
+        int place[4];
+        assert(Assign(kinds,4,16,place)==0&&place[0]<place[1]&&place[1]<place[2]&&place[2]<place[3]);
+    }
     for(int p=1;p+1<PlaceCount;++p)assert(Rank(PlaceKind(p))<=Rank(PlaceKind(p+1)));   // smaller pictures drawn later
     // Every copy place has a cell of its class's size inside the image, each a gap from the others.
     for(int p=0;p<PlaceCount;++p) {
@@ -31,7 +38,7 @@ int main() {
     {
         const Fit f=Centre(CellOf(11),128,81);
         assert(f.x==CellOf(11).x&&f.y==CellOf(11).y+23&&std::fabs(f.scaleW-1)<1e-6f&&std::fabs(f.scaleH-128.f/81.f)<1e-6f);
-        const Fit g=Centre(CellOf(2),768,768);
+        const Fit g=Centre(CellOf(1),768,768);
         assert(g.x==256&&g.y==128&&std::fabs(g.scaleW-1280.f/768.f)<1e-6f&&std::fabs(g.scaleH-1024.f/768.f)<1e-6f);
     }
     // Placing: bigger first, each kind in its own places in order; the eyes at 0.
@@ -39,21 +46,21 @@ int main() {
         const Kind kinds[]={Kind::Eye,Kind::A,Kind::D,Kind::B,Kind::A,Kind::Ui,Kind::Map};
         int place[7];
         assert(Assign(kinds,7,16,place)==0);
-        assert(place[0]==0&&place[5]==1&&place[2]==2&&place[6]==4&&place[3]==8&&place[1]==11&&place[4]==12);
+        assert(place[0]==0&&place[2]==1&&place[5]==3&&place[6]==4&&place[3]==8&&place[1]==11&&place[4]==12);
     }
     // A class out of places takes a bigger class's free place; with none, the picture is left out.
     {
         const Kind kinds[]={Kind::B,Kind::B,Kind::B,Kind::B,Kind::B,Kind::B,Kind::B,Kind::B};
         int place[8];
         assert(Assign(kinds,8,16,place)==1);
-        assert(place[0]==8&&place[1]==9&&place[2]==10&&place[3]==6&&place[4]==7&&place[5]==2&&place[6]==3&&place[7]==-1);
+        assert(place[0]==8&&place[1]==9&&place[2]==10&&place[3]==6&&place[4]==7&&place[5]==1&&place[6]==2&&place[7]==-1);
     }
     // The map and the menus never take a copy class's place; a picture too big for any class is left out.
     {
         const Kind kinds[]={Kind::Map,Kind::Map,Kind::Map,Kind::Ui,Kind::Ui,Kind::None};
         int place[6];
         assert(Assign(kinds,6,16,place)==3);
-        assert(place[0]==4&&place[1]==5&&place[2]==-1&&place[3]==1&&place[4]==-1&&place[5]==-1);
+        assert(place[0]==4&&place[1]==5&&place[2]==-1&&place[3]==3&&place[4]==-1&&place[5]==-1);
     }
     // A runtime allowing fewer layers: the smallest places go first.
     {

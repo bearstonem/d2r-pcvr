@@ -13,10 +13,12 @@
 // native menus, then size classes biggest first. A picture from the static or shared atlas is copied,
 // centred, into a cell of its class in the slot image (one swapchain), and its quad grows by the margin
 // so it shows at the same size and place; a place nothing uses holds a stand-in of its own size, a
-// millimetre behind the head. Smaller pictures stay over bigger ones, as before.
+// millimetre behind the head. Smaller pictures stay over bigger ones, as before, and the native menus over
+// the largest (the leather hide is one: it goes under the tabbed menu; owner 2026-12-03, the hide covered
+// the inventory when the menus' place came first).
 // Value-only: nothing here touches D3D12 or OpenXR.
 namespace framevr::layerslots {
-enum class Kind : uint8_t {Eye,Ui,D,Map,C,B,A,None};
+enum class Kind : uint8_t {Eye,D,Ui,Map,C,B,A,None};   // drawing order: each over the ones before it
 struct Size {int w=0,h=0;};
 struct Cell {int x=0,y=0,w=0,h=0;};
 // The copy classes' cell sizes (D: VR Settings' canvas, the largest picture), and the map's place.
@@ -34,7 +36,7 @@ constexpr Size ClassSize(Kind k){
 constexpr int Rank(Kind k){return int(k);}
 constexpr bool Copied(Kind k){return k==Kind::A||k==Kind::B||k==Kind::C||k==Kind::D;}
 // The places after the eyes' (place 0), in order. 1 + 15 = 16, SteamVR's layer limit.
-constexpr std::array<Kind,15> Places{Kind::Ui,Kind::D,Kind::D,Kind::Map,Kind::Map,Kind::C,Kind::C,
+constexpr std::array<Kind,15> Places{Kind::D,Kind::D,Kind::Ui,Kind::Map,Kind::Map,Kind::C,Kind::C,
                                      Kind::B,Kind::B,Kind::B,Kind::A,Kind::A,Kind::A,Kind::A,Kind::A};
 constexpr int PlaceCount=1+int(Places.size());
 constexpr Kind PlaceKind(int place){return place<=0?Kind::Eye:place<PlaceCount?Places[size_t(place-1)]:Kind::None;}
@@ -49,8 +51,8 @@ constexpr int ImageWidth=2048;
 constexpr Cell CellOf(int place){
     constexpr int right=1280+Gap;                    // the column right of the D cells
     switch(place){
-        case 2:return {0,0,1280,1024};
-        case 3:return {0,1024+Gap,1280,1024};
+        case 1:return {0,0,1280,1024};
+        case 2:return {0,1024+Gap,1280,1024};
         case 6:return {right,0,512,512};
         case 7:return {right,512+Gap,512,512};
         case 8:return {right,2*(512+Gap),256,256};

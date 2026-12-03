@@ -2506,7 +2506,7 @@ bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uin
         else {
             // A copy class's own cell; the map's a cell of its size; the eyes' and the menus' (nothing of theirs
             // to show again) the largest cell.
-            const Cell c=Copied(k)?CellOf(p):k==Kind::Map?CellOf(6):CellOf(2);
+            const Cell c=Copied(k)?CellOf(p):k==Kind::Map?CellOf(6):CellOf(1);
             q.subImage.swapchain=slotChain;q.subImage.imageRect={{c.x,c.y},{c.w,c.h}};
         }
         placed[size_t(p)]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);++standIns;
