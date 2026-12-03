@@ -1,4 +1,6 @@
 #pragma once
+#include "active_effects.h"
+#include "ally_health.h"
 #include "arcane_decay.h"
 #include "blood_screen.h"
 #include "bow_laser.h"
@@ -20,7 +22,8 @@
 // panels repainted as they change - VR Settings, the quest card, the blood
 // visor, the guard strain light and the bow laser - one dynamic image, each in
 // its own region with Gap texels round it, so filtering never reaches into a
-// neighbour. Five swapchains fewer.
+// neighbour. Five swapchains fewer; the wrist's three pictures joined the
+// dynamic image on 2026-12-02, three fewer again.
 namespace framevr::panelatlas {
 struct Region {int x,y,w,h;};
 constexpr int Gap=8;
@@ -89,7 +92,15 @@ constexpr Region Notice{Strain.x+Strain.w+Gap,Blood.y,notice::Width,notice::Heig
 constexpr Region BowLaser{Notice.x+Notice.w+Gap,Blood.y,bowlaser::AtlasWidth,bowlaser::AtlasHeight};
 constexpr Region ArcaneDecay{Strain.x,Strain.y+Strain.h+Gap,arcane::Size,arcane::Size};
 constexpr Region Chat{0,Blood.y+Blood.h+Gap,768,512};
-constexpr int SharedWidth=2048,SharedHeight=Chat.y+Chat.h;
+// The wrist's pictures, which had a swapchain each (owner 2026-12-02: "let's work on reducing our
+// swapchains"): the party's health bars (ally_health.h) beside the chat, then the interaction palette
+// (the wheel, belt, bottles, vitals, cues and navigation; its painter's 1024 x 1024) under them and
+// the companions' and effects' card (active_effects.h wriststatus) beside it.
+constexpr int InteractionSize=1024;
+constexpr Region Allies{Chat.x+Chat.w+Gap,Chat.y,allyhealth::Width,allyhealth::Height};
+constexpr Region Interaction{0,Allies.y+Allies.h+Gap,InteractionSize,InteractionSize};
+constexpr Region Companions{Interaction.x+Interaction.w+Gap,Interaction.y,wriststatus::Width,wriststatus::Height};
+constexpr int SharedWidth=2048,SharedHeight=Interaction.y+Interaction.h;
 
 constexpr bool Inside(Region r,int width,int height){return r.x>=0&&r.y>=0&&r.w>0&&r.h>0&&r.x+r.w<=width&&r.y+r.h<=height;}
 // Apart by at least Gap texels on one axis.

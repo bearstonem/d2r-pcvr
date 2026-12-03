@@ -12,8 +12,12 @@ int main() {
         ChatKeyboard(0),ChatKeyboard(1),ChatKeyboard(2),ChatKeyboard(3),ChatKeyboard(4),ChatKeyboard(5)};
     constexpr int Statics=int(sizeof statics/sizeof statics[0]);
     static_assert(Statics==25+RespecPictures,"every static picture checked");
-    const Region shared[]={Settings,Blood,Strain,Notice,BowLaser,ArcaneDecay,Glyph};
+    const Region shared[]={Settings,Blood,Strain,Notice,BowLaser,ArcaneDecay,Glyph,Chat,Allies,Interaction,Companions};
     constexpr int Shared=int(sizeof shared/sizeof shared[0]);
+    // The wrist's pictures as their painters make them (UploadShared refuses any other size without a word).
+    static_assert(Interaction.w==1024&&Interaction.h==1024&&Companions.w==framevr::wriststatus::Width&&
+                  Companions.h==framevr::wriststatus::Height&&Allies.w==framevr::allyhealth::Width&&Allies.h==framevr::allyhealth::Height);
+    static_assert(SharedWidth==2048&&SharedHeight<=4096,"the shared image stays within 2048 x 4096");
     for(const auto& r:statics)assert(Inside(r,StaticWidth,StaticHeight));
     for(const auto& r:shared)assert(Inside(r,SharedWidth,SharedHeight));
     for(int i=0;i<Statics;++i)for(int j=i+1;j<Statics;++j)assert(Apart(statics[i],statics[j]));
