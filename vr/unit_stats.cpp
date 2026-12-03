@@ -9,6 +9,7 @@ static_assert(sizeof(D2RL::Stats::ValueKind) == sizeof(uint32_t) && sizeof(D2RL:
 static_assert(uint32_t(D2RL::Stats::ValueKind::Effective) == Effective && uint32_t(D2RL::Stats::Result::Success) == 0);
 
 void Init(const D2RL::PluginContext* ctx) {
+	say = [](const char* line) { framevr::logging::Write(line); };
 	const D2RL::StatService* stats = nullptr;
 	constexpr uint32_t readEnd = static_cast<uint32_t>(offsetof(D2RL::StatService, readUnitStat) + sizeof(D2RL::Stats::ReadUnitStatFn));
 	if (ctx != nullptr && ctx->QueryService(&stats) == D2RL::ServiceQueryResult::Success && D2RL::HasStatServiceField(stats, readEnd) &&

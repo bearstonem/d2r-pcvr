@@ -64,7 +64,16 @@ std::string Hex(uint64_t v) {
 void NotYet(Patch& p, uint64_t differs) {
     if (++p.looks < p.maxLooks) { p.state = State::Waiting; return; }
     p.state = State::Refused;
-    Say(std::string(p.key) + " refused: bytes differ at RVA " + Hex(differs) + " (the game's code there is not what this mod knows; the game is left as it is)");
+    // The bytes there now, so a new D2RLoader or game build's code can be read from the log (D2RLoader 1.4.0 refused
+    // selection_walk at its first byte, owner 2026-12-03: slower than 1.3.1).
+    std::string live;
+    uint8_t bytes[48] = {};
+    const uintptr_t at = d2rsig::Addr(differs);
+    if (at && framevr::ReadMemory(bytes, reinterpret_cast<const void*>(at), sizeof bytes)) {
+        char hex[4];
+        for (uint8_t b : bytes) { snprintf(hex, sizeof hex, "%02X ", b); live += hex; }
+    } else live = "unreadable ";
+    Say(std::string(p.key) + " refused: bytes differ at RVA " + Hex(differs) + " (the game's code there is not what this mod knows; the game is left as it is); live " + live);
 }
 void Refuse(Patch& p, const std::string& why) {
     p.state = State::Refused;
