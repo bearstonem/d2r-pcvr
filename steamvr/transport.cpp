@@ -36,6 +36,7 @@
 #include "frame_math.h"
 #include "armor_graft.h"
 #include "composition_layers.h"
+#include "layer_slots.h"
 #include "swapchain_format.h"
 #include "input.h"
 #include "dropped_item_labels.h"
@@ -574,6 +575,17 @@ uint64_t sharedFence=0;bool sharedDirty=false;
 atlasdirty::Lag sharedLag;
 // The serial of each painter's picture staged for the master last (atlasdirty::Follows); 0: its next goes up whole.
 struct SharedSeen {uint64_t blood=0,arcane=0,strain=0,glyph=0,interaction=0;} sharedSeen;
+// Steady layer places (layer_slots.h): the copied pictures' cells in one dynamic swapchain; the static
+// atlas's pixels kept in a texture of our own to copy from (its swapchain image is the runtime's once
+// released); a transparent texture a cell's margin is cleared from. slotUiRect: what the native menus'
+// place showed last (its stand-in shows it again while they are closed).
+XrSwapchain slotChain=XR_NULL_HANDLE;
+std::vector<XrSwapchainImageD3D12KHR> slotImages;
+ComPtr<ID3D12Resource> staticMaster,slotClear;
+ComPtr<ID3D12CommandAllocator> slotAllocator;
+ComPtr<ID3D12GraphicsCommandList> slotCommands;
+uint64_t slotFence=0;bool slotsFailed=false;
+XrRect2Di slotUiRect{};
 settings::Model settingsModel;
 calibration::Flow bodyCalibration;
 calibration::ReleaseGate calibrationRelease;
@@ -2135,6 +2147,168 @@ bool FlushShared() {
     else sharedSeen={};
     return ok;
 }
+// A picture for a layer place's cell (layer_slots.h): from its atlas's own texture, at (x, y) in the
+// slot image; the cell's margin cleared first.
+struct SlotCopy {ID3D12Resource* source=nullptr;XrRect2Di from{};int x=0,y=0;layerslots::Cell cell{};};
+// This frame's pictures into the slot image's next image, on one command list, and the image released
+// (after the copies, on the session's queue). With none, an image is handed back as it is: the first
+// one, so stand-ins have an image to show from the start.
+bool CopySlots(const SlotCopy* copies,size_t n) {
+    uint32_t index=0;XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+    if(!Check(pAcquireSwapchainImage(slotChain,&ai,&index),"acquire layer places"))return false;
+    XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};wi.timeout=XR_INFINITE_DURATION;
+    XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+    if(!Check(pWaitSwapchainImage(slotChain,&wi),"wait layer places")||index>=slotImages.size()){pReleaseSwapchainImage(slotChain,&ri);return false;}
+    bool ok=true;
+    if(n) {
+        ok=WaitGpuValue(slotFence)&&SUCCEEDED(slotAllocator->Reset())&&SUCCEEDED(slotCommands->Reset(slotAllocator.Get(),nullptr));
+        if(ok) {
+            auto* image=slotImages[index].texture;
+            // The image to be copied into, and each atlas copied from (resting as copy destinations).
+            std::array<ID3D12Resource*,2> sources{};size_t sourceCount=0;
+            for(size_t i=0;i<n;++i)
+                if(std::find(sources.begin(),sources.begin()+sourceCount,copies[i].source)==sources.begin()+sourceCount&&sourceCount<sources.size())
+                    sources[sourceCount++]=copies[i].source;
+            std::array<D3D12_RESOURCE_BARRIER,3> b{};
+            for(auto& x:b){x.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;x.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;}
+            b[0].Transition={image,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_COPY_DEST};
+            for(size_t s=0;s<sourceCount;++s)
+                b[1+s].Transition={sources[s],D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_COPY_SOURCE};
+            slotCommands->ResourceBarrier(UINT(1+sourceCount),b.data());
+            D3D12_TEXTURE_COPY_LOCATION to{};to.pResource=image;to.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            for(size_t i=0;i<n;++i) {
+                const auto& c=copies[i];
+                if(c.from.extent.width<c.cell.w||c.from.extent.height<c.cell.h) {
+                    D3D12_TEXTURE_COPY_LOCATION clear{};clear.pResource=slotClear.Get();clear.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                    const D3D12_BOX box{0,0,0,UINT(c.cell.w),UINT(c.cell.h),1};
+                    slotCommands->CopyTextureRegion(&to,UINT(c.cell.x),UINT(c.cell.y),0,&clear,&box);
+                }
+                D3D12_TEXTURE_COPY_LOCATION from{};from.pResource=c.source;from.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                const D3D12_BOX box{UINT(c.from.offset.x),UINT(c.from.offset.y),0,UINT(c.from.offset.x+c.from.extent.width),UINT(c.from.offset.y+c.from.extent.height),1};
+                slotCommands->CopyTextureRegion(&to,UINT(c.x),UINT(c.y),0,&from,&box);
+            }
+            for(size_t s=0;s<1+sourceCount;++s)std::swap(b[s].Transition.StateBefore,b[s].Transition.StateAfter);
+            slotCommands->ResourceBarrier(UINT(1+sourceCount),b.data());
+            ok=SUCCEEDED(slotCommands->Close());
+            if(ok){ID3D12CommandList* lists[]={slotCommands.Get()};queue->ExecuteCommandLists(1,lists);ok=SUCCEEDED(queue->Signal(fence.Get(),++fenceValue));}
+            if(ok)slotFence=fenceValue;
+        }
+    }
+    return Check(pReleaseSwapchainImage(slotChain,&ri),"release layer places")&&ok;
+}
+// The slot image (layer_slots.h), made once a session, its first image handed back at once. False
+// (and not tried again) when it cannot be made: the places stay as before (composition::StablePlaces).
+bool MakeSlots() {
+    if(slotChain)return true;
+    if(slotsFailed||!staticMaster)return false;
+    XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+    ci.usageFlags=XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
+    ci.format=atlasFormat;ci.width=layerslots::ImageWidth;ci.height=layerslots::ImageHeight;ci.sampleCount=ci.faceCount=ci.arraySize=ci.mipCount=1;
+    XrResult r=pCreateSwapchain(session,&ci,&slotChain);
+    if(r==XR_ERROR_LIMIT_REACHED&&YieldMapSurface("the layer places"))r=pCreateSwapchain(session,&ci,&slotChain);
+    const auto fail=[&](const char* what) {
+        Say(what);if(slotChain)pDestroySwapchain(slotChain);
+        slotChain=XR_NULL_HANDLE;slotImages.clear();slotClear.Reset();slotCommands.Reset();slotAllocator.Reset();slotsFailed=true;return false;
+    };
+    if(XR_FAILED(r)){slotChain=XR_NULL_HANDLE;return fail("Frame layers: no swapchain for the steady places; places as before (SteamVR may flash as panels come and go)");}
+    uint32_t n=0;
+    if(XR_FAILED(EnumeratePanelImages(slotChain,0,&n,nullptr))||!n)return fail("Frame layers: the steady places' images unavailable; places as before");
+    slotImages.assign(n,{XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR});
+    if(XR_FAILED(EnumeratePanelImages(slotChain,n,&n,reinterpret_cast<XrSwapchainImageBaseHeader*>(slotImages.data()))))
+        return fail("Frame layers: the steady places' images unavailable; places as before");
+    // Transparent (a new committed texture is zeroed): the largest cell's size, to clear a margin from.
+    auto desc=slotImages[0].texture->GetDesc();desc.Flags=D3D12_RESOURCE_FLAG_NONE;
+    desc.Width=UINT64(layerslots::ClassSize(layerslots::Kind::D).w);desc.Height=UINT(layerslots::ClassSize(layerslots::Kind::D).h);
+    D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;
+    if(FAILED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_COPY_SOURCE,nullptr,IID_PPV_ARGS(&slotClear)))||
+       FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&slotAllocator)))||
+       FAILED(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,slotAllocator.Get(),nullptr,IID_PPV_ARGS(&slotCommands)))||
+       FAILED(slotCommands->Close()))return fail("Frame layers: the steady places' copy resources unavailable; places as before");
+    slotFence=0;slotUiRect={};
+    if(!CopySlots(nullptr,0))return fail("Frame layers: the steady places' first image could not be handed back; places as before");
+    char line[200];std::snprintf(line,sizeof line,"Frame layers: %d steady places (layer_slots.h); the atlases' pictures copied into one %dx%d image",
+        layerslots::PlaceCount,layerslots::ImageWidth,layerslots::ImageHeight);
+    Say(line);
+    return true;
+}
+// The swapchains the native menus' and the map's places showed last, while they live: their stand-ins
+// show those again (a swapchain with an image handed back), so the place keeps its size.
+XrSwapchain slotUiChain=XR_NULL_HANDLE,slotMapChain=XR_NULL_HANDLE;
+// The frame's layers on the steady places (layer_slots.h): each picture on its place, the atlases'
+// copied into the slot image (the quad grown by the cell's margin, so it shows as before), a stand-in
+// a millimetre behind the head on each place nothing uses. layers and count are replaced; quads holds
+// the frame's changed quads and stand-ins. False when the copies failed: layers are left as they were.
+bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uint32_t& count,uint32_t capacity,
+                  std::array<XrCompositionLayerQuad,layerslots::PlaceCount>& quads,uint32_t& standIns) {
+    using namespace layerslots;
+    const int places=int(std::min<uint32_t>(capacity,uint32_t(PlaceCount)));
+    std::array<Kind,32> kinds{};std::array<int,32> placeOf{};
+    bool eye=false;
+    for(uint32_t i=0;i<count;++i) {
+        const auto* l=layers[i];Kind k=Kind::None;
+        if(l&&l->type==XR_TYPE_COMPOSITION_LAYER_PROJECTION)k=eye?Kind::None:Kind::Eye;
+        else if(l&&l->type==XR_TYPE_COMPOSITION_LAYER_QUAD) {
+            const auto& q=*reinterpret_cast<const XrCompositionLayerQuad*>(l);
+            const auto chain=q.subImage.swapchain;const auto& e=q.subImage.imageRect.extent;
+            if(!chain)k=Kind::None;
+            else if(chain==eyes[0].chain||chain==eyes[1].chain)k=eye?Kind::None:Kind::Eye;
+            else if(chain==uiEye.chain)k=Kind::Ui;
+            else if(chain==mapEye.chain)k=Kind::Map;
+            else if((chain==staticChain&&staticMaster)||(chain==sharedChain&&sharedMaster))k=ClassFor(e.width,e.height);
+        }
+        if(k==Kind::Eye)eye=true;
+        kinds[i]=k;
+    }
+    const int left=Assign(kinds.data(),int(count),places,placeOf.data());
+    std::array<const XrCompositionLayerBaseHeader*,32> placed{};
+    std::array<SlotCopy,PlaceCount> copies{};size_t copyCount=0;
+    for(uint32_t i=0;i<count;++i) {
+        const int p=placeOf[i];if(p<0)continue;
+        if(Copied(PlaceKind(p))) {
+            auto q=*reinterpret_cast<const XrCompositionLayerQuad*>(layers[i]);
+            const auto r=q.subImage.imageRect;const Cell cell=CellOf(p);const Fit fit=Centre(cell,r.extent.width,r.extent.height);
+            copies[copyCount++]={q.subImage.swapchain==staticChain?staticMaster.Get():sharedMaster.Get(),r,fit.x,fit.y,cell};
+            q.subImage.swapchain=slotChain;q.subImage.imageRect={{cell.x,cell.y},{cell.w,cell.h}};
+            q.size.width*=fit.scaleW;q.size.height*=fit.scaleH;
+            quads[size_t(p)]=q;placed[size_t(p)]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quads[size_t(p)]);
+        } else placed[size_t(p)]=layers[i];
+    }
+    if(copyCount&&!CopySlots(copies.data(),copyCount))return false;
+    for(int p=0;p<places;++p) {
+        if(!placed[size_t(p)]||PlaceKind(p)==Kind::Eye)continue;
+        const auto& q=*reinterpret_cast<const XrCompositionLayerQuad*>(placed[size_t(p)]);
+        if(PlaceKind(p)==Kind::Ui){slotUiChain=q.subImage.swapchain;slotUiRect=q.subImage.imageRect;}
+        else if(PlaceKind(p)==Kind::Map)slotMapChain=q.subImage.swapchain;
+    }
+    if(slotUiChain!=uiEye.chain)slotUiChain=XR_NULL_HANDLE;
+    if(slotMapChain!=mapEye.chain)slotMapChain=XR_NULL_HANDLE;
+    standIns=0;
+    for(int p=0;p<places;++p) {
+        if(placed[size_t(p)])continue;
+        auto& q=quads[size_t(p)];q={XR_TYPE_COMPOSITION_LAYER_QUAD};
+        q.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        q.space=headSpace;q.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
+        q.pose.orientation.w=1;q.pose.position.z=1;q.size={.001f,.001f};   // a millimetre, behind the head
+        const Kind k=PlaceKind(p);
+        if(k==Kind::Ui&&slotUiChain){q.subImage.swapchain=slotUiChain;q.subImage.imageRect=slotUiRect;}
+        else if(k==Kind::Map&&slotMapChain){q.subImage.swapchain=slotMapChain;q.subImage.imageRect={{0,0},{int32_t(mapSide),int32_t(mapSide)}};}
+        else {
+            // A copy class's own cell; the map's a cell of its size; the eyes' and the menus' (nothing of theirs
+            // to show again) the largest cell.
+            const Cell c=Copied(k)?CellOf(p):k==Kind::Map?CellOf(6):CellOf(2);
+            q.subImage.swapchain=slotChain;q.subImage.imageRect={{c.x,c.y},{c.w,c.h}};
+        }
+        placed[size_t(p)]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);++standIns;
+    }
+    // Left out (no free place of their size): said, a line per ten seconds at most.
+    static ULONGLONG leftSaidAt=0;static int leftSince=0;leftSince+=left;
+    if(leftSince&&GetTickCount64()>=leftSaidAt) {
+        char line[160];std::snprintf(line,sizeof line,"Frame layers: %d pictures left out over ten seconds (no free place of their size; this frame %d of %u)",leftSince,left,count);
+        Say(line);leftSince=0;leftSaidAt=GetTickCount64()+10000;
+    }
+    layers=placed;count=uint32_t(places);
+    return true;
+}
 // The pointer: the beam (rows 0-31) and the dot (32-95), 64 wide.
 std::vector<uint8_t> PaintPointer() {
     std::vector<uint8_t> pixels(64*96*4);
@@ -2371,6 +2545,18 @@ bool SetupStatic(DXGI_FORMAT eyeFormat) {
     const bool hintPainted=put(grabhint::Paint(hintArt.empty()?nullptr:hintArt.data(),
         eyeFormat==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB||eyeFormat==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB),GrabHint);
     if(!UploadAtlas(staticChain,eyeFormat,StaticWidth,StaticHeight,pixels))return false;
+    // The same pixels in a texture of our own, which the layer places copy from (layer_slots.h); without
+    // it the places stay as before.
+    staticMaster.Reset();
+    if(auto* images=AtlasImages(staticChain,StaticWidth,StaticHeight);images&&!images->images.empty()) {
+        auto desc=images->images[0].texture->GetDesc();desc.Flags=D3D12_RESOURCE_FLAG_NONE;
+        D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;
+        AtlasStaging staging;double at=Milliseconds();const atlasdirty::Rect all{0,0,StaticWidth,StaticHeight};
+        if(FAILED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&staticMaster)))||
+           !RecordUpload(staticMaster.Get(),0,0,pixels.data(),StaticWidth*4,false,&all,1,D3D12_RESOURCE_STATE_COPY_DEST,staging,at)||!WaitGpu()) {
+            staticMaster.Reset();Say("Frame layers: the static atlas's copy for the steady places unavailable; places as before");
+        }
+    }
     grabHintReady=hintPainted;grabHintSigns=hintPainted&&!hintArt.empty();
     if(!hintPainted)Say("Frame map hint: its pictures could not be painted; the grab hint stays hidden");
     else if(hintArt.empty())Say("Frame map hint: its sign could not be decoded; the grab hint shows its glow only");
@@ -8872,9 +9058,13 @@ void EndPair() {
         static bool reported=false;
         if(!reported){Say("Frame OpenXR: transparent quad prefix prevents Wine mixed-layer allocation overlap");reported=true;}
     }
-    // Each layer at a place whose SteamVR copy has its size, stand-ins between.
-    std::array<XrCompositionLayerQuad,composition::MaxPlaces> standIns{};uint32_t standInCount=0;
-    if(!padQuads&&headSpace&&pointerChain&&count) {
+    // Steady places (layer_slots.h): every place keeps one size, so SteamVR never remakes its copy of one
+    // (each remake flashes across the view on SteamVR 2.19). Without the slot image, as before below.
+    std::array<XrCompositionLayerQuad,layerslots::PlaceCount> slotQuads{};uint32_t standInCount=0;
+    const bool slotted=!padQuads&&headSpace&&count&&(slotChain||MakeSlots())&&PlaceInSlots(layers,count,capacity,slotQuads,standInCount);
+    // Else each layer at a place whose SteamVR copy has its size, stand-ins between.
+    std::array<XrCompositionLayerQuad,composition::MaxPlaces> standIns{};
+    if(!slotted&&!padQuads&&headSpace&&pointerChain&&count) {
         std::array<composition::Place,composition::MaxPlaces> want{};
         for(uint32_t i=0;i<count;++i)want[i]=composition::PlaceOf(layers[i]);
         std::array<uint8_t,composition::MaxPlaces> place{};
@@ -8902,7 +9092,7 @@ void EndPair() {
         for(uint32_t j=0;j<count;++j) {
             auto p=composition::PlaceOf(layers[j]);
             p.standIn=p.type==XR_TYPE_COMPOSITION_LAYER_QUAD&&p.chain&&
-                (p.chain==staticChain||p.chain==sharedChain);
+                (p.chain==staticChain||p.chain==sharedChain||p.chain==slotChain);
             if(j>=placesKeptCount||!composition::SameSize(placesKept[j],p))++remade;
             placesKept[j]=p;
         }
@@ -9683,6 +9873,8 @@ void Shutdown(bool preserveResolution) {
     bodyCalibration.Cancel();tCross.Reset();tCrossScan=false;tCrossAnswered=tCrossHostile=false;calibrationRelease={};calibrationPrompted=floorSpace=false;calibrationSession=0;calibrationPaintKey=calibrationRequestedKey=-1;
     if(sharedChain&&pDestroySwapchain)pDestroySwapchain(sharedChain);sharedChain=XR_NULL_HANDLE;
     sharedImages.clear();sharedMaster.Reset();sharedCommands.Reset();sharedAllocator.Reset();sharedFence=0;sharedDirty=false;sharedLag={};sharedSeen={};
+    if(slotChain&&pDestroySwapchain)pDestroySwapchain(slotChain);slotChain=XR_NULL_HANDLE;
+    slotImages.clear();slotClear.Reset();slotCommands.Reset();slotAllocator.Reset();slotFence=0;slotsFailed=false;slotUiRect={};slotUiChain=slotMapChain=XR_NULL_HANDLE;
     atlasUploads.clear();atlasStagingFree.clear();atlasChains.clear();interactionPaintKey=~0ull;interactionPrefetchSession=0;interactionPrefetchRevision=~0u;interactions.Reset();interactionstate::Cancel();
     interactionPaintRequest=0;interactionRequestedKey=~0ull;interactionPaintValid=false;interactionPaintContext={};interactionRequestedContext={};interactionPaintAt=0;
     allyAtlasPending=allyPaintValid=false;allyPaintRequest=allyPaintAt=0;allyPainted={};allyRequested={};
@@ -9703,7 +9895,7 @@ void Shutdown(bool preserveResolution) {
     noticeWatch={};noticeCards.Clear();noticeCard={};noticePaintRequest=noticeRequestedSequence=noticePaintedSequence=0;noticeAtlasPending=noticeImageReady=false;
     heartStream.Stop();heartPlaying=false;heartLevel.Reset();heartAt=0;heartHush.Reset();heartHealth=-1;
     guardStrain.Reset();strainOutput={};strainPaintKey=~0ull;strainPaintSession=0;strainPaintAt=0;strainAtlasPending=strainImageReady=strainSlotReported=false;
-    if(staticChain&&pDestroySwapchain)pDestroySwapchain(staticChain);staticChain=pointerChain=leatherChain=XR_NULL_HANDLE;stashArtReady=stashShown=false;stashInput.Reset();stashPad=0;statsIconReady=statsShown=statsLit=false;grabHintReady=grabHintSigns=false;
+    if(staticChain&&pDestroySwapchain)pDestroySwapchain(staticChain);staticChain=pointerChain=leatherChain=XR_NULL_HANDLE;staticMaster.Reset();stashArtReady=stashShown=false;stashInput.Reset();stashPad=0;statsIconReady=statsShown=statsLit=false;grabHintReady=grabHintSigns=false;
     if(aimSpace&&pDestroySpace)pDestroySpace(aimSpace);aimSpace=XR_NULL_HANDLE;
     if(leftAimSpace&&pDestroySpace)pDestroySpace(leftAimSpace);leftAimSpace=XR_NULL_HANDLE;
     if(gazeSpace&&pDestroySpace)pDestroySpace(gazeSpace);gazeSpace=XR_NULL_HANDLE;
