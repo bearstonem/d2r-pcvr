@@ -39,6 +39,8 @@ constexpr Region Leather{0,Compass.y+Compass.h+Gap,1024,800};
 constexpr int StatsSize=64;
 constexpr Region Stats{Leather.w+Gap,Leather.y,StatsSize,StatsSize};
 constexpr Region StatsLit{Stats.x,Stats.y+Stats.h+Gap,StatsSize,StatsSize};
+constexpr Region MenuAlert{Stats.x,StatsLit.y+StatsLit.h+Gap,StatsSize,StatsSize};
+constexpr Region StatsPage(int i){return {MenuAlert.x,MenuAlert.y+(i+1)*(StatsSize+Gap),StatsSize,StatsSize};}
 // Beside those: Reset Skills & Stats (respec_button.h), one picture per face
 // (Reset, Confirm?, Resetting..., done, no room, not available), then Reset and
 // Confirm? lit under the laser. 320 x 64: its quad is five times the Advanced
