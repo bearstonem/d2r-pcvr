@@ -2908,7 +2908,7 @@ void MenuPointer(const menus::Pad& controls) {
     const bool laser=!menuNavigation.Native();
     if(!laser){
         panelinput::UseController();
-        // A's native hold action owns input, but does not hide the aiming ray.
+        // A/X native hold actions own input, but do not hide the aiming ray.
         // No mouse movement/click is dispatched until laser control resumes.
         if(!menuNavigation.LaserVisible())pointerVisible=pointerHit=keyboardPointer=false;
     }
