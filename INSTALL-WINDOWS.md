@@ -101,6 +101,15 @@ and the expected/received SHA-256 values from the log. Keep antivirus protection
 enabled; disabling it does not resolve a changed upstream checksum. Setup stops
 before changing game files when a dependency fails this check.
 
+If setup reports **Could not download** (for example **The read operation timed
+out**), the connection to that download site stalled or dropped. Setup tries each
+download four times, resuming where it stopped, before giving up. Run Setup again
+later, or download the named file in a browser and save it where the message says
+(the `deps` folder of the D2R PCVR installation, by default
+`%LOCALAPPDATA%\Programs\D2R PCVR\deps`). Setup checks that file against its
+approved checksum and uses it without downloading. Setup stops before changing
+game files when a download fails.
+
 If a log says a required download cannot be read, or a browser reports a virus,
 check **Windows Security > Virus & threat protection >
 [Protection history](https://support.microsoft.com/en-us/windows/security/windows-security/protection-history-in-the-windows-security-app)**
