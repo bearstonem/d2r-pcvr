@@ -41,6 +41,13 @@ The game runs on your PC and streams to the headset.
    portable **d2r-pcvr-windows.zip**. Older releases, including v0.3.7, offer the ZIP only.
 4. For the ZIP, extract `d2r-pcvr-preview` to a permanent folder, such as
    `C:\Mods\d2r-pcvr-preview`. Keep this folder after installation.
+5. Make sure Windows' **Control Flow Guard (CFG)** is on for D2RLoader. D2RLoader 1.4.0 does not start when CFG
+   is turned off for the whole PC: the game closes at once without a message or a log. Setup checks this; when
+   it is off, the wizard shows a **Turn on CFG for D2RLoader** button (Windows asks for administrator
+   permission) and the portable setup prints the steps. To do it yourself, open **Windows Security > App & browser control > Exploit protection settings > Program settings >
+   Add program to customize > Add by program name**, enter `D2RLoader.exe`, find **Control flow guard (CFG)**,
+   tick **Override system settings**, switch it **On** and choose **Apply**. Or run this in an administrator
+   PowerShell: `Set-ProcessMitigation -Name D2RLoader.exe -Enable CFG`. Your system-wide setting stays as it is.
 
 ## Install
 
@@ -458,6 +465,9 @@ display settings. If the query is unavailable, setup says it could not check;
 HDR support alone does not trigger the enabled warning. This check covers the
 current desktop display mode, not per-game Auto HDR or an in-game HDR toggle.
 
+- **The game closes at once, with no window, message or D2RLoader log:** turn on Control Flow Guard for
+  `D2RLoader.exe` (see [Before you start](#before-you-start), step 5). D2RLoader 1.4.0 stops when it is off
+  (Windows Event Viewer shows nothing; the process exits with code `0xE0422007`).
 - **Game opens flat:** use the matching VR library shortcut and connect your
   headset before launching. For the Steam edition, check the Steam launch options.
 - **Virtual Desktop cannot launch VR:** install its Windows Streamer in the

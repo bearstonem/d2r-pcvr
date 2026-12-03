@@ -28,7 +28,7 @@ SCRIPTS = {'setup_windows.ps1', 'setup_windows.py', 'setup_native.py', 'uninstal
            'prepare_game_ceiling.py', 'granny_write.py', 'prepare_campfire_sky.py', 'enemy_health_layout.py',
            'area_banner_layout.py', 'prepare_frontend_floor.py', 'prepare_frontend_scene.py', 'podglad_modeli.py',
            'voice_payload.py', 'prepare_collection_tab.py', 'prepare_collection.py', 'collection_stats.py',
-           'prepare_menu_badge.py', 'prepare_native_badge.py', 'prepare_stats_pages.py'}
+           'prepare_menu_badge.py', 'prepare_native_badge.py', 'prepare_stats_pages.py', 'cfg_check.py'}
 # Data files install.py reads from the package: the main menu's scene edits and the Ice Armor icicles.
 DATA = re.compile(r'steamvr/frontend_edits_act[0-9]\.json|steamvr/assets/ice-armor/(?:ic[123]\.pvr|README\.md)')
 

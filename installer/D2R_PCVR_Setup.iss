@@ -71,6 +71,10 @@ var
   EditionPage, HeadsetPage, ConnectionPage, AccountPage, ShortcutPage, ModePage: TInputOptionWizardPage;
   PathsPage, RuntimePage, BackupPage: TInputDirWizardPage;
   HDRPage: TOutputMsgWizardPage;
+  // D2RLoader 1.4.0 needs Control Flow Guard (steamvr/cfg_check.py): shown only when it is off for this PC.
+  CfgPage: TWizardPage;
+  CfgText, CfgStatus: TNewStaticText;
+  CfgButton: TNewButton;
   ProfileIDs: TStringList;
   PayloadRoot, ProbeFile, ChoicesFile, LastOutput, PreviousEdition, BackupGame: String;
   SetupFailed, BackendBusy: Boolean;
@@ -194,6 +198,25 @@ begin
   end;
 end;
 
+// Control Flow Guard on for D2RLoader.exe only (an Exploit protection program setting; the system setting stays).
+// Setup runs without administrator rights, so Windows asks for them first. The probe then checks again.
+procedure CfgButtonClick(Sender: TObject);
+var
+  ResultCode: Integer;
+begin
+  CfgButton.Enabled := False;
+  CfgStatus.Caption := 'Windows asks for administrator permission...';
+  if not ShellExec('runas', 'powershell.exe', '-NoProfile -NonInteractive -Command "Set-ProcessMitigation -Name D2RLoader.exe -Enable CFG"',
+                   '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then ResultCode := -1;
+  if RefreshProbe(PathsPage.Values[0]) and (GetIniString('detected', 'cfg_warning', '', ProbeFile) = '') then
+    CfgStatus.Caption := 'Done: Control Flow Guard is on for D2RLoader.exe. Click Next to continue.'
+  else begin
+    CfgStatus.Caption := 'Setup could not turn it on (the permission was declined, or Windows refused). Follow the steps above ' +
+      'to turn it on yourself, then click Next. You can also continue now and do it before you play.';
+    CfgButton.Enabled := True;
+  end;
+end;
+
 procedure InitializeWizard;
 begin
   WizardForm.WelcomeLabel2.Caption :=
@@ -249,7 +272,25 @@ begin
   ModePage.SelectedValueIndex := 1;
   HDRPage := CreateOutputMsgPage(ModePage.ID, 'Check HDR before playing',
     'HDR can affect VR visuals', '');
-  BackupPage := CreateInputDirPage(HDRPage.ID, 'Locate an older installation backup',
+  CfgPage := CreateCustomPage(HDRPage.ID, 'Turn on Control Flow Guard for D2RLoader',
+    'D2RLoader 1.4.0 needs it, or the game closes at once without a message');
+  CfgText := TNewStaticText.Create(CfgPage);
+  CfgText.Parent := CfgPage.Surface;
+  CfgText.WordWrap := True;
+  CfgText.AutoSize := True;
+  CfgText.Width := CfgPage.SurfaceWidth;
+  CfgButton := TNewButton.Create(CfgPage);
+  CfgButton.Parent := CfgPage.Surface;
+  CfgButton.Caption := 'Turn on CFG for D2RLoader';
+  CfgButton.Width := ScaleX(220);
+  CfgButton.Height := ScaleY(26);
+  CfgButton.OnClick := @CfgButtonClick;
+  CfgStatus := TNewStaticText.Create(CfgPage);
+  CfgStatus.Parent := CfgPage.Surface;
+  CfgStatus.WordWrap := True;
+  CfgStatus.AutoSize := True;
+  CfgStatus.Width := CfgPage.SurfaceWidth;
+  BackupPage := CreateInputDirPage(CfgPage.ID, 'Locate an older installation backup',
     'Keep the original files available for removal',
     'Setup fills in a verified backup when it can find one. Otherwise select the original snapshot or its backup folder (usually setup-backups\game or build-frame\backups in the old mod folder). Setup will copy it into the helper folder and remember it for this game. If it is unavailable, cancel and keep the current installation.', False, '');
   BackupPage.Add('Original installation backup folder:');
@@ -279,6 +320,7 @@ begin
             ((PageID = RuntimePage.ID) and not UsesSteamVR) or
             ((PageID = AccountPage.ID) and (ProfileIDs.Count = 1)) or
             ((PageID = HDRPage.ID) and (GetIniString('detected', 'hdr_warning', '', ProbeFile) = '')) or
+            ((PageID = CfgPage.ID) and (GetIniString('detected', 'cfg_warning', '', ProbeFile) = '')) or
             ((PageID = BackupPage.ID) and (GetIniInt('detected', 'backup_required', 0, 0, 1, ProbeFile) = 0));
 end;
 
@@ -492,6 +534,13 @@ procedure CurPageChanged(CurPageID: Integer);
 begin
   if CurPageID = HDRPage.ID then
     HDRPage.MsgLabel.Caption := GetIniString('detected', 'hdr_warning', '', ProbeFile);
+  if CurPageID = CfgPage.ID then begin
+    CfgText.Caption := GetIniString('detected', 'cfg_warning', '', ProbeFile);
+    CfgButton.Top := CfgText.Top + CfgText.Height + ScaleY(12);
+    CfgStatus.Top := CfgButton.Top + CfgButton.Height + ScaleY(12);
+    CfgStatus.Caption := '';
+    CfgButton.Enabled := True;
+  end;
   if CurPageID = wpFinished then begin
     if SetupFailed then begin
       if IsSecurityBlock then begin

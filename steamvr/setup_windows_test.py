@@ -213,6 +213,7 @@ class SteamSetupTests(unittest.TestCase):
                         patch.object(setup, 'folder', side_effect=folders), patch.object(setup, 'steam_location', return_value=steam), \
                         patch.object(setup, 'saved_games', return_value=saves), patch.object(setup, 'wait_for_closed'), \
                         patch.object(setup, 'require_closed'), patch.object(setup.subprocess, 'run') as run, \
+                        patch.object(setup.cfg_check, 'check', return_value={'cfg_warning': ''}), \
                         patch.object(setup.subprocess, 'Popen') as popen, patch('builtins.input', side_effect=answers), \
                         patch('launch_windows.vdxr_manifest', return_value=game / 'mods/D2R-PCVR/d2rloader/plugins/openxr_loader.dll'), \
                         patch.object(setup.sys, 'argv', ['setup_windows.py']), contextlib.redirect_stdout(io.StringIO()) as output:
