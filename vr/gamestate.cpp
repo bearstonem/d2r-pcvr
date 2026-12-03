@@ -18,6 +18,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "../steamvr/equipment_wear.h"
 #include <windows.h>
 #include <sddl.h>
 #include "multiplayer_fields.h"
@@ -789,6 +790,7 @@ void __cdecl ReadItems(const PluginContext* ctx, void* token) noexcept {
     if(!havePlayer)g_menuOpenUntil=0;
     else if(g_menuOpenUntil)FinishMenuOpen(ctx,nullptr);
     if (!g_inventory || !g_items || !havePlayer) {
+        framevr::wear::slots.store(0);
         g_weapon.store(D2RVR_WEAPON_UNKNOWN);
         g_type.store(D2RVR_TYPE_UNKNOWN);
         g_held.store(0);
@@ -813,6 +815,14 @@ void __cdecl ReadItems(const PluginContext* ctx, void* token) noexcept {
     int32_t ownLoc[2] = {-1, -1}; // the items' own body location
     uint32_t id[4] = {};          // runtime ids at 4, 5, 11, 12
     std::string other[2];
+    uint32_t wearBits=0;
+    for(int loc:{1,3,4,5,8,9,10}) {
+        ItemHandle item=InvalidItemHandle; Items::ItemInfo info{}; info.structSize=sizeof info;
+        if(g_inventory->getEquippedItem(ctx,player,loc,&item)==Inventory::Result::Success && item!=InvalidItemHandle &&
+           g_items->getItemInfo(ctx,item,&info)==Items::Result::Success)
+            wearBits|=framevr::wear::State(info.durability,info.maximumDurability)<<(2*loc);
+    }
+    framevr::wear::slots.store(wearBits);
     int32_t leftDurability = -1;
     for (int i = 0; i < 4; ++i) {
         const int loc = i < 2 ? 4 + i : 9 + i;
