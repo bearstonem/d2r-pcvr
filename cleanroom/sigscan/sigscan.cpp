@@ -507,13 +507,59 @@ bool CheckMoved(int i, const void* expected, uint32_t size) {
 }
 }   // namespace
 
+namespace {
+// A refused address, once a session: the bytes expected and the live ones, and where a jump there leads
+// (D2RLoader 1.4.0 detours game functions for its own services; owner 2026-12-03: orbs empty, no hits).
+void ReportMismatch(uint64_t rva, const void* expected, uint32_t size) {
+	static SRWLOCK lock = SRWLOCK_INIT;
+	static std::vector<uint64_t> told;
+	AcquireSRWLockExclusive(&lock);
+	const bool first = std::find(told.begin(), told.end(), rva) == told.end();
+	if (first) told.push_back(rva);
+	ReleaseSRWLockExclusive(&lock);
+	if (!first) return;
+	const auto hex = [](const uint8_t* b, size_t n) {
+		std::string s;
+		char t[4];
+		for (size_t k = 0; k < n; ++k) { std::snprintf(t, sizeof t, "%02X ", b[k]); s += t; }
+		return s;
+	};
+	uint8_t live[24] {};
+	const size_t n = sizeof live;
+	const bool read = ReadLive(live, rva, n);
+	std::string where = "no jump";
+	uintptr_t target = 0;
+	if (read && live[0] == 0xE9) target = g_base + rva + 5 + static_cast<int32_t>(live[1] | live[2] << 8 | live[3] << 16 | uint32_t(live[4]) << 24);
+	else if (read && live[0] == 0xFF && live[1] == 0x25) {
+		const uintptr_t slot = g_base + rva + 6 + static_cast<int32_t>(live[2] | live[3] << 8 | live[4] << 16 | uint32_t(live[5]) << 24);
+		if (!SafeRead(&target, slot, sizeof target)) target = 0;
+	}
+	if (target) {
+		HMODULE module = nullptr;
+		wchar_t path[MAX_PATH] = L"?";
+		if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+		                       reinterpret_cast<LPCWSTR>(target), &module) && module) GetModuleFileNameW(module, path, MAX_PATH);
+		const wchar_t* name = wcsrchr(path, L'\\') ? wcsrchr(path, L'\\') + 1 : path;
+		char line[160];
+		std::snprintf(line, sizeof line, "jump to %ls+0x%llX", name,
+		              static_cast<unsigned long long>(module ? target - reinterpret_cast<uintptr_t>(module) : target));
+		where = line;
+	}
+	Logf(true, "game code: RVA 0x%llX refused; expected %s| live %s(%s)", static_cast<unsigned long long>(rva),
+	     hex(static_cast<const uint8_t*>(expected), size < 24 ? size : 24).c_str(), read ? hex(live, n).c_str() : "unreadable ", where.c_str());
+}
+}   // namespace
+
 bool Check(uint64_t rva, const void* expected, uint32_t size) {
 	if (g_ctx == nullptr) return false;
 	if (WasHookedWith(rva, expected, size)) return true;   // our own hook is what is there: the bytes it replaced were these
 	const int i = Index(rva);
-	if (i < 0 || !g_resolved.load()) return g_ctx->CheckExpectedBytes(rva, expected, size);
-	if (!Rva(rva)) return false;
-	return Moved(i) ? CheckMoved(i, expected, size) : g_ctx->CheckExpectedBytes(rva, expected, size);
+	bool ok;
+	if (i < 0 || !g_resolved.load()) ok = g_ctx->CheckExpectedBytes(rva, expected, size);
+	else if (!Rva(rva)) ok = false;
+	else ok = Moved(i) ? CheckMoved(i, expected, size) : g_ctx->CheckExpectedBytes(rva, expected, size);
+	if (!ok) ReportMismatch(rva, expected, size);
+	return ok;
 }
 
 namespace {
@@ -534,11 +580,12 @@ bool Hook(uint64_t rva, const void* expected, uint32_t size, void* detour, void*
 	if (WasHookedWith(rva, expected, size)) return false;   // hooked here already: a patch on a patch is never asked for
 	const bool ok = HookAt(rva, expected, size, detour, original);
 	if (ok) NoteHooked(rva, expected, size);
+	else ReportMismatch(rva, expected, size);
 	return ok;
 }
 
-bool Patch(uint64_t rva, const void* expected, uint32_t expectedSize, const void* bytes, uint32_t size) {
-	if (g_ctx == nullptr) return false;
+namespace {
+bool PatchAt(uint64_t rva, const void* expected, uint32_t expectedSize, const void* bytes, uint32_t size) {
 	const int i = Index(rva);
 	if (i < 0 || !g_resolved.load()) return g_ctx->PatchBytes(rva, expected, expectedSize, bytes, size);
 	const uint64_t at = Rva(rva);
@@ -547,6 +594,14 @@ bool Patch(uint64_t rva, const void* expected, uint32_t expectedSize, const void
 	std::vector<uint8_t> live(expectedSize);
 	if (!CheckMoved(i, expected, expectedSize) || !ReadLive(live.data(), at, expectedSize)) return false;
 	return g_ctx->PatchBytes(at, live.data(), expectedSize, bytes, size);
+}
+}   // namespace
+
+bool Patch(uint64_t rva, const void* expected, uint32_t expectedSize, const void* bytes, uint32_t size) {
+	if (g_ctx == nullptr) return false;
+	const bool ok = PatchAt(rva, expected, expectedSize, bytes, size);
+	if (!ok) ReportMismatch(rva, expected, expectedSize);
+	return ok;
 }
 
 uint32_t Generation() { return g_gen.load(); }
