@@ -1,0 +1,76 @@
+{
+  "issue": "https://github.com/bearstonem/d2r-pcvr/issues/643",
+  "observed_date_utc": "2026-12-03",
+  "official_pages": [
+    "https://d2rloader.net/download.html",
+    "https://d2rloader.net/changelog.html"
+  ],
+  "finding": "The 1.3.1-beta URL (https://d2rloader.net/downloads/D2RLoader-1.3.1-beta.zip) now redirects to the v1.4.0-beta GitHub release asset D2RLoader-1.4.0-beta.zip (uploaded 2026-12-02 08:02:42 GMT). D2RLoader/D2RLoader lists only v1.4.0-beta: every earlier release, 1.3.1-beta included, was taken down, so no official 1.3.1 archive remains. Setup pins the reviewed 1.4.0-beta archive instead.",
+  "download_url": "https://d2rloader.net/downloads/D2RLoader-1.4.0-beta.zip",
+  "redirects_to": "https://github.com/D2RLoader/D2RLoader/releases/download/v1.4.0-beta/D2RLoader-1.4.0-beta.zip",
+  "archive": {
+    "sha256": "a4f45cbf28b597874e802019162bb19b1a6d40336761a4c3bf6b0ce9d64c0c95",
+    "bytes": 47570000,
+    "http_last_modified": "Wed, 02 Dec 2026 08:02:42 GMT",
+    "github_release_digest_matches": true,
+    "matches_reporter_hash": true
+  },
+  "payloads": [
+    {
+      "name": "D2RCore.dll",
+      "bytes": 23290712,
+      "sha256": "ee2ad5b74b4c2bd2bb76b7dbcf3a6c24e7bb5bad005987995655ccd8e4517d2a"
+    },
+    {
+      "name": "D2RLoader.exe",
+      "bytes": 22834520,
+      "sha256": "ebca4731f2a9e0115b50efe397b0c4028c40d1f0da9f4d75905c0350ce2d12a5"
+    },
+    {
+      "name": "d2rloader.mpq",
+      "bytes": 11980860,
+      "sha256": "7051907880932fb9dd88a40ee094ed05902bb378fc472cfb785f6da59584b121"
+    },
+    {
+      "name": "d2rloader/config/d2rloader.toml",
+      "bytes": 14610,
+      "sha256": "c14ccdeb96d310b864d05f5bb6c23a3b181eb6490d60e6602ac3c18c7974b5f4"
+    },
+    {
+      "name": "THIRD_PARTY_NOTICES.txt",
+      "bytes": 25846,
+      "sha256": "ad289c14ed3daea81075ff24a9e6375b542292e04e0d50abed711845c6e663e6"
+    }
+  ],
+  "payloads_match_github_release_asset_digests": [
+    "D2RLoader.exe",
+    "D2RCore.dll",
+    "d2rloader.mpq",
+    "d2rloader/config/d2rloader.toml"
+  ],
+  "signature_observation": {
+    "signer_thumbprint": "8001082E968FADAA58BF2F73EFA1810A11D0C28F",
+    "signer_subject": "CN=D2RLoader",
+    "same_signer_as_1_3_1": true,
+    "windows_status": "UnknownError (self-signed root, as for 1.3.1)",
+    "trust_store_modified": false
+  },
+  "compatibility_review": {
+    "plugin_abi": "D2RLoader PluginSDK v0.4.0 (0c9b99a0, 2026-12-02): plugin ABI 5, minimum accepted 2; this mod is built with SDK 03a5af9e (plugin ABI 4).",
+    "core_exports_used": {
+      "14": "ExecuteConsoleCommand",
+      "2000": "GetLevelIdFromUnit"
+    },
+    "core_exports_present_in_1_4_0": true,
+    "core_export_signatures_unchanged": true,
+    "config": "[d2rcore.stash] add_shared_tabs unchanged; Setup keeps an existing d2rloader.toml.",
+    "archive_layout": "New top-level THIRD_PARTY_NOTICES.txt: installed beside D2RLoader.exe as a loader file.",
+    "upstream_notes": [
+      "TCP/IP: players on 1.3.1-beta and 1.4.0-beta cannot join each other.",
+      "Extended saves: the next save uses a format 1.3.1-beta cannot read; [d2rloader.backups] (on by default) backs each offline character and shared stash up before its first save of a session.",
+      "The release launcher blocks direct changes to D2RCore.dll (this mod makes none)."
+    ]
+  },
+  "archive_executables_run": false,
+  "scope": "Dependency verification and static compatibility review. The in-game test on the owner's pcvr-dev build is recorded in the pull request."
+}

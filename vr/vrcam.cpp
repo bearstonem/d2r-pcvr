@@ -13959,7 +13959,7 @@ D2RL_PLUGIN_EXPORT bool D2RLoaderLoadPlugin(const PluginContext* ctx) noexcept {
     FrontendPresetSwitch();   // [frontend] enabled: the menu's headset scene in or out, before the game reads it
     g_mouseLookOn.store(MouseLookForView());
     LogF("vrcam: " D2RPCVR_NAME " %s (plugin " D2RPCVR_PLUGIN_ID ", " D2RPCVR_PLUGIN_FILE "): game build %s (%s), "
-         "made for D2R 3.3.93787 under D2RLoader 1.3.1", g_info_version,
+         "made for D2R 3.3.93787 under D2RLoader 1.4.0-beta", g_info_version,
          ctx->buildVersion ? ctx->buildVersion : "?", ctx->buildName ? ctx->buildName : "?");
     // Every game address this build has, before any hook rewrites the bytes it is found by.
     d2rsig::SetShiftTest(GetPrivateProfileIntW(L"debug", L"sig_shift_test", 0, g_iniPath));

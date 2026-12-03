@@ -46,12 +46,14 @@ ROOT = Path(__file__).resolve().parent.parent
 STEAM = Path.home() / '.local/share/Steam'
 GAME = STEAM / 'steamapps/common/Diablo II Resurrected'
 SAVES = STEAM / 'steamapps/compatdata/2536520/pfx/drive_c/users/steamuser/Saved Games/Diablo II Resurrected'
-# Explicitly reviewed 1.3.1 archives from https://d2rloader.net/download.html.
-# Upstream replaced the same URL; retain the historical pin for existing caches.
-# Never accept a new digest automatically from the network.
+# The explicitly reviewed D2RLoader archive (https://d2rloader.net/download.html; steamvr/evidence/2026-12-03-loader-1.4.0.json).
+# Never accept a new digest automatically from the network. 1.3.1-beta is gone upstream: on 2026-12-02 its URL began
+# serving 1.4.0-beta and every older release was taken down, so Setup failed its checksum (issue #643).
+LOADER_VERSION = '1.4.0-beta'
+LOADER_ARCHIVE = f'D2RLoader-{LOADER_VERSION}.zip'
+LOADER_URL = f'https://d2rloader.net/downloads/{LOADER_ARCHIVE}'   # redirects to the v1.4.0-beta GitHub release
 LOADER_HASHES = (
-    'f7bf0287398890b09bcc68b576327e727304bd88f7be80160f9676e8bd6871e2',
-    '9286c6b5bff7f1043658411dbea305faa9698b6a455e6441668fc6d02c22aad7',
+    'a4f45cbf28b597874e802019162bb19b1a6d40336761a4c3bf6b0ce9d64c0c95',
 )
 RESHADE_HASH = 'afe4c8f13048306307983b8b3d41d5bf00a86820440b0e57dea10950e1176445'
 SDK_VERSION = '10.0.26100.9169'
@@ -585,12 +587,12 @@ def main():
                 effect_configs[mod_identity.RESHADE_DIR / rel.name] = content
     # Read and validate all inputs before changing any game files.
     settings = json.loads((saves / 'Settings.json').read_text(encoding='utf-8-sig'))
-    archive = args.deps / 'D2RLoader-1.3.1-beta.zip'
+    archive = args.deps / LOADER_ARCHIVE
     reshade = args.deps / 'reshade-6.8/ReShade64.dll'
     compiler = args.deps / 'd3dcompiler47/modern/d3dcompiler_47.dll'
     ofxr = args.deps / OFXR_ARCHIVE
     if args.download_deps:
-        download_verified('https://d2rloader.net/downloads/D2RLoader-1.3.1-beta.zip', archive, LOADER_HASHES)
+        download_verified(LOADER_URL, archive, LOADER_HASHES)
         setup = args.deps / 'ReShade_Setup_6.8.0_Addon.exe'
         download_verified('https://reshade.me/downloads/ReShade_Setup_6.8.0_Addon.exe', setup, RESHADE_HASH)
         # Official setup executable contains an appended ZIP. Extract the DLL
@@ -625,7 +627,7 @@ def main():
             for name in z.namelist():
                 if not name.endswith('/'):
                     rel = safe_relative(name)
-                    if rel.parts[0].lower() not in ('mods', 'd2rloader', 'd2rloader.exe', 'd2rcore.dll', 'd2rloader.mpq'):
+                    if rel.parts[0].lower() not in ('mods', 'd2rloader') + mod_identity.LOADER_FILES:
                         raise SystemExit(f'Unexpected file in loader archive: {name}')
                     # D2RLoader's settings (default_mod, extensions) are the player's and other mods' too: an existing
                     # d2rloader.toml stays as it is.

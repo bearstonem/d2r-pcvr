@@ -197,7 +197,8 @@ class ModFolderTests(unittest.TestCase):
         self.assertIn('D2R VR Unleashed', info['description'])
 
     def test_loader_files_are_told_from_the_mod_files(self):
-        for name in ('D2RLoader.exe', 'D2RCore.dll', 'd2rloader.mpq', 'd2rloader/config/d2rloader.toml', 'mods/Other/x.txt'):
+        for name in ('D2RLoader.exe', 'D2RCore.dll', 'd2rloader.mpq', 'THIRD_PARTY_NOTICES.txt', 'd2rloader/config/d2rloader.toml',
+                     'mods/Other/x.txt'):
             self.assertTrue(ids.loader_file(Path(name)), name)
         for name in (ids.PLUGIN, ids.SETTINGS, ids.RESHADE, ids.RECORD, ids.LEGACY_PLUGIN, ids.GLOBAL_PLUGIN,
                      Path('d2rloader/runtime/d3dcompiler_47.dll'), Path('ReShade64.dll'), Path('openxr_loader.dll')):

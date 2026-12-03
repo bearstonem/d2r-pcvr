@@ -33,12 +33,15 @@ selection validation, ZIP backup migration, per-copy receipts and managed
 removal. The EXE includes an isolated CPython runtime; it does not require or
 modify system Python. Loader/ReShade downloads retain the existing pinned hashes.
 
-The D2RLoader 1.3.1 URL was repacked upstream on October 13, 2026. Native setup
-accepts the two explicitly reviewed archive hashes in `steamvr/install.py`;
-every contained file is byte-identical. Existing verified caches remain usable.
-Unknown hashes still stop setup before game writes, with expected/received
-values in the error. Do not fetch a new trusted digest automatically or bypass
-verification. See the [archive and v0.3.10 release audit](../steamvr/evidence/2026-10-13-loader-archive-repack.json).
+Setup installs D2RLoader 1.4.0-beta, checked against the explicitly reviewed
+archive hash in `steamvr/install.py`. On December 2, 2026 the 1.3.1-beta URL began
+serving 1.4.0-beta and upstream took every older release down, so the 1.3.1 pins
+failed every fresh download (issue #643); see the
+[1.4.0 review](../steamvr/evidence/2026-12-03-loader-1.4.0.json). Unknown hashes
+still stop setup before game writes, with expected/received values in the error.
+Do not fetch a new trusted digest automatically or bypass verification. The
+earlier 1.3.1 repack is in the
+[archive and v0.3.10 release audit](../steamvr/evidence/2026-10-13-loader-archive-repack.json).
 
 Backup discovery is read-only. The probe checks the selected game's receipt
 and managed backups first, then known backup subfolders near the installer or
