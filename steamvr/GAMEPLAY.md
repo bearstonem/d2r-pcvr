@@ -1880,8 +1880,8 @@ game (`unusable` in the ten-second line). The item's place is now read as it
 is, and the chain is simulated about the item's own place, so it keeps its
 precision anywhere in the world.
 
-The chain is its joints and the ball's centre, under gravity, the ball 25
-times a link's weight (a steel ball of about a kilogram on 40 g links), in
+The chain is its joints and the ball's centre, under gravity, the ball 200
+times a link's weight (a steel ball of about a kilogram on 5 g links), in
 substeps of about 2 ms. Every substep the links are pulled exactly back to
 length by one solve of the whole chain at once, weighted by mass: the ball's
 weight swings the chain and pulls it straight behind it, and the light links
@@ -1889,12 +1889,25 @@ ripple and fold when it comes back toward the hand. A link bends on the next by
 up to 60 deg (the ball on the last one by 90 deg). The chain stays out of the
 handle, the player's head (13 cm about the eyes, smaller with the hand at the
 face), the floor and, with Khalim's three chains, the other balls. A swing
-about the hand halves in about two seconds. Each bone is turned to its link
+about the hand halves in 0.7 s and is still after about two (the arm steadying
+it), and nothing swings about the hand faster than 10 m/s: nobody swings a
+kilogram of steel faster, and a controller, weighing nothing, is flicked far
+faster. Each bone is turned to its link
 from its last pose, so nothing flips as the chain passes where the game's pose
 had it pointing the other way; its twist about the chain is held within 60 deg
 of hanging straight. The ball's size comes from the game's models: its centre
 sits a fifth of the chain's length past the last joint, and its radius is the
 same.
+
+The weight until 2026-11-29 was 25 to 1, the swing halving in two seconds and
+no limit about the hand (the owner: "they fly and dangle around like they are
+made out of foam"). The 18 links then weighed 42% of the whole, so the chain
+flopped and whipped the ball round like a light bob on a rope: a slightly shaky
+hand folded the chain to 43% of its reach and swung the ball 35 deg, a strike
+folded it to 49% and left it dangling for nearly four seconds, and the owner's
+session had the ball at 12 to 35 m/s about the hand. Now the same shaky hand
+keeps the chain at 91% and swings it 12 deg, a strike keeps 79% and is still
+in two seconds, and the ball reaches 10 m/s at most.
 
 The chain steps once a game frame. Both eyes of a stereo pair are drawn from one
 game frame, and the game poses the item once in each eye's pass; the first
