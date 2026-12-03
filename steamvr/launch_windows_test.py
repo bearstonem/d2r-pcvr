@@ -68,6 +68,27 @@ class DesktopLaunchTests(unittest.TestCase):
                     self.assertEqual(env['D2R_PCVR_DESKTOP'], '1')
                     self.assertNotIn('XR_RUNTIME_JSON', env)
 
+    def test_frontend_scene_roundtrip_on_both_launch_routes(self):
+        import prepare_frontend_scene as scene
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp)
+            (game / 'D2RLoader.exe').touch()
+            mod = game / 'mods' / launch.MOD_NAME
+            original, vr = b'original sky', b'VR scene'
+            active = mod / (launch.MOD_NAME + '.mpq') / scene.PRESET
+            active.parent.mkdir(parents=True)
+            active.write_bytes(vr)
+            store = mod / 'pcvr-frontend-scenes'
+            store.mkdir()
+            for name, data in [('desktop', original), ('vr', vr)]:
+                (store / (name + '.json')).write_bytes(data)
+            for route in ([str(game / 'D2R.exe')], ['--battlenet-game=' + str(game)]):
+                for flag, expected in [('--frame-desktop', original), ('--frame-vr', vr)]:
+                    with patch('game_install.validate_game'), patch('install.require_game_closed'):
+                        command, cwd = launch.prepare(route + [flag])
+                        launch.select_frontend_scene(command, cwd, route + [flag])
+                    self.assertEqual(active.read_bytes(), expected)
+
     def test_frame_modes_conflict_and_vr_clears_inherited_desktop_env(self):
         with tempfile.TemporaryDirectory() as temporary:
             game = Path(temporary)

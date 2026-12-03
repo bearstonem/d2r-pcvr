@@ -34,7 +34,7 @@ constexpr char Layout[]=R"json({
  "fields":{"anchor":{"x":0,"y":0},"rect":{"x":1320,"y":200,"width":1200,"height":770},"priority":8500,"consumeMouseClicks":false},
  "children":[{"type":"ChatListWidget","name":"ListContainer","fields":{
  "fitToParent":true,"isHoverList":false,"direction":"vertical","scrollControllerName":"ScrollBar","chatDataSource":"ChatHistory",
- "growsBottomUp":true,"itemsContainerSizeMultiplier":5.0,"consumeMouseClicks":false},
+ "growsBottomUp":true,"offsetListOnNewItemAtEnd":true,"itemsContainerSizeMultiplier":5.0,"consumeMouseClicks":false},
  "children":[{"type":"ListItemWidget","name":"ChatEntryTemplate","fields":{
  "rect":{"x":8,"y":0,"width":1184,"height":50},"consumeMouseClicks":false},
  "children":[{"type":"TextBoxWithLinksWidget","name":"MessageText","fields":{
