@@ -546,9 +546,8 @@ void PlayGuardBreak() {
 // stream, kept ~150 ms ahead, a short buffer at a time so the click is heard at once.
 HeartStream fireStream;fireaudio::Synth fireSynth;
 std::atomic<bool> fireOn{false};std::atomic<float> fireAmbient{.5f},fireBurstGain{1.f};std::atomic<uint32_t> fireBursts{0};uint32_t fireBurstsSeen=0;
-XrSwapchain interactionChain=XR_NULL_HANDLE;
-XrSwapchain companionChain=XR_NULL_HANDLE;
-XrSwapchain allyChain=XR_NULL_HANDLE;
+// The interaction palette, the companions' card and the allies' bars: regions of the shared atlas
+// (panelatlas::Interaction, Companions, Allies), no swapchains of their own (2026-12-02).
 bool allyAtlasPending=false,allyPaintValid=false;
 uint64_t allyPaintRequest=0,allyPaintAt=0;
 allyhealth::List allyPainted{},allyRequested{},allyCurrent{};
@@ -574,7 +573,7 @@ ComPtr<ID3D12GraphicsCommandList> sharedCommands;
 uint64_t sharedFence=0;bool sharedDirty=false;
 atlasdirty::Lag sharedLag;
 // The serial of each painter's picture staged for the master last (atlasdirty::Follows); 0: its next goes up whole.
-struct SharedSeen {uint64_t blood=0,arcane=0,strain=0,glyph=0;} sharedSeen;
+struct SharedSeen {uint64_t blood=0,arcane=0,strain=0,glyph=0,interaction=0;} sharedSeen;
 settings::Model settingsModel;
 calibration::Flow bodyCalibration;
 calibration::ReleaseGate calibrationRelease;
@@ -711,7 +710,7 @@ LatestWorker<interaction::PaintJob,interaction::PaintedAtlas> interactionPainter
     const auto start=hookmetrics::Nanos();
     auto pixels=interaction::Paint(job.snapshot,job.output,job.selection,job.labels);
     auto companionPixels=wriststatus::Rows(job.snapshot.companions,job.snapshot.effects)?interaction::PaintWristStatus(job.snapshot.companions,job.snapshot.effects):std::vector<uint8_t>{};
-    // What changed since the atlas painted before, found here: the draw thread uploads that alone (UploadAtlas).
+    // What changed since the atlas painted before, found here: the draw thread uploads that alone (UploadShared).
     auto change=atlasdirty::Finish(pixels,1024,1024,atlasBgra.load(std::memory_order_relaxed),*differ);
     return interaction::PaintedAtlas{std::move(pixels),double(hookmetrics::Nanos()-start)/1e6,std::move(companionPixels),std::move(change)};
 });
@@ -1933,7 +1932,7 @@ bool UploadAtlas(XrSwapchain& chain,DXGI_FORMAT eyeFormat,int atlasWidth,int atl
     if(dynamic) {
         AtlasUpload upload;upload.staging=std::move(staging);upload.fence=fenceValue;
         atlasUploads.push_back(std::move(upload));
-        if(pending)*pending=true;else interactionAtlasPending=true;
+        if(pending)*pending=true;
         return true; // Released at EndPair, after the pair's existing GPU fence.
     }
     if(!WaitGpu())return false;
@@ -2054,7 +2053,7 @@ bool MakeShared() {
        FAILED(sharedCommands->Close()))return fail("Frame panels: the shared atlas's master unavailable");
     sharedFence=0;sharedDirty=false;
     sharedLag=atlasdirty::Lag(sharedImages.size(),panelatlas::SharedWidth,panelatlas::SharedHeight);sharedSeen={};
-    char line[200];std::snprintf(line,sizeof line,"Frame panels: one %dx%d image shared by VR Settings, the quest card, the blood visor, the strain light and the bow laser",
+    char line[200];std::snprintf(line,sizeof line,"Frame panels: one %dx%d image shared by VR Settings, the quest card, the blood visor, the strain light, the bow laser, the chat and the wrist's pictures",
         panelatlas::SharedWidth,panelatlas::SharedHeight);Say(line);
     return true;
 }
@@ -6586,7 +6585,7 @@ void Input() {
             if(allyPaintRequest&&!allyAtlasPending&&atlasUploads.size()<2&&allyPainter.Take(allyPaintRequest,painted)) {
                 allyPaintRequest=0;
                 if(painted.source.SameImage(allyCurrent)&&!painted.pixels.empty()) {
-                    allyPaintValid=UploadAtlas(allyChain,atlasFormat,allyhealth::Width,allyhealth::Height,painted.pixels,true,&allyAtlasPending);
+                    allyPaintValid=UploadShared(panelatlas::Allies,painted.pixels,&allyAtlasPending);
                     if(allyPaintValid)allyPainted=painted.source;
                 }
             }
@@ -6622,11 +6621,11 @@ void Input() {
                 const auto uploadStart=Milliseconds();atlasTiming={};
                 // Only the tiles that changed since the atlas uploaded before (painted.change); none: no upload.
                 double share=0;bool taken=false;
-                if(!painted.pixels.empty()&&UploadAtlas(interactionChain,atlasFormat,1024,1024,painted.pixels,true,nullptr,&painted.change)) {
+                if(!painted.pixels.empty()&&UploadShared(panelatlas::Interaction,painted.pixels,&interactionAtlasPending,&painted.change,&sharedSeen.interaction)) {
                     share=double(atlasTiming.texels)/(1024.0*1024.0);taken=true;
                     interactionPaintKey=key;interactionPaintContext=context;interactionPaintValid=true;
-                    companionPaintValid=!painted.companions.empty()&&UploadAtlas(companionChain,atlasFormat,
-                        wriststatus::Width,wriststatus::Height,painted.companions,true,&companionAtlasPending);
+                    companionPaintValid=!painted.companions.empty()&&UploadShared(panelatlas::Companions,
+                        painted.companions,&companionAtlasPending);
                     if(companionPaintValid)companionPaintContext=context;
                 }
                 interactionPaintRequest=0;
@@ -8312,6 +8311,10 @@ void EndPair() {
     // The shared panels' pictures uploaded this frame, all in one copy (panelatlas).
     if(sharedDirty) {
         const bool flushed=FlushShared();
+        for(auto* p:{&interactionAtlasPending,&companionAtlasPending,&allyAtlasPending})if(*p) {
+            *p=false;
+            if(!flushed){if(p==&interactionAtlasPending)interactionPaintValid=false;else if(p==&companionAtlasPending)companionPaintValid=false;else allyPaintValid=false;}
+        }
         for(auto* p:{&settingsAtlasPending,&bloodAtlasPending,&strainAtlasPending,&bowLaserAtlasPending,&noticeAtlasPending,&arcaneAtlasPending,&glyphAtlasPending,&chatAtlasPending})if(*p) {
             *p=false;
             if(p==&chatAtlasPending)chatImageReady=flushed;else if(p==&settingsAtlasPending)settingsImageReady=flushed;else if(p==&bloodAtlasPending)bloodImageReady=flushed;
@@ -8323,18 +8326,6 @@ void EndPair() {
     if(releaseUiChain&&!spatialMode&&!chatShown&&uiEye.chain&&!uiEye.acquired&&WaitGpu()) {
         pDestroySwapchain(uiEye.chain);uiEye={};releaseUiChain=false;
         Say("Frame panels: the native menus' surface given back while closed (no swapchain to spare)");
-    }
-    if(interactionAtlasPending) {
-        XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-        Check(pReleaseSwapchainImage(interactionChain,&release),"release interaction atlas");interactionAtlasPending=false;
-    }
-    if(companionAtlasPending) {
-        XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-        companionPaintValid=Check(pReleaseSwapchainImage(companionChain,&release),"release companion atlas")&&companionPaintValid;companionAtlasPending=false;
-    }
-    if(allyAtlasPending) {
-        XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-        allyPaintValid=Check(pReleaseSwapchainImage(allyChain,&release),"release ally atlas")&&allyPaintValid;allyAtlasPending=false;
     }
     // Tabbed, trade and waypoint menus use the same black background in both eyes.
     // Submit just their shared opaque quad: no different cached world per eye.
@@ -8361,15 +8352,15 @@ void EndPair() {
         q.subImage.swapchain=chain;q.subImage.imageRect=rect;
         layers[count++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);
     };
-    const bool interactionVisible=layer&&!panelMode&&interactionInput.active&&interactionChain;
+    const bool interactionVisible=layer&&!panelMode&&interactionInput.active&&sharedChain;
     if(interactionVisible&&interactionOutput.wheel&&interactionPaintValid&&interactionPaintContext==interaction::Context(
         interactionInput.snapshot,interactionOutput,interaction::Fresh(interactionInput.snapshot,interactionInput.session,interactionInput.at),controllerLabels))
         {
         if(chatShown&&chatModel.tab){
             constexpr int top=680;const float frac=float(768-top)/768.f;auto footer=MotionPose(palettePose);
             footer.p=footer.p+math::Rotate(footer.q,{0,-paletteHeight*(1-frac)*.5f,0});
-            motionQuad(palette,XrPose(footer),paletteWidth,paletteHeight*frac,{{0,top},{768,768-top}},interactionChain);
-        }else motionQuad(palette,palettePose,paletteWidth,paletteHeight,{{0,0},{768,768}},interactionChain);
+            motionQuad(palette,XrPose(footer),paletteWidth,paletteHeight*frac,At(panelatlas::Interaction,{{0,top},{768,768-top}}),sharedChain);
+        }else motionQuad(palette,palettePose,paletteWidth,paletteHeight,At(panelatlas::Interaction,{{0,0},{768,768}}),sharedChain);
     }
     XrCompositionLayerQuad menuMap{XR_TYPE_COMPOSITION_LAYER_QUAD};
     wristMapShown=menuMapShown=false;
@@ -8390,12 +8381,12 @@ void EndPair() {
     XrCompositionLayerQuad companionRow{XR_TYPE_COMPOSITION_LAYER_QUAD},allyWrist{XR_TYPE_COMPOSITION_LAYER_QUAD};
     std::array<XrCompositionLayerQuad,allyhealth::Capacity> allyOverhead{};
     const int allyMode=int(vrsettings::Read().values[settings::AllyHealthBars]);
-    const bool alliesReady=allyChain&&allyPaintValid&&allyCurrent.Current(interactionInput.session,GetTickCount64())&&allyCurrent.SameImage(allyPainted);
+    const bool alliesReady=sharedChain&&allyPaintValid&&allyCurrent.Current(interactionInput.session,GetTickCount64())&&allyCurrent.SameImage(allyPainted);
     if(interactionVisible) {
         for(int h=0;h<2;++h)if(!potionModels.Ready()&&interactionOutput.Holding(h)) {
             auto pose=motionInput.hand[h];pose.q=potions::HeldRotation(pose.q);
             pose.p=pose.p+math::Rotate(pose.q,{0,.055f,0});
-            motionQuad(bottle[h],XrPose(pose),.075f,.15f,{{768+128*h,512},{128,256}},interactionChain);
+            motionQuad(bottle[h],XrPose(pose),.075f,.15f,At(panelatlas::Interaction,{{768+128*h,512},{128,256}}),sharedChain);
         }
         const bool lookingDown=math::Rotate(Q(head.orientation),{0,0,-1}).y<-.60f;
         if(lookingDown||interactionOutput.nearBelt>=0)for(int i=0;i<4;++i) {
@@ -8404,8 +8395,8 @@ void EndPair() {
                 // Only the small count/type label is a billboard. The actual
                 // bottle stays torso-oriented, with proper per-eye geometry.
                 pose.p.y-=.125f;
-                motionQuad(beltQuads[i],interactionPose(pose),.08f,.0506f,{{i*128,943},{128,81}},interactionChain);
-            } else motionQuad(beltQuads[i],interactionPose(pose),.065f,.13f,{{i*128,768},{128,256}},interactionChain);
+                motionQuad(beltQuads[i],interactionPose(pose),.08f,.0506f,At(panelatlas::Interaction,{{i*128,943},{128,81}}),sharedChain);
+            } else motionQuad(beltQuads[i],interactionPose(pose),.065f,.13f,At(panelatlas::Interaction,{{i*128,768},{128,256}}),sharedChain);
         }
         if((interactionOutput.vitals||interactionOutput.critical)&&!interactionOutput.wheel) {
             const bool palm=interactionOutput.palm;
@@ -8414,7 +8405,7 @@ void EndPair() {
             // the alert without the wrist raised: low in view on the wrist hand's side
             if(interactionOutput.critical&&!interactionOutput.vitals){pose.p=V(head.position)+math::Rotate(Q(head.orientation),{interactionInput.RightHand(interactionInput.wristHand)?.20f:-.20f,-.22f,-.55f});pose.q=Q(head.orientation);}
             motionQuad(wrist,XrPose(pose),palm?interaction::PalmWidth:interaction::WristWidth,
-                palm?interaction::PalmHeight:interaction::WristHeight,{{512,768},{512,256}},interactionChain);
+                palm?interaction::PalmHeight:interaction::WristHeight,At(panelatlas::Interaction,{{512,768},{512,256}}),sharedChain);
         }
         // The area label and compass remain usable during a missing map capture.
         // Never submit a label painted for another session or a previous area.
@@ -8426,7 +8417,7 @@ void EndPair() {
             const bool palm=interactionOutput.navigationPalm;
             const bool withVitals=interactionOutput.vitals&&interactionOutput.palm==palm;
             const bool companionsReady=vrsettings::Read().values[settings::CompanionCounts]>.5f&&companionPaintValid&&
-                companionChain&&count+navigationLayers+uint32_t(locationReady)+1<=contentLimit&&
+                sharedChain&&count+navigationLayers+uint32_t(locationReady)+1<=contentLimit&&
                 interaction::CompanionImageCurrent(companionPaintContext,interactionInput.snapshot);
             const int companionRows=companionsReady?wriststatus::Rows(interactionInput.snapshot.companions,interactionInput.snapshot.effects):0;
             const bool showAllyWrist=alliesReady&&(allyMode&1)&&allyCurrent.count;
@@ -8449,20 +8440,20 @@ void EndPair() {
                 At(panelatlas::Compass,{{0,compass::StripHeight},{compass::MarkerWidth,compass::MarkerHeight}}),compassChain);
             if(locationReady)motionQuad(navigationInfo,interactionPose(interaction::NavigationInfoPanel(
                 interactionInput.Wrist(),interactionInput.head,palm,withVitals,footer)),interaction::NavigationInfoWidth,interaction::NavigationInfoHeight,
-                {{navigation::AtlasX,navigation::AtlasY},{navigation::Width,navigation::Height}},interactionChain);
+                At(panelatlas::Interaction,{{navigation::AtlasX,navigation::AtlasY},{navigation::Width,navigation::Height}}),sharedChain);
 
             if(companionRows){
                 auto row=interaction::NavigationCompanionsPanel(interactionInput.Wrist(),interactionInput.head,palm,withVitals,companionRows);
                 if(withVitals)row.p=row.p+math::Rotate(row.q,{0,allySpace,0});
                 motionQuad(companionRow,interactionPose(row),interaction::WristMapSize,interaction::CompanionHeight(companionRows),
-                    {{0,0},{companions::Width,wriststatus::UsedHeight(interactionInput.snapshot.companions,interactionInput.snapshot.effects)}},companionChain);
+                    At(panelatlas::Companions,{{0,0},{companions::Width,wriststatus::UsedHeight(interactionInput.snapshot.companions,interactionInput.snapshot.effects)}}),sharedChain);
             }
             if(alliesReady&&(allyMode&1)&&allyCurrent.count) {
                 auto at=interaction::NavigationMapPanel(interactionInput.Wrist(),interactionInput.head,palm,withVitals,footer);
                 constexpr float width=allyhealth::WristWidth;
                 const float height=allyhealth::WristHeight(allyCurrent.count);
                 at.p=at.p+math::Rotate(at.q,allyhealth::WristOffset(interaction::WristMapSize,companionSpace,allyCurrent.count));
-                motionQuad(allyWrist,interactionPose(at),width,height,{{0,0},{allyhealth::Width,int(allyCurrent.count)*allyhealth::RowHeight}},allyChain);
+                motionQuad(allyWrist,interactionPose(at),width,height,At(panelatlas::Allies,{{0,0},{allyhealth::Width,int(allyCurrent.count)*allyhealth::RowHeight}}),sharedChain);
             }
 
         }
@@ -8472,23 +8463,23 @@ void EndPair() {
     const XrCompositionLayerBaseHeader* floatMapAnchor=count?layers[count-1]:nullptr;
     const bool weaponSkillIndicators=vrsettings::Read().values[settings::WeaponSkillIndicators]>.5f;
     if(weaponSkillIndicators&&gameplayVisible&&!interactionOutput.wheel&&interactionOutput.bottle<0&&
-       interactionPaintValid&&interactionPaintContext.cue==interactionOutput.cue&&interactionChain) {
+       interactionPaintValid&&interactionPaintContext.cue==interactionOutput.cue&&sharedChain) {
         const auto& cue=interactionOutput.cue;
         const int side=0;
         const auto hand=motionInput.hand[side];
         const auto at=hand.p+math::Rotate(hand.q,{0,-.10f,.08f});
         const auto pose=XrPose({at,Q(head.orientation)});
-        if(cue.expanded)motionQuad(activeSkill,pose,.24f,.18f,{{768,0},{256,192}},interactionChain);
-        else motionQuad(activeSkill,pose,.075f,.075f,{{768,0},{96,96}},interactionChain);
+        if(cue.expanded)motionQuad(activeSkill,pose,.24f,.18f,At(panelatlas::Interaction,{{768,0},{256,192}}),sharedChain);
+        else motionQuad(activeSkill,pose,.075f,.075f,At(panelatlas::Interaction,{{768,0},{96,96}}),sharedChain);
     }
     if(weaponSkillIndicators&&gameplayVisible&&!interactionOutput.wheel&&interactionOutput.bottle<0&&
-       interactionPaintValid&&interactionPaintContext.leftCue==interactionOutput.leftCue&&interactionChain) {
+       interactionPaintValid&&interactionPaintContext.leftCue==interactionOutput.leftCue&&sharedChain) {
         const auto& cue=interactionOutput.leftCue;
         if(cue.known&&cue.id>=0){
             const auto hand=motionInput.hand[1];const auto at=hand.p+math::Rotate(hand.q,{0,-.10f,.08f});
             const auto pose=XrPose({at,Q(head.orientation)});
-            if(cue.expanded)motionQuad(leftActiveSkill,pose,.24f,.18f,{{768,200},{256,192}},interactionChain);
-            else motionQuad(leftActiveSkill,pose,.075f,.075f,{{768,200},{96,96}},interactionChain);
+            if(cue.expanded)motionQuad(leftActiveSkill,pose,.24f,.18f,At(panelatlas::Interaction,{{768,200},{256,192}}),sharedChain);
+            else motionQuad(leftActiveSkill,pose,.075f,.075f,At(panelatlas::Interaction,{{768,200},{96,96}}),sharedChain);
         }
     }
     XrCompositionLayerQuad sewerHint{XR_TYPE_COMPOSITION_LAYER_QUAD};
@@ -8658,8 +8649,8 @@ void EndPair() {
     if(book.subImage.swapchain&&leatherMode&&leatherHudVitals) {
         const auto hud=leather::HudPlaces(leatherMenuWidth.load(),UiHand(leather::Hand,handrole::System::LeatherMenu)==0);
         const auto at=UiSurfacePose();const auto q=Q(at.orientation);
-        if(interactionPaintValid&&interactionChain)
-            motionQuad(hudVitals,XrPose({V(at.position)+math::Rotate(q,hud.vitals),q}),hud.vitalsWidth,hud.vitalsHeight,{{512,768},{512,256}},interactionChain);
+        if(interactionPaintValid&&sharedChain)
+            motionQuad(hudVitals,XrPose({V(at.position)+math::Rotate(q,hud.vitals),q}),hud.vitalsWidth,hud.vitalsHeight,At(panelatlas::Interaction,{{512,768},{512,256}}),sharedChain);
     }
     // Reset Skills & Stats, a hair in front of the Character page's lower right (MenuPointer).
     XrCompositionLayerQuad respecQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
@@ -8738,7 +8729,7 @@ void EndPair() {
             allyOverhead[i]={XR_TYPE_COMPOSITION_LAYER_QUAD};
             const float width=allyhealth::OverheadWidth(at,V(head.position));
             motionQuad(allyOverhead[i],XrPose({at,Q(head.orientation)}),width,width*allyhealth::RowHeight/allyhealth::Width,
-                {{0,int(i)*allyhealth::RowHeight},{allyhealth::Width,allyhealth::RowHeight}},allyChain);
+                At(panelatlas::Allies,{{0,int(i)*allyhealth::RowHeight},{allyhealth::Width,allyhealth::RowHeight}}),sharedChain);
         }
     }
     XrCompositionLayerQuad bloodQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
@@ -8911,7 +8902,7 @@ void EndPair() {
         for(uint32_t j=0;j<count;++j) {
             auto p=composition::PlaceOf(layers[j]);
             p.standIn=p.type==XR_TYPE_COMPOSITION_LAYER_QUAD&&p.chain&&
-                (p.chain==interactionChain||p.chain==companionChain||p.chain==staticChain||p.chain==sharedChain);
+                (p.chain==staticChain||p.chain==sharedChain);
             if(j>=placesKeptCount||!composition::SameSize(placesKept[j],p))++remade;
             placesKept[j]=p;
         }
@@ -8937,7 +8928,7 @@ void EndPair() {
                 interactionOutput.wrist,interactionOutput.critical,interactionInput.tracked[1],interactionInput.tracked[0],poseValid,
                 poseValid?std::sqrt(math::Dot(toward,toward)):-1.f,
                 poseValid?math::Dot(interaction::WristNormal(hand),math::Normalized(toward)):-1.f,
-                interactionChain!=XR_NULL_HANDLE,interactionOutput.wheel,wrist.subImage.swapchain!=XR_NULL_HANDLE,count,capacity,int(submitted),
+                sharedChain!=XR_NULL_HANDLE&&interactionPaintValid,interactionOutput.wheel,wrist.subImage.swapchain!=XR_NULL_HANDLE,count,capacity,int(submitted),
                 (unsigned long long)(now-snapshot.at),interaction::Fresh(snapshot,interactionInput.session,now),
                 (unsigned long long)interactionInput.session,(unsigned long long)snapshot.session,snapshot.vitalsKnown,
                 snapshot.health,snapshot.maxHealth,snapshot.mana,snapshot.maxMana,snapshot.beltKnown,potionScene.count);
@@ -9694,10 +9685,7 @@ void Shutdown(bool preserveResolution) {
     sharedImages.clear();sharedMaster.Reset();sharedCommands.Reset();sharedAllocator.Reset();sharedFence=0;sharedDirty=false;sharedLag={};sharedSeen={};
     atlasUploads.clear();atlasStagingFree.clear();atlasChains.clear();interactionPaintKey=~0ull;interactionPrefetchSession=0;interactionPrefetchRevision=~0u;interactions.Reset();interactionstate::Cancel();
     interactionPaintRequest=0;interactionRequestedKey=~0ull;interactionPaintValid=false;interactionPaintContext={};interactionRequestedContext={};interactionPaintAt=0;
-    if(interactionChain&&pDestroySwapchain)pDestroySwapchain(interactionChain);interactionChain=XR_NULL_HANDLE;
-    if(allyChain&&pDestroySwapchain)pDestroySwapchain(allyChain);allyChain=XR_NULL_HANDLE;
     allyAtlasPending=allyPaintValid=false;allyPaintRequest=allyPaintAt=0;allyPainted={};allyRequested={};
-    if(companionChain&&pDestroySwapchain)pDestroySwapchain(companionChain);companionChain=XR_NULL_HANDLE;
     companionAtlasPending=companionPaintValid=false;companionPaintContext={};
     compassChain=XR_NULL_HANDLE;wristHeading.Reset();compassFrame=compassAtlasReady=false;   // staticChain, below
     gameplayChain=XR_NULL_HANDLE;
