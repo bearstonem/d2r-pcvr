@@ -1546,14 +1546,42 @@ bool FrameGenOffer(const std::wstring& folder) {
     if(value.find(folder)==std::wstring::npos)value=value.empty()?folder:value+L";"+folder;
     return SetEnvironmentVariableW(L"XR_API_LAYER_PATH",value.c_str())!=FALSE;
 }
-bool FrameGenListed() {
+// The name OFXR Bridge is listed under (framegen::LayerName since 0.3, OldLayerName
+// for 0.2.1), else null.
+const char* FrameGenListed() {
     PFN_xrEnumerateApiLayerProperties enumerate=nullptr;
     uint32_t count=0;
     if(XR_FAILED(getProc(XR_NULL_HANDLE,"xrEnumerateApiLayerProperties",reinterpret_cast<PFN_xrVoidFunction*>(&enumerate)))||!enumerate||
-       XR_FAILED(enumerate(0,&count,nullptr)))return false;
+       XR_FAILED(enumerate(0,&count,nullptr)))return nullptr;
     std::vector<XrApiLayerProperties> layers(count,{XR_TYPE_API_LAYER_PROPERTIES});
-    if(XR_FAILED(enumerate(count,&count,layers.data())))return false;
-    return std::any_of(layers.begin(),layers.begin()+std::min<size_t>(count,layers.size()),[](const auto& l){return !std::strcmp(l.layerName,framegen::LayerName);});
+    if(XR_FAILED(enumerate(count,&count,layers.data())))return nullptr;
+    layers.resize(std::min<size_t>(count,layers.size()));
+    for(const char* name:{framegen::LayerName,framegen::OldLayerName})
+        if(std::any_of(layers.begin(),layers.end(),[&](const auto& l){return !std::strcmp(l.layerName,name);}))return name;
+    return nullptr;
+}
+// OFXR Bridge 0.4.0's settings, written before each instance that loads it
+// (framegen::GlobalSettings, ProfileSettings), and their folder named to it for this
+// process only. Without them it would make its own, with the pacing that copies every
+// swapchain, so false leaves it out.
+bool FrameGenProfile(const framegen::Options& o) {
+    const std::wstring dir=frameGenFolder+L"\\"+framegen::ProfileFolder,profiles=dir+L"\\Profiles";
+    CreateDirectoryW(dir.c_str(),nullptr);CreateDirectoryW(profiles.c_str(),nullptr);
+    wchar_t exe[MAX_PATH]{};
+    const DWORD n=GetModuleFileNameW(nullptr,exe,MAX_PATH);
+    if(!n||n>=MAX_PATH)return false;
+    const wchar_t* slash=wcsrchr(exe,L'\\');
+    const std::wstring name=slash?slash+1:exe;   // the layer's profile is named after the process's executable
+    const auto write=[](const std::wstring& path,const std::string& text) {
+        const HANDLE f=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(f==INVALID_HANDLE_VALUE)return false;
+        DWORD done=0;
+        const bool ok=WriteFile(f,text.data(),DWORD(text.size()),&done,nullptr)&&done==text.size();
+        CloseHandle(f);return ok;
+    };
+    if(!write(dir+L"\\"+framegen::GlobalFile,framegen::GlobalSettings())||
+       !write(profiles+L"\\"+name+L".ini",framegen::ProfileSettings(o,StereoRendering()==0)))return false;
+    return SetEnvironmentVariableW(L"OFXR_BRIDGE_PROFILE_DIR",dir.c_str())!=FALSE;
 }
 // The runtime under the layers: the one loaded module that offers the
 // runtime negotiation (SteamVR's vrclient_x64.dll, VDXR's) and is no layer.
@@ -1738,11 +1766,19 @@ bool LoadFunctions() {
     // Frame generation names OFXR Bridge for this instance only. If the loader
     // does not list it (a game run as administrator ignores XR_API_LAYER_PATH)
     // or the instance fails with it, the game starts without it.
-    const char* const frameGenLayers[]={framegen::LayerName};
-    bool frameGenLayer=frameGenOffered&&FrameGenListed();
+    const char* const frameGenName=frameGenOffered?FrameGenListed():nullptr;
+    const char* const frameGenLayers[]={frameGenName};
+    bool frameGenLayer=frameGenName!=nullptr;
     if(frameGenOffered&&!frameGenLayer) {
         Say("Frame generation: the OpenXR loader does not list OFXR Bridge (a game run as administrator ignores XR_API_LAYER_PATH); starting without it");
         frameGenStarted=framegen::Start::Failed;
+    }
+    if(frameGenLayer&&frameGenName==framegen::LayerName) {
+        if(FrameGenProfile(frameGen))Say("Frame generation: OFXR Bridge's settings written to plugins\\ofxr\\profile (its legacy pacing, lower VRAM, its meter off)");
+        else {
+            Say("Frame generation: OFXR Bridge's settings could not be written to plugins\\ofxr\\profile; starting without it");
+            frameGenLayer=false;frameGenStarted=framegen::Start::Failed;
+        }
     }
     if(frameGenLayer){ci.enabledApiLayerCount=1;ci.enabledApiLayerNames=frameGenLayers;}
     XrResult created=pCreateInstance(&ci,&instance);

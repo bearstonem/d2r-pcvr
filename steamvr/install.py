@@ -51,17 +51,22 @@ RESHADE_HASH = 'afe4c8f13048306307983b8b3d41d5bf00a86820440b0e57dea10950e1176445
 SDK_VERSION = '10.0.26100.9169'
 SDK_HASH = '475269434dcd808a67853773272f972c3229c0e10c3ddc821290e70cc0f6904d'
 COMPILER_HASH = '3bd6d7acfe8a0a84acd166fba1a537ce68bd21c8edce2bd9bb863cfa034136d4'
-# OFXR Bridge by tig3rmast3r (LGPL-3.0-or-later), the experimental frame
+# OFXR Bridge by tig3rmast3r (GPL-3.0-or-later), the experimental frame
 # generation layer behind VR Settings > Graphics > Frames > Frame generation. Fetched like
 # D2RLoader and ReShade, never attached to our releases, and optional: without
-# it the rest installs. Only its layer and licenses are installed, with a
-# manifest and settings written here: no tray app and no registry entry, as
-# the mod names the layer for its own process (steamvr/frame_generation.h).
-OFXR_URL = 'https://github.com/tig3rmast3r/OFXR-Bridge/releases/download/0.2.1/OFXR-Bridge-v0.2.1-V116.zip'
-OFXR_HASH = 'db224491cbc9553a51fe55d08623d25864c4ec0a3d49bd76e9d6c4d9b2410c67'
-OFXR_ARCHIVE = 'OFXR-Bridge-v0.2.1-V116.zip'
-OFXR_LAYER = 'XR_APILAYER_XRFrameBridge_diagnostic'
-OFXR_BUILD = 116
+# it the rest installs. Its release's layer folder (the layer and the DLLs it
+# loads: FidelityFX and NVIDIA DLSS frame generation among them) and licenses
+# are installed, with a manifest and settings written here. Nothing else is
+# downloaded for it, and its tray app, 32-bit layer and RIFE tools stay out: no
+# registry entry, as the mod names the layer for its own process
+# (steamvr/frame_generation.h).
+OFXR_URL = 'https://github.com/tig3rmast3r/OFXR-Bridge/releases/download/v0.4.0/OFXR-BRIDGE-0.4.0-v1185.zip'
+OFXR_HASH = 'a7c4d9bcfbcac2ffbaa6e38b82556bafef9e5e3c092c1bd49072ec8e9b6ec64a'
+OFXR_ARCHIVE = 'OFXR-BRIDGE-0.4.0-v1185.zip'
+OFXR_ROOT = 'OFXR-BRIDGE-0.4.0-v1185/'   # the archive's one top folder
+OFXR_LAYER = 'XR_APILAYER_XRFrameBridge_diagnostic'   # the layer's file name
+OFXR_LAYER_NAME = 'XR_APILAYER_OFXRBridge'   # the name it negotiates as since 0.3
+OFXR_BUILD = 1185
 OFXR_DIR = mod_identity.PLUGIN.parent / 'ofxr'
 OFXR_SETTINGS = OFXR_DIR / 'ofxr_bridge.ini'
 # The layer reads this beside its DLL. No control_event key: that is the tray's
@@ -281,7 +286,7 @@ def frame_generation_manifest():
     """An explicit OpenXR layer manifest beside the layer: the mod adds its
     folder to XR_API_LAYER_PATH and names the layer in xrCreateInstance."""
     return (json.dumps({'file_format_version': '1.0.0', 'api_layer': {
-        'name': OFXR_LAYER, 'library_path': f'./{OFXR_LAYER}.dll', 'api_version': '1.0',
+        'name': OFXR_LAYER_NAME, 'library_path': f'./{OFXR_LAYER}.dll', 'api_version': '1.0',
         'implementation_version': str(OFXR_BUILD),
         'description': f'OFXR Bridge V{OFXR_BUILD}, enabled by D2R PCVR for its own process'}}, indent=2) + '\n').encode('utf-8')
 
@@ -299,8 +304,8 @@ def download_frame_generation(path):
 
 
 def frame_generation_files(archive):
-    """OFXR Bridge's layer, licenses and manifest for OFXR_DIR; {} unless the
-    pinned archive is in the dependency cache."""
+    """OFXR Bridge's layer folder, licenses and manifest for OFXR_DIR; {} unless
+    the pinned archive is in the dependency cache."""
     data = read_dependency(archive, missing_ok=True)
     if data is None:
         return {}
@@ -311,10 +316,16 @@ def frame_generation_files(archive):
     files = {}
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
-            files[OFXR_DIR / f'{OFXR_LAYER}.dll'] = z.read(f'ofxr/{OFXR_LAYER}.dll')
             for name in z.namelist():
-                if name in ('LICENSE', 'THIRD_PARTY.md') or name.startswith('licenses/') and not name.endswith('/'):
-                    files[OFXR_DIR / safe_relative(name)] = z.read(name)
+                if name.endswith('/') or not name.startswith(OFXR_ROOT):
+                    continue
+                rel = name[len(OFXR_ROOT):]
+                if rel.startswith('ofxr/'):   # the layer's own folder, as its release lays it out
+                    files[OFXR_DIR / safe_relative(rel[len('ofxr/'):])] = z.read(name)
+                elif rel in ('LICENSE', 'THIRD_PARTY.md') or rel.startswith('licenses/'):
+                    files[OFXR_DIR / safe_relative(rel)] = z.read(name)
+            if OFXR_DIR / f'{OFXR_LAYER}.dll' not in files:
+                raise KeyError(f'{OFXR_ROOT}ofxr/{OFXR_LAYER}.dll')
     except (zipfile.BadZipFile, KeyError) as error:
         print(f'OFXR Bridge archive unusable ({error}); frame generation is not installed.')
         return {}
@@ -534,7 +545,7 @@ def main():
     frame_generation = frame_generation_files(ofxr)
     if frame_generation:
         payload.update(frame_generation)
-        print('Prepared OFXR Bridge 0.2.1 for VR Settings > Graphics > Frames > Frame generation (experimental, off by default).')
+        print('Prepared OFXR Bridge 0.4.0 for VR Settings > Graphics > Frames > Frame generation (experimental, off by default).')
     # The launcher's descriptor of this mod (the D2R VR Launcher lists mods\*\vrmod-manifest.json). It is journaled like
     # every other file, so a restore or removal takes it away with the mod.
     payload[mod_identity.MOD_DIR / 'vrmod-manifest.json'] = (ROOT / 'vrmod-manifest.json').read_bytes()

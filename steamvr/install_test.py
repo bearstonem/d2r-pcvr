@@ -222,7 +222,7 @@ class InstallationTests(unittest.TestCase):
                 self.assertEqual((mod_plugins / 'openxr_loader.dll').read_bytes(), b'fixture xr loader')
                 self.assertEqual((mod_plugins / 'd2rl-pcvr.dll').read_bytes(), b'fixture plugin')
                 ofxr_dir = mod_plugins / 'ofxr'
-                self.assertEqual((ofxr_dir / f'{install.OFXR_LAYER}.dll').read_bytes(), b'fixture layer')
+                self.assertEqual((ofxr_dir / f'{install.OFXR_LAYER}.dll').read_bytes(), b'fixture ' + f'{install.OFXR_LAYER}.dll'.encode())
                 self.assertTrue((ofxr_dir / 'LICENSE').is_file())
                 self.assertTrue((ofxr_dir / 'licenses/AMD-FidelityFX-MIT.txt').is_file())
                 self.assertFalse((ofxr_dir / 'OFXRBridgeTray.exe').exists())
@@ -764,18 +764,31 @@ class FrameGenerationTests(unittest.TestCase):
     """OFXR Bridge (VR Settings > Graphics > Frames > Frame generation): optional, pinned,
     and only its layer, licenses and our manifest reach the game folder."""
 
-    @staticmethod
-    def write_release(path):
+    # The release's layout (0.4.0): one top folder; the layer's folder holds the DLLs it loads.
+    LAYER_FOLDER = (f'{install.OFXR_LAYER}.dll', 'ofxr_amd_fidelityfx_framegeneration_dx12.dll', 'nvngx_dlssg.dll',
+                    'nvngx.dll_dlssg.dll', 'nvngx.dll_dlssnr.dll', 'OFXR_vulkan_queue_layer.dll', 'PDAFWPlugin.dll')
+
+    @classmethod
+    def write_release(cls, path):
+        root = install.OFXR_ROOT
         with zipfile.ZipFile(path, 'w') as z:
-            z.writestr(f'ofxr/{install.OFXR_LAYER}.dll', b'fixture layer')
-            z.writestr('ofxr/ofxr_bridge.ini', b'[ofxr]\r\ncontrol_event=Local\\OFXRBridgeArmStop-1\r\n')
-            z.writestr('OFXRBridgeTray.exe', b'fixture tray')
-            z.writestr('LICENSE', b'fixture LGPL')
-            z.writestr('THIRD_PARTY.md', b'fixture notices')
-            z.writestr('licenses/', b'')
-            z.writestr('licenses/AMD-FidelityFX-MIT.txt', b'fixture MIT')
-            z.writestr('README.md', b'fixture readme')
-            z.writestr('docs/BUILDING.md', b'fixture docs')
+            z.writestr(root, b'')
+            z.writestr(root + 'ofxr/', b'')
+            for name in cls.LAYER_FOLDER:
+                z.writestr(root + 'ofxr/' + name, b'fixture ' + name.encode())
+            z.writestr(root + f'ofxr_x86/{install.OFXR_LAYER}.dll', b'fixture 32-bit layer')
+            z.writestr(root + 'OFXRBridgeTray.exe', b'fixture tray')
+            z.writestr(root + 'OptiScaler.ini', b'fixture')
+            z.writestr(root + 'LICENSE', b'fixture GPL')
+            z.writestr(root + 'THIRD_PARTY.md', b'fixture notices')
+            z.writestr(root + 'licenses/', b'')
+            z.writestr(root + 'licenses/AMD-FidelityFX-MIT.txt', b'fixture MIT')
+            z.writestr(root + 'licenses/NVIDIA-DLSS-LICENSE.txt', b'fixture NVIDIA')
+            z.writestr(root + 'README.md', b'fixture readme')
+            z.writestr(root + 'docs/BUILDING.md', b'fixture docs')
+            z.writestr(root + 'rife-vulkan/ofxr_rife_vulkan.exe', b'fixture RIFE')
+            z.writestr(root + 'python/rife/worker.py', b'fixture RIFE')
+            z.writestr(root + 'tools/install_rife_runtime.py', b'fixture RIFE installer')
 
     def test_pinned_release_gives_layer_licenses_and_relative_manifest(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -784,13 +797,17 @@ class FrameGenerationTests(unittest.TestCase):
             with patch.object(install, 'OFXR_HASH', hashlib.sha256(archive.read_bytes()).hexdigest()):
                 files = install.frame_generation_files(archive)
         names = {path.relative_to(install.OFXR_DIR).as_posix() for path in files}
-        self.assertEqual(names, {f'{install.OFXR_LAYER}.dll', f'{install.OFXR_LAYER}.json', 'LICENSE',
-                                 'THIRD_PARTY.md', 'licenses/AMD-FidelityFX-MIT.txt'})
+        # The layer's whole folder (FidelityFX and NVIDIA DLSS frame generation with it) and the licenses; not the
+        # tray, the 32-bit layer, RIFE or the docs.
+        self.assertEqual(names, set(self.LAYER_FOLDER) | {f'{install.OFXR_LAYER}.json', 'LICENSE', 'THIRD_PARTY.md',
+                                                          'licenses/AMD-FidelityFX-MIT.txt', 'licenses/NVIDIA-DLSS-LICENSE.txt'})
+        self.assertEqual(files[install.OFXR_DIR / 'nvngx_dlssg.dll'], b'fixture nvngx_dlssg.dll')
         self.assertEqual(install.OFXR_DIR, mod_identity.PLUGIN.parent / 'ofxr')
         layer = json.loads(files[install.OFXR_DIR / f'{install.OFXR_LAYER}.json'])['api_layer']
-        self.assertEqual(layer['name'], 'XR_APILAYER_XRFrameBridge_diagnostic')
+        # 0.3 and later negotiate as XR_APILAYER_OFXRBridge; the file keeps its old name.
+        self.assertEqual(layer['name'], 'XR_APILAYER_OFXRBridge')
         self.assertEqual(layer['library_path'], './XR_APILAYER_XRFrameBridge_diagnostic.dll')
-        self.assertEqual((layer['api_version'], layer['implementation_version']), ('1.0', '116'))
+        self.assertEqual((layer['api_version'], layer['implementation_version']), ('1.0', '1185'))
         # No tray switch: the layer stays armed while the mod names it; no FPS number in the headset.
         self.assertNotIn(b'control_event', install.OFXR_DEFAULT_SETTINGS)
         self.assertIn(b'[overlay]\r\nposition=off', install.OFXR_DEFAULT_SETTINGS)
@@ -823,7 +840,7 @@ class FrameGenerationTests(unittest.TestCase):
                 self.assertTrue(install.download_frame_generation(archive))
             self.assertEqual(archive.read_bytes(), release)
             self.assertEqual(install.OFXR_URL,
-                             'https://github.com/tig3rmast3r/OFXR-Bridge/releases/download/0.2.1/OFXR-Bridge-v0.2.1-V116.zip')
+                             'https://github.com/tig3rmast3r/OFXR-Bridge/releases/download/v0.4.0/OFXR-BRIDGE-0.4.0-v1185.zip')
 
 
 class DependencyDownloadTests(unittest.TestCase):

@@ -6,10 +6,11 @@
 #include <string>
 
 // Frame generation (experimental, issue #308): OFXR Bridge by tig3rmast3r
-// (LGPL-3.0-or-later, https://github.com/tig3rmast3r/OFXR-Bridge), an OpenXR
-// API layer that puts an optical-flow frame between two rendered ones. Setup
-// fetches its pinned release (steamvr/install.py) and puts the layer, its
-// licenses, an explicit layer manifest and its ofxr_bridge.ini in the mod's
+// (GPL-3.0-or-later since 0.3, https://github.com/tig3rmast3r/OFXR-Bridge), an
+// OpenXR API layer that puts an optical-flow frame between two rendered ones.
+// Setup fetches its pinned release (0.4.0, build 1185; steamvr/install.py) and
+// puts the layer's folder (the layer and the DLLs it loads), its licenses, an
+// explicit layer manifest and its ofxr_bridge.ini in the mod's
 // d2rloader\plugins\ofxr. No tray app and no registry entry: with [render]
 // frame_generation on, the transport names the layer for this process only
 // (XR_API_LAYER_PATH and xrCreateInstance's layers), so it loads with an OpenXR
@@ -18,6 +19,16 @@
 // loaded layer is bypassed until the game restarts. The backend and NVIDIA's
 // options reach the loaded layer live through its control API (provider_api.hpp
 // V1, mirrored below).
+// Since 0.3 the layer takes its settings from a global file and a profile per
+// game, which it makes itself in %LOCALAPPDATA%\ofxr-bridge with its own
+// defaults (its pacing that copies every swapchain, panels too, and stalled
+// SteamVR for seconds with 0.3.2; its meter on) and lays over ofxr_bridge.ini.
+// So before the instance the transport writes both into plugins\ofxr\profile
+// and points the layer there (OFXR_BRIDGE_PROFILE_DIR, this process only):
+// GlobalSettings and ProfileSettings below. Its own keys stay as it has them
+// (F10 its in-headset menu, F6 its FPS counter, F9 its logging, F11 Neural
+// Rendering): a change made there lasts the session, as the profile is written
+// anew at each start.
 // While it runs it doubles the frame time the game is given (xrWaitFrame's
 // predicted period): the game draws every other headset frame and the bridge
 // makes the rest. Both eyes at half the rate then shows each eye half its
@@ -32,13 +43,20 @@ inline constexpr const char* ModeNames[]={"Off","FidelityFX","NVIDIA"};
 // NVIDIA optical flow: [render] frame_generation_preset, frame_generation_scale.
 inline constexpr const char* PresetNames[]={"Slow","Medium","Fast"};
 inline constexpr const char* ScaleNames[]={"100% scale","75% scale","50% scale"};
-inline constexpr char LayerName[]="XR_APILAYER_XRFrameBridge_diagnostic";
+// The name the layer negotiates as: 0.3 and later; 0.2.1 (an install Setup has not
+// updated) still named its file's. The transport names whichever the loader lists.
+inline constexpr char LayerName[]="XR_APILAYER_OFXRBridge";
+inline constexpr char OldLayerName[]="XR_APILAYER_XRFrameBridge_diagnostic";
 inline constexpr wchar_t Folder[]=L"ofxr";   // beside the plugin
 inline constexpr wchar_t ManifestFile[]=L"XR_APILAYER_XRFrameBridge_diagnostic.json";
 inline constexpr wchar_t LibraryFile[]=L"XR_APILAYER_XRFrameBridge_diagnostic.dll";
+inline constexpr wchar_t ProfileFolder[]=L"profile";   // in Folder: OFXR_BRIDGE_PROFILE_DIR
+inline constexpr wchar_t GlobalFile[]=L"ofxr-bridge.ini";
 
-// OFXR's provider_api.hpp, V1 (release 0.2.1, build V116): the layer exports
-// these; a larger struct_size is accepted, a smaller one refused.
+// OFXR's provider_api.hpp, V1 (release 0.2.1, build V116; unchanged in 0.4.0): the
+// layer exports these; a larger struct_size is accepted, a smaller one refused.
+// backend 0 FidelityFX optical flow, 1 NVIDIA optical flow (0.4.0 calls it its
+// reference engine: 0.2.1's).
 constexpr uint32_t ApiVersion=1;
 struct ControlSettingsV1 {
     uint32_t structSize=sizeof(ControlSettingsV1);
@@ -74,6 +92,27 @@ inline Options Read(float mode,float preset,float scale){
 inline ControlSettingsV1 Control(const Options& o,bool bothEyes=true){
     ControlSettingsV1 c;c.enabled=o.On()&&bothEyes;c.backend=o.mode==Mode::Nvidia;c.preset=o.preset;c.scale=o.scale;
     return c;
+}
+// OFXR Bridge 0.4.0's global file (in ProfileFolder): AdvancedMode keeps the
+// profile's pacing choices (without it the layer forces its Independent pacing),
+// and pacing=force_vdxr takes the legacy path, its own presenter as in 0.2.1,
+// without the private SteamVR endpoint that copies every swapchain.
+inline std::string GlobalSettings(){return "[ofxr]\r\nAdvancedMode=1\r\n\r\n[tray]\r\npacing=force_vdxr\r\n";}
+// Its profile for this game (ProfileFolder\Profiles\<the process's exe>.ini), as 0.2.1
+// ran: optical flow at 2X, no game motion vectors, no Neural Rendering, no
+// alternate-eye generation, no logging or status file, its meter and FPS counter
+// off (overlay_position 0). lower_vram: two swapchains of its own per eye swapchain,
+// not four (SteamVR allows 16 a session). Numbers only: the layer skips any other value.
+inline std::string ProfileSettings(const Options& o,bool bothEyes=true){
+    const auto c=Control(o,bothEyes);
+    char text[640];
+    std::snprintf(text,sizeof text,
+        "[ofxr]\r\nAdvancedMode=1\r\nenabled=%d\r\nindependent_pacing=0\r\npacing_mode=0\r\nframe_generation=0\r\n"
+        "backend=%d\r\nmotion_vectors=0\r\npreset=%d\r\nscale=%d\r\nbackward=0\r\nframe_multiplier=2\r\n"
+        "triple_frame_gen=0\r\nlower_vram=1\r\nseparate_synthesis=1\r\nnr_enabled=0\r\nr19_camera=0\r\nofr_enabled=0\r\n"
+        "diagnostics=0\r\nstatus_json=0\r\noverlay_enabled=0\r\noverlay_position=0\r\n",
+        int(c.enabled),int(c.backend),int(c.preset),int(c.scale));
+    return text;
 }
 // The backend and options as the status names them: "FidelityFX", "NVIDIA Medium, 50% scale".
 inline std::string Describe(int backend,int preset,int scale){
