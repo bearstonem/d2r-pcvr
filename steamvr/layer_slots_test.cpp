@@ -8,10 +8,11 @@ int main() {
     // Sixteen places, SteamVR's limit: the eyes, the largest class, the native menus over it (the hide under
     // the tabbed menu), then the other classes biggest first.
     static_assert(PlaceCount==16);
-    assert(PlaceKind(0)==Kind::Eye&&PlaceKind(1)==Kind::D&&PlaceKind(2)==Kind::D&&PlaceKind(3)==Kind::Ui&&PlaceKind(15)==Kind::A&&PlaceKind(16)==Kind::None);
+    assert(PlaceKind(0)==Kind::Eye&&PlaceKind(1)==Kind::D&&PlaceKind(2)==Kind::Hide&&PlaceKind(3)==Kind::Ui&&PlaceKind(15)==Kind::A&&PlaceKind(16)==Kind::None);
     {
         // The frame's order with the inventory on the hide: the eyes, the hide (914 x 700), the menu, the laser's dot.
-        const Kind kinds[]={Kind::Eye,ClassFor(914,700),Kind::Ui,ClassFor(64,64)};
+        const Kind kinds[]={Kind::Eye,Kind::Hide,Kind::Ui,ClassFor(64,64)};
+        assert(!Copied(Kind::Hide)&&CellOf(2).w==0);   // its own place, never a copy
         int place[4];
         assert(Assign(kinds,4,16,place)==0&&place[0]<place[1]&&place[1]<place[2]&&place[2]<place[3]);
     }
@@ -52,8 +53,8 @@ int main() {
     {
         const Kind kinds[]={Kind::B,Kind::B,Kind::B,Kind::B,Kind::B,Kind::B,Kind::B,Kind::B};
         int place[8];
-        assert(Assign(kinds,8,16,place)==1);
-        assert(place[0]==8&&place[1]==9&&place[2]==10&&place[3]==6&&place[4]==7&&place[5]==1&&place[6]==2&&place[7]==-1);
+        assert(Assign(kinds,8,16,place)==2);
+        assert(place[0]==8&&place[1]==9&&place[2]==10&&place[3]==6&&place[4]==7&&place[5]==1&&place[6]==-1&&place[7]==-1);
     }
     // The map and the menus never take a copy class's place; a picture too big for any class is left out.
     {

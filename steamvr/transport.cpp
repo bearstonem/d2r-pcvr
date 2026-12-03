@@ -2445,6 +2445,7 @@ bool MakeSlots() {
 // The swapchains the native menus' and the map's places showed last, while they live: their stand-ins
 // show those again (a swapchain with an image handed back), so the place keeps its size.
 XrSwapchain slotUiChain=XR_NULL_HANDLE,slotMapChain=XR_NULL_HANDLE;
+XrRect2Di slotHideRect{};   // the hide's rect in the static atlas, for its place's stand-in (layer_slots.h Kind::Hide)
 // The frame's layers on the steady places (layer_slots.h): each picture on its place, the atlases'
 // copied into the slot image (the quad grown by the cell's margin, so it shows as before), a stand-in
 // a millimetre behind the head on each place nothing uses. layers and count are replaced; quads holds
@@ -2464,6 +2465,7 @@ bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uin
             if(!chain)k=Kind::None;
             else if(chain==eyes[0].chain||chain==eyes[1].chain)k=eye?Kind::None:Kind::Eye;
             else if(chain==uiEye.chain)k=Kind::Ui;
+            else if(chain==staticChain&&q.subImage.imageRect.offset.x==panelatlas::Leather.x&&q.subImage.imageRect.offset.y==panelatlas::Leather.y)k=Kind::Hide;
             else if(chain==mapEye.chain)k=Kind::Map;
             else if((chain==staticChain&&staticMaster)||(chain==sharedChain&&sharedMaster))k=ClassFor(e.width,e.height);
         }
@@ -2490,6 +2492,7 @@ bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uin
         const auto& q=*reinterpret_cast<const XrCompositionLayerQuad*>(placed[size_t(p)]);
         if(PlaceKind(p)==Kind::Ui){slotUiChain=q.subImage.swapchain;slotUiRect=q.subImage.imageRect;}
         else if(PlaceKind(p)==Kind::Map)slotMapChain=q.subImage.swapchain;
+        else if(PlaceKind(p)==Kind::Hide)slotHideRect=q.subImage.imageRect;
     }
     if(slotUiChain!=uiEye.chain)slotUiChain=XR_NULL_HANDLE;
     if(slotMapChain!=mapEye.chain)slotMapChain=XR_NULL_HANDLE;
@@ -2502,6 +2505,12 @@ bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uin
         q.pose.orientation.w=1;q.pose.position.z=1;q.size={.001f,.001f};   // a millimetre, behind the head
         const Kind k=PlaceKind(p);
         if(k==Kind::Ui&&slotUiChain){q.subImage.swapchain=slotUiChain;q.subImage.imageRect=slotUiRect;}
+        else if(k==Kind::Hide&&staticChain) {
+            // The static atlas is always there: the hide's own rect, so the place keeps the hide's size.
+            q.subImage.swapchain=staticChain;
+            q.subImage.imageRect=slotHideRect.extent.width>0?slotHideRect:XrRect2Di{{panelatlas::Leather.x,panelatlas::Leather.y},
+                {int32_t(leatherArt.width),int32_t(leatherArt.height)}};
+        }
         else if(k==Kind::Map&&slotMapChain){q.subImage.swapchain=slotMapChain;q.subImage.imageRect={{0,0},{int32_t(mapSide),int32_t(mapSide)}};}
         else {
             // A copy class's own cell; the map's a cell of its size; the eyes' and the menus' (nothing of theirs
@@ -11863,7 +11872,7 @@ void Shutdown(bool preserveResolution) {
     if(sharedChain&&pDestroySwapchain)pDestroySwapchain(sharedChain);sharedChain=XR_NULL_HANDLE;
     sharedImages.clear();sharedMaster.Reset();sharedCommands.Reset();sharedAllocator.Reset();sharedFence=0;sharedDirty=false;sharedLag={};sharedSeen={};
     if(slotChain&&pDestroySwapchain)pDestroySwapchain(slotChain);slotChain=XR_NULL_HANDLE;
-    slotImages.clear();slotClear.Reset();slotCommands.Reset();slotAllocator.Reset();slotFence=0;slotsFailed=false;slotUiRect={};slotUiChain=slotMapChain=XR_NULL_HANDLE;
+    slotImages.clear();slotClear.Reset();slotCommands.Reset();slotAllocator.Reset();slotFence=0;slotsFailed=false;slotUiRect={};slotHideRect={};slotUiChain=slotMapChain=XR_NULL_HANDLE;
     atlasUploads.clear();atlasStagingFree.clear();atlasChains.clear();interactionPaintKey=~0ull;interactionPrefetchSession=0;interactionPrefetchRevision=~0u;interactions.Reset();interactionstate::Cancel();
     interactionPaintRequest=0;interactionRequestedKey=~0ull;interactionPaintValid=false;interactionPaintContext={};interactionRequestedContext={};interactionPaintAt=0;
     allyAtlasPending=allyPaintValid=false;allyPaintRequest=allyPaintAt=0;allyPainted={};allyRequested={};
