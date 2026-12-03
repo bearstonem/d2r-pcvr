@@ -17,6 +17,7 @@
 #include "ally_health_state.h"
 #include <mutex>
 #include "sigscan.h"
+#include "unit_stats.h"
 #include "memory.h"
 #include "combat.h"
 #include "logging.h"
@@ -75,7 +76,8 @@ bool Ready() {
     using namespace abi;
 #define CHECK(x) if(!d2rsig::Check(x##Rva,x##Sig,sizeof x##Sig))return false
     CHECK(LocalIndex);CHECK(ClientPlayer);CHECK(ButtonSlot);CHECK(SlotLayout);CHECK(Binding);CHECK(BindingLayout);
-    CHECK(Owner);CHECK(Skill);CHECK(SkillLayout);CHECK(SkillList);CHECK(Stat);CHECK(StatBody);CHECK(StatLookup);
+    CHECK(Owner);CHECK(Skill);CHECK(SkillLayout);CHECK(SkillList);
+    if(!unitstats::Service()){CHECK(Stat);CHECK(StatBody);CHECK(StatLookup);}   // the game's reader only without the loader's service
     CHECK(ControllerBank);CHECK(ControllerOwner);CHECK(SkillLevelLayout);
 #undef CHECK
     ready=true;framevr::logging::Write("Frame interactions: controller-only assignments and resource readers verified (independent of mouse/keyboard mode)");return true;
@@ -382,7 +384,7 @@ void Capture(framevr::interaction::Snapshot& s) {
         }
     }
     spellvr::Feedback(s.session,player,id,!gamestate::MenuOpen()&&(h[3]==1||h[3]==2||h[3]==3));
-    auto stat=reinterpret_cast<int(*)(uintptr_t,int,int)>(d2rsig::Addr(abi::StatRva));
+    auto stat=&unitstats::GetStat;
     gamestate::MenuPoints(s.session,stat(player,4,0),stat(player,5,0));
     s.health=stat(player,6,0)/256.f;s.maxHealth=stat(player,7,0)/256.f;
     s.mana=stat(player,8,0)/256.f;s.maxMana=stat(player,9,0)/256.f;
