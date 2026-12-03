@@ -37,6 +37,7 @@ import prepare_collection
 import prepare_collection_tab
 from game_install import validate_game
 import mod_identity
+import setup_generation
 import enemy_health_layout
 import area_banner_layout
 import prepare_stats_pages
@@ -972,6 +973,10 @@ def main():
                      'Atmospherics Quality': 2, 'Shadow Quality': 2})
     if not args.preserve_settings:
         (saves / 'Settings.json').write_text(json.dumps(settings, indent=4))
+    # Complete: record Setup's generation (setup_generation.py), which the plugin and dev_sync.py check. Only here,
+    # so an interrupted install never claims to be current.
+    record[setup_generation.KEY] = setup_generation.CURRENT
+    write_record(game, record)
     print(f'Installed offline VR mod. Save and file backup: {snapshot}')
 
 

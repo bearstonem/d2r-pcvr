@@ -84,6 +84,15 @@ foreach ($sdkRepo in $sdkRepos) {
         if ($LASTEXITCODE -ne 0) { throw 'SDK checkout failed' }
     }
     if ((git -C $checkout rev-parse HEAD) -ne $sdkRepo.commit) {
+        # A checkout made for an older pin (main moved it, e.g. PluginSDK 0.4.0 on 2026-12-03): brought to the pinned
+        # revision, so a developer who syncs main only reruns this script (Sync-Dev.cmd does).
+        Write-Host "Updating $($sdkRepo.name) to $($sdkRepo.commit)"
+        git -C $checkout fetch --depth 1 origin $sdkRepo.commit
+        if ($LASTEXITCODE -ne 0) { throw "SDK fetch failed: $($sdkRepo.name)" }
+        git -C $checkout checkout --detach FETCH_HEAD
+        if ($LASTEXITCODE -ne 0) { throw "SDK checkout failed (local changes?): $checkout" }
+    }
+    if ((git -C $checkout rev-parse HEAD) -ne $sdkRepo.commit) {
         throw "Wrong SDK revision: $checkout"
     }
 }

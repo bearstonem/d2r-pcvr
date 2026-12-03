@@ -431,6 +431,7 @@ panels::Placement noticePlacement{};
 uint64_t noticePaintRequest=0,noticeRequestedSequence=0,noticePaintedSequence=0;
 char noticeMessage[256]{};   // a notice::Message card's text (the mod's own words)
 // The mod's own message on the notice card, e.g. a VR Settings paint failure.
+std::mutex pendingNoticeMutex;std::string pendingNotice;   // QueuePlayerNotice: shown by the next EndPair
 void TellPlayer(const std::string& text) {
     std::snprintf(noticeMessage,sizeof noticeMessage,"%s",text.c_str());
     noticeCards.Push(notice::Message,GetTickCount64());
@@ -10178,6 +10179,7 @@ void ConfigureDeferredWait(bool on) {
     if(deferredWait.exchange(on)!=on)Say(on?"Frame OpenXR: GPU wait deferred until copy allocator reuse":"Frame OpenXR: conservative GPU wait before image release");
 }
 void ConfigureSymmetricProjection(bool on) {symmetricProjection.store(on);}
+void QueuePlayerNotice(const char* text){std::lock_guard lock(pendingNoticeMutex);pendingNotice=text?text:"";}
 std::atomic<bool> steadyPlaces{true};
 void ConfigureSteadyPlaces(bool on) {
     if(steadyPlaces.exchange(on)!=on)Say(on?"Frame layers: steady places on ([render] steady_places=1)"
@@ -10374,6 +10376,21 @@ void EndPair() {
     foveation::EndWorld();
     d2rcam::SetStereoUiEye(-1);
     std::lock_guard lock(mutex);pairDrawing=false;const bool turn=turnFrame;turnFrame=false;replayPair=false;if(!frame||!session)return;
+    // Held until the character is in the world and Calibrate body, which every character load opens, is done with:
+    // on the title screen it came and went before the headset was on, and the loading screen covered it (owner
+    // 2026-12-03: "move it to after the vr body calibration menu that shows up at first character start"). A second
+    // of that, so it does not come up under the calibration's own close.
+    {
+        static ULONGLONG readySince=0;
+        const bool ready=calibrationPrompted&&!bodyCalibration.Active()&&!calibrationRelease.blocked&&inWorld&&inWorld()&&
+                         gamestate::LocalPlayer()!=0&&!gamestate::MenuOpen()&&!settingsModel.open&&!panelMode;
+        const ULONGLONG nowMs=GetTickCount64();
+        if(!ready)readySince=0;else if(!readySince)readySince=nowMs;
+        if(readySince&&nowMs-readySince>=1000) {
+            std::string queued;{std::lock_guard notices(pendingNoticeMutex);queued.swap(pendingNotice);}
+            if(!queued.empty())TellPlayer(queued);
+        }
+    }
     // A late wait still owed (no eye was copied, so nothing took an image): the frame is begun to be ended,
     // each xrEndFrame with its own xrWaitFrame and xrBeginFrame.
     if(waitOwed&&!SettleFrame())return;

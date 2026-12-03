@@ -1,0 +1,39 @@
+#pragma once
+#include <cstdlib>
+#include <string_view>
+
+// Setup's generation: what Setup puts outside the plugin DLL, as one number (CONTRIBUTING.md, "Setup generation").
+// Setup (steamvr/install.py, which records setup_generation.py's CURRENT, kept equal to this by
+// setup_generation_test.py) writes the generation it installed into d2rloader\pcvr-install.json when an install
+// completes. The plugin, built with the current one, says at start when the game folder was set up by an older
+// Setup; Sync-Dev.cmd (steamvr/dev_sync.py) checks and brings a developer's game folder up to date (owner
+// 2026-12-03: developers who sync main without Setup must be brought up to date too).
+//
+// Bump Current, here and in setup_generation.py, with a line below, whenever Setup installs or changes anything
+// the DLL alone does not carry: the loader, layouts, shaders, prepared art, Windows settings it needs.
+//   1  2026-12-03  D2RLoader 1.4.0-beta, Control Flow Guard on for D2RLoader.exe (#649)
+namespace framevr::setupgen {
+inline constexpr int Current = 1;
+// What the current generation needs that an older Setup did not put there, for the player.
+inline constexpr const char* Needs = "D2RLoader 1.4.0-beta, with Control Flow Guard on for D2RLoader.exe";
+
+// The generation an install record says Setup installed: its "setup_generation" number, 0 when the record has none
+// (every Setup before generations were recorded), -1 when there is no record.
+inline int Recorded(std::string_view record, bool exists) {
+	if (!exists) return -1;
+	const auto key = record.find("\"setup_generation\"");
+	if (key == std::string_view::npos) return 0;
+	auto at = record.find(':', key);
+	if (at == std::string_view::npos) return 0;
+	++at;
+	while (at < record.size() && (record[at] == ' ' || record[at] == '\t' || record[at] == '\r' || record[at] == '\n')) ++at;
+	int value = 0;
+	bool digits = false;
+	while (at < record.size() && record[at] >= '0' && record[at] <= '9' && value < 100000) {
+		value = value * 10 + (record[at] - '0');
+		digits = true;
+		++at;
+	}
+	return digits ? value : 0;
+}
+}

@@ -29,6 +29,7 @@
 #endif
 #include "pcvr_mod_layout.h"
 #include "../steamvr/profile.h"
+#include "../steamvr/setup_generation.h"
 #include "../steamvr/resource_descriptions.h"
 #include "../steamvr/vr_settings.h"
 #include "../steamvr/biome_list.h"
@@ -13964,6 +13965,27 @@ D2RL_PLUGIN_EXPORT bool D2RLoaderLoadPlugin(const PluginContext* ctx) noexcept {
     LogF("vrcam: " D2RPCVR_NAME " %s (plugin " D2RPCVR_PLUGIN_ID ", " D2RPCVR_PLUGIN_FILE "): game build %s (%s), "
          "made for D2R 3.3.93787 under D2RLoader 1.4.0-beta", g_info_version,
          ctx->buildVersion ? ctx->buildVersion : "?", ctx->buildName ? ctx->buildName : "?");
+    // Setup's generation (steamvr/setup_generation.h): a game folder set up by an older Setup misses what only Setup
+    // puts there (owner 2026-12-03: developers who sync main and copy the DLL never run Setup). The record sits in the
+    // game folder, beside D2RLoader.exe, the process this runs in. Said in the log, and on the card once a start.
+    {
+        wchar_t exe[MAX_PATH]{};std::wstring record;
+        if(GetModuleFileNameW(nullptr,exe,MAX_PATH)){record=exe;record=record.substr(0,record.find_last_of(L"\\/")+1)+L"d2rloader\\pcvr-install.json";}
+        std::string text;bool exists=false;
+        if(FILE* in=record.empty()?nullptr:_wfopen(record.c_str(),L"rb")) {
+            exists=true;char chunk[4096];size_t got=0;
+            while(text.size()<(1u<<20)&&(got=std::fread(chunk,1,sizeof chunk,in))>0)text.append(chunk,got);
+            std::fclose(in);
+        }
+        const int recorded=framevr::setupgen::Recorded(text,exists),current=framevr::setupgen::Current;
+        if(recorded<current) {
+            LogF("vrcam: WARNING this game folder has %s; this build needs setup generation %d (%s) - run Setup again, or Sync-Dev.cmd --apply from the checkout",
+                 recorded<0?"no Setup record":recorded==0?"a Setup from before setup generations":"an older setup generation",current,framevr::setupgen::Needs);
+            char notice[240];std::snprintf(notice,sizeof notice,"Setup is out of date for this build (generation %d of %d): run Setup again, or Sync-Dev.cmd --apply.",
+                                           recorded<0?0:recorded,current);
+            framevr::QueuePlayerNotice(notice);
+        } else LogF("vrcam: setup generation %d (current)",recorded);
+    }
     // Every game address this build has, before any hook rewrites the bytes it is found by.
     d2rsig::SetShiftTest(GetPrivateProfileIntW(L"debug", L"sig_shift_test", 0, g_iniPath));
     d2rsig::Resolve(ctx);
