@@ -39,6 +39,7 @@
 #include "journal_ui.h"
 #ifdef D2RVR_NATIVE_OPENXR
 #include "native_ui.h"
+#include "mp_frame_art.h"
 #include "../steamvr/desktop_mode.h"
 #endif
 #include "../steamvr/native_panels.h"
@@ -357,6 +358,7 @@ std::atomic<bool> g_keyboard{false}, g_keyboardText{false};
 // ClosePanel. So does D2RLoader's multiplayer panel (D2RLoaderMultiplayerPanel: Right B's Escape asked to
 // quit, owner's 2026-11-17 log) when nothing is over it. Anything else not of the menu itself (a dialog,
 // the game's options, character creation) gets Escape; with nothing over the menu B does nothing.
+std::atomic<bool> g_stoneMenu{false}, g_optionsBack{false};
 std::atomic<bool> g_frontSettings{false}, g_frontOver{false}, g_frontMultiplayer{false};
 std::atomic<uint32_t> g_keyboardEpoch{0},g_fieldEpoch{0};
 std::atomic<int> g_field{-1}; std::atomic<bool> g_scanPending{false};
@@ -1012,7 +1014,38 @@ SharedEvents::UiMessageAction __cdecl OnUiMessage(const PluginContext* ctx, cons
     g_nameBox.Message(target, command, text);
     const auto oldEpoch=g_multiplayer.Epoch();const bool wasOpen=g_multiplayer.Open();
     g_multiplayer.Message(target, command, text);
+#ifdef D2RVR_NATIVE_OPENXR
+    if(!pcvrdesktop::Enabled()) {
+        if(target==framevr::keyboard::MultiplayerPanel::Channel || wasOpen!=g_multiplayer.Open() || (g_multiplayer.Open() && !strcmp(target,"PanelManager")))
+            mpframeart::mp.Sync(ctx,g_widgets,g_multiplayer.Shown());
+        static bool optionsOpen=false;
+        const bool prior=optionsOpen;
+        if(!strcmp(target,"PanelManager")) {
+            if(!strcmp(command,"UnloadAll")||!strcmp(command,"CloseAll")) optionsOpen=false;
+            if(!strcmp(text,"SettingsPanel")) {
+                if(!strcmp(command,"OpenPanel")||!strcmp(command,"OpenExclusivePanel"))optionsOpen=true;
+                if(!strcmp(command,"UnloadPanel")||!strcmp(command,"ClosePanel"))optionsOpen=false;
+            }
+        } else if(!strcmp(target,"FrontEndNavigation")&&(!strcmp(command,"ToGame")||!strcmp(command,"ToExit"))) optionsOpen=false;
+        static bool gearOpen=false;
+        if(!strcmp(target,"PanelManager")) {
+            const bool priorGear=gearOpen;
+            if(!strcmp(command,"UnloadAll")||!strcmp(command,"CloseAll"))gearOpen=false;
+            else if(!strcmp(text,"D2RLoaderSettingsPanel")) {
+                if(!strcmp(command,"OpenPanel")||!strcmp(command,"OpenExclusivePanel"))gearOpen=true;
+                else if(!strcmp(command,"UnloadPanel")||!strcmp(command,"ClosePanel"))gearOpen=false;
+            }
+            if(priorGear!=gearOpen || gearOpen)mpframeart::gear.Sync(ctx,g_widgets,gearOpen);
+        } else if(gearOpen && !strcmp(target,"D2RLoaderSettingsPanelMessage") && !strcmp(command,"SetWideItemDropEnabled")) {
+            // Cold open: the loader populates the gear controls after OpenPanel.
+            mpframeart::gear.Sync(ctx,g_widgets,true);
+        }
+        g_stoneMenu.store(optionsOpen||gearOpen||g_multiplayer.Shown());
+        if(prior!=optionsOpen || (optionsOpen&&!strcmp(target,"PanelManager")))mpframeart::options.Sync(ctx,g_widgets,optionsOpen);
+    }
+#endif
     if(oldEpoch!=g_multiplayer.Epoch()||wasOpen!=g_multiplayer.Open())g_field.store(-1);
+
     if (g_multiplayer.Open() && target == framevr::keyboard::MultiplayerPanel::Channel) TellMultiplayerPanel(command);
     CinemaMessage(target, command, text);
     {
@@ -1066,6 +1099,7 @@ SharedEvents::UiMessageAction __cdecl OnUiMessage(const PluginContext* ctx, cons
                     if (n != framevr::keyboard::MultiplayerPanel::Panel) overMultiplayer = true;
                 }
             g_frontOver.store(over);
+            g_optionsBack.store(g_panels.count("SettingsPanel") && !std::any_of(g_panels.begin(),g_panels.end(),[](const std::string& n){return n.find("Modal")!=std::string::npos || n=="DropdownListContents" || n=="D2RLoaderSettingsPanel";}));
             g_frontSettings.store(g_panels.count("D2RLoaderSettingsPanel") != 0);
             g_frontMultiplayer.store(g_panels.count(std::string(framevr::keyboard::MultiplayerPanel::Panel)) != 0 && !overMultiplayer);
         }
@@ -1189,6 +1223,7 @@ template <class S> const S* Query(const PluginContext* ctx) {
 void Init(const PluginContext* ctx) {
     g_ctx = ctx;
 #ifdef D2RVR_NATIVE_OPENXR
+    if(!pcvrdesktop::Enabled())mpframeart::Init(ctx);
     interactionstate::Init(ctx);
     targetlock::Init(ctx);
     respec::Init(ctx);
@@ -1405,6 +1440,7 @@ bool RespecButtonShown(){return false;}   // the reset engine is in the native O
 uint32_t PanelChanges(){return g_panelChanges.load();}
 bool KeyboardShown(){return g_keyboard.load();}
 bool KeyboardText(){return g_keyboardText.load();}
+bool StoneMenuOpen(){return g_stoneMenu.load();}
 bool FrontSettingsOpen(){return g_frontSettings.load();}
 bool FrontOverlayOpen(){return g_frontOver.load();}
 bool FrontMultiplayerOpen(){return g_frontMultiplayer.load();}
@@ -1609,7 +1645,10 @@ void __cdecl DispatchFrontClose(const PluginContext* ctx,void* user) noexcept {
     if(!g_widgets||!g_widgets->dispatchUiAction||!user)return;
     const char* name=static_cast<const char*>(user);
     Widgets::UiAction action{};action.structSize=sizeof action;
-    action.target="PanelManager";action.text=name;action.command="ClosePanel";
+    if(!strcmp(name,"SettingsPanel")){
+        if(!g_optionsBack.load())return;
+        action.target="SettingsPanelMessage";action.command="CheckChanges";action.text="Close";
+    }else{action.target="PanelManager";action.text=name;action.command="ClosePanel";}
     const auto result=g_widgets->dispatchUiAction(ctx,&action);
     char line[160];snprintf(line,sizeof line,"gamestate: Right B on the main menu - ClosePanel %s (result %u)",name,unsigned(result));Log(line);
 }
@@ -1617,6 +1656,8 @@ bool CloseFrontPanel(const char* name) {
     return g_ctx&&g_threads&&g_threads->runOnUiThread&&g_widgets&&g_widgets->dispatchUiAction&&
         g_threads->runOnUiThread(g_ctx,&DispatchFrontClose,const_cast<char*>(name))==Threads::Result::Success;
 }
+bool FrontOptionsOpen(){return g_optionsBack.load();}
+bool CloseFrontOptions(){return CloseFrontPanel("SettingsPanel");}
 bool CloseFrontSettings(){return CloseFrontPanel("D2RLoaderSettingsPanel");}
 bool CloseFrontMultiplayer(){return CloseFrontPanel("D2RLoaderMultiplayerPanel");}
 // What the multiplayer panel's boxes hold (the names D2RCore gives them), as lengths only - never the
