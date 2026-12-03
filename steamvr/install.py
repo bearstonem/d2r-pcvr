@@ -665,8 +665,15 @@ def main():
             payload[mod_identity.PLUGIN.parent / 'd2r_vr_icons' / name] = data
     except (OSError, ValueError, KeyError) as error:
         print(f'Native Advanced Stats page buttons unavailable: {error}')
-    payload[mod_identity.PLUGIN.parent / 'd2r_vr_icons' / MENU_BADGE_FILE] = menu_badge_payload(game, args.casclib)
-    payload[mod_identity.MODINFO.parent / prepare_native_badge.RELATIVE_PATH] = prepare_native_badge.payload(game, args.casclib)
+    # Read from the game's own archives like the artwork round them: a failure leaves the badge out, never Setup.
+    try:
+        payload[mod_identity.PLUGIN.parent / 'd2r_vr_icons' / MENU_BADGE_FILE] = menu_badge_payload(game, args.casclib)
+    except (OSError, ValueError, KeyError) as error:
+        print(f'Menu stat badge unavailable: {error}')
+    try:
+        payload[mod_identity.MODINFO.parent / prepare_native_badge.RELATIVE_PATH] = prepare_native_badge.payload(game, args.casclib)
+    except (OSError, ValueError, KeyError) as error:
+        print(f'Controller overlay layout unavailable; using the stock one: {error}')
     try:
         payload.update(modal_layouts(game, args.casclib))
     except (OSError, ValueError, KeyError) as error:
