@@ -73,7 +73,7 @@ class InstallationTests(unittest.TestCase):
             (saves / 'Friend.d2s').write_bytes(b'original progress')
             deps = root / 'deps'
             deps.mkdir()
-            archive = deps / 'D2RLoader-1.3.1-beta.zip'
+            archive = deps / install.LOADER_ARCHIVE
             with zipfile.ZipFile(archive, 'w') as z:
                 z.writestr('D2RLoader.exe', b'fixture loader')
                 z.writestr('d2rloader/config/d2rloader.toml', 'fixture config')
@@ -457,7 +457,7 @@ class RenameMigrationTests(unittest.TestCase):
         self.put(game / 'Data/.build.config', b'fixture')
         self.put(saves / 'Settings.json', b'{"Resolution Scale": 80}')
         self.put(saves / 'Friend.d2s', b'progress')
-        archive = deps / 'D2RLoader-1.3.1-beta.zip'
+        archive = deps / install.LOADER_ARCHIVE
         archive.parent.mkdir(parents=True)
         with zipfile.ZipFile(archive, 'w') as z:
             z.writestr('D2RLoader.exe', b'fixture loader')
@@ -761,6 +761,30 @@ class RenameMigrationTests(unittest.TestCase):
             self.assertFalse((plugins / 'd2r_pcvr.ini').exists())
             third = Path(install.read_record(game)['snapshots'][-1])
             self.assertEqual((third / 'previous/d2rloader/plugins/d2r_pcvr.ini').read_bytes(), self.CALIBRATION)
+
+    def test_loader_notices_install_beside_the_loader_and_go_with_it(self):
+        # D2RLoader 1.4.0-beta's archive carries THIRD_PARTY_NOTICES.txt beside D2RLoader.exe: it installs there, a
+        # removal takes it with the loader, and any other unexpected top-level file still stops Setup.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            game, saves = self.fixture(root)
+            archive = root / 'deps' / install.LOADER_ARCHIVE
+            with zipfile.ZipFile(archive, 'w') as z:
+                z.writestr('D2RLoader.exe', b'fixture loader')
+                z.writestr('THIRD_PARTY_NOTICES.txt', b'fixture notices')
+            self.hashes['LOADER_HASHES'] = (hashlib.sha256(archive.read_bytes()).hexdigest(),)
+            self.run_install()
+            self.assertEqual((game / 'THIRD_PARTY_NOTICES.txt').read_bytes(), b'fixture notices')
+            chain = uninstall.snapshots(game, install.read_record(game), [])
+            uninstall.apply_updates(uninstall.restore_plan(game, chain), root / 'removal', lambda: None)
+            self.assertFalse((game / 'THIRD_PARTY_NOTICES.txt').exists())
+            self.assertFalse((game / 'D2RLoader.exe').exists())
+            with zipfile.ZipFile(archive, 'a') as z:
+                z.writestr('README.txt', b'not a loader file')
+            self.hashes['LOADER_HASHES'] = (hashlib.sha256(archive.read_bytes()).hexdigest(),)
+            with self.assertRaisesRegex(SystemExit, 'Unexpected file in loader archive: README.txt'):
+                self.run_install()
+            self.assertFalse((game / 'D2RLoader.exe').exists())
 
     def test_d2r_vr_as_its_own_mod_does_not_stop_setup(self):
         # D2R VR in mods\D2R-VR loads only when that mod runs: the two mods sit side by side.

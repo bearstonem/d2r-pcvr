@@ -314,6 +314,7 @@ def write_probe(path, root, steam=None, game=None, managed_root=None, source_roo
         'installed_mod': '', 'other_mod': '',
     }
     values.update(setup.hdr_check.check())
+    values.update(setup.cfg_check.check())
     if game is not None:
         required, message, folder = probe_backups(game.resolve(), Path(managed_root or root),
             accounts, steam_game, source_root, backup_hint)

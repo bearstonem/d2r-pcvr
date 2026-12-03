@@ -848,7 +848,7 @@ class NativeSetupTests(unittest.TestCase):
                 runtime=client / 'steamapps/common/SteamVR/steamxr_win64.json', mode=1)
             received = '0' * 64
             message = str(install.dependency_checksum_error(
-                'https://d2rloader.net/downloads/D2RLoader-1.3.1-beta.zip',
+                install.LOADER_URL,
                 install.LOADER_HASHES, received))
             self.put(app / 'steamvr/install.py', ('raise SystemExit(' + repr(message) + ')').encode('utf-8'))
             with patch.object(setup, 'require_closed'), \

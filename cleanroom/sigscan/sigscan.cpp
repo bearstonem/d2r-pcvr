@@ -507,13 +507,139 @@ bool CheckMoved(int i, const void* expected, uint32_t size) {
 }
 }   // namespace
 
+namespace {
+// A refused address, once a session: the bytes expected and the live ones, and where a jump there leads
+// (D2RLoader 1.4.0 detours game functions for its own services; owner 2026-12-03: orbs empty, no hits).
+void ReportMismatch(uint64_t rva, const void* expected, uint32_t size) {
+	static SRWLOCK lock = SRWLOCK_INIT;
+	static std::vector<uint64_t> told;
+	AcquireSRWLockExclusive(&lock);
+	const bool first = std::find(told.begin(), told.end(), rva) == told.end();
+	if (first) told.push_back(rva);
+	ReleaseSRWLockExclusive(&lock);
+	if (!first) return;
+	const auto hex = [](const uint8_t* b, size_t n) {
+		std::string s;
+		char t[4];
+		for (size_t k = 0; k < n; ++k) { std::snprintf(t, sizeof t, "%02X ", b[k]); s += t; }
+		return s;
+	};
+	uint8_t live[24] {};
+	const size_t n = sizeof live;
+	const bool read = ReadLive(live, rva, n);
+	std::string where = "no jump";
+	uintptr_t target = 0;
+	if (read && live[0] == 0xE9) target = g_base + rva + 5 + static_cast<int32_t>(live[1] | live[2] << 8 | live[3] << 16 | uint32_t(live[4]) << 24);
+	else if (read && live[0] == 0xFF && live[1] == 0x25) {
+		const uintptr_t slot = g_base + rva + 6 + static_cast<int32_t>(live[2] | live[3] << 8 | live[4] << 16 | uint32_t(live[5]) << 24);
+		if (!SafeRead(&target, slot, sizeof target)) target = 0;
+	}
+	if (target) {
+		HMODULE module = nullptr;
+		wchar_t path[MAX_PATH] = L"?";
+		if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+		                       reinterpret_cast<LPCWSTR>(target), &module) && module) GetModuleFileNameW(module, path, MAX_PATH);
+		const wchar_t* name = wcsrchr(path, L'\\') ? wcsrchr(path, L'\\') + 1 : path;
+		char line[160];
+		std::snprintf(line, sizeof line, "jump to %ls+0x%llX", name,
+		              static_cast<unsigned long long>(module ? target - reinterpret_cast<uintptr_t>(module) : target));
+		where = line;
+	}
+	Logf(true, "game code: RVA 0x%llX refused; expected %s| live %s(%s)", static_cast<unsigned long long>(rva),
+	     hex(static_cast<const uint8_t*>(expected), size < 24 ? size : 24).c_str(), read ? hex(live, n).c_str() : "unreadable ", where.c_str());
+}
+}   // namespace
+
+namespace {
+// D2RLoader's own detour at the start of a game function, in place of the bytes this mod knows: a
+// `jmp [rip+X]` (FF 25) into D2RCore.dll where the mod expects one too, or a 5-byte `jmp rel32` (E9) over
+// the function's first instruction(s), to D2RCore.dll or a hook's trampoline. Each D2RLoader build moves
+// these jumps' targets (1.3.1 -> 1.4.0: the stat reader, skill level, mana check and curse stubs; the panel
+// dispatch newly detoured), so their offset bytes are not compared - everything after the jump still is.
+// live: the bytes there now, to hand the loader as the expected ones. Never for a patch (only checks and
+// hooks: a hook calls through the loader's jump, as the game does).
+bool InModule(uintptr_t address, const wchar_t* name) {
+	HMODULE module = nullptr;
+	wchar_t path[MAX_PATH] {};
+	if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+	                        reinterpret_cast<LPCWSTR>(address), &module) || !module || !GetModuleFileNameW(module, path, MAX_PATH)) return false;
+	const wchar_t* file = wcsrchr(path, L'\\') ? wcsrchr(path, L'\\') + 1 : path;
+	return _wcsicmp(file, name) == 0;
+}
+bool PrivateCode(uintptr_t address) {
+	MEMORY_BASIC_INFORMATION mi {};
+	return VirtualQuery(reinterpret_cast<void*>(address), &mi, sizeof mi) && mi.State == MEM_COMMIT && mi.Type == MEM_PRIVATE &&
+	       (mi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
+}
+bool LoaderStub(uint64_t rva, const void* expectedBytes, uint32_t size, std::vector<uint8_t>& live) {
+	const auto* expected = static_cast<const uint8_t*>(expectedBytes);
+	live.assign(size, 0);
+	if (size < 8 || !ReadLive(live.data(), rva, size)) return false;
+	if (expected[0] == 0xFF && expected[1] == 0x25 && live[0] == 0xFF && live[1] == 0x25) {
+		if (!std::equal(expected + 6, expected + size, live.begin() + 6)) return false;
+		const uintptr_t slot = g_base + rva + 6 + static_cast<int32_t>(live[2] | live[3] << 8 | live[4] << 16 | uint32_t(live[5]) << 24);
+		uintptr_t target = 0;
+		return SafeRead(&target, slot, sizeof target) && InModule(target, L"D2RCore.dll");
+	}
+	if (expected[0] != 0xE9 && live[0] == 0xE9) {
+		if (!std::equal(expected + 5, expected + size, live.begin() + 5)) return false;
+		const uintptr_t target = g_base + rva + 5 + static_cast<int32_t>(live[1] | live[2] << 8 | live[3] << 16 | uint32_t(live[4]) << 24);
+		return InModule(target, L"D2RCore.dll") || PrivateCode(target);
+	}
+	return false;
+}
+// Addresses accepted through the loader's jump, with the bytes that were there: later checks of the same address hand
+// the loader those (a hot reader such as the stat function is checked thousands of times a minute).
+struct Accepted { uint64_t rva; std::vector<uint8_t> live; };
+SRWLOCK g_acceptedLock = SRWLOCK_INIT;
+std::vector<Accepted> g_accepted;
+bool AcceptedBytes(uint64_t rva, uint32_t size, std::vector<uint8_t>& live) {
+	AcquireSRWLockShared(&g_acceptedLock);
+	bool found = false;
+	for (const auto& a : g_accepted) if (a.rva == rva && a.live.size() == size) { live = a.live; found = true; break; }
+	ReleaseSRWLockShared(&g_acceptedLock);
+	return found;
+}
+void Accept(uint64_t rva, const std::vector<uint8_t>& live) {
+	AcquireSRWLockExclusive(&g_acceptedLock);
+	bool found = false;
+	for (auto& a : g_accepted) if (a.rva == rva) { a.live = live; found = true; }
+	if (!found) g_accepted.push_back({rva, live});
+	ReleaseSRWLockExclusive(&g_acceptedLock);
+}
+void SayStub(uint64_t rva, const char* what) {
+	static SRWLOCK lock = SRWLOCK_INIT;
+	static std::vector<uint64_t> told;
+	AcquireSRWLockExclusive(&lock);
+	const bool first = std::find(told.begin(), told.end(), rva) == told.end();
+	if (first) told.push_back(rva);
+	ReleaseSRWLockExclusive(&lock);
+	if (first) Logf(false, "game code: RVA 0x%llX %s through D2RLoader's own jump there", static_cast<unsigned long long>(rva), what);
+}
+}   // namespace
+
 bool Check(uint64_t rva, const void* expected, uint32_t size) {
 	if (g_ctx == nullptr) return false;
 	if (WasHookedWith(rva, expected, size)) return true;   // our own hook is what is there: the bytes it replaced were these
+	{
+		std::vector<uint8_t> known;
+		if (AcceptedBytes(rva, size, known) && g_ctx->CheckExpectedBytes(rva, known.data(), size)) return true;
+	}
 	const int i = Index(rva);
-	if (i < 0 || !g_resolved.load()) return g_ctx->CheckExpectedBytes(rva, expected, size);
-	if (!Rva(rva)) return false;
-	return Moved(i) ? CheckMoved(i, expected, size) : g_ctx->CheckExpectedBytes(rva, expected, size);
+	bool ok;
+	if (i < 0 || !g_resolved.load()) ok = g_ctx->CheckExpectedBytes(rva, expected, size);
+	else if (!Rva(rva)) ok = false;
+	else ok = Moved(i) ? CheckMoved(i, expected, size) : g_ctx->CheckExpectedBytes(rva, expected, size);
+	if (!ok && (i < 0 || !Moved(i))) {
+		std::vector<uint8_t> live;
+		if (LoaderStub(rva, expected, size, live) && g_ctx->CheckExpectedBytes(rva, live.data(), size)) {
+			Accept(rva, live);
+			SayStub(rva, "accepted");
+			return true;
+		}
+	}
+	if (!ok) ReportMismatch(rva, expected, size);
+	return ok;
 }
 
 namespace {
@@ -532,13 +658,23 @@ bool HookAt(uint64_t rva, const void* expected, uint32_t size, void* detour, voi
 bool Hook(uint64_t rva, const void* expected, uint32_t size, void* detour, void** original) {
 	if (g_ctx == nullptr) return false;
 	if (WasHookedWith(rva, expected, size)) return false;   // hooked here already: a patch on a patch is never asked for
-	const bool ok = HookAt(rva, expected, size, detour, original);
+	bool ok = HookAt(rva, expected, size, detour, original);
+	if (!ok) {
+		const int i = Index(rva);
+		std::vector<uint8_t> live;
+		if ((i < 0 || !Moved(i)) && LoaderStub(rva, expected, size, live) &&
+		    g_ctx->InstallInlineHook(rva, live.data(), size, detour, original)) {
+			SayStub(rva, "hooked");
+			ok = true;
+		}
+	}
 	if (ok) NoteHooked(rva, expected, size);
+	else ReportMismatch(rva, expected, size);
 	return ok;
 }
 
-bool Patch(uint64_t rva, const void* expected, uint32_t expectedSize, const void* bytes, uint32_t size) {
-	if (g_ctx == nullptr) return false;
+namespace {
+bool PatchAt(uint64_t rva, const void* expected, uint32_t expectedSize, const void* bytes, uint32_t size) {
 	const int i = Index(rva);
 	if (i < 0 || !g_resolved.load()) return g_ctx->PatchBytes(rva, expected, expectedSize, bytes, size);
 	const uint64_t at = Rva(rva);
@@ -547,6 +683,14 @@ bool Patch(uint64_t rva, const void* expected, uint32_t expectedSize, const void
 	std::vector<uint8_t> live(expectedSize);
 	if (!CheckMoved(i, expected, expectedSize) || !ReadLive(live.data(), at, expectedSize)) return false;
 	return g_ctx->PatchBytes(at, live.data(), expectedSize, bytes, size);
+}
+}   // namespace
+
+bool Patch(uint64_t rva, const void* expected, uint32_t expectedSize, const void* bytes, uint32_t size) {
+	if (g_ctx == nullptr) return false;
+	const bool ok = PatchAt(rva, expected, expectedSize, bytes, size);
+	if (!ok) ReportMismatch(rva, expected, expectedSize);
+	return ok;
 }
 
 uint32_t Generation() { return g_gen.load(); }

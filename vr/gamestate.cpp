@@ -327,7 +327,7 @@ framevr::wrist::MapLease g_menuMapLease;
 const InventoryService* g_inventory = nullptr;
 const ItemService* g_items = nullptr;
 const SharedEventService* g_events = nullptr;
-SharedEvents::ListenerHandle g_uiListener = 0;
+SharedEvents::ListenerHandle g_uiListener = 0, g_uiFirstListener = 0;
 
 HANDLE g_map = nullptr;
 D2RVR_State* g_state = nullptr;
@@ -1375,6 +1375,15 @@ void Init(const PluginContext* ctx) {
         l.priority = -1000;   // after everyone: only listens
         l.callback = &OnUiMessage;
         if (g_events->registerUiMessageListener(ctx, &l, &g_uiListener) != SharedEvents::Result::Success) Log("gamestate: could not listen to UI messages");
+        // Before everyone: each message's start, for the panel adapter when D2RLoader owns the dispatch (panelinput::BeginUiMessage).
+        SharedEvents::UiMessageListener first{};
+        first.structSize = sizeof first;
+        first.priority = 1000000;
+        first.callback = [](const PluginContext*, const SharedEvents::UiMessageEvent* e, void*) noexcept {
+            if (e) panelinput::BeginUiMessage(e->target, e->command);
+            return SharedEvents::UiMessageAction::Continue;
+        };
+        if (g_events->registerUiMessageListener(ctx, &first, &g_uiFirstListener) != SharedEvents::Result::Success) Log("gamestate: could not listen first to UI messages");
     }
     // Low integrity may read it too (BodyWalk and the game can run at different levels).
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, FALSE};

@@ -7807,12 +7807,14 @@ uintptr_t HookSetBiome(const char* name) {
 void ApplyBackgroundSleep() {
     static const uint64_t kSites[2] = {0xB6C32, 0xB6C92};
     static const uint8_t kTen[5] = {0xB9, 0x0A, 0x00, 0x00, 0x00}, kZero[5] = {0xB9, 0x00, 0x00, 0x00, 0x00};   // mov ecx, 10 / 0
+    // D2RLoader 1.4.0 has already taken the first site's argument out (NOPs there): nothing of ours to do at it.
+    static const uint8_t kNops[5] = {0x90, 0x90, 0x90, 0x90, 0x90};
     static int told = -1;
     if (!g_ctx) return;
     const bool want = g_set.bgFullSpeed.load();
     int done = 0;
     for (uint64_t rva : kSites) {
-        if (Matches(rva, want ? kZero : kTen, 5)) { ++done; continue; }
+        if (Matches(rva, want ? kZero : kTen, 5) || Matches(rva, kNops, 5)) { ++done; continue; }
         if (Matches(rva, want ? kTen : kZero, 5) && d2rsig::Patch(rva, want ? kTen : kZero, 5, want ? kZero : kTen, 5)) ++done;
     }
     const int state = done == 2 ? (want ? 1 : 0) : 2;
@@ -13959,7 +13961,7 @@ D2RL_PLUGIN_EXPORT bool D2RLoaderLoadPlugin(const PluginContext* ctx) noexcept {
     FrontendPresetSwitch();   // [frontend] enabled: the menu's headset scene in or out, before the game reads it
     g_mouseLookOn.store(MouseLookForView());
     LogF("vrcam: " D2RPCVR_NAME " %s (plugin " D2RPCVR_PLUGIN_ID ", " D2RPCVR_PLUGIN_FILE "): game build %s (%s), "
-         "made for D2R 3.3.93787 under D2RLoader 1.3.1", g_info_version,
+         "made for D2R 3.3.93787 under D2RLoader 1.4.0-beta", g_info_version,
          ctx->buildVersion ? ctx->buildVersion : "?", ctx->buildName ? ctx->buildName : "?");
     // Every game address this build has, before any hook rewrites the bytes it is found by.
     d2rsig::SetShiftTest(GetPrivateProfileIntW(L"debug", L"sig_shift_test", 0, g_iniPath));
