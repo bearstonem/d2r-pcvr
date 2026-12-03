@@ -6195,7 +6195,7 @@ void Input() {
     }
     if(interactionOutput.toggleLeftStrikes) {
         const auto current=vrsettings::Read();
-        settings::Request request{current.values,current.values,0,current.sequence+1};
+        settings::Request request{current.values,current.values,0,current.sequence+1,current.lootProfile};
         request.values[settings::LeftHandStrikes]=float(interactionInput.leftStrikes==1?0:1);
         request.changed=settings::Changed(request.base,request.values);
         if(!leftStrikesSequence&&current.ready&&request.changed&&vrsettings::Submit(request)) {
@@ -6563,7 +6563,7 @@ void Input() {
     auto saveGlyphs=[&](settings::Key key,float value) {
         const auto current=vrsettings::Read();
         if(!current.ready||glyphSaveSequence)return false;
-        settings::Request save{current.values,current.values,0,current.sequence+1};
+        settings::Request save{current.values,current.values,0,current.sequence+1,current.lootProfile};
         save.values[key]=value;save.changed=settings::Changed(save.base,save.values);
         if(!save.changed)return true;
         if(!vrsettings::Submit(save))return false;
