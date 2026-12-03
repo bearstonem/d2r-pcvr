@@ -180,6 +180,7 @@ target_link_libraries(torch-light-test PRIVATE framevr-runtime)
 add_executable(light-radius-test light_radius_test.cpp)
 target_link_libraries(light-radius-test PRIVATE framevr-runtime)
 add_executable(frame-generation-test frame_generation_test.cpp)
+add_executable(layer-slots-test layer_slots_test.cpp)
 add_executable(late-wait-test late_wait_test.cpp)
 target_include_directories(d2rl-pcvr PRIVATE ${ROOT}/shared ${ROOT}/external/flatvr ${ROOT}/external/bodywalk ${ROOT}/external/reshade/include ${CMAKE_CURRENT_SOURCE_DIR} ${OPENXR_SDK}/include)
 target_link_libraries(d2rl-pcvr PRIVATE d2rcam minhook user32 gdi32 framevr-runtime)
@@ -269,6 +270,8 @@ add_executable(collection-pointer-test collection_pointer_test.cpp)   # collecti
 add_executable(collection-ui-image-test collection_ui_image_test.cpp)   # collection tabs: the page converted for the game's UI image
 add_executable(collection-tooltip-test collection_tooltip_test.cpp collection_tooltip.cpp)   # collection tabs: the preview spec, the item text split and the card's placement
 add_executable(stats-button-test stats_button_test.cpp)
+add_executable(menu-alerts-test menu_alerts_test.cpp)
+add_executable(stats-scroll-test stats_scroll_test.cpp)
 add_executable(menu-drop-test menu_drop_test.cpp)
 add_executable(respec-button-test respec_button_test.cpp)
 target_sources(d2rl-pcvr PRIVATE ${ROOT}/vr/wrist_chat_native.cpp wrist_chat_ui.cpp)
@@ -337,6 +340,13 @@ add_executable(weapon-reach-test weapon_reach_test.cpp)   # Melee contact by wea
 add_executable(flail-chain-test flail_chain_test.cpp)   # A flail's chain swings: the five flails' rigs, far from the world's origin, hanging, a swing's lag and overshoot, long runs, head, handle, floor, twist, one step a stereo pair
 add_executable(walk-direction-test walk_direction_test.cpp)   # Walk direction: the stick turned to where the left controller points
 add_executable(whirl-steer-test whirl_steer_test.cpp)   # Whirlwind aimed along the walk stick: its dead zone, the way as walked, the T's spot
+add_executable(cube-pickup-test cube_pickup_test.cpp)
+add_test(NAME cube-pickup-test COMMAND cube-pickup-test)
+if(MSVC)
+  target_compile_options(cube-pickup-test PRIVATE /UNDEBUG)
+else()
+  target_compile_options(cube-pickup-test PRIVATE -UNDEBUG)
+endif()
 add_executable(whirl-on-test whirl_on_test.cpp)   # Whirlwind on: its time by level, a whirl's mana and length, the chain, starts and stops
 add_executable(whirl-turn-test whirl_turn_test.cpp)   # Whirlwind on: a whirl under way turned with the stick, ended short when let go, the client following
 add_executable(room-scale-test room_scale_test.cpp)   # room-scale: a turn pivots at the head
@@ -388,6 +398,9 @@ add_executable(dev-scenarios-test dev_scenarios_test.cpp)
 target_include_directories(dev-scenarios-test PRIVATE ${D2RL_SDK}/include)
 target_link_libraries(dev-scenarios-test PRIVATE framevr-runtime)
 add_executable(wrist-hud-test wrist_hud_test.cpp)
+add_executable(orb-status-test orb_status_test.cpp)
+target_compile_options(orb-status-test PRIVATE -UNDEBUG)
+add_test(NAME orb-status-test COMMAND orb-status-test)
 add_executable(map-zoom-test map_zoom_test.cpp)
 add_executable(floating-map-test floating_map_test.cpp)   # Floating map: pull, grab, point, two-hand size, put away, never pulled
 add_executable(grab-hint-test grab_hint_test.cpp)   # Floating map grab hint: when it shows, the loop, the border strips, the pictures, the layer budget
@@ -417,6 +430,8 @@ add_executable(monster-immunity-shader-test monster_immunity_shader_test.cpp)
 target_link_libraries(monster-immunity-shader-test PRIVATE d3d11 d3dcompiler framevr-runtime)
 add_executable(loot-beams-shader-test loot_beams_shader_test.cpp)
 target_link_libraries(loot-beams-shader-test PRIVATE d3d11 d3dcompiler framevr-runtime)
+add_executable(grip-marker-shader-test grip_marker_shader_test.cpp)
+target_link_libraries(grip-marker-shader-test PRIVATE d3d11 d3dcompiler framevr-runtime)
 add_executable(arcane-sky-test arcane_sky_test.cpp)
 target_link_libraries(arcane-sky-test PRIVATE d3d11 d3dcompiler framevr-runtime)
 add_executable(sky-band-test sky_band_test.cpp)
@@ -536,6 +551,7 @@ add_executable(stereo-prop-physics-test stereo_prop_physics_test.cpp)
 add_executable(deferred-draw-test deferred_draw_test.cpp)
 add_executable(monster-bars-test monster_bars_test.cpp)
 add_executable(loot-aim-test loot_aim_test.cpp)
+add_executable(grip-aim-test grip_aim_test.cpp)
 add_executable(aim-reach-test aim_reach_test.cpp)
 add_executable(telegraph-test telegraph_test.cpp)
 add_executable(aim-rules-test aim_rules_test.cpp)
@@ -600,6 +616,8 @@ add_test(NAME shield-debug-shader-test COMMAND shield-debug-shader-test "${ROOT}
 set_tests_properties(shield-debug-shader-test PROPERTIES TIMEOUT 30)
 add_test(NAME loot-beams-shader-test COMMAND loot-beams-shader-test "${ROOT}/reshade/D2R_DepthFog.fx")
 set_tests_properties(loot-beams-shader-test PROPERTIES TIMEOUT 30)
+add_test(NAME grip-marker-shader-test COMMAND grip-marker-shader-test "${ROOT}/reshade/D2R_Targeting.fxh")
+set_tests_properties(grip-marker-shader-test PROPERTIES TIMEOUT 30)
 add_test(NAME arcane-sky-test COMMAND arcane-sky-test "${ROOT}/reshade/D2R_DepthFog.fx")
 set_tests_properties(arcane-sky-test PROPERTIES TIMEOUT 30)
 add_test(NAME sky-band-test COMMAND sky-band-test "${ROOT}/reshade/D2R_DepthFog.fx")
@@ -618,10 +636,10 @@ set_tests_properties(light-bounds-test PROPERTIES TIMEOUT 30)
 foreach(test_target IN ITEMS client-combat-test native-client-input-test memory-test biome-list-test hook-metrics-test active-keys-test resource-descriptions-test latest-worker-test haptic-pulse-test thread-stats-test draw-sampler-test game-patch-plan-test cull-volume-test
     spell-impacts-test
     gameplay-test weapon-skills-test quick-cast-test hand-controls-test hand-role-test hand-swap-mirror-test hand-text-test elemental-hands-test elemental-particles-test skill-pad-test interact-press-test sewer-interaction-test notice-card-test mod-layout-test spell-aim-test bow-pose-test crossbow-pose-test body-tracking-test hand-reach-test shapeshift-form-test head-shadow-test head-skip-test shield-steady-test body-calibration-test shoulder-swap-test blood-screen-test
-    portal-billboard-test shrine-trace-test shrine-placement-test overlay-view-test bone-armor-height-test composition-layers-test projectile-rules-test environment-cutaway-test roof-materials-test game-ceiling-test stereo-prop-physics-test dropped-bottles-test props-test prop-heft-test prop-rest-cost-test limb-rig-test aged-cache-test ecs-storage-test look-at-test limb-physics-test limb-worker-test leather-menu-test stash-buttons-test stats-button-test menu-drop-test arcane-decay-test respec-button-test vr-keyboard-test
+    portal-billboard-test shrine-trace-test shrine-placement-test overlay-view-test bone-armor-height-test composition-layers-test projectile-rules-test environment-cutaway-test roof-materials-test game-ceiling-test stereo-prop-physics-test dropped-bottles-test props-test prop-heft-test prop-rest-cost-test limb-rig-test aged-cache-test ecs-storage-test look-at-test limb-physics-test limb-worker-test leather-menu-test stash-buttons-test stats-button-test menu-alerts-test stats-scroll-test menu-drop-test arcane-decay-test respec-button-test vr-keyboard-test
     combat-rules-test strike-skills-test zeal-light-test skill-usage-test shield-guard-test guard-strain-test heartbeat-test haptic-impact-test haptic-heartbeat-test run-speed-test room-scale-test room-steps-test walk-direction-test whirl-steer-test whirl-on-test whirl-turn-test logging-test log-rotation-test melee-contact-test bow-bash-test weapon-heft-test hit-reactions-test held-collision-test held-world-test weapon-reach-test flail-chain-test melee-weapon-test breakables-test offline-difficulty-test enemy-sight-test attack-speed-test world-coordinates-test bow-flight-test bow-laser-test spell-cast-test spell-aim-assist-test tactical-chord-test glyph-recognizer-test glyph-trail-test glyph-cast-test spell-motion-test motions-amazon-test motions-barbarian-test motions-necromancer-test motions-warlock-test motions-assassin-test motions-paladin-test motions-druid-test bone-graft-test
     interaction-test dev-scenarios-test native-belt-test wrist-hud-test map-zoom-test floating-map-test grab-hint-test navigation-info-test area-banner-test companions-test summon-commander-test active-effects-test skill-cooldowns-test dropped-item-labels-test stick-gestures-test show-items-command-test native-hud-test render-resolution-test render-pointer-test scene-depth-test game-device-only-test controller-bindings-test journal-test native-panels-test talk-stop-test sheet-walk-test room-stitch-test ceiling-top-test loot-beams-test
-    vr-settings-test vr-settings-layout-test vr-settings-pointer-test vr-settings-store-test controller-labels-test math-test deferred-draw-test monster-bars-test loot-aim-test telegraph-test aim-reach-test aim-rules-test teleport-arc-test target-cone-test gaze-test window-focus-test callback-ticket-test local-player-test shield-block-test trigger-melee-test companion-ai-test torch-light-test light-radius-test world-sound-test frame-generation-test late-wait-test turn-capture-test panel-atlas-test atlas-dirty-test far-objects-test drawdist-runtime-test render-distance-status-test collection-model-test collection-panel-test collection-view-test collection-pointer-test collection-ui-image-test collection-tooltip-test)
+    vr-settings-test vr-settings-layout-test vr-settings-pointer-test vr-settings-store-test controller-labels-test math-test deferred-draw-test monster-bars-test loot-aim-test telegraph-test grip-aim-test aim-reach-test aim-rules-test teleport-arc-test target-cone-test gaze-test window-focus-test callback-ticket-test local-player-test shield-block-test trigger-melee-test companion-ai-test torch-light-test light-radius-test world-sound-test frame-generation-test layer-slots-test late-wait-test turn-capture-test panel-atlas-test atlas-dirty-test far-objects-test drawdist-runtime-test render-distance-status-test collection-model-test collection-panel-test collection-view-test collection-pointer-test collection-ui-image-test collection-tooltip-test)
   # These fixtures use assert for their checks, including in Release builds.
   if(MSVC)
     target_compile_options(${test_target} PRIVATE /UNDEBUG)
@@ -647,6 +665,8 @@ add_test(NAME ui-blit-typed COMMAND ui-blit-test)
 add_test(NAME ui-blit-typeless COMMAND ui-blit-test --typeless)
 add_test(NAME ui-blit-typeless-black COMMAND ui-blit-test black --typeless)
 add_test(NAME ui-blit-undim COMMAND ui-blit-test --undim)
+add_test(NAME ui-blit-stone-backdrop COMMAND ui-blit-test --stone-dim)
+add_test(NAME stone-panel-text-resources COMMAND "${PCVR_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/stone_resource_test.py" "$<TARGET_FILE:d2rl-pcvr>")
 add_test(NAME ui-blit-square-map COMMAND ui-blit-test --square-map --typeless)
 add_test(NAME ui-blit-ground-map COMMAND ui-blit-test --ground-map --see-through 50 --frame 0)
 add_test(NAME ui-blit-ground-map-pointed COMMAND ui-blit-test --ground-map --see-through 50 --frame 100)

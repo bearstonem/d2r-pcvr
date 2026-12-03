@@ -167,8 +167,12 @@ float3 TeleportSigil(float3 c, float2 q, float r, float4 ring, float4 col, float
 }
 float3 RingTint(float3 c, float3 p, float4 ring, float fill, float4 col, float4 dir, float up)
 {
-    if (ring.w <= 0.0 || abs(p.y - ring.y) > RingFloorTol) return c;
+    // Grip previews follow the visible floor at the target grid cell, including
+    // stairs/platforms above or below the hero. Other spell circles stay anchored.
+    const bool terrainGrip = dir.w > 1.5;
+    if (ring.w <= 0.0 || (!terrainGrip && abs(p.y - ring.y) > RingFloorTol)) return c;
     float2 q = p.xz - ring.xz;
+    if (terrainGrip) q -= (p.y - ring.y) * 1.22474487139; // coordinates::GroundShear, rendered height to grid
     if (dir.w > 0.5) return TeleportSigil(c, q, length(q) / max(col.w, 1e-3), ring, col, up);
     if (dir.z > 0.0) q -= dir.xy * clamp(dot(q, dir.xy), -dir.z, dir.z);
     const float r = length(q) / max(col.w, 1e-3);

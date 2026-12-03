@@ -45,6 +45,7 @@
 #include "../steamvr/loot_aim.h"
 #include "../steamvr/arm_pointing.h"
 #include "../steamvr/aim_reach.h"
+#include "../steamvr/grip_aim.h"
 #include "../steamvr/gaze_aim.h"
 #include "../steamvr/torch_light.h"
 #include "../steamvr/light_radius.h"
@@ -191,7 +192,6 @@ namespace gamestate {bool RunOnUi(D2RL::Threads::Callback callback);}
 #include "prop_scan.h"
 #include "spell_impacts.h"
 #include "crossbow.h"
-#include "memory.h"
 #include "environment_cutaway.h"
 #include "roof_materials.h"
 #include "stereo_prop_physics.h"
@@ -217,6 +217,7 @@ namespace gamestate {bool RunOnUi(D2RL::Threads::Callback callback);}
 #include "../steamvr/room_stitch.h"
 #include "../steamvr/ceiling_top.h"
 #include "../steamvr/cinema_screen.h"
+#include "../steamvr/memory.h"
 namespace gamestate {uint32_t TalkOpens();}   // NPC conversations opened (talk_stop.h)
 
 #pragma intrinsic(_ReturnAddress)
@@ -231,7 +232,9 @@ uintptr_t g_base = 0;
 HMODULE g_self = nullptr;
 
 #pragma optimize("", off)
-bool SafeRead(void* d, const void* s, size_t n) noexcept { __try { memcpy(d, s, n); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; } }
+// Facing candidates can outlive the game's model allocation. SEH around memcpy
+// still exposes that fault to the game's exception handlers before recovery.
+bool SafeRead(void* d, const void* s, size_t n) noexcept { return framevr::ReadMemory(d, s, n); }
 bool SafeWriteMem(void* d, const void* s, size_t n) noexcept { __try { memcpy(d, s, n); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; } }
 #pragma optimize("", on)
 
@@ -5052,6 +5055,9 @@ bool TargetsOn(const Cast& c) { return framevr::aimrules::TakesTarget(c.use) && 
 // point 20 cells along the hand and the hero turned to the hand (Jeff,
 // 2026-10-20: Warlock spells without a rule went behind him).
 bool RulesAimCast() {
+    const int mode=int(vrsettings::Read().values[framevr::settings::TeleportSkillAiming]);
+    if((mode==1||mode==2)&&framevr::gripaim::Active(framevr::gripaim::held.load(),framevr::gripaim::updated.load(),GetTickCount64())&&
+       framevr::NativeSkillCasting()&&framevr::gripaim::OwnsAim(aimtargets::Now().skill,framevr::WhirlOnActive()))return true;
     // Every option Off: no transport reads (the attack hooks ask on every walk step too).
     return framevr::aimrules::Any(aimtargets::Options()) && framevr::NativeSkillCasting() && aimtargets::RulesOn(aimtargets::Now());
 }
@@ -5333,6 +5339,45 @@ bool HandOffUnit(const aimtargets::Cast& c) {
         g_note.unit="none (last hand-off dropped)";
     return false;
 }
+// Supported movement skills use explicit grip aim before general spell-lock rules. Both the
+// preview and command use this raw tracked pointer, never staff/arm/gaze fallback.
+bool TeleportGripPoint(float playerX,float playerY,float& x,float& y) {
+    namespace ga=framevr::gripaim;
+    const int mode=int(vrsettings::Read().values[framevr::settings::TeleportSkillAiming]);
+    if(mode!=1&&mode!=2)return false;
+    if(!g_spellAimReady.load()||!g_enabled.load()||!g_inWorld.load()||gamestate::MenuOpen()||!g_eyeOk.load())return false;
+    const unsigned held=ga::Active(ga::held.load(),ga::updated.load(),GetTickCount64());
+    int hand=-1;
+    for(int h=0;h<2;++h)if(ga::Selected(mode,framevr::HandSide(h))&&(held&(1u<<h)))hand=h;
+    float origin[3],direction[3];
+    if(hand<0||!framevr::HandAimRay(hand,origin,direction,true))return false;
+    AcquireSRWLockShared(&g_stickLock);const StickFrame f=g_stickFrame;ReleaseSRWLockShared(&g_stickLock);
+    if(!f.valid)return false;
+    const float scale=std::max(1.0f,ScaleHeight())/UserEyeHeightM();
+    float o[3],d[3],L[3];
+    for(int i=0;i<3;++i){
+        o[i]=g_eyeWorld[i].load()+scale*(origin[0]*f.camR[i]-origin[2]*f.camF[i]);
+        d[i]=direction[0]*f.camR[i]-direction[2]*f.camF[i];
+    }
+    o[1]+=scale*origin[1];d[1]+=direction[1];
+    AcquireSRWLockShared(&g_lookLock);memcpy(L,g_lookAt,sizeof L);ReleaseSRWLockShared(&g_lookLock);
+    float dx=0,dy=0;
+    if(!ga::Delta({o[0],o[1],o[2]},{d[0],d[1],d[2]},L[1],playerX,playerY,dx,dy))return false;
+    x=playerX+dx;y=playerY+dy;return ga::Cell(x,y);
+}
+bool TeleportGripAim(int skill,float px,float py,framevr::spellaim::Cast& cast){
+    if(!framevr::gripaim::OwnsAim(skill,framevr::WhirlOnActive()))return false;
+    float x=0,y=0;
+    if(!TeleportGripPoint(px,py,x,y))return false;
+    // Native aim/command hooks execute on the game thread. Recheck here rather
+    // than trusting a render-thread preview after a door/actor/player moved.
+    const auto landing=wallcells::ResolveTeleportOnGameThread(gamestate::LocalPlayer(),px,py,int(x),int(y));
+    if(landing.known){x=landing.x;y=landing.y;}
+
+    const int mode=int(vrsettings::Read().values[framevr::settings::TeleportSkillAiming]);
+    if(!framevr::gripaim::CastAt(skill,mode,true,x,y,cast))return false;
+    g_note.by="movement skill grip";g_note.distance=std::hypot(x-px,y-py);return true;
+}
 bool NativeSpellAim(float playerX,float playerY,framevr::spellaim::Cast& cast) {
     g_note={};whirlonvr::g_aimed={};
     const auto c=aimtargets::Now();
@@ -5343,7 +5388,7 @@ bool NativeSpellAim(float playerX,float playerY,framevr::spellaim::Cast& cast) {
     // Whirlwind on along the walk stick, Teleport on its shown landing or a thrown trap first; then the aim
     // rules only with this kind of cast's Aim option On; Off, as before them - except
     // Guided Arrow and Charge, handed the aimed monster whatever the option (aimrules::AlwaysHomes).
-    bool directed=WhirlSteerAim(c.skill,playerX,playerY,cast)||MotionAim(c.skill,playerX,playerY,cast)||TossAim(c.skill,playerX,playerY,cast);
+    bool directed=WhirlSteerAim(c.skill,playerX,playerY,cast)||TeleportGripAim(c.skill,playerX,playerY,cast)||MotionAim(c.skill,playerX,playerY,cast)||TossAim(c.skill,playerX,playerY,cast);
     if(!directed) {
         if(aimtargets::RulesOn(c))directed=NativeSpellAimDecide(playerX,playerY,cast);
         else if(c.skill>=0&&framevr::aimrules::AlwaysHomes(c.skill)&&HandOffUnit(c)){g_note.by=c.skill==107?"unit (Charge always goes to the aimed monster)":"unit (Guided Arrow always homes)";cast.directed=false;}
@@ -5481,7 +5526,7 @@ void AlignAreaEntry(float cameraHeading) {
     LogF("Frame area entry: first destination view level=%d entrance=%p warp=%u player=%.3f,%.3f tile=%.0f,%.0f distance=%.2f facing=%.1f turn=%.1f",level,reinterpret_cast<void*>(tile),warp,px,py,tx,ty,best,heading,delta);
 }
 
-uintptr_t NearbySewerInteraction();
+uintptr_t NearbyEntranceInteraction();
 namespace lootaimvr { uintptr_t Selected(); bool PickInReach(); bool IsItem(uintptr_t unit); }
 // 0x18DDE0 (controller manager, skill) is the controller's own target for a
 // skill. A on an item casts Interact (357: the A press at 0x14A6F7 swaps it in
@@ -5493,7 +5538,7 @@ uintptr_t HookSpellControllerTarget(uintptr_t manager,int id) {
     if(g_spellCast.directed&&uintptr_t(_ReturnAddress())==d2rsig::Addr(spellaimabi::ControllerCallRva+5))return 0;
     uintptr_t target=OrigSpellControllerTarget(manager,id);
     if(const uintptr_t unit=RulesUnit(id))return unit;   // the aim rules: the aimed monster itself
-    if(id==kInteractSkill) {
+    if(id==kInteractSkill||id==370) { // native Loot to Cube uses the same pointed item and reach
         // Past the pick-up reach no item at all: neither walking to the picked item
         // nor the game's nearest instead. A door, waypoint or NPC it chose still works.
         if(const uintptr_t pick=lootaimvr::Selected()) {
@@ -5501,9 +5546,10 @@ uintptr_t HookSpellControllerTarget(uintptr_t manager,int id) {
             else target=pick;
         }
     }
+    if(id==370&&!lootaimvr::IsItem(target))return 0; // cube pickup never opens doors or talks
     // Interact's common query feeds BOTH the native prompt and its action.
     // Other skills and every target already selected by the game keep priority.
-    return !target&&id==kInteractSkill?NearbySewerInteraction():target;
+    return !target&&id==kInteractSkill?NearbyEntranceInteraction():target;
 }
 uintptr_t HookSpellHoverTarget(int player) {
     if(g_spellCast.directed&&uintptr_t(_ReturnAddress())==d2rsig::Addr(spellaimabi::HoverCallRva+5))return 0;
@@ -6452,11 +6498,11 @@ bool SewerInteractionLayoutReady() {
     else if(!told.exchange(true))Log("Frame sewer interaction: layout unavailable; keeping native selection");
     return found;
 }
-uintptr_t NearbySewerInteraction() {
+uintptr_t NearbyEntranceInteraction() {
     if(!g_enabled.load()||!g_inWorld.load()||!g_eyeOk.load()||!FullBody()||gamestate::MenuOpen())return 0;
     const auto now=GetTickCount64(),session=gamestate::LocalPlayer();
     const int level=interactionstate::CurrentLevel(session,now);
-    if(level!=80&&level!=81)return 0;
+    if(level<=0)return 0;
     uintptr_t player=0;if(!combat::LocalPlayerUnit(player)||!SewerInteractionLayoutReady())return 0;
     float fx=0,fy=0;
     AcquireSRWLockShared(&g_skyLock);
@@ -6469,11 +6515,11 @@ uintptr_t NearbySewerInteraction() {
             // Existing native reach AND collision line test. Do not select
             // stairs through walls, enlarge interaction reach or issue travel.
             return reinterpret_cast<int(*)(uintptr_t,uintptr_t,int,void*)>(d2rsig::Addr(0x348650))(local,tile,0,nullptr)!=0;
-        });
+        },true);
     static thread_local ULONGLONG reported=0;
     if(now-reported>=1000) {
         reported=now;
-        LogF("Frame sewer interaction: level=%d nearby=%u facing=%u selected=%p id=%u range=%.2f cells visited=%u tiles=%u first_class=%u",
+        LogF("Frame entrance interaction: level=%d nearby=%u facing=%u selected=%p id=%u range=%.2f cells visited=%u tiles=%u first_class=%u",
             level,result.warps,result.facing,reinterpret_cast<void*>(result.unit),result.id,result.distance,result.visited,result.tiles,result.firstTileClass);
     }
     return result.unit;
@@ -11647,6 +11693,18 @@ bool OutlineWanted() {
 }
 // Landing circles (same pass): while any ground skill's circle is showing.
 bool RingWanted() {
+    {
+        float L[3];AcquireSRWLockShared(&g_lookLock);memcpy(L,g_lookAt,sizeof L);ReleaseSRWLockShared(&g_lookLock);
+        const float px=(L[0]-L[1]*framevr::coordinates::GroundShear)*.5f;
+        const float py=(L[2]-L[1]*framevr::coordinates::GroundShear)*.5f;
+        float x=0,y=0;
+        if(!framevr::WhirlOnActive()&&TeleportGripPoint(px,py,x,y)){
+            const auto now=GetTickCount64();
+            framevr::telegraph::Current().Place(x,y,now,250,5,1.2f,0,0,0,framevr::telegraph::GripRightMark);
+        }
+        else framevr::telegraph::Current().ClearSkill(framevr::telegraph::GripRightMark);
+        framevr::telegraph::Current().ClearSkill(framevr::telegraph::GripLeftMark);
+    }
     const bool tacticalActive = companionai::IsTacticalCommandsEnabled() &&
         (companionai::GetActiveTacticalOrder().type == framevr::companionai::TacticalOrderType::MoveAndHold);
     // Teleport's landing while its fist is drawn in shows whatever the Aim options (its motion is the aim).
@@ -11654,6 +11712,8 @@ bool RingWanted() {
     const auto now = GetTickCount64();
     return g_enabled.load() && g_inWorld.load() && !gamestate::MenuOpen() &&
         (((AimOn(framevr::settings::LandingCircles) || tacticalActive) && framevr::telegraph::AnyOn(marks, now)) ||
+         framevr::telegraph::SkillOn(marks, framevr::telegraph::GripRightMark, now) ||
+         framevr::telegraph::SkillOn(marks, framevr::telegraph::GripLeftMark, now) ||
          framevr::telegraph::SkillOn(marks, framevr::telegraph::TeleportMark, now) ||
          framevr::telegraph::SkillOn(marks, framevr::telegraph::TossMark, now) ||   // an aimed throw's sigil too (toss.h)
          framevr::telegraph::SkillOn(marks, framevr::telegraph::TossOffMark, now));  // and the off trigger's
@@ -12918,7 +12978,7 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
                 if (draw.on && mark.sequence != anchored[k]) { anchored[k] = mark.sequence; floorY[k] = sv[0].hero[1]; }
                 // xyz: centre relative to the hero; w: alpha (0 = not drawn)
                 const float ring[4] = {mark.x * 2.0f + floorY[k] * shear - sv[0].hero[0], floorY[k] - sv[0].hero[1],
-                                       mark.y * 2.0f + floorY[k] * shear - sv[0].hero[2], draw.on ? draw.alpha : 0.0f};
+                                       mark.y * 2.0f + floorY[k] * shear - sv[0].hero[2], draw.on ? draw.alpha * (framevr::telegraph::GripMark(mark.skill) ? .9f : 1.f) : 0.0f};
                 char n[16];
                 snprintf(n, sizeof n, "RingPos%d", k); SetFloats(rt, n, ring, 4);
                 snprintf(n, sizeof n, "RingFill%d", k); SetFloat(rt, n, draw.fill);
@@ -12933,8 +12993,9 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
                 // Teleport's sigil (D2R_DepthFog.fx TeleportSigil)
                 const bool teleport = mark.skill == TeleportMark;
                 // an aimed throw's (TossMark): the same sigil in its skill's color, without the pillar
-                const bool sigil = teleport || framevr::telegraph::TossSigil(mark.skill);
-                const float dir[4] = {mark.dirX, mark.dirY, mark.halfLength * 2.0f, sigil ? 1.0f : 0.0f};
+                const bool sigil = teleport || framevr::telegraph::TossSigil(mark.skill) || framevr::telegraph::GripMark(mark.skill);
+                const float dir[4] = {mark.dirX, mark.dirY, mark.halfLength * 2.0f,
+                    framevr::telegraph::GripMark(mark.skill) ? 2.0f : sigil ? 1.0f : 0.0f};
                 if (teleport && draw.on && tele[3] <= 0.0f) { tele[0] = ring[0]; tele[1] = ring[1]; tele[2] = ring[2]; tele[3] = ring[3]; }
                 snprintf(n, sizeof n, "RingDir%d", k); SetFloats(rt, n, dir, 4);
             }
@@ -12961,6 +13022,7 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
             uint32_t nextIds[lb::MaxBeams] = {};
             uint64_t nextSince[lb::MaxBeams] = {};
             const uint64_t now = GetTickCount64();
+            const auto beamSettings=vrsettings::Read().values;
             for (size_t k = 0; k < lb::MaxBeams; ++k) {
                 float pos[4] = {}, col[4] = {1.0f, 1.0f, 1.0f, 0.0f};
                 if (k < loot.count) {
@@ -12974,6 +13036,8 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
                     pos[1] = floor - sv[0].hero[1];
                     pos[2] = float(item.y) * 2.0f + floor * shear - sv[0].hero[2];
                     pos[3] = std::min(1.0f, float(now - start) / 400.0f);
+                    if(item.beam==lb::Beam::Magic)pos[3]*=lb::Strength(beamSettings[framevr::settings::LootBeamMagicBrightness]);
+                    if(item.beam==lb::Beam::Base)pos[3]*=lb::Strength(beamSettings[framevr::settings::LootBeamBaseBrightness]);
                     const auto rgb = lb::Colour(item.beam);
                     col[0] = rgb.r / 255.0f; col[1] = rgb.g / 255.0f; col[2] = rgb.b / 255.0f;
                     col[3] = float(item.id % 97u) * 0.37f;   // each its own shimmer phase

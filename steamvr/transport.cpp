@@ -36,6 +36,7 @@
 #include "frame_math.h"
 #include "armor_graft.h"
 #include "composition_layers.h"
+#include "layer_slots.h"
 #include "swapchain_format.h"
 #include "input.h"
 #include "dropped_item_labels.h"
@@ -71,6 +72,7 @@
 #include "../vr/ally_health_state.h"
 #include "arcane_decay.h"
 #include "glyph_cast.h"
+#include "cube_pickup.h"
 #include "voice_bridge.h"
 #include "voice_runtime.h"
 #include "glyph_trail.h"
@@ -113,6 +115,7 @@
 #include "../vr/companion_ai.h"
 #include "telegraph.h"
 #include "teleport_arc.h"
+#include "grip_aim.h"
 #include "tactical_chord.h"
 #include "../vr/target_lock.h" 
 #include "vr_settings_ui.h"
@@ -124,6 +127,7 @@
 #include "journal.h"
 #include "leather_menu.h"
 #include "stats_button.h"
+#include "stats_scroll.h"
 #include "menu_drop.h"
 #include "respec_button.h"
 #include "stash_buttons.h"
@@ -182,7 +186,7 @@
 #include "hit_reactions.h"
 
 namespace gamestate {bool CinemaPlaying();}
-namespace gamestate {bool FrontSettingsOpen();bool FrontOverlayOpen();bool CloseFrontSettings();bool FrontMultiplayerOpen();bool CloseFrontMultiplayer();}
+namespace gamestate {bool FrontOptionsOpen();bool CloseFrontOptions();bool StoneMenuOpen();bool FrontSettingsOpen();bool FrontOverlayOpen();bool CloseFrontSettings();bool FrontMultiplayerOpen();bool CloseFrontMultiplayer();}
 namespace gamestate {bool MenuOpen();uint32_t WeaponType();uint32_t HandsKey();uint32_t WeaponSet();uint32_t WeaponClass();uint32_t TwoHanded();uint64_t LocalPlayer();uint32_t MenuEpoch();int AttackWsm(int hand);}
 namespace gamecmd {void RequestPotion(int slot);void CancelPotion();}
 namespace gamestate {void MenuMap(bool wanted);uint32_t QuestNotices();bool NoticePanelOpen();bool NoticeText(int kind,char* out,uint32_t size);}
@@ -557,9 +561,8 @@ void PlayGuardBreak() {
 // stream, kept ~150 ms ahead, a short buffer at a time so the click is heard at once.
 HeartStream fireStream;fireaudio::Synth fireSynth;
 std::atomic<bool> fireOn{false};std::atomic<float> fireAmbient{.5f},fireBurstGain{1.f};std::atomic<uint32_t> fireBursts{0};uint32_t fireBurstsSeen=0;
-XrSwapchain interactionChain=XR_NULL_HANDLE;
-XrSwapchain companionChain=XR_NULL_HANDLE;
-XrSwapchain allyChain=XR_NULL_HANDLE;
+// The interaction palette, the companions' card and the allies' bars: regions of the shared atlas
+// (panelatlas::Interaction, Companions, Allies), no swapchains of their own (2026-12-02).
 bool allyAtlasPending=false,allyPaintValid=false;
 uint64_t allyPaintRequest=0,allyPaintAt=0;
 allyhealth::List allyPainted{},allyRequested{},allyCurrent{};
@@ -585,7 +588,18 @@ ComPtr<ID3D12GraphicsCommandList> sharedCommands;
 uint64_t sharedFence=0;bool sharedDirty=false;
 atlasdirty::Lag sharedLag;
 // The serial of each painter's picture staged for the master last (atlasdirty::Follows); 0: its next goes up whole.
-struct SharedSeen {uint64_t blood=0,arcane=0,strain=0,glyph=0;} sharedSeen;
+struct SharedSeen {uint64_t blood=0,arcane=0,strain=0,glyph=0,interaction=0;} sharedSeen;
+// Steady layer places (layer_slots.h): the copied pictures' cells in one dynamic swapchain; the static
+// atlas's pixels kept in a texture of our own to copy from (its swapchain image is the runtime's once
+// released); a transparent texture a cell's margin is cleared from. slotUiRect: what the native menus'
+// place showed last (its stand-in shows it again while they are closed).
+XrSwapchain slotChain=XR_NULL_HANDLE;
+std::vector<XrSwapchainImageD3D12KHR> slotImages;
+ComPtr<ID3D12Resource> staticMaster,slotClear;
+ComPtr<ID3D12CommandAllocator> slotAllocator;
+ComPtr<ID3D12GraphicsCommandList> slotCommands;
+uint64_t slotFence=0;bool slotsFailed=false;
+XrRect2Di slotUiRect{};
 settings::Model settingsModel;
 calibration::Flow bodyCalibration;
 calibration::ReleaseGate calibrationRelease;
@@ -890,7 +904,7 @@ LatestWorker<interaction::PaintJob,interaction::PaintedAtlas> interactionPainter
     const auto start=hookmetrics::Nanos();
     auto pixels=interaction::Paint(job.snapshot,job.output,job.selection,job.labels);
     auto companionPixels=wriststatus::Rows(job.snapshot.companions,job.snapshot.effects)?interaction::PaintWristStatus(job.snapshot.companions,job.snapshot.effects):std::vector<uint8_t>{};
-    // What changed since the atlas painted before, found here: the draw thread uploads that alone (UploadAtlas).
+    // What changed since the atlas painted before, found here: the draw thread uploads that alone (UploadShared).
     auto change=atlasdirty::Finish(pixels,1024,1024,atlasBgra.load(std::memory_order_relaxed),*differ);
     return interaction::PaintedAtlas{std::move(pixels),double(hookmetrics::Nanos()-start)/1e6,std::move(companionPixels),std::move(change)};
 });
@@ -1375,6 +1389,7 @@ menus::ReleaseGate menuControls;
 menus::Navigation menuNavigation;
 menus::Pad nativeMenuPad;
 menus::LaserClick laserClick;
+statsscroll::Drag statsDrag;
 panels::ScrollGate panelScroll;
 bool rightMouseDown=false,controlDown=false,shiftDown=false;
 unsigned uiMissingFrames=0;
@@ -1389,6 +1404,9 @@ std::atomic<float> leatherMenuWidth{leather::DefaultMenuWidth},leatherTilt{leath
 bool leatherMode=false;
 // The tabbed menu's Advanced Stats button (stats_button.h): painted into the static
 // image; shown and lit this frame (MenuPointer); its press sends the game one View.
+bool menuAlertReady=false;
+bool statsPagesReady=false,statsPagesShown=false,statsPageCapture=false;
+int statsPageHover=-1;
 bool statsIconReady=false,statsShown=false,statsLit=false;
 statsbutton::Press statsPress;
 // The floating map's grab hint (grab_hint.h): its glows painted into the static image this session; its sign too.
@@ -1708,9 +1726,9 @@ void ClearInput() {
     wristHeading.Reset();compassFrame=false;mapZoom.Reset();wristMapLooked=wristMapLookedOnly=false;floatMapWant=floatMapPointed=false;floatMapFrame=0;
     panelinput::WorldInput(false);
     gamestate::MenuMap(false);
-    menuControls.Suspend();menuNavigation.Reset();nativeMenuPad={};laserClick={};panelinput::UseController();
+    menuControls.Suspend();menuNavigation.Reset();nativeMenuPad={};laserClick={};statsDrag.Reset();panelinput::UseController();
     stashInput.Reset();stashShown=false;stashPad=0;
-    statsPress.Reset();statsShown=statsLit=false;menuDrop.Reset();
+    statsPress.Reset();statsShown=statsLit=false;statsPagesShown=statsPageCapture=false;menuDrop.Reset();
     handControls.Suspend();
     bodyCalibration.Suspend();
     tCross.Reset();tCrossScan=false;tCrossAnswered=tCrossHostile=false;
@@ -2137,7 +2155,7 @@ bool UploadAtlas(XrSwapchain& chain,DXGI_FORMAT eyeFormat,int atlasWidth,int atl
     if(dynamic) {
         AtlasUpload upload;upload.staging=std::move(staging);upload.fence=fenceValue;
         atlasUploads.push_back(std::move(upload));
-        if(pending)*pending=true;else interactionAtlasPending=true;
+        if(pending)*pending=true;
         return true; // Released at EndPair, after the pair's existing GPU fence.
     }
     if(!WaitGpu())return false;
@@ -2258,7 +2276,7 @@ bool MakeShared() {
        FAILED(sharedCommands->Close()))return fail("Frame panels: the shared atlas's master unavailable");
     sharedFence=0;sharedDirty=false;
     sharedLag=atlasdirty::Lag(sharedImages.size(),panelatlas::SharedWidth,panelatlas::SharedHeight);sharedSeen={};
-    char line[200];std::snprintf(line,sizeof line,"Frame panels: one %dx%d image shared by VR Settings, the quest card, the blood visor, the strain light and the bow laser",
+    char line[200];std::snprintf(line,sizeof line,"Frame panels: one %dx%d image shared by VR Settings, the quest card, the blood visor, the strain light, the bow laser, the chat and the wrist's pictures",
         panelatlas::SharedWidth,panelatlas::SharedHeight);Say(line);
     return true;
 }
@@ -2339,6 +2357,168 @@ bool FlushShared() {
     // Not shown: its panels are hidden until each one's next picture, which then goes up whole (the staged ones stay queued).
     else sharedSeen={};
     return ok;
+}
+// A picture for a layer place's cell (layer_slots.h): from its atlas's own texture, at (x, y) in the
+// slot image; the cell's margin cleared first.
+struct SlotCopy {ID3D12Resource* source=nullptr;XrRect2Di from{};int x=0,y=0;layerslots::Cell cell{};};
+// This frame's pictures into the slot image's next image, on one command list, and the image released
+// (after the copies, on the session's queue). With none, an image is handed back as it is: the first
+// one, so stand-ins have an image to show from the start.
+bool CopySlots(const SlotCopy* copies,size_t n) {
+    uint32_t index=0;XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+    if(!Check(pAcquireSwapchainImage(slotChain,&ai,&index),"acquire layer places"))return false;
+    XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};wi.timeout=XR_INFINITE_DURATION;
+    XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+    if(!Check(pWaitSwapchainImage(slotChain,&wi),"wait layer places")||index>=slotImages.size()){pReleaseSwapchainImage(slotChain,&ri);return false;}
+    bool ok=true;
+    if(n) {
+        ok=WaitGpuValue(slotFence)&&SUCCEEDED(slotAllocator->Reset())&&SUCCEEDED(slotCommands->Reset(slotAllocator.Get(),nullptr));
+        if(ok) {
+            auto* image=slotImages[index].texture;
+            // The image to be copied into, and each atlas copied from (resting as copy destinations).
+            std::array<ID3D12Resource*,2> sources{};size_t sourceCount=0;
+            for(size_t i=0;i<n;++i)
+                if(std::find(sources.begin(),sources.begin()+sourceCount,copies[i].source)==sources.begin()+sourceCount&&sourceCount<sources.size())
+                    sources[sourceCount++]=copies[i].source;
+            std::array<D3D12_RESOURCE_BARRIER,3> b{};
+            for(auto& x:b){x.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;x.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;}
+            b[0].Transition={image,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_COPY_DEST};
+            for(size_t s=0;s<sourceCount;++s)
+                b[1+s].Transition={sources[s],D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_COPY_SOURCE};
+            slotCommands->ResourceBarrier(UINT(1+sourceCount),b.data());
+            D3D12_TEXTURE_COPY_LOCATION to{};to.pResource=image;to.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            for(size_t i=0;i<n;++i) {
+                const auto& c=copies[i];
+                if(c.from.extent.width<c.cell.w||c.from.extent.height<c.cell.h) {
+                    D3D12_TEXTURE_COPY_LOCATION clear{};clear.pResource=slotClear.Get();clear.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                    const D3D12_BOX box{0,0,0,UINT(c.cell.w),UINT(c.cell.h),1};
+                    slotCommands->CopyTextureRegion(&to,UINT(c.cell.x),UINT(c.cell.y),0,&clear,&box);
+                }
+                D3D12_TEXTURE_COPY_LOCATION from{};from.pResource=c.source;from.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                const D3D12_BOX box{UINT(c.from.offset.x),UINT(c.from.offset.y),0,UINT(c.from.offset.x+c.from.extent.width),UINT(c.from.offset.y+c.from.extent.height),1};
+                slotCommands->CopyTextureRegion(&to,UINT(c.x),UINT(c.y),0,&from,&box);
+            }
+            for(size_t s=0;s<1+sourceCount;++s)std::swap(b[s].Transition.StateBefore,b[s].Transition.StateAfter);
+            slotCommands->ResourceBarrier(UINT(1+sourceCount),b.data());
+            ok=SUCCEEDED(slotCommands->Close());
+            if(ok){ID3D12CommandList* lists[]={slotCommands.Get()};queue->ExecuteCommandLists(1,lists);ok=SUCCEEDED(queue->Signal(fence.Get(),++fenceValue));}
+            if(ok)slotFence=fenceValue;
+        }
+    }
+    return Check(pReleaseSwapchainImage(slotChain,&ri),"release layer places")&&ok;
+}
+// The slot image (layer_slots.h), made once a session, its first image handed back at once. False
+// (and not tried again) when it cannot be made: the places stay as before (composition::StablePlaces).
+bool MakeSlots() {
+    if(slotChain)return true;
+    if(slotsFailed||!staticMaster)return false;
+    XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+    ci.usageFlags=XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
+    ci.format=atlasFormat;ci.width=layerslots::ImageWidth;ci.height=layerslots::ImageHeight;ci.sampleCount=ci.faceCount=ci.arraySize=ci.mipCount=1;
+    XrResult r=pCreateSwapchain(session,&ci,&slotChain);
+    if(r==XR_ERROR_LIMIT_REACHED&&YieldMapSurface("the layer places"))r=pCreateSwapchain(session,&ci,&slotChain);
+    const auto fail=[&](const char* what) {
+        Say(what);if(slotChain)pDestroySwapchain(slotChain);
+        slotChain=XR_NULL_HANDLE;slotImages.clear();slotClear.Reset();slotCommands.Reset();slotAllocator.Reset();slotsFailed=true;return false;
+    };
+    if(XR_FAILED(r)){slotChain=XR_NULL_HANDLE;return fail("Frame layers: no swapchain for the steady places; places as before (SteamVR may flash as panels come and go)");}
+    uint32_t n=0;
+    if(XR_FAILED(EnumeratePanelImages(slotChain,0,&n,nullptr))||!n)return fail("Frame layers: the steady places' images unavailable; places as before");
+    slotImages.assign(n,{XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR});
+    if(XR_FAILED(EnumeratePanelImages(slotChain,n,&n,reinterpret_cast<XrSwapchainImageBaseHeader*>(slotImages.data()))))
+        return fail("Frame layers: the steady places' images unavailable; places as before");
+    // Transparent (a new committed texture is zeroed): the largest cell's size, to clear a margin from.
+    auto desc=slotImages[0].texture->GetDesc();desc.Flags=D3D12_RESOURCE_FLAG_NONE;
+    desc.Width=UINT64(layerslots::ClassSize(layerslots::Kind::D).w);desc.Height=UINT(layerslots::ClassSize(layerslots::Kind::D).h);
+    D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;
+    if(FAILED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_COPY_SOURCE,nullptr,IID_PPV_ARGS(&slotClear)))||
+       FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&slotAllocator)))||
+       FAILED(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,slotAllocator.Get(),nullptr,IID_PPV_ARGS(&slotCommands)))||
+       FAILED(slotCommands->Close()))return fail("Frame layers: the steady places' copy resources unavailable; places as before");
+    slotFence=0;slotUiRect={};
+    if(!CopySlots(nullptr,0))return fail("Frame layers: the steady places' first image could not be handed back; places as before");
+    char line[200];std::snprintf(line,sizeof line,"Frame layers: %d steady places (layer_slots.h); the atlases' pictures copied into one %dx%d image",
+        layerslots::PlaceCount,layerslots::ImageWidth,layerslots::ImageHeight);
+    Say(line);
+    return true;
+}
+// The swapchains the native menus' and the map's places showed last, while they live: their stand-ins
+// show those again (a swapchain with an image handed back), so the place keeps its size.
+XrSwapchain slotUiChain=XR_NULL_HANDLE,slotMapChain=XR_NULL_HANDLE;
+// The frame's layers on the steady places (layer_slots.h): each picture on its place, the atlases'
+// copied into the slot image (the quad grown by the cell's margin, so it shows as before), a stand-in
+// a millimetre behind the head on each place nothing uses. layers and count are replaced; quads holds
+// the frame's changed quads and stand-ins. False when the copies failed: layers are left as they were.
+bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uint32_t& count,uint32_t capacity,
+                  std::array<XrCompositionLayerQuad,layerslots::PlaceCount>& quads,uint32_t& standIns) {
+    using namespace layerslots;
+    const int places=int(std::min<uint32_t>(capacity,uint32_t(PlaceCount)));
+    std::array<Kind,32> kinds{};std::array<int,32> placeOf{};
+    bool eye=false;
+    for(uint32_t i=0;i<count;++i) {
+        const auto* l=layers[i];Kind k=Kind::None;
+        if(l&&l->type==XR_TYPE_COMPOSITION_LAYER_PROJECTION)k=eye?Kind::None:Kind::Eye;
+        else if(l&&l->type==XR_TYPE_COMPOSITION_LAYER_QUAD) {
+            const auto& q=*reinterpret_cast<const XrCompositionLayerQuad*>(l);
+            const auto chain=q.subImage.swapchain;const auto& e=q.subImage.imageRect.extent;
+            if(!chain)k=Kind::None;
+            else if(chain==eyes[0].chain||chain==eyes[1].chain)k=eye?Kind::None:Kind::Eye;
+            else if(chain==uiEye.chain)k=Kind::Ui;
+            else if(chain==mapEye.chain)k=Kind::Map;
+            else if((chain==staticChain&&staticMaster)||(chain==sharedChain&&sharedMaster))k=ClassFor(e.width,e.height);
+        }
+        if(k==Kind::Eye)eye=true;
+        kinds[i]=k;
+    }
+    const int left=Assign(kinds.data(),int(count),places,placeOf.data());
+    std::array<const XrCompositionLayerBaseHeader*,32> placed{};
+    std::array<SlotCopy,PlaceCount> copies{};size_t copyCount=0;
+    for(uint32_t i=0;i<count;++i) {
+        const int p=placeOf[i];if(p<0)continue;
+        if(Copied(PlaceKind(p))) {
+            auto q=*reinterpret_cast<const XrCompositionLayerQuad*>(layers[i]);
+            const auto r=q.subImage.imageRect;const Cell cell=CellOf(p);const Fit fit=Centre(cell,r.extent.width,r.extent.height);
+            copies[copyCount++]={q.subImage.swapchain==staticChain?staticMaster.Get():sharedMaster.Get(),r,fit.x,fit.y,cell};
+            q.subImage.swapchain=slotChain;q.subImage.imageRect={{cell.x,cell.y},{cell.w,cell.h}};
+            q.size.width*=fit.scaleW;q.size.height*=fit.scaleH;
+            quads[size_t(p)]=q;placed[size_t(p)]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quads[size_t(p)]);
+        } else placed[size_t(p)]=layers[i];
+    }
+    if(copyCount&&!CopySlots(copies.data(),copyCount))return false;
+    for(int p=0;p<places;++p) {
+        if(!placed[size_t(p)]||PlaceKind(p)==Kind::Eye)continue;
+        const auto& q=*reinterpret_cast<const XrCompositionLayerQuad*>(placed[size_t(p)]);
+        if(PlaceKind(p)==Kind::Ui){slotUiChain=q.subImage.swapchain;slotUiRect=q.subImage.imageRect;}
+        else if(PlaceKind(p)==Kind::Map)slotMapChain=q.subImage.swapchain;
+    }
+    if(slotUiChain!=uiEye.chain)slotUiChain=XR_NULL_HANDLE;
+    if(slotMapChain!=mapEye.chain)slotMapChain=XR_NULL_HANDLE;
+    standIns=0;
+    for(int p=0;p<places;++p) {
+        if(placed[size_t(p)])continue;
+        auto& q=quads[size_t(p)];q={XR_TYPE_COMPOSITION_LAYER_QUAD};
+        q.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        q.space=headSpace;q.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
+        q.pose.orientation.w=1;q.pose.position.z=1;q.size={.001f,.001f};   // a millimetre, behind the head
+        const Kind k=PlaceKind(p);
+        if(k==Kind::Ui&&slotUiChain){q.subImage.swapchain=slotUiChain;q.subImage.imageRect=slotUiRect;}
+        else if(k==Kind::Map&&slotMapChain){q.subImage.swapchain=slotMapChain;q.subImage.imageRect={{0,0},{int32_t(mapSide),int32_t(mapSide)}};}
+        else {
+            // A copy class's own cell; the map's a cell of its size; the eyes' and the menus' (nothing of theirs
+            // to show again) the largest cell.
+            const Cell c=Copied(k)?CellOf(p):k==Kind::Map?CellOf(6):CellOf(2);
+            q.subImage.swapchain=slotChain;q.subImage.imageRect={{c.x,c.y},{c.w,c.h}};
+        }
+        placed[size_t(p)]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);++standIns;
+    }
+    // Left out (no free place of their size): said, a line per ten seconds at most.
+    static ULONGLONG leftSaidAt=0;static int leftSince=0;leftSince+=left;
+    if(leftSince&&GetTickCount64()>=leftSaidAt) {
+        char line[160];std::snprintf(line,sizeof line,"Frame layers: %d pictures left out over ten seconds (no free place of their size; this frame %d of %u)",leftSince,left,count);
+        Say(line);leftSince=0;leftSaidAt=GetTickCount64()+10000;
+    }
+    layers=placed;count=uint32_t(places);
+    return true;
 }
 // The pointer: the beam (rows 0-31) and the dot (32-95), 64 wide.
 std::vector<uint8_t> PaintPointer() {
@@ -2463,6 +2643,18 @@ leather::Art LoadLeather(std::vector<uint8_t>& rgba,std::wstring& from) {
     rgba=leather::PaintPlaceholder(art.width,art.height);from.clear();
     return art;
 }
+bool LoadMenuBadge(std::vector<uint8_t>& rgba,bool srgb,const wchar_t* name=L"menu-stat-add.rgba"){
+    HMODULE self=nullptr;wchar_t path[MAX_PATH]{};
+    if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        reinterpret_cast<LPCWSTR>(&LoadMenuBadge),&self))return false;
+    const DWORD n=GetModuleFileNameW(self,path,MAX_PATH);if(!n||n>=MAX_PATH)return false;
+    std::wstring file(path,n);const auto cut=file.find_last_of(L"\\/");if(cut==file.npos)return false;
+    file.resize(cut+1);file+=L"d2r_vr_icons\\";file+=name;
+    FILE* f=_wfopen(file.c_str(),L"rb");if(!f)return false;
+    std::vector<uint8_t> data(4+64*64*4);const auto got=std::fread(data.data(),1,data.size(),f);
+    const bool end=std::fgetc(f)==EOF;std::fclose(f);
+    return got==data.size()&&end&&menualerts::ParseArt(data,rgba,srgb,wcscmp(name,L"menu-stat-add.rgba")!=0);
+}
 // The painters' threads, and the pictures painted once into one static image
 // (panelatlas): false if it could not be made. The compass or the gameplay art
 // alone may be missing; their chains then stay none.
@@ -2501,6 +2693,12 @@ bool SetupStatic(DXGI_FORMAT eyeFormat) {
     }();
     // The tabbed menu's Advanced Stats button, plain and lit (stats_button.h); premultiplied, as its quad blends.
     const bool statsPainted=put(statsbutton::Paint(StatsSize,false),Stats)&&put(statsbutton::Paint(StatsSize,true),StatsLit);
+    std::vector<uint8_t> pageUp,pageDown;
+    const bool nativeSrgb=eyeFormat==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB||eyeFormat==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+    std::vector<uint8_t> badgePixels;
+    menuAlertReady=LoadMenuBadge(badgePixels,nativeSrgb)&&put(badgePixels,MenuAlert);
+    gamestate::MenuBadgeArtReady(menuAlertReady);
+    statsPagesReady=LoadMenuBadge(pageUp,nativeSrgb,L"stats-page-up.rgba")&&LoadMenuBadge(pageDown,nativeSrgb,L"stats-page-down.rgba")&&put(pageUp,StatsPage(0))&&put(pageDown,StatsPage(1));
     // Reset Skills & Stats: each face on the stone plaque, Reset and Confirm? lit as well.
     static_assert(RespecWidth==respecbutton::TexelWidth&&RespecHeight==respecbutton::TexelHeight&&
                   RespecPictures==respecbutton::Faces+2,"one atlas picture per face, two lit");
@@ -2563,6 +2761,18 @@ bool SetupStatic(DXGI_FORMAT eyeFormat) {
     const bool hintPainted=put(grabhint::Paint(hintArt.empty()?nullptr:hintArt.data(),
         eyeFormat==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB||eyeFormat==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB),GrabHint);
     if(!UploadAtlas(staticChain,eyeFormat,StaticWidth,StaticHeight,pixels))return false;
+    // The same pixels in a texture of our own, which the layer places copy from (layer_slots.h); without
+    // it the places stay as before.
+    staticMaster.Reset();
+    if(auto* images=AtlasImages(staticChain,StaticWidth,StaticHeight);images&&!images->images.empty()) {
+        auto desc=images->images[0].texture->GetDesc();desc.Flags=D3D12_RESOURCE_FLAG_NONE;
+        D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;
+        AtlasStaging staging;double at=Milliseconds();const atlasdirty::Rect all{0,0,StaticWidth,StaticHeight};
+        if(FAILED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&staticMaster)))||
+           !RecordUpload(staticMaster.Get(),0,0,pixels.data(),StaticWidth*4,false,&all,1,D3D12_RESOURCE_STATE_COPY_DEST,staging,at)||!WaitGpu()) {
+            staticMaster.Reset();Say("Frame layers: the static atlas's copy for the steady places unavailable; places as before");
+        }
+    }
     grabHintReady=hintPainted;grabHintSigns=hintPainted&&!hintArt.empty();
     if(!hintPainted)Say("Frame map hint: its pictures could not be painted; the grab hint stays hidden");
     else if(hintArt.empty())Say("Frame map hint: its sign could not be decoded; the grab hint shows its glow only");
@@ -3326,7 +3536,30 @@ void MenuPointer(const menus::Pad& controls) {
     // Over the slots the game's cursor still follows the laser with the item (owner 2026-11-21:
     // "it must reach everywhere"); only the game's click is the mod's there (gamePointer below).
     // The multiplayer panel's box lengths a moment after a key (gamestate logs a change only): did it land?
-    const bool onButton=onStats||onRespec||stashHover>=0||onKeyboard||onCollectionTab||onCollectionPage||onBlockedArrow||plaqueHover>=0;   // a stamped button: no game cursor, no game trigger
+
+    int32_t pageBounds[4]{};
+    statsPagesShown=statsPagesReady&&spatialReady&&!journalMode&&gamestate::AdvancedStatsRect(pageBounds);
+    statsPageHover=-1;
+    if(statsPagesShown&&aimTracked&&pointerHit&&!mouseDown&&!rightMouseDown){
+        for(int i=0;i<2;++i)if(statsbutton::Hit(statsbutton::PagePlace(surface.width,surface.height,i),surface.width,surface.height,hit.u,hit.v))statsPageHover=i;
+    }
+    if(!pressed)statsPageCapture=false;
+    const bool pageClick=uiActive&&focused&&statsPageHover>=0&&pressed&&!triggerWasDown;
+    if(pageClick){
+        statsPageCapture=true;
+        // Put the native wheel over the list, never over the external arrow.
+        RECT client{};
+        if(GetClientRect(gameWindow,&client)&&uiWidth&&uiHeight){
+            POINT point{LONG((pageBounds[0]+pageBounds[2]/2.f)*(client.right-1)/uiWidth),LONG((pageBounds[1]+pageBounds[3]/2.f)*(client.bottom-1)/uiHeight)};
+            if(ClientToScreen(gameWindow,&point)&&SetCursorPos(point.x,point.y)){
+                INPUT wheel{};wheel.type=INPUT_MOUSE;wheel.mi.dwFlags=MOUSEEVENTF_WHEEL;
+                wheel.mi.mouseData=DWORD((statsPageHover? -1:1)*8*WHEEL_DELTA);
+                SendInput(1,&wheel,sizeof wheel);
+            }
+        }
+    }
+    const bool onButton=onStats||onRespec||stashHover>=0||onKeyboard||onCollectionTab||onCollectionPage||onBlockedArrow||plaqueHover>=0||
+                        statsPageHover>=0||statsPageCapture;   // a stamped button: no game cursor, no game trigger
     // An item on the game's cursor and a trigger pull begun off the menu's art (past or on the
     // hide, or the band's see-through margins): the pad's X, the controller menu's own Drop for
     // the item held (menu_drop.h). The tabbed menu (and its cube) only; never without an item on
@@ -3369,7 +3602,7 @@ void MenuPointer(const menus::Pad& controls) {
     // At the stash the sticks are the tabs' and nothing else's, laser or no laser (owner
     // 2026-11-22: no stick walking the inventory's or the stash's items).
     if(stashControls)navigation.lx=navigation.ly=navigation.rx=navigation.ry=0;
-    nativeMenuPad=menuNavigation.Step(uiActive&&focused,navigation,pointerHit&&!onButton,hit.u,hit.v,mouseDown||rightMouseDown);
+    nativeMenuPad=menuNavigation.Step(uiActive&&focused,navigation,pointerHit&&!onButton,hit.u,hit.v,mouseDown||rightMouseDown||statsDrag.Held());
     nativeMenuPad.buttons|=stashPad;
     if(statsPress.Held())nativeMenuPad.buttons|=menus::Back;   // View: Advanced Stats (Start closes the menu)
     if(menuDrop.Down())nativeMenuPad.buttons|=menus::X;   // X: the controller menu's Drop for the item on the cursor
@@ -3381,7 +3614,7 @@ void MenuPointer(const menus::Pad& controls) {
     const bool laser=!menuNavigation.Native();
     if(!laser){
         panelinput::UseController();
-        // A's native hold action owns input, but does not hide the aiming ray.
+        // A/X native hold actions own input, but do not hide the aiming ray.
         // No mouse movement/click is dispatched until laser control resumes.
         if(!menuNavigation.LaserVisible())pointerVisible=pointerHit=keyboardPointer=false;
     }
@@ -3668,11 +3901,20 @@ void MenuPointer(const menus::Pad& controls) {
     // click of its own: it would land on a tab the player cannot see (review of #608, point 7).
     const bool modClicking=handClickStep!=0||uiClickPending||modStashSequence||depositUpOwed;
     const bool gamePointer=pointerHit&&!onButton&&!onNativeSlots&&!dropOwns&&!(offArt&&cursorItem)&&!modClicking;
+    int32_t statsBounds[4]{};const bool statsContent=gamestate::AdvancedStatsRect(statsBounds);
+    const statsscroll::Rect statsArea{statsBounds[0],statsBounds[1],statsBounds[2],statsBounds[3]};
+    const bool insideStats=gamePointer&&statsContent&&statsscroll::Hit(statsArea,fieldX,fieldY);
+    const bool statsGrip=leatherMode&&(controls.buttons&menus::RightBumper);
     const bool modifiers=active&&(gamePointer||mouseDown||rightMouseDown);
     PanelModifier(VK_CONTROL,modifiers&&controls.lt>140,controlDown);
-    PanelModifier(VK_SHIFT,modifiers&&!grabbing&&(controls.buttons&menus::RightBumper),shiftDown);
+    PanelModifier(VK_SHIFT,modifiers&&!grabbing&&!(statsGrip&&(insideStats||statsDrag.Held()))&&(controls.buttons&menus::RightBumper),shiftDown);
     laserClick.Step(pressed&&!grabbing&&!parkJump,(controls.buttons&menus::LeftBumper)!=0);   // a Jump's click the frame after
-    const auto edges=panelMouse.Step(active,gamePointer,laserClick.Left(),laserClick.Right());
+    const auto scroll=statsDrag.Step(active&&statsContent&&!grabbing&&!onButton&&!mouseDown&&!rightMouseDown,
+        insideStats||(statsDrag.Held()&&gamePointer),laserClick.Left()||statsGrip,float(fieldY),statsscroll::DragStep(statsArea.h));
+    if(scroll.wheel){INPUT wheel{};wheel.type=INPUT_MOUSE;wheel.mi.dwFlags=MOUSEEVENTF_WHEEL;
+        wheel.mi.mouseData=DWORD(scroll.wheel);
+        if(SendInput(1,&wheel,sizeof wheel)!=1)Say("Frame stats drag: scroll input refused");}
+    const auto edges=panelMouse.Step(active,gamePointer,laserClick.Left()&&!scroll.consume,laserClick.Right());
     panelinput::ItemHover(active,gamePointer||parkOnTitle,panelMouse.down[0]||panelMouse.down[1]);
     if(collectionLog.load()&&gamestate::StashButtonsShown()) {   // [dev] the stuck inventory tooltip (2026-11-28)
         static ULONGLONG hoverLogAt=0;const ULONGLONG nowLog=GetTickCount64();
@@ -5502,7 +5744,9 @@ void Input() {
         // menu, nothing: Escape there is Quit.
         const bool nameKeyboard=gamestate::KeyboardShown()&&!gamestate::KeyboardText();
         if(campfirePointer.load()&&down&&!boardBackWas&&!settingsOwned&&!settingsChord&&!nameKeyboard) {
-            if(gamestate::FrontSettingsOpen()) {
+            if(gamestate::FrontOptionsOpen()) {
+                Say(gamestate::CloseFrontOptions()?"Frame campfire: Right B - Options check changes and close":"Frame campfire: Options close unavailable");
+            } else if(gamestate::FrontSettingsOpen()) {
                 Say(gamestate::CloseFrontSettings()?"Frame campfire: Right B - closing the cog's panel (D2RLoaderSettingsPanel)":
                                                      "Frame campfire: Right B - the cog's panel could not be asked to close");
             } else if(gamestate::FrontMultiplayerOpen()) {
@@ -5561,7 +5805,7 @@ void Input() {
         }
     } else leatherStow.Reset();
     if(!settingsOwned&&!settingsChord)MenuPointer(laserPad(controls));
-    else {stashInput.Reset();stashShown=false;stashPad=0;menuDrop.Reset();nativeMenuPad={};menuNavigation.Reset();panelinput::UseController();pointerVisible=pointerHit=false;triggerWasDown=UiFloat(trigger,0)>.2f;cancelWasDown=Bool(secondary,0);}
+    else {stashInput.Reset();stashShown=false;stashPad=0;menuDrop.Reset();statsDrag.Reset();nativeMenuPad={};menuNavigation.Reset();panelinput::UseController();pointerVisible=pointerHit=false;triggerWasDown=UiFloat(trigger,0)>.2f;cancelWasDown=Bool(secondary,0);}
     // The native Back went to the game above; one it leaves unanswered closes the menu (leather::Back).
     if(leatherBack.Step(leatherMode&&!settingsOwned&&!settingsChord,(controls.buttons&menus::B)!=0,mouseDown||rightMouseDown,
                         gamestate::PanelChanges(),GetTickCount64())&&gamestate::CloseLeatherMenu())
@@ -6344,6 +6588,23 @@ void Input() {
     motionInput.bowSlot=gestureSettings[settings::SkillGestures]>.5f&&shieldSkill.known&&shieldSkill.available&&shieldSkill.motion&&weaponskills::Bow(shieldSkill.id)?shieldSlot:-1;
     motionInput.bowSkill=motionInput.bowSlot>=0?shieldSkill.id:-1;motionInput.bowOwner=shieldSkill.owner;
     int requested=handOutput.slot;
+    bool cubePickup=false;
+    {
+        const int left=RoleHand(1),plain=skills::HandSlot(left,1);
+        const bool chord=quickFresh&&motionInput.active&&!handInput.occupied&&handOutput.wheel<0&&
+            cubepickup::Chord(requested,left,quickSnapshot.skills[plain].id,motionInput.grip[left]>.6f,
+                requested>=0&&requested<skills::Count?quickSnapshot.skills[requested].id:-1);
+        static cubepickup::Press press;
+        const bool edge=press.Step(chord);
+        if(chord){
+            if(quickSnapshot.quick.known&&quickSnapshot.quick.hasCube){
+                requested=-1;handOutput.slot=-1;cubePickup=edge; // consume the grip layer; one native cube attempt per press
+            }else {
+                if(edge)Say(quickSnapshot.quick.known?"Frame cube pickup: no carried cube; normal pickup":"Frame cube pickup: inventory unavailable; normal pickup");
+                if(requested==skills::HandSlot(left,3))requested=plain;
+            }
+        }
+    }
     {
         // A held face button whose skill is a quiver arrow loads, swaps or
         // unloads it once per press, instead of a native animated cast.
@@ -6780,6 +7041,8 @@ void Input() {
     // Consume commands once, then use the same checked native dispatch as glyphs.
     {
         const auto at=GetTickCount64();
+        if((quickFresh&&quickSnapshot.voiceCharacter[0])||!gamestate::LocalPlayer())vrsettings::SelectLootCharacter(quickFresh?quickSnapshot.voiceCharacter.data():"",
+            quickFresh?quickSnapshot.skillClass:-1,quickFresh?quickSnapshot.voiceBank:0);
         if(voiceRuntime.SelectCharacter(settingsModel.voice,quickFresh?quickSnapshot.voiceCharacter.data():"",
                                        quickFresh?quickSnapshot.skillClass:-1,quickFresh?quickSnapshot.voiceBank:0)){
             voiceCatalogAt=0;++settingsModel.revision;
@@ -7115,6 +7378,23 @@ void Input() {
             Say(line);
         }
         glyphPressRt=false;
+        if(cubePickup&&quickFresh&&motionInput.active&&!motionOutput.block&&!glyphCast.Busy()&&!glyphStroke.Drawing()){
+            auto known=interaction::GlyphSkill(quickSnapshot,cubepickup::Skill);
+            // Loot to Cube is a controller utility action, not a learned spell.
+            known.id=cubepickup::Skill;known.owner=-1;known.known=known.available=true;
+            std::snprintf(known.name,sizeof known.name,"Loot to Cube");
+            const bool record=quickSnapshot.glyphRecord>=0;
+            if(known.known&&known.available&&record&&
+               interactionstate::Park(interactionInput.session,cubepickup::Skill,-1)){
+                glyphCast.Begin({glyphcast::How::Park,-1},cubepickup::Skill,-1,now);
+                glyphPress={};glyphPress.skill=known;
+                Say("Frame cube pickup: native Loot to Cube requested");
+            }else{
+                MotionPulse(RoleHand(1),haptics::Category::Interaction,.25f,60000000);
+                Say("Frame cube pickup: native action unavailable; no normal pickup sent");
+            }
+        }
+        else if(cubePickup)Say("Frame cube pickup: blocked by another action; release and press pickup again");
         if(!quickFresh||!motionInput.active)glyphCast.Cancel();
         if(glyphCast.Busy()) {
             const bool record=quickSnapshot.glyphRecord>=0;
@@ -7563,7 +7843,7 @@ void Input() {
             if(allyPaintRequest&&!allyAtlasPending&&atlasUploads.size()<2&&allyPainter.Take(allyPaintRequest,painted)) {
                 allyPaintRequest=0;
                 if(painted.source.SameImage(allyCurrent)&&!painted.pixels.empty()) {
-                    allyPaintValid=UploadAtlas(allyChain,atlasFormat,allyhealth::Width,allyhealth::Height,painted.pixels,true,&allyAtlasPending);
+                    allyPaintValid=UploadShared(panelatlas::Allies,painted.pixels,&allyAtlasPending);
                     if(allyPaintValid)allyPainted=painted.source;
                 }
             }
@@ -7599,11 +7879,11 @@ void Input() {
                 const auto uploadStart=Milliseconds();atlasTiming={};
                 // Only the tiles that changed since the atlas uploaded before (painted.change); none: no upload.
                 double share=0;bool taken=false;
-                if(!painted.pixels.empty()&&UploadAtlas(interactionChain,atlasFormat,1024,1024,painted.pixels,true,nullptr,&painted.change)) {
+                if(!painted.pixels.empty()&&UploadShared(panelatlas::Interaction,painted.pixels,&interactionAtlasPending,&painted.change,&sharedSeen.interaction)) {
                     share=double(atlasTiming.texels)/(1024.0*1024.0);taken=true;
                     interactionPaintKey=key;interactionPaintContext=context;interactionPaintValid=true;
-                    companionPaintValid=!painted.companions.empty()&&UploadAtlas(companionChain,atlasFormat,
-                        wriststatus::Width,wriststatus::Height,painted.companions,true,&companionAtlasPending);
+                    companionPaintValid=!painted.companions.empty()&&UploadShared(panelatlas::Companions,
+                        painted.companions,&companionAtlasPending);
                     if(companionPaintValid)companionPaintContext=context;
                 }
                 interactionPaintRequest=0;
@@ -7836,6 +8116,13 @@ void Input() {
             walkdir::ToView(x,y,walkPointing.heading,math::Heading(Q(head.orientation)));
             walkLx=int16_t(std::clamp(x,-1.f,1.f)*32767);walkLy=int16_t(std::clamp(y,-1.f,1.f)*32767);
         }
+    }
+    {
+        unsigned bits=0;
+        const int mode=int(vrsettings::Read().values[settings::TeleportSkillAiming]);
+        if(interactionInput.active&&!interactionOutput.block&&!interactionOutput.wheel&&!settingsOwned)
+            for(int h=0;h<2;++h)if(gripaim::Selected(mode,PhysicalHand(h))&&handAimTracked[h]&&motionInput.grip[h]>.6f)bits|=1u<<h;
+        gripaim::held.store(bits);gripaim::updated.store(GetTickCount64());
     }
     // Whirlwind steers by this same stick (whirl_steer.h): the motions above read last frame's, vrcam's aim the newest.
     whirlStick={walkLx/32767.f,walkLy/32767.f,GetTickCount64()};
@@ -9537,7 +9824,7 @@ bool CopyUi(reshade::api::command_queue* rq) {
         e.commands->ResourceBarrier(1,b);
         RecordStashReads(e.commands.Get(),src,w,h,crop);
     } else {
-    if(!uiBlit.Render(device.Get(),e.commands.Get(),src,dest,opaqueMenuMode&&!StashMenuWorld(),false,0,0,1.f,1.f,0.f,0.f,0.f,0.f,undim?crop:nullptr)) {
+    if(!uiBlit.Render(device.Get(),e.commands.Get(),src,dest,opaqueMenuMode&&!StashMenuWorld(),false,(!chat&&gamestate::StoneMenuOpen())?64u:0u,0,1.f,1.f,0.f,0.f,0.f,0.f,undim?crop:nullptr)) {
         e.commands->Close();uiSupported=false;
         Say("Frame panels: conversion rejected; native flat menu fallback next frame");return true;
     }
@@ -10100,6 +10387,10 @@ void EndPair() {
     // The shared panels' pictures uploaded this frame, all in one copy (panelatlas).
     if(sharedDirty) {
         const bool flushed=FlushShared();
+        for(auto* p:{&interactionAtlasPending,&companionAtlasPending,&allyAtlasPending})if(*p) {
+            *p=false;
+            if(!flushed){if(p==&interactionAtlasPending)interactionPaintValid=false;else if(p==&companionAtlasPending)companionPaintValid=false;else allyPaintValid=false;}
+        }
         for(auto* p:{&settingsAtlasPending,&bloodAtlasPending,&strainAtlasPending,&bowLaserAtlasPending,&noticeAtlasPending,&arcaneAtlasPending,&glyphAtlasPending,&chatAtlasPending,&collectionAtlasPending})if(*p) {
             *p=false;
             if(p==&chatAtlasPending)chatImageReady=flushed;else if(p==&settingsAtlasPending)settingsImageReady=flushed;else if(p==&bloodAtlasPending)bloodImageReady=flushed;
@@ -10112,18 +10403,6 @@ void EndPair() {
     if(releaseUiChain&&!spatialMode&&!chatShown&&uiEye.chain&&!uiEye.acquired&&WaitGpu()) {
         pDestroySwapchain(uiEye.chain);uiEye={};releaseUiChain=false;
         Say("Frame panels: the native menus' surface given back while closed (no swapchain to spare)");
-    }
-    if(interactionAtlasPending) {
-        XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-        Check(pReleaseSwapchainImage(interactionChain,&release),"release interaction atlas");interactionAtlasPending=false;
-    }
-    if(companionAtlasPending) {
-        XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-        companionPaintValid=Check(pReleaseSwapchainImage(companionChain,&release),"release companion atlas")&&companionPaintValid;companionAtlasPending=false;
-    }
-    if(allyAtlasPending) {
-        XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-        allyPaintValid=Check(pReleaseSwapchainImage(allyChain,&release),"release ally atlas")&&allyPaintValid;allyAtlasPending=false;
     }
     // Tabbed, trade and waypoint menus use the same black background in both eyes.
     // Submit just their shared opaque quad: no different cached world per eye.
@@ -10152,15 +10431,15 @@ void EndPair() {
         q.subImage.swapchain=chain;q.subImage.imageRect=rect;
         layers[count++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);
     };
-    const bool interactionVisible=layer&&!panelMode&&interactionInput.active&&interactionChain;
+    const bool interactionVisible=layer&&!panelMode&&interactionInput.active&&sharedChain;
     if(interactionVisible&&interactionOutput.wheel&&interactionPaintValid&&interactionPaintContext==interaction::Context(
         interactionInput.snapshot,interactionOutput,interaction::Fresh(interactionInput.snapshot,interactionInput.session,interactionInput.at),controllerLabels))
         {
         if(chatShown&&chatModel.tab){
             constexpr int top=680;const float frac=float(768-top)/768.f;auto footer=MotionPose(palettePose);
             footer.p=footer.p+math::Rotate(footer.q,{0,-paletteHeight*(1-frac)*.5f,0});
-            motionQuad(palette,XrPose(footer),paletteWidth,paletteHeight*frac,{{0,top},{768,768-top}},interactionChain);
-        }else motionQuad(palette,palettePose,paletteWidth,paletteHeight,{{0,0},{768,768}},interactionChain);
+            motionQuad(palette,XrPose(footer),paletteWidth,paletteHeight*frac,At(panelatlas::Interaction,{{0,top},{768,768-top}}),sharedChain);
+        }else motionQuad(palette,palettePose,paletteWidth,paletteHeight,At(panelatlas::Interaction,{{0,0},{768,768}}),sharedChain);
     }
     XrCompositionLayerQuad menuMap{XR_TYPE_COMPOSITION_LAYER_QUAD};
     wristMapShown=menuMapShown=false;
@@ -10181,12 +10460,12 @@ void EndPair() {
     XrCompositionLayerQuad companionRow{XR_TYPE_COMPOSITION_LAYER_QUAD},allyWrist{XR_TYPE_COMPOSITION_LAYER_QUAD};
     std::array<XrCompositionLayerQuad,allyhealth::Capacity> allyOverhead{};
     const int allyMode=int(vrsettings::Read().values[settings::AllyHealthBars]);
-    const bool alliesReady=allyChain&&allyPaintValid&&allyCurrent.Current(interactionInput.session,GetTickCount64())&&allyCurrent.SameImage(allyPainted);
+    const bool alliesReady=sharedChain&&allyPaintValid&&allyCurrent.Current(interactionInput.session,GetTickCount64())&&allyCurrent.SameImage(allyPainted);
     if(interactionVisible) {
         for(int h=0;h<2;++h)if(!potionModels.Ready()&&interactionOutput.Holding(h)) {
             auto pose=motionInput.hand[h];pose.q=potions::HeldRotation(pose.q);
             pose.p=pose.p+math::Rotate(pose.q,{0,.055f,0});
-            motionQuad(bottle[h],XrPose(pose),.075f,.15f,{{768+128*h,512},{128,256}},interactionChain);
+            motionQuad(bottle[h],XrPose(pose),.075f,.15f,At(panelatlas::Interaction,{{768+128*h,512},{128,256}}),sharedChain);
         }
         const bool lookingDown=math::Rotate(Q(head.orientation),{0,0,-1}).y<-.60f;
         if(lookingDown||interactionOutput.nearBelt>=0)for(int i=0;i<4;++i) {
@@ -10195,8 +10474,8 @@ void EndPair() {
                 // Only the small count/type label is a billboard. The actual
                 // bottle stays torso-oriented, with proper per-eye geometry.
                 pose.p.y-=.125f;
-                motionQuad(beltQuads[i],interactionPose(pose),.08f,.0506f,{{i*128,943},{128,81}},interactionChain);
-            } else motionQuad(beltQuads[i],interactionPose(pose),.065f,.13f,{{i*128,768},{128,256}},interactionChain);
+                motionQuad(beltQuads[i],interactionPose(pose),.08f,.0506f,At(panelatlas::Interaction,{{i*128,943},{128,81}}),sharedChain);
+            } else motionQuad(beltQuads[i],interactionPose(pose),.065f,.13f,At(panelatlas::Interaction,{{i*128,768},{128,256}}),sharedChain);
         }
         if((interactionOutput.vitals||interactionOutput.critical)&&!interactionOutput.wheel) {
             const bool palm=interactionOutput.palm;
@@ -10205,7 +10484,7 @@ void EndPair() {
             // the alert without the wrist raised: low in view on the wrist hand's side
             if(interactionOutput.critical&&!interactionOutput.vitals){pose.p=V(head.position)+math::Rotate(Q(head.orientation),{interactionInput.RightHand(interactionInput.wristHand)?.20f:-.20f,-.22f,-.55f});pose.q=Q(head.orientation);}
             motionQuad(wrist,XrPose(pose),palm?interaction::PalmWidth:interaction::WristWidth,
-                palm?interaction::PalmHeight:interaction::WristHeight,{{512,768},{512,256}},interactionChain);
+                palm?interaction::PalmHeight:interaction::WristHeight,At(panelatlas::Interaction,{{512,768},{512,256}}),sharedChain);
         }
         // The area label and compass remain usable during a missing map capture.
         // Never submit a label painted for another session or a previous area.
@@ -10217,7 +10496,7 @@ void EndPair() {
             const bool palm=interactionOutput.navigationPalm;
             const bool withVitals=interactionOutput.vitals&&interactionOutput.palm==palm;
             const bool companionsReady=vrsettings::Read().values[settings::CompanionCounts]>.5f&&companionPaintValid&&
-                companionChain&&count+navigationLayers+uint32_t(locationReady)+1<=contentLimit&&
+                sharedChain&&count+navigationLayers+uint32_t(locationReady)+1<=contentLimit&&
                 interaction::CompanionImageCurrent(companionPaintContext,interactionInput.snapshot);
             const int companionRows=companionsReady?wriststatus::Rows(interactionInput.snapshot.companions,interactionInput.snapshot.effects):0;
             const bool showAllyWrist=alliesReady&&(allyMode&1)&&allyCurrent.count;
@@ -10240,20 +10519,20 @@ void EndPair() {
                 At(panelatlas::Compass,{{0,compass::StripHeight},{compass::MarkerWidth,compass::MarkerHeight}}),compassChain);
             if(locationReady)motionQuad(navigationInfo,interactionPose(interaction::NavigationInfoPanel(
                 interactionInput.Wrist(),interactionInput.head,palm,withVitals,footer)),interaction::NavigationInfoWidth,interaction::NavigationInfoHeight,
-                {{navigation::AtlasX,navigation::AtlasY},{navigation::Width,navigation::Height}},interactionChain);
+                At(panelatlas::Interaction,{{navigation::AtlasX,navigation::AtlasY},{navigation::Width,navigation::Height}}),sharedChain);
 
             if(companionRows){
                 auto row=interaction::NavigationCompanionsPanel(interactionInput.Wrist(),interactionInput.head,palm,withVitals,companionRows);
                 if(withVitals)row.p=row.p+math::Rotate(row.q,{0,allySpace,0});
                 motionQuad(companionRow,interactionPose(row),interaction::WristMapSize,interaction::CompanionHeight(companionRows),
-                    {{0,0},{companions::Width,wriststatus::UsedHeight(interactionInput.snapshot.companions,interactionInput.snapshot.effects)}},companionChain);
+                    At(panelatlas::Companions,{{0,0},{companions::Width,wriststatus::UsedHeight(interactionInput.snapshot.companions,interactionInput.snapshot.effects)}}),sharedChain);
             }
             if(alliesReady&&(allyMode&1)&&allyCurrent.count) {
                 auto at=interaction::NavigationMapPanel(interactionInput.Wrist(),interactionInput.head,palm,withVitals,footer);
                 constexpr float width=allyhealth::WristWidth;
                 const float height=allyhealth::WristHeight(allyCurrent.count);
                 at.p=at.p+math::Rotate(at.q,allyhealth::WristOffset(interaction::WristMapSize,companionSpace,allyCurrent.count));
-                motionQuad(allyWrist,interactionPose(at),width,height,{{0,0},{allyhealth::Width,int(allyCurrent.count)*allyhealth::RowHeight}},allyChain);
+                motionQuad(allyWrist,interactionPose(at),width,height,At(panelatlas::Allies,{{0,0},{allyhealth::Width,int(allyCurrent.count)*allyhealth::RowHeight}}),sharedChain);
             }
 
         }
@@ -10263,23 +10542,23 @@ void EndPair() {
     const XrCompositionLayerBaseHeader* floatMapAnchor=count?layers[count-1]:nullptr;
     const bool weaponSkillIndicators=vrsettings::Read().values[settings::WeaponSkillIndicators]>.5f;
     if(weaponSkillIndicators&&gameplayVisible&&!interactionOutput.wheel&&interactionOutput.bottle<0&&
-       interactionPaintValid&&interactionPaintContext.cue==interactionOutput.cue&&interactionChain) {
+       interactionPaintValid&&interactionPaintContext.cue==interactionOutput.cue&&sharedChain) {
         const auto& cue=interactionOutput.cue;
         const int side=0;
         const auto hand=motionInput.hand[side];
         const auto at=hand.p+math::Rotate(hand.q,{0,-.10f,.08f});
         const auto pose=XrPose({at,Q(head.orientation)});
-        if(cue.expanded)motionQuad(activeSkill,pose,.24f,.18f,{{768,0},{256,192}},interactionChain);
-        else motionQuad(activeSkill,pose,.075f,.075f,{{768,0},{96,96}},interactionChain);
+        if(cue.expanded)motionQuad(activeSkill,pose,.24f,.18f,At(panelatlas::Interaction,{{768,0},{256,192}}),sharedChain);
+        else motionQuad(activeSkill,pose,.075f,.075f,At(panelatlas::Interaction,{{768,0},{96,96}}),sharedChain);
     }
     if(weaponSkillIndicators&&gameplayVisible&&!interactionOutput.wheel&&interactionOutput.bottle<0&&
-       interactionPaintValid&&interactionPaintContext.leftCue==interactionOutput.leftCue&&interactionChain) {
+       interactionPaintValid&&interactionPaintContext.leftCue==interactionOutput.leftCue&&sharedChain) {
         const auto& cue=interactionOutput.leftCue;
         if(cue.known&&cue.id>=0){
             const auto hand=motionInput.hand[1];const auto at=hand.p+math::Rotate(hand.q,{0,-.10f,.08f});
             const auto pose=XrPose({at,Q(head.orientation)});
-            if(cue.expanded)motionQuad(leftActiveSkill,pose,.24f,.18f,{{768,200},{256,192}},interactionChain);
-            else motionQuad(leftActiveSkill,pose,.075f,.075f,{{768,200},{96,96}},interactionChain);
+            if(cue.expanded)motionQuad(leftActiveSkill,pose,.24f,.18f,At(panelatlas::Interaction,{{768,200},{256,192}}),sharedChain);
+            else motionQuad(leftActiveSkill,pose,.075f,.075f,At(panelatlas::Interaction,{{768,200},{96,96}}),sharedChain);
         }
     }
     XrCompositionLayerQuad sewerHint{XR_TYPE_COMPOSITION_LAYER_QUAD};
@@ -10413,7 +10692,29 @@ void EndPair() {
             caption.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
         }
     }
+    std::array<XrCompositionLayerQuad,menualerts::Count> tabAlertQuads{};
+    if(book.subImage.swapchain&&menuAlertReady&&staticChain&&!journalMode){
+        const auto alerts=gamestate::MenuAlerts();const auto size=UiSurfaceSize();
+        const auto at=UiSurfacePose();const auto q=Q(at.orientation);const float unit=size.width/3840.f;
+        for(int i=0;i<menualerts::Count;++i){const auto m=alerts.marks[i];if(m.size<=0)continue;
+            const auto p=V(at.position)+math::Rotate(q,{(m.x-1920)*unit,size.height*.5f-m.y*unit,.0002f});
+            auto& quad=tabAlertQuads[i];quad.type=XR_TYPE_COMPOSITION_LAYER_QUAD;
+            motionQuad(quad,XrPose({p,q}),m.size*unit,m.size*unit,Rect(panelatlas::MenuAlert),staticChain);
+            quad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        }
+    }
     // The Advanced Stats button, a hair in front of the menu below its hint row (MenuPointer).
+    std::array<XrCompositionLayerQuad,2> statsPageQuads{};
+    if(book.subImage.swapchain&&statsPagesShown&&staticChain){
+        const auto size=UiSurfaceSize();const auto at=UiSurfacePose();const auto q=Q(at.orientation);
+        for(int i=0;i<2;++i){
+            const auto spot=statsbutton::PagePlace(size.width,size.height,i);
+            const auto p=V(at.position)+math::Rotate(q,{spot.x,spot.y,.001f});
+            auto& quad=statsPageQuads[i];quad.type=XR_TYPE_COMPOSITION_LAYER_QUAD;
+            motionQuad(quad,XrPose({p,q}),spot.size,spot.size,Rect(panelatlas::StatsPage(i)),staticChain);
+            quad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        }
+    }
     XrCompositionLayerQuad statsQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
     if(book.subImage.swapchain&&statsShown&&staticChain) {
         const auto size=UiSurfaceSize();const auto spot=statsbutton::Place(size.width,size.height);
@@ -10427,8 +10728,8 @@ void EndPair() {
     if(book.subImage.swapchain&&leatherMode&&leatherHudVitals) {
         const auto hud=leather::HudPlaces(leatherMenuWidth.load(),UiHand(leather::Hand,handrole::System::LeatherMenu)==0);
         const auto at=UiSurfacePose();const auto q=Q(at.orientation);
-        if(interactionPaintValid&&interactionChain)
-            motionQuad(hudVitals,XrPose({V(at.position)+math::Rotate(q,hud.vitals),q}),hud.vitalsWidth,hud.vitalsHeight,{{512,768},{512,256}},interactionChain);
+        if(interactionPaintValid&&sharedChain)
+            motionQuad(hudVitals,XrPose({V(at.position)+math::Rotate(q,hud.vitals),q}),hud.vitalsWidth,hud.vitalsHeight,At(panelatlas::Interaction,{{512,768},{512,256}}),sharedChain);
     }
     // Reset Skills & Stats, a hair in front of the Character page's lower right (MenuPointer).
     XrCompositionLayerQuad respecQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
@@ -10598,7 +10899,7 @@ void EndPair() {
             allyOverhead[i]={XR_TYPE_COMPOSITION_LAYER_QUAD};
             const float width=allyhealth::OverheadWidth(at,V(head.position));
             motionQuad(allyOverhead[i],XrPose({at,Q(head.orientation)}),width,width*allyhealth::RowHeight/allyhealth::Width,
-                {{0,int(i)*allyhealth::RowHeight},{allyhealth::Width,allyhealth::RowHeight}},allyChain);
+                At(panelatlas::Allies,{{0,int(i)*allyhealth::RowHeight},{allyhealth::Width,allyhealth::RowHeight}}),sharedChain);
         }
     }
     XrCompositionLayerQuad bloodQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
@@ -10741,9 +11042,13 @@ void EndPair() {
         static bool reported=false;
         if(!reported){Say("Frame OpenXR: transparent quad prefix prevents Wine mixed-layer allocation overlap");reported=true;}
     }
-    // Each layer at a place whose SteamVR copy has its size, stand-ins between.
-    std::array<XrCompositionLayerQuad,composition::MaxPlaces> standIns{};uint32_t standInCount=0;
-    if(!padQuads&&headSpace&&pointerChain&&count) {
+    // Steady places (layer_slots.h): every place keeps one size, so SteamVR never remakes its copy of one
+    // (each remake flashes across the view on SteamVR 2.19). Without the slot image, as before below.
+    std::array<XrCompositionLayerQuad,layerslots::PlaceCount> slotQuads{};uint32_t standInCount=0;
+    const bool slotted=!padQuads&&headSpace&&count&&(slotChain||MakeSlots())&&PlaceInSlots(layers,count,capacity,slotQuads,standInCount);
+    // Else each layer at a place whose SteamVR copy has its size, stand-ins between.
+    std::array<XrCompositionLayerQuad,composition::MaxPlaces> standIns{};
+    if(!slotted&&!padQuads&&headSpace&&pointerChain&&count) {
         std::array<composition::Place,composition::MaxPlaces> want{};
         for(uint32_t i=0;i<count;++i)want[i]=composition::PlaceOf(layers[i]);
         std::array<uint8_t,composition::MaxPlaces> place{};
@@ -10771,7 +11076,7 @@ void EndPair() {
         for(uint32_t j=0;j<count;++j) {
             auto p=composition::PlaceOf(layers[j]);
             p.standIn=p.type==XR_TYPE_COMPOSITION_LAYER_QUAD&&p.chain&&
-                (p.chain==interactionChain||p.chain==companionChain||p.chain==staticChain||p.chain==sharedChain);
+                (p.chain==staticChain||p.chain==sharedChain||p.chain==slotChain);
             if(j>=placesKeptCount||!composition::SameSize(placesKept[j],p))++remade;
             placesKept[j]=p;
         }
@@ -10797,7 +11102,7 @@ void EndPair() {
                 interactionOutput.wrist,interactionOutput.critical,interactionInput.tracked[1],interactionInput.tracked[0],poseValid,
                 poseValid?std::sqrt(math::Dot(toward,toward)):-1.f,
                 poseValid?math::Dot(interaction::WristNormal(hand),math::Normalized(toward)):-1.f,
-                interactionChain!=XR_NULL_HANDLE,interactionOutput.wheel,wrist.subImage.swapchain!=XR_NULL_HANDLE,count,capacity,int(submitted),
+                sharedChain!=XR_NULL_HANDLE&&interactionPaintValid,interactionOutput.wheel,wrist.subImage.swapchain!=XR_NULL_HANDLE,count,capacity,int(submitted),
                 (unsigned long long)(now-snapshot.at),interaction::Fresh(snapshot,interactionInput.session,now),
                 (unsigned long long)interactionInput.session,(unsigned long long)snapshot.session,snapshot.vitalsKnown,
                 snapshot.health,snapshot.maxHealth,snapshot.mana,snapshot.maxMana,snapshot.beltKnown,potionScene.count);
@@ -11023,7 +11328,7 @@ bool GameplayRay(float outOrigin[3],float outDirection[3]) {
 // Aim rules: each hand's own aim, in GameplayRay's frame (the head's turn
 // undone). The left hand holding a bow aims along the bow (the arrow is in
 // its model).
-bool HandAimRay(int hand,float outOrigin[3],float outDirection[3]) {
+bool HandAimRay(int hand,float outOrigin[3],float outDirection[3],bool pointerOnly) {
     std::lock_guard lock(mutex);
     // The campfire: the hand's own aim even with the menu's board up (the board takes the motion
     // layer off; without this the pointer at the heroes fell back to another hand source, off by a hero or three).
@@ -11031,7 +11336,7 @@ bool HandAimRay(int hand,float outOrigin[3],float outDirection[3]) {
     if(hand<0||hand>1||!motionControls.load()||(!campfire&&(!motionInput.active||GetTickCount64()-motionAt>150)))return false;
     math::Vec p,d;
     if(campfire){p=handAim[hand].p;d=math::Rotate(handAim[hand].q,{0,0,-1});}
-    else if(hand==1&&motionInput.weapon==gameplay::Weapon::Bow&&motionInput.tracked[1]){p=motionInput.hand[1].p;d=gameplay::BowForward(motionInput.hand[1]);}
+    else if(!pointerOnly&&hand==1&&motionInput.weapon==gameplay::Weapon::Bow&&motionInput.tracked[1]){p=motionInput.hand[1].p;d=gameplay::BowForward(motionInput.hand[1]);}
     else if(handAimTracked[hand]){p=handAim[hand].p;d=math::Rotate(handAim[hand].q,{0,0,-1});}
     else return false;
     const auto undo=math::Conjugate(math::Yaw(math::Heading(Q(head.orientation))));
@@ -11552,12 +11857,11 @@ void Shutdown(bool preserveResolution) {
     bodyCalibration.Cancel();tCross.Reset();tCrossScan=false;tCrossAnswered=tCrossHostile=false;calibrationRelease={};calibrationPrompted=floorSpace=false;calibrationSession=0;calibrationPaintKey=calibrationRequestedKey=-1;
     if(sharedChain&&pDestroySwapchain)pDestroySwapchain(sharedChain);sharedChain=XR_NULL_HANDLE;
     sharedImages.clear();sharedMaster.Reset();sharedCommands.Reset();sharedAllocator.Reset();sharedFence=0;sharedDirty=false;sharedLag={};sharedSeen={};
+    if(slotChain&&pDestroySwapchain)pDestroySwapchain(slotChain);slotChain=XR_NULL_HANDLE;
+    slotImages.clear();slotClear.Reset();slotCommands.Reset();slotAllocator.Reset();slotFence=0;slotsFailed=false;slotUiRect={};slotUiChain=slotMapChain=XR_NULL_HANDLE;
     atlasUploads.clear();atlasStagingFree.clear();atlasChains.clear();interactionPaintKey=~0ull;interactionPrefetchSession=0;interactionPrefetchRevision=~0u;interactions.Reset();interactionstate::Cancel();
     interactionPaintRequest=0;interactionRequestedKey=~0ull;interactionPaintValid=false;interactionPaintContext={};interactionRequestedContext={};interactionPaintAt=0;
-    if(interactionChain&&pDestroySwapchain)pDestroySwapchain(interactionChain);interactionChain=XR_NULL_HANDLE;
-    if(allyChain&&pDestroySwapchain)pDestroySwapchain(allyChain);allyChain=XR_NULL_HANDLE;
     allyAtlasPending=allyPaintValid=false;allyPaintRequest=allyPaintAt=0;allyPainted={};allyRequested={};
-    if(companionChain&&pDestroySwapchain)pDestroySwapchain(companionChain);companionChain=XR_NULL_HANDLE;
     companionAtlasPending=companionPaintValid=false;companionPaintContext={};
     compassChain=XR_NULL_HANDLE;wristHeading.Reset();compassFrame=compassAtlasReady=false;   // staticChain, below
     gameplayChain=XR_NULL_HANDLE;
@@ -11575,7 +11879,7 @@ void Shutdown(bool preserveResolution) {
     noticeWatch={};noticeCards.Clear();noticeCard={};noticePaintRequest=noticeRequestedSequence=noticePaintedSequence=0;noticeAtlasPending=noticeImageReady=false;
     heartStream.Stop();heartPlaying=false;heartLevel.Reset();heartAt=0;heartHush.Reset();heartHealth=-1;
     guardStrain.Reset();strainOutput={};strainPaintKey=~0ull;strainPaintSession=0;strainPaintAt=0;strainAtlasPending=strainImageReady=strainSlotReported=false;
-    if(staticChain&&pDestroySwapchain)pDestroySwapchain(staticChain);staticChain=pointerChain=leatherChain=XR_NULL_HANDLE;stashArtReady=stashShown=false;stashInput.Reset();stashPad=0;statsIconReady=statsShown=statsLit=false;grabHintReady=grabHintSigns=false;
+    if(staticChain&&pDestroySwapchain)pDestroySwapchain(staticChain);staticChain=pointerChain=leatherChain=XR_NULL_HANDLE;staticMaster.Reset();stashArtReady=stashShown=false;stashInput.Reset();stashPad=0;statsIconReady=statsShown=statsLit=false;grabHintReady=grabHintSigns=false;
     if(aimSpace&&pDestroySpace)pDestroySpace(aimSpace);aimSpace=XR_NULL_HANDLE;
     if(leftAimSpace&&pDestroySpace)pDestroySpace(leftAimSpace);leftAimSpace=XR_NULL_HANDLE;
     if(gazeSpace&&pDestroySpace)pDestroySpace(gazeSpace);gazeSpace=XR_NULL_HANDLE;

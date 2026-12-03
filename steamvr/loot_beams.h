@@ -14,7 +14,7 @@
 // shader's BeamPos/BeamCol). Still to come: none on items the loot filter
 // hides, and the VR Settings toggles. This header holds the rules.
 namespace framevr::lootbeams {
-enum class Beam : uint8_t {None,Rare,Set,Unique,Rune};
+enum class Beam : uint8_t {None,Rare,Set,Unique,Rune,Magic,Base};
 struct Rgb {uint8_t r=0,g=0,b=0;};
 // The game's own label colours (data/global/ui/layouts/_profilehd.json):
 // Unique FontColorGoldYellow, Set FontColorGreen, Rare FontColorYellow, and
@@ -25,6 +25,8 @@ inline constexpr Rgb Colour(Beam beam) {
         case Beam::Set:return {0,252,0};
         case Beam::Rare:return {255,255,100};
         case Beam::Rune:return {255,168,0};
+        case Beam::Magic:return {105,145,255};
+        case Beam::Base:return {160,160,160};
         default:return {};
     }
 }
@@ -34,6 +36,8 @@ inline constexpr const char* Name(Beam beam) {
         case Beam::Set:return "set";
         case Beam::Rare:return "rare";
         case Beam::Rune:return "rune";
+        case Beam::Magic:return "magic";
+        case Beam::Base:return "base";
         default:return "none";
     }
 }
@@ -90,10 +94,19 @@ inline std::array<Lying,MaxBeams> Select(const Lying* items,size_t n,int hx,int 
     }
     return out;
 }
-struct Wanted {bool rare=true,set=true,unique=true,runes=true;int highRune=DefaultHighRune;};
+struct Wanted {bool rare=true,set=true,unique=true,runes=true;int highRune=DefaultHighRune;uint8_t magic=0,bases=0;};
+inline constexpr void RuneMode(Wanted& wanted,float mode,int minimum=DefaultHighRune){
+    wanted.runes=mode==1||mode==2;
+    wanted.highRune=mode==2?FirstRune:minimum<FirstRune?FirstRune:minimum>LastRune?LastRune:minimum;
+}
+enum class Kind:uint8_t {None,Jewel,SmallCharm,LargeCharm,GrandCharm,Armor,Weapon,Helm,Shield};
 // rune: RuneNumber of the item's code (0 when it is not a rune).
-inline constexpr Beam Classify(uint32_t quality,int rune,const Wanted& wanted) {
+inline constexpr Beam Classify(uint32_t quality,int rune,const Wanted& wanted,Kind kind=Kind::None,bool socketed=false,bool runeword=false) {
     if(rune) return wanted.runes&&rune>=wanted.highRune&&rune<=LastRune?Beam::Rune:Beam::None;
+    if(quality==QualityMagic&&kind>=Kind::Jewel&&kind<=Kind::GrandCharm)
+        return (wanted.magic&(1u<<(unsigned(kind)-unsigned(Kind::Jewel))))?Beam::Magic:Beam::None;
+    if(quality>=1&&quality<=3&&socketed&&!runeword&&kind>=Kind::Armor&&kind<=Kind::Shield)
+        return (wanted.bases&(1u<<(unsigned(kind)-unsigned(Kind::Armor))))?Beam::Base:Beam::None;
     switch(quality) {
         case QualityUnique:return wanted.unique?Beam::Unique:Beam::None;
         case QualitySet:return wanted.set?Beam::Set:Beam::None;

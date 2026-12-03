@@ -15,6 +15,8 @@ namespace gamestate {uint64_t LocalPlayer();}
 #include <atomic>
 #include <cstdio>
 #include <mutex>
+#include <vector>
+#include <cstring>
 
 namespace lootscan {
 namespace {
@@ -56,13 +58,67 @@ int RuneOf(uint32_t classId) {
     return 0;
 }
 
+// Resolve categories from the active data bank, never hard-coded item class IDs.
+beams::Kind KindOf(uint32_t classId) {
+    using namespace D2RL::DataTables;
+    if(!tables||!tables->getRow||!tables->findRowByCode||!runes.bank)return beams::Kind::None;
+    const auto bank=Bank(runes.bank);
+    auto row=[&](TableId table,uint32_t code,RowView& r){r={};r.structSize=sizeof r;
+        return tables->findRowByCode(context,bank,table,code,&r)==Result::Success&&r.row;};
+    auto four=[](const char* c){return MakeFourCC(c[0],c[1],c[2],c[3]);};
+    RowView item{};item.structSize=sizeof item;
+    if(tables->getRow(context,bank,TableId::Items,classId,&item)!=Result::Success||!item.row)return beams::Kind::None;
+    for(auto pair:{std::pair{"jew ",beams::Kind::Jewel},{"cm1 ",beams::Kind::SmallCharm},
+                   {"cm2 ",beams::Kind::LargeCharm},{"cm3 ",beams::Kind::GrandCharm}}){
+        RowView r{};if(row(TableId::Items,four(pair.first),r)&&r.rowIndex==classId)return pair.second;
+    }
+    // Calibrate the unnamed uint16 item-type column against independent rows,
+    // as gamestate's weapon classification does. Cache by table revision/bank.
+    static uint64_t revision=~uint64_t(0);static int savedBank=0,offset=-1;
+    static std::vector<std::pair<uint32_t,beams::Kind>> types;
+    if(revision!=item.revision||savedBank!=runes.bank){
+        revision=item.revision;savedBank=runes.bank;offset=-1;types.clear();
+        RowView probes[4]{},expected[4]{};bool ok=true;
+        const char* codes[4][2]={{"sbw ","bow "},{"lxb ","xbow"},{"ssd ","swor"},{"hax ","axe "}};
+        for(int i=0;i<4;++i)ok=row(TableId::Items,four(codes[i][0]),probes[i])&&row(TableId::ItemTypes,four(codes[i][1]),expected[i])&&ok;
+        if(ok)for(uint32_t o=0;o+2<=probes[0].rowSize;o+=2){
+            bool match=true;for(int i=0;i<4;++i){uint16_t v=0;if(o+2>probes[i].rowSize){match=false;break;}
+                memcpy(&v,static_cast<const uint8_t*>(probes[i].row)+o,2);match=match&&v==expected[i].rowIndex;}
+            if(match){offset=int(o);break;}
+        }
+        auto add=[&](const char* code,beams::Kind k){RowView r{};if(row(TableId::ItemTypes,four(code),r))types.emplace_back(r.rowIndex,k);};
+        add("tors",beams::Kind::Armor);
+        for(auto c:{"helm","circ","phlm","pelt"})add(c,beams::Kind::Helm);
+        for(auto c:{"shie","ashd","head"})add(c,beams::Kind::Shield);
+        for(auto c:{"bow ","abow","xbow","swor","axe ","club","mace","hamm","scep","wand","staf","pole","spea","aspe","knif","h2h ","h2h2","orb "})add(c,beams::Kind::Weapon);
+    }
+    if(offset<0||unsigned(offset)+2>item.rowSize)return beams::Kind::None;
+    uint16_t type=0;memcpy(&type,static_cast<const uint8_t*>(item.row)+offset,2);
+    for(auto [id,kind]:types)if(id==type)return kind;
+    return beams::Kind::None;
+}
+beams::Beam ClassifyItem(uintptr_t unit,uint32_t classId,uint32_t quality,const beams::Wanted& want) {
+    if(quality!=4&&!(quality>=1&&quality<=3))return beams::Classify(quality,RuneOf(classId),want);
+    if(!want.magic&&!want.bases)return beams::Classify(quality,RuneOf(classId),want);
+    uint32_t flags=0;uintptr_t data=0;
+    // Native ItemData flags: socketed 0x800, completed runeword 0x04000000.
+    if(!Read(unit+0x10,data)||!Read(data+0x18,flags))return beams::Beam::None;
+    return beams::Classify(quality,RuneOf(classId),want,((want.magic&&quality==4)||(want.bases&&quality>=1&&quality<=3&&(flags&0x800)))?KindOf(classId):beams::Kind::None,
+                          (flags&0x800)!=0,(flags&0x04000000)!=0);
+}
+void ExtraFilters(beams::Wanted& want,const framevr::settings::Values& values){
+    using namespace framevr::settings;want.magic=want.bases=0;
+    for(int i=0;i<4;++i){if(values[LootBeamJewels+i]>.5f)want.magic|=1u<<i;
+        if(values[LootBeamArmor+i]>.5f)want.bases|=1u<<i;}
+}
+
 bool ScanPlayer(uint32_t playerId,const beams::Wanted& want,Shown& out) {
     out={};uintptr_t game=0,player=0;
     if(!levelId||!melee::ReadOnlyPlayer(playerId,game,player))return false;
     KnowRunes(game);
     const int count=framevr::serverloot::Scan(game,player,playerId,want,out.items,
         [](uintptr_t p,void* v,size_t n){return framevr::ReadMemory(v,reinterpret_cast<void*>(p),n);},
-        [](uintptr_t p){return levelId(reinterpret_cast<const void*>(p));},&RuneOf);
+        [](uintptr_t p){return levelId(reinterpret_cast<const void*>(p));},&RuneOf,&ClassifyItem);
     if(count<0)return false;out.count=size_t(count);out.at=GetTickCount64();return true;
 }
 void __cdecl Scan(const D2RL::PluginContext*,void*) noexcept {
@@ -75,11 +131,12 @@ void __cdecl Scan(const D2RL::PluginContext*,void*) noexcept {
     KnowRunes(game);
     // VR Settings > Interface > Labels > Loot beams: which rarities, read live (Apply takes at the next scan).
     const auto values=vrsettings::Read().values;
-    beams::Wanted want=wanted;   // the rune threshold from [loot] rune_min
+    beams::Wanted want=wanted;   // rune mode below defines the displayed cutoff
     want.unique=values[framevr::settings::LootBeamUnique]>.5f;
     want.set=values[framevr::settings::LootBeamSet]>.5f;
     want.rare=values[framevr::settings::LootBeamRare]>.5f;
-    want.runes=values[framevr::settings::LootBeamRunes]>.5f;
+    beams::RuneMode(want,values[framevr::settings::LootBeamRunes],int(values[framevr::settings::LootBeamRuneMin]));
+    ExtraFilters(want,values);
     const float strength=beams::Strength(values[framevr::settings::LootBeamBrightness]);
     // Item units in the server's item table, the floor's beam-worthy ones within range of the
     // hero (bounded walk). The range is checked here, before the 64 slots fill: rares left
@@ -95,7 +152,7 @@ void __cdecl Scan(const D2RL::PluginContext*,void*) noexcept {
             uint32_t quality=0;int x=0,y=0;
             if(Read(unit+0x10,data)&&Read(data,quality)&&Read(unit+0x38,path)&&Read(path+0x10,x)&&Read(path+0x14,y)&&
                beams::InRange(x,y,hero[1],hero[3])) {
-                const auto beam=beams::Classify(quality,RuneOf(header[1]),want);
+                const auto beam=ClassifyItem(unit,header[1],quality,want);
                 if(beam!=beams::Beam::None)lying[kept++]={header[2],x,y,beam};
             }
         }
@@ -134,7 +191,8 @@ void TickNetwork(uint64_t session,uint32_t unit) {
     want.rare=values[framevr::settings::LootBeamRare]>.5f;
     want.set=values[framevr::settings::LootBeamSet]>.5f;
     want.unique=values[framevr::settings::LootBeamUnique]>.5f;
-    want.runes=values[framevr::settings::LootBeamRunes]>.5f&&want.highRune<=beams::LastRune;
+    beams::RuneMode(want,values[framevr::settings::LootBeamRunes],int(values[framevr::settings::LootBeamRuneMin]));
+    ExtraFilters(want,values);
     want.highRune=std::clamp(want.highRune,beams::FirstRune,beams::LastRune);
     lootreports::Tick(session,unit,enabled.load()&&clientcombat::NativeOnly(session),want);
 }
@@ -146,8 +204,8 @@ void Init(const D2RL::PluginContext* ctx,bool on,const beams::Wanted& want) {
        !D2RL::HasDataTableServiceField(tables,D2RL::DataTableServiceRequiredSize))tables=nullptr;
     enabled.store(on&&threads&&threads->runOnGameThread);
     char line[160];
-    snprintf(line,sizeof line,"Frame loot beams: %s (runes from r%02d; rarities: VR Settings > Interface > Labels)",
-             enabled.load()?"on":on?"off: no game-thread service":"off ([loot] beams=0)",wanted.highRune);
+    snprintf(line,sizeof line,"Frame loot beams: %s (rune mode and rarities: VR Settings > Interface > Labels)",
+             enabled.load()?"on":on?"off: no game-thread service":"off ([loot] beams=0)");
     framevr::logging::Write(line);
 }
 void Tick(uint64_t now) {

@@ -9,6 +9,7 @@
 #include <map>
 #include <string>
 #include "native_ui.h"
+#include "journal_ui.h"
 #include "area_banner.h"
 #include "native_ui_signatures.h"
 #include "../steamvr/party_roster.h"
@@ -102,7 +103,7 @@ int GlyphRecord(){return reinterpret_cast<int(*)(int,bool)>(d2rsig::Addr(abi::Bu
 // Cube loot); false when the hero has no such skill.
 bool LeftSkill(int skill,int owner,bool& left) {
     left=skill==357||skill==358||skill==370;
-    if(skill<0||skill==357)return true;
+    if(skill<0||skill==357||skill==370)return true; // controller utility actions need no learned skill node
     const int index=reinterpret_cast<int(*)()>(d2rsig::Addr(abi::LocalIndexRva))();
     if(index<0||index>=8)return false;
     const auto player=reinterpret_cast<uintptr_t(*)(int)>(d2rsig::Addr(abi::ClientPlayerRva))(index);
@@ -382,8 +383,20 @@ void Capture(framevr::interaction::Snapshot& s) {
     }
     spellvr::Feedback(s.session,player,id,!gamestate::MenuOpen()&&(h[3]==1||h[3]==2||h[3]==3));
     auto stat=reinterpret_cast<int(*)(uintptr_t,int,int)>(d2rsig::Addr(abi::StatRva));
+    gamestate::MenuPoints(s.session,stat(player,4,0),stat(player,5,0));
     s.health=stat(player,6,0)/256.f;s.maxHealth=stat(player,7,0)/256.f;
     s.mana=stat(player,8,0)/256.f;s.maxMana=stat(player,9,0)/256.f;
+    // Sample on the same UI thread and client unit as the live vitals. This
+    // works while HUDPanel is hidden; no widget visibility lease or stale draw.
+    static bool orbReady=false;
+    if(!orbReady) {
+        orbReady=d2rsig::Check(abi::OrbStateRva,abi::OrbStateSig,sizeof abi::OrbStateSig);
+        if(orbReady)framevr::logging::Write("Frame wrist orbs: native poison and potion recovery state reader verified");
+    }
+    if(orbReady) {
+        const auto state=reinterpret_cast<int(*)(uintptr_t,int)>(d2rsig::Addr(abi::OrbStateRva));
+        s.orbStatus=framevr::orbs::Read([&](int id){return state(player,id);},[&](int id){return stat(player,id,0);});
+    }
     s.vitalsKnown=s.health>=0&&s.maxHealth>0&&s.health<=s.maxHealth*2&&s.maxHealth<1000000&&
         s.mana>=0&&s.maxMana>=0&&s.mana<=std::max(1.f,s.maxMana)*2&&s.maxMana<1000000;
     if(s.vitalsKnown&&s.health<=s.maxHealth) {

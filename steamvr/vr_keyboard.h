@@ -84,6 +84,7 @@ public:
             else if(text=="CharacterCreatePanel"){if(opens)creation=true;else if(closes)creation=false;}
             else if(command=="UnloadAll"||command=="CloseAll")open=creation=false;
         } else if(target=="FrontEndNavigation"&&(command=="ToGame"||command=="ToExit"))open=creation=false;
+        else if(target==Channel&&command=="Close")open=false;
         else if(target==Channel&&Shown()&&NewView(command))++shownAt;
         if(Shown()&&!before)++shownAt;
     }

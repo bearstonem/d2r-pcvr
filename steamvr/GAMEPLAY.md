@@ -1593,8 +1593,8 @@ and trigger/button melee were:
     Struck monsters; `[gameplay] hit_stagger` and `hit_knockback`, both 1 by
     default; `hit_reactions.h`): the game makes a struck monster flinch only when
     one hit takes a large share of its life, so most solid strokes drew nothing.
-    A stroke that carries its reactions (the next item: full cycle, would have
-    hit, first creature) now also carries its **force**: how committed the hand's
+    A stroke that carries its reactions (the next item: full cycle, first
+    creature) now also carries its **force**: how committed the hand's
     stroke was (its brisk travel, full at 35 cm) x (50% + 50% of the weapon's
     weight, `weapon_heft.h` Weight, read whatever Weapon heft is set to) x the
     stroke's damage share. At 0.5 the monster **staggers** (the game's hit
@@ -1611,11 +1611,17 @@ and trigger/button melee were:
     knockback's direction following the swing (the game pushes away from the
     hero) and corpses falling along the blow.
   - **Monster reactions and the stroke's share** (Cal, 2026-10-30): a monster
-    flinches only when it should. A contact that would have missed, or a stroke
-    without on-hit effects (not a full cycle, a cleave follow-up, a trigger hit
-    inside a swing's cycle), lands its scaled damage but the monster does not
-    react: no hit recovery, knockback or soft-hit reaction, and Lightning
-    Enchanted's on-hit bolts don't fire. A monster's Thorns aura and Iron Maiden
+    flinches only when it should. A stroke without on-hit effects (not a full
+    cycle, a cleave follow-up, a trigger hit inside a swing's cycle) lands its
+    scaled damage but the monster does not react: no hit recovery, knockback or
+    soft-hit reaction, and Lightning Enchanted's on-hit bolts don't fire. A
+    swing the native roll would have missed lands its damage too, and since
+    December 2 (owner: such a hit "gets no reaction") the monster reacts to it
+    as to one that hit: the game's own flinch, the stroke's stagger or
+    knockback, and with them Lightning Enchanted's bolts. It loses only a
+    weapon's knockback proc, with its other on-hit effects (the would-have-hit
+    gate below). An arrow or throw that would have missed still draws no
+    reaction. A monster's Thorns aura and Iron Maiden
     cursed on you return a % of the damage the stroke actually dealt (its
     recovery x cleave share), on every such stroke. Your weapon wears with a
     stroke's first creature only, at the native chance times that stroke's
@@ -2318,7 +2324,9 @@ the game would have compared. On a would-miss contact:
   burn, chill, freeze and stun lengths, absorb heal, monster mods' on-hit
   effects, Thorns' damage return, prevent monster heal, defense lowered per hit,
   item wear (your armor when struck, your weapon when you strike), and the
-  struck monster's reaction (hit recovery, knockback, Lightning Enchanted's bolts).
+  struck monster's reaction to an arrow or throw (hit recovery, knockback,
+  Lightning Enchanted's bolts). A swing's still makes it react, all but a
+  weapon's knockback proc (December 2, the stroke's share above).
 - **As a miss:** effects the game fires on a miss as well - chance to cast on
   attack and attacked-in-melee (attacker takes damage, Shiver Armor) - run as if
   the attack had missed.
@@ -2742,7 +2750,7 @@ the inventory (see DEVELOPMENT_SCENARIOS.md); drop them.
 | `beams_unique`, `beams_set`, `beams_rare`, `beams_runes` | `1` | The four VR Settings switches. |
 | `beams_brightness` | `100` | The VR Settings slider, `10` to `100` (%). |
 | `beams` | `1` | `0` = no loot beams at all (read at start; not in the menu). |
-| `rune_min` | `26` | The lowest rune with a beam: 26 = Vex, 20 = Lem (read at start; not in the menu). |
+| `beams_runes` | `1` | 0 = Off, 1 = High (chosen rune through Zod), 2 = All (El through Zod). Choose in Labels > Loot beams > Filter. |
 
 ## Aim with your eyes
 
@@ -3646,3 +3654,5 @@ commands without retries, and unchanged desktop routing. On 2026-10-14 the owner
 confirmed drinking works on Steam Frame / SteamVR (Steam edition, offline
 Paladin). Runtime logs confirmed the hidden belt owner changed from -1/type 6
 to the local player, followed by consumption of the exact captured mana potion.
+
+With rune beams set to **High**, **High runes start at** selects the first rune, from El through Zod (default Vex). It saves `[loot] rune_min` and applies to both local and network loot scans. All runes ignores this cutoff.

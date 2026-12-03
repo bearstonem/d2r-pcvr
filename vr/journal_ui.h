@@ -1,6 +1,11 @@
 #pragma once
 #include <cstdint>
+#include "../steamvr/menu_alerts.h"
 namespace gamestate {
+framevr::menualerts::View MenuAlerts();
+void MenuBadgeArtReady(bool ready);
+bool AdvancedStatsRect(int32_t out[4]);
+void MenuPoints(uint64_t session,int stats,int skills); // UI thread, native unspent points
 bool JournalOnly();
 bool CinemaPlaying();     // a cinematic plays, for the cinema screen ([cinema] enabled): steamvr/cinema_screen.h
 bool OpaqueMenuOpen();
@@ -9,7 +14,7 @@ bool LeatherMenuOpen();   // the tabbed menu (or a cube from it) with no world-o
 bool CursorItemHeld();    // an item on the game's cursor, read in the last 600 ms (a drop outside the menu)
 uint64_t CursorItemReadAt();   // when CursorItemHeld's value was read (GetTickCount64)
 bool StashButtonsShown(); // VR previous/next stash tabs, stash_buttons.h
-bool StatsButtonShown();  // the tabbed menu alone (not a cube or world panel): its Advanced Stats button, stats_button.h
+bool StatsButtonShown();  // Character / Advanced Stats pages only, stats_button.h
 bool RespecButtonShown(); // the tabbed menu's Character page alone: Reset Skills & Stats, respec_button.h
 uint32_t PanelChanges();  // counts every panel opened or closed (leather::Back)
 bool KeyboardShown();     // a text box on screen, so the VR keyboard (vr_keyboard.h): character creation with a hero

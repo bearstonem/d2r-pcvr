@@ -42,6 +42,7 @@ static const GoldenRow Golden[]={
     {"gameplay.skill_gestures",View::Combat,1,content::RowKind::Toggle,"Skills on your moves",0,0},
     {"interactions.weapon_skill_indicators",View::Combat,1,content::RowKind::Toggle,"Skill icons on weapons",0,0},
     {"gameplay.throw_lift_deg",View::Combat,1,content::RowKind::Stepper,"Thrown weapon lift",0,1},
+    {"gameplay.teleport_skill_aiming",View::Combat,1,content::RowKind::Choice,"Movement skill aiming",3,0},
     {"gameplay.spell_lock",View::Targeting,0,content::RowKind::Choice,"Skills go to the aimed monster",4,0},
     {"gameplay.projectile_aim_assist",View::Targeting,0,content::RowKind::Choice,"Spell aim assist",3,0},
     {"gameplay.planar_spell_aim",View::Targeting,1,content::RowKind::Toggle,"Keep spell shots level",0,0},
@@ -76,6 +77,7 @@ static const GoldenRow Golden[]={
     {"turn.snap",View::Moving,0,content::RowKind::Stepper,"Snap turn angle",0,0},
     {"turn.speed",View::Moving,0,content::RowKind::Slider,"Smooth turn speed",0,0},
     {"gameplay.run_speed_pct",View::Moving,1,content::RowKind::Slider,"Movement speed",0,12},   // main's #308: Walk, Base run, Run 10..90%, Full run
+
     {"interactions.seated",View::Body,0,content::RowKind::Toggle,"Seated play",0,0},
     {"gameplay.room_steps",View::Body,0,content::RowKind::Toggle,"Room follows you",0,0},   // drawn inside Seated play's row (2026-11-08)
     {"calibration.version",View::Body,0,content::RowKind::Button,"Height and arm span",0,0},
@@ -121,7 +123,18 @@ static const GoldenRow Golden[]={
     {"loot.beams_unique",View::Labels,1,content::RowKind::Toggle,"Unique",0,0},           // (2026-11-01) and a Filter button whose
     {"loot.beams_set",View::Labels,1,content::RowKind::Toggle,"Set",0,0},                 // card holds Unique, Set, Rare and Runes
     {"loot.beams_rare",View::Labels,1,content::RowKind::Toggle,"Rare",0,0},               // (inFilter: no rows of their own)
-    {"loot.beams_runes",View::Labels,1,content::RowKind::Toggle,"Runes",0,0},
+    {"loot.beams_runes",View::Labels,1,content::RowKind::Choice,"Runes",3,0},
+    {"loot.rune_min",View::Labels,1,content::RowKind::Stepper,"High runes start at",0,33},
+    {"loot.beams_magic_brightness",View::Labels,1,content::RowKind::Filter,"Magic finds",0,0},
+    {"loot.beams_jewels",View::Labels,1,content::RowKind::Toggle,"Blue jewels",0,0},
+    {"loot.beams_small_charms",View::Labels,1,content::RowKind::Toggle,"Small charms",0,0},
+    {"loot.beams_large_charms",View::Labels,1,content::RowKind::Toggle,"Large charms",0,0},
+    {"loot.beams_grand_charms",View::Labels,1,content::RowKind::Toggle,"Grand charms",0,0},
+    {"loot.beams_base_brightness",View::Labels,1,content::RowKind::Filter,"Socketed bases",0,0},
+    {"loot.beams_armor",View::Labels,1,content::RowKind::Toggle,"Body armor",0,0},
+    {"loot.beams_weapons",View::Labels,1,content::RowKind::Toggle,"Weapons",0,0},
+    {"loot.beams_helms",View::Labels,1,content::RowKind::Toggle,"Helms",0,0},
+    {"loot.beams_shields",View::Labels,1,content::RowKind::Toggle,"Shields",0,0},
     {"gameplay.target_outline_pct",View::Outlines,0,content::RowKind::Slider,"Monster outline",0,1},
     {"gameplay.aim_highlights",View::Outlines,0,content::RowKind::Choice,"Outlines shown",2,0},
     {"gameplay.highlight_left_hue",View::Outlines,0,content::RowKind::Swatch,"Left hand outline color",0,1},
@@ -269,7 +282,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==133,"130 existing settings plus three detached map controls");
+        Check(tables.rowCount==145,"existing settings plus ten optional loot beam controls");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};
@@ -299,6 +312,12 @@ int main(int argc,char** argv){
         Check(L::FilterOf(LootBeamBrightness).count==4,"Loot beams with its 4 filter switches");
         int readouts=0;for(int v=0;v<int(View::Count);++v)if(L::HasReadout(View(v)))++readouts;
         Check(readouts==2&&L::HasReadout(View::Performance)&&L::HasReadout(View::Frames),"the frame times on Performance and Frames, nowhere else");
+    }
+    for(Key head:{LootBeamMagicBrightness,LootBeamBaseBrightness}){
+        Check(L::FilterOf(head).count==4,"four independent switches per new filter");
+        Model m;m.Open(Ready());m.view=View::Labels;m.popoverKey=head;m.popoverAt=0;
+        L::LayoutInput in;in.nowMs=1000;CheckLayout(L::Build(m,{},in),"new loot filter card");
+        for(int i=1;i<=4;++i)Check(m.Get()[int(head)+i]==0,"new filters default off");
     }
     // ---- golden: the merged rows equal the table they replaced ----
     {
@@ -758,9 +777,19 @@ int main(int argc,char** argv){
             const char* words[]={"Unique","Set","Rare","Runes"};int labels=0;
             for(const auto& e:card.elements)if(e.role==L::Role::PopoverLabel&&labels<4&&e.text==words[labels])++labels;
             Check(labels==4,"Unique, Set, Rare, Runes, in that order");
+            const auto* cutoff=tables.Row(LootBeamRuneMin);
+            Check(cutoff&&Defaults()[LootBeamRuneMin]==26&&L::ValueOf(*cutoff,26,{})=="Vex","High defaults to Vex");
+            for(int mode=0;mode<3;++mode){
+                Model modes=f;modes.Set(LootBeamRunes,float(mode));
+                Check(L::RowVisible(*cutoff,modes.Get(),{})==(mode==1),"cutoff shown only for High");
+                const auto view=L::Build(modes,{},armedAt);const L::Element* rune=nullptr;
+                for(const auto& el:view.elements)if(el.role==L::Role::PopoverSwitch&&el.key==LootBeamRunes)rune=&el;
+                Check(rune&&rune->text==(mode==0?"Off":mode==1?"High":"All runes"),"rune filter has three distinct labels");
+            }
+
             for(size_t i=0;i<switches.size();++i){
                 const auto& e=*switches[i];
-                Check(e.hit.kind==Kind::Set&&e.hit.index==LootBeamUnique+int(i)&&e.hit.value==0&&e.Has(L::Selected)&&e.Has(L::Enabled)&&e.text=="On","each its own setting, On");
+                Check(e.hit.kind==Kind::Set&&e.hit.index==LootBeamUnique+int(i)&&e.hit.value==(i==3?2:0)&&e.Has(L::Selected)&&e.Has(L::Enabled)&&e.text==(i==3?"High":"On"),"each its own setting, On");
                 Check(L::HitTest(card,float(e.HitBox().x+8),float(e.rect.y+e.rect.h/2))==e.hit,"the whole line presses its switch");
                 if(i)Check(e.HitBox().y==switches[i-1]->HitBox().y+switches[i-1]->HitBox().h,"lines meet: no dead zone");
             }

@@ -18,6 +18,7 @@ import tempfile
 import urllib.request
 import zipfile
 from prepare_icons import prepare as prepare_icons
+from prepare_menu_badge import payload as menu_badge_payload, FILE as MENU_BADGE_FILE
 from prepare_potions import prepare as prepare_potions, CODES as POTION_CODES, FILES as POTION_FILES
 from bone_pieces import CODES as BONE_CODES
 from prepare_spell_sprites import prepare as prepare_spell_sprites, FILE as SPELL_SPRITES
@@ -37,6 +38,8 @@ from game_install import validate_game
 import mod_identity
 import enemy_health_layout
 import area_banner_layout
+import prepare_stats_pages
+import prepare_native_badge
 
 ROOT = Path(__file__).resolve().parent.parent
 STEAM = Path.home() / '.local/share/Steam'
@@ -417,6 +420,28 @@ def migrate_reshade_paths(content, game):
     return ''.join(lines).encode(encoding)
 
 
+def modal_layouts(game, casclib):
+    """Preserve locally installed dialog widgets; change only root modal tint."""
+    import re
+    from game_assets import open_assets
+    result = {}
+    with open_assets(game, casclib) as assets:
+        for name in ('cinematicsmodal', 'confirmationmodal'):
+            path = f'data/global/ui/layouts/{name}hd.json'
+            original = assets.read(path)
+            header, children, rest = original.partition(b'"children"')
+            if not children or b'"fields"' not in header:
+                raise ValueError(f'Unrecognized modal layout: {path}')
+            if b'"drawTint"' in header:
+                header, count = re.subn(rb'("drawTint"\s*:\s*)(true|false)', rb'\g<1>false', header, count=1)
+            else:
+                header, count = re.subn(rb'("fields"\s*:\s*\{)', rb'\g<1> "drawTint": false,', header, count=1)
+            if count != 1:
+                raise ValueError(f'Unrecognized modal tint: {path}')
+            result[mod_identity.MODINFO.parent / path] = header + children + rest
+    return result
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--game', type=Path, default=GAME)
@@ -571,6 +596,18 @@ def main():
     payload[mod_identity.MOD_DIR / 'launcher_icon.png'] = (ROOT / 'launcher_icon.png').read_bytes()
     payload[mod_identity.MODINFO.parent / enemy_health_layout.RELATIVE_PATH] = enemy_health_layout.payload()
     payload[mod_identity.MODINFO.parent / area_banner_layout.RELATIVE_PATH] = area_banner_layout.payload()
+    try:
+        payload[mod_identity.MODINFO.parent / prepare_stats_pages.RELATIVE_PATH] = prepare_stats_pages.payload(game, args.casclib)
+        for name, data in prepare_stats_pages.artwork(game, args.casclib).items():
+            payload[mod_identity.PLUGIN.parent / 'd2r_vr_icons' / name] = data
+    except (OSError, ValueError, KeyError) as error:
+        print(f'Native Advanced Stats page buttons unavailable: {error}')
+    payload[mod_identity.PLUGIN.parent / 'd2r_vr_icons' / MENU_BADGE_FILE] = menu_badge_payload(game, args.casclib)
+    payload[mod_identity.MODINFO.parent / prepare_native_badge.RELATIVE_PATH] = prepare_native_badge.payload(game, args.casclib)
+    try:
+        payload.update(modal_layouts(game, args.casclib))
+    except (OSError, ValueError, KeyError) as error:
+        print(f'Menu backdrop overrides unavailable; using stock dialogs: {error}')
     # Native artwork is read locally, never downloaded/bundled with the mod.
     # Prepare before mutating the install and journal it with all other files.
     with tempfile.TemporaryDirectory(prefix='d2r-vr-icons-') as temporary:

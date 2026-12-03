@@ -434,7 +434,13 @@ int main(){
     }
     ui.buttons=menus::RightBumper;
     Check(!menus::Busy(navigation.Step(true,ui,true,.5f,.5f,false))&&!navigation.Native()&&navigation.LaserVisible(),"stationary A release restores laser even with modifiers held");
-    navigation.Step(true,menus::Pad{menus::X},true,.5f,.5f,false);
+    for(int frame=0;frame<180;++frame) {
+        native=navigation.Step(true,menus::Pad{menus::X},true,.5f,.5f,false);
+        Check(native.buttons==menus::X&&navigation.Native()&&navigation.LaserVisible(),"stationary X bulk buy keeps ray visible and forwards held X every frame");
+    }
+    navigation.Step(true,{},true,.5f,.5f,false);
+    Check(!navigation.Native()&&navigation.LaserVisible(),"stationary X release restores laser without hand movement");
+    navigation.Step(true,menus::Pad{menus::Y},true,.5f,.5f,false);
     navigation.Step(true,{},true,.5f,.5f,false);
     Check(navigation.Native()&&!navigation.LaserVisible(),"idle laser does not steal explicit native navigation focus");
     ui={};ui.buttons=menus::LeftBumper|menus::RightBumper;ui.lt=128;ui.rt=255;ui.ly=18000;ui.rx=-18000;

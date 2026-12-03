@@ -23,6 +23,13 @@ hidden in ordinary play; launch with `--frame-vr --frame-dev` for isolated offli
 **Left primary** below means **Quest X / Index A / Frame D-pad Down**.
 **Left secondary** means **Quest Y / Index B / Frame D-pad Up**.
 
+Hold the **left grip** and press your **Interact / pick up** or **Loot** button
+to try **Loot to Cube**, on either hand. Left primary (Quest **X**) also uses
+its plain pickup binding while gripped. This uses a Horadric
+Cube carried in inventory; without one, normal pickup applies. The game checks
+space and item restrictions. A full cube does not fall back to inventory pickup.
+The shortcut takes priority over that button's grip-layer skill; plain X is unchanged.
+
 Wheel button badges, grip combinations, skill-picker headings and the Controls
 help use the active controller layout. Open either wheel > **VR SETTINGS** >
 **VR**, then use the **Headset / controllers** dropdown to choose **Automatic**

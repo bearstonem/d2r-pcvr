@@ -68,7 +68,7 @@ Filename: "{code:SteamExecutable}"; Description: "Open Steam to use your new VR 
 
 [Code]
 var
-  EditionPage, HeadsetPage, ConnectionPage, AccountPage, ModePage: TInputOptionWizardPage;
+  EditionPage, HeadsetPage, ConnectionPage, AccountPage, ShortcutPage, ModePage: TInputOptionWizardPage;
   PathsPage, RuntimePage, BackupPage: TInputDirWizardPage;
   HDRPage: TOutputMsgWizardPage;
   ProfileIDs: TStringList;
@@ -237,7 +237,11 @@ begin
   RuntimePage.Add('SteamVR folder:');
   AccountPage := CreateInputOptionPage(RuntimePage.ID, 'Choose your Steam account',
     'Steam library shortcuts', 'VR shortcuts will be added to this local account. Other games and shortcuts are kept.', True, True);
-  ModePage := CreateInputOptionPage(AccountPage.ID, 'Install or update',
+  ShortcutPage := CreateInputOptionPage(AccountPage.ID, 'Steam shortcuts',
+    'Optional shortcut', 'Your VR shortcuts will be added either way.' + #13#10 + 'Tick the box below if you wish to play flatscreen with VR players.', False, False);
+  ShortcutPage.Add('Add a Flatscreen shortcut to Steam');
+  ShortcutPage.Values[0] := False;
+  ModePage := CreateInputOptionPage(ShortcutPage.ID, 'Install or update',
     'Choose how to apply settings', 'Game files, settings and Steam configuration are backed up. Character progress is kept.', True, False);
   ModePage.Add('Update / repair and keep calibration and video settings');
   ModePage.Add('Full install with recommended settings (resets calibration)');
@@ -352,7 +356,7 @@ begin
     'headset=' + Headsets[HeadsetPage.SelectedValueIndex], 'connections=' + Connection,
     'steam=' + PathsPage.Values[0], 'game=' + PathsPage.Values[1], 'saves=' + PathsPage.Values[2],
     'steamvr=' + RuntimePage.Values[0], 'profile=' + ProfileIDs[AccountPage.SelectedValueIndex],
-    'mode=' + Modes[ModePage.SelectedValueIndex], 'backups=' + BackupPage.Values[0]];
+    'flatscreen=' + IntToStr(Ord(ShortcutPage.Values[0])), 'mode=' + Modes[ModePage.SelectedValueIndex], 'backups=' + BackupPage.Values[0]];
   if not SaveStringsToUTF8File(ChoicesFile, Lines, False) then RaiseException('Could not save the setup choices.');
 end;
 

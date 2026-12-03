@@ -48,7 +48,7 @@ def main():
         paths += ['INSTALL-LINUX.md', 'steamvr/launch.sh', 'steamvr/run-proton.sh', 'steamvr/session.py']
     else:
         paths += ['steamvr/setup_native.py']
-    paths += ['steamvr/prepare_icons.py', 'steamvr/steam_assets.py', 'steamvr/game_assets.py',
+    paths += ['steamvr/prepare_native_badge.py', 'steamvr/prepare_stats_pages.py', 'steamvr/prepare_menu_badge.py', 'steamvr/prepare_icons.py', 'steamvr/steam_assets.py', 'steamvr/game_assets.py',
               'steamvr/game_install.py', 'steamvr/casc_assets.py', 'steamvr/enemy_health_layout.py',
               'steamvr/area_banner_layout.py', 'steamvr/voice_payload.py', 'docs/voice-commands.md']
     paths += ['steamvr/prepare_potions.py', 'steamvr/potion_assets.py', 'steamvr/bone_pieces.py', 'steamvr/prepare_spell_sprites.py', 'steamvr/vendor/bitknit.py',
