@@ -1,8 +1,9 @@
-# D2R VR Unleashed v0.3.37 - Windows preview
+# D2R VR Unleashed v0.4.0 - Windows preview
 
-This update moves the mod to D2RLoader 1.4.0, ends the slideshow in busy fights
-and the full-view flash on the Steam Frame, and adds the stash's Collection tab,
-new loot beam filters and aimed movement skills.
+A new minor version: the mod now runs on D2RLoader 1.4.0, and characters you
+play on it can't go back to the 0.3 releases. This update also ends the
+slideshow in busy fights and the full-view flash on the Steam Frame, and adds
+the stash's Collection tab, new loot beam filters and aimed movement skills.
 
 ## D2RLoader 1.4.0
 
@@ -131,7 +132,7 @@ it is saved in a format 1.3.1 cannot read, so there is no going back to v0.3.36
 with it. Copy your `Saved Games\Diablo II Resurrected` folder somewhere safe
 before you update.
 
-Download **D2R-PCVR-Setup-0.3.37.exe** for graphical installation, or
+Download **D2R-PCVR-Setup-0.4.0.exe** for graphical installation, or
 **d2r-pcvr-windows.zip** for portable setup. Close the game and fully exit Steam
 first. Existing users should choose **Update / repair and keep calibration and
 video settings**. Setup replaces D2RLoader 1.3.1 with 1.4.0-beta in your game
@@ -139,7 +140,7 @@ folder.
 
 If the game closes at once with no window or message, turn on Control Flow Guard
 for `D2RLoader.exe`. Setup offers to do it; the steps are in
-[the installation instructions](https://github.com/bearstonem/d2r-pcvr/blob/v0.3.37-windows-preview/INSTALL-WINDOWS.md).
+[the installation instructions](https://github.com/bearstonem/d2r-pcvr/blob/v0.4.0-windows-preview/INSTALL-WINDOWS.md).
 
 An update keeps your saved settings. These new options start Off: the new loot
 beam groups and Movement skill aiming. These are on after either kind of
@@ -212,16 +213,16 @@ releases up to 0.3.28 stay available under the MIT license.
 
 ## Downloads and links
 
-- [Windows installer, portable ZIP and checksums](https://github.com/bearstonem/d2r-pcvr/releases/tag/v0.3.37-windows-preview)
-- [Installation instructions](https://github.com/bearstonem/d2r-pcvr/blob/v0.3.37-windows-preview/INSTALL-WINDOWS.md)
-- [Controls](https://github.com/bearstonem/d2r-pcvr/blob/v0.3.37-windows-preview/CONTROLS.md)
-- [Full source comparison](https://github.com/bearstonem/d2r-pcvr/compare/v0.3.36-windows-preview...v0.3.37-windows-preview)
+- [Windows installer, portable ZIP and checksums](https://github.com/bearstonem/d2r-pcvr/releases/tag/v0.4.0-windows-preview)
+- [Installation instructions](https://github.com/bearstonem/d2r-pcvr/blob/v0.4.0-windows-preview/INSTALL-WINDOWS.md)
+- [Controls](https://github.com/bearstonem/d2r-pcvr/blob/v0.4.0-windows-preview/CONTROLS.md)
+- [Full source comparison](https://github.com/bearstonem/d2r-pcvr/compare/v0.3.36-windows-preview...v0.4.0-windows-preview)
 - [Project on GitHub](https://github.com/bearstonem/d2r-pcvr)
 - [Discord](https://discord.gg/DmbFfJAnnm)
 - [Support](https://ko-fi.com/bearstonem)
 
 <!-- PCVR_IN_HEADSET_NOTES
-release: v0.3.37-windows-preview
+release: v0.4.0-windows-preview
 credits: Kudlatytrue, ptkk73, geekstreetstudios.
 - D2RLOADER 1.4.0: Setup installs it; 1.3.1 was withdrawn upstream.
 - Saves are one way: characters played under 1.4.0 can't go back to 1.3.1.
