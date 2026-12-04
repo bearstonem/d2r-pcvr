@@ -729,6 +729,15 @@ monsters, missiles and items follow on their own. Where a level loops back on
 itself (a drop with no stairs that you can also walk round to), one step
 remains, on the far side of the loop. 0 = the game's own pick.
 
+Outdoor levels are built of premade pieces, each placed as one model over several
+rooms (`[render] room_stitch_pieces`, on by default). When you enter a room whose
+border with the next one does not meet, the game places that piece again at a
+new height, but writes it down for only one of its rooms; the borders checked
+afterwards went by the old height of the others, so whole sections of the Bloody
+Foothills stood a step above or below the ground next to them. Now every room of
+a piece takes the height the piece is placed at, and a piece's height is matched
+to neighbours of other pieces only. 0 = the game's own bookkeeping.
+
 Added indoor fog defaults to **Off** for new profiles, preserving the game's
 own lighting and effects, including Tyrael's wings. Outdoor fog keeps its
 existing setting. There is currently no indoor-fog toggle in VR Settings.
