@@ -690,6 +690,8 @@ inline constexpr Override Overrides[]={
      .format={.unit=Degrees,.sign=true}},
     {.id="interactions.skill_cooldowns",.page=View::Wrist,.section="Life and mana",.kind=RowKind::Toggle,.label="Skill cooldowns",
      .help="Dimmed icons of up to three recharging skills between the orbs, filling back with color. A glyph or motion cast of one is refused; a tick says it is ready."},
+    {.id="interactions.equipment_wear",.page=View::Wrist,.section="Life and mana",.kind=RowKind::Toggle,.label="Equipment wear",
+     .help="Look at the inside of your map wrist to check worn or broken equipment.",.beside=true,.besideLabel="Equipment wear"},
     // Wrist: Map
     {.id="interactions.navigation_location",.page=View::Wrist,.section="Map",.kind=RowKind::Choice,.label="Map and compass",
      .help="Which left-hand gesture shows the minimap and compass, separately from health and mana.",

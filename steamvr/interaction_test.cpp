@@ -21,6 +21,15 @@ struct Sim {
     Output Step(int count=1){while(count--){in.time+=.02;in.at=1000000+uint64_t(in.time*1000);in.snapshot.at=in.at;out=e.Step(in);}return out;}
 };
 int main(){
+    {
+        Pose face, head{}, grip{};
+        Check(WearForearmPanel(grip,head,{0,0,.03f},{0,0,.28f},{1,0,0},face),"valid forearm");
+        Check(distance(face.p,{.042f,0,.038f})<.0001f,"eight millimetres from wrist joint toward elbow");
+        grip.q=math::Yaw(.6f);auto undo=math::Yaw(-.6f);
+        Check(WearForearmPanel(grip,head,math::Rotate(undo,{0,0,.03f}),math::Rotate(undo,{0,0,.28f}),math::Rotate(undo,{1,0,0}),face)
+            &&distance(face.p,{.042f,0,.038f})<.0001f,"hand rotation alone does not swing the indicator");
+        Check(!WearForearmPanel(grip,head,{},{},{1,0,0},face),"reject collapsed arm");
+    }
     auto twoBottles=[](Sim& s,bool together=false) {
         auto& b=s.in.snapshot.belt[3];b.known=true;b.count=1;b.revision=2;
         b.items[0]={99,1,Code('m','p','1')};

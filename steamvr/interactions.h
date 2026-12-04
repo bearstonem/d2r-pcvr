@@ -63,6 +63,17 @@ inline Pose HandFacePanel(Pose hand,Pose head,Vec normal,Vec offset) {
     return {hand.p+math::Rotate(hand.q,offset),
         math::FromAxes(right,math::Cross(normal,right),normal)};
 }
+// Raw physical grip: the rendered skeleton already accounts for handedness.
+inline bool WearForearmPanel(Pose grip,Pose head,Vec wrist,Vec elbow,Vec palm,Pose& out) {
+    const auto arm=elbow-wrist;
+    if(!(math::Dot(arm,arm)>.0001f))return false;
+    const auto axis=math::Normalized(arm);
+    palm=palm-axis*math::Dot(palm,axis);
+    if(!(math::Dot(palm,palm)>.01f))return false;
+    palm=math::Normalized(palm);
+    out=HandFacePanel(grip,head,math::Rotate(grip.q,palm),wrist+axis*.008f+palm*.042f);
+    return Valid(out);
+}
 inline Pose WristPanel(Pose hand,Pose head) {return HandFacePanel(hand,head,WristNormal(hand),{-.055f,0,.06f});}
 inline Pose PalmPanel(Pose hand,Pose head) {return HandFacePanel(hand,head,PalmNormal(hand),{.055f,0,-.04f});}
 inline Pose VitalsPanel(Pose hand,Pose head,bool palm,float tiltDegrees=0) {
