@@ -125,5 +125,39 @@ inline int Choice(const Candidate c[4],uintptr_t heroRoom,bool heroKnown,int hx,
     return pick;
 }
 inline float HeightOf(const Candidate c[4],int pick){return pick<0?0.0f:c[pick].h;}
+
+// Premade pieces (owner, December 4: sections of the Bloody Foothills stood 6 above the ground next to them).
+// Outdoor levels are built of premade pieces - the game's preset regions, one placed map over several rooms: DRLG
+// room type +0x74 == 2, the piece at +0x40 -> +0x8. LevelTranslationLayer::ActivateTranslatedPreset (0x6A0E20)
+// places a piece as one model at the height 0x6A2A40 gives the room it is placed from (called at 0x6A1527); its
+// rooms built later copy the first of the piece's rooms in the table. A piece placed again (the game builds a
+// neighbour of the hero's room again when their border does not meet: 0x6AF860 -> 0x6B0200) moves to a new
+// height, and only the room it was placed from gets it: SetPieceHeight brings the others along.
+constexpr uint64_t PresetRva=0x6A0E20;
+// mov r11,rsp; push rbp; push rbx; push rsi; push rdi; push r14; lea rbp,[r11-0x5B8]
+constexpr uint8_t PresetSig[]={0x4c,0x8b,0xdc,0x55,0x53,0x56,0x57,0x41,0x56,0x49,0x8d,0xab,0x48,0xfa,0xff,0xff};
+// Where 0x6A2A40 returns to when 0x6A0E20 asks it for a piece's height (the call at 0x6A1527).
+constexpr uint64_t PresetHeightReturn=0x6A152C;
+constexpr size_t RoomType=0x74,RoomPiece=0x40,PieceAt=0x8,EntryRoom=0x8;
+constexpr int32_t PremadeType=2;
+// The premade piece a DRLG room belongs to (0: none, or not premade).
+template<class Read> uintptr_t PieceOf(uintptr_t room,Read read) {
+    int32_t type=0;uintptr_t at=0,piece=0;
+    if(room<0x10000||!read(room+RoomType,type)||type!=PremadeType||!read(room+RoomPiece,at)||at<0x10000||!read(at+PieceAt,piece))return 0;
+    return piece;
+}
+// Every room of the piece in the layer's table to height h (write(address, float) -> bool); how many were not at it.
+template<class Read,class Write> int SetPieceHeight(uintptr_t layer,uintptr_t piece,float h,Read read,Write write) {
+    Span table{};
+    if(!piece||!std::isfinite(h)||!read(layer+TableData,table)||!table.data||table.count>100000)return 0;
+    int set=0;
+    for(uint64_t i=0;i<table.count;++i) {
+        const uintptr_t entry=table.data+i*Stride;
+        uintptr_t room=0;float was=0;
+        if(!read(entry+EntryRoom,room)||PieceOf(room,read)!=piece||!read(entry+Height,was))continue;
+        if(std::fabs(was-h)>0.01f&&write(entry+Height,h))++set;
+    }
+    return set;
+}
 inline const char* DirName(int d){return d==West?"west":d==North?"north":d==East?"east":d==South?"south":"none";}
 }
