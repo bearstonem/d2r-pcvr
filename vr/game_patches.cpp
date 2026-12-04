@@ -1174,6 +1174,83 @@ void SayMeshGuard(uint64_t now) {
     Say(text);
 }
 
+// --- popcorn_sim_once / popcorn_update_once -----------------------------------------------------------------------
+// The particle system's simulation and its update from the game's entities (game_patch_signatures.h) run once a
+// pair: in the second pass they return at once. The first pass of the pair simulated the same game frame; the second
+// would advance the particles 0.01 ms (the held frame time) and sync the same entities again. The draw thread, in
+// the system update (0xe39390), before the pass's render tasks start. A pass that stands alone runs both as the game
+// does. Each is its own key, so one can be taken out by hand to tell which a fault is.
+Patch popcornSim{"popcorn_sim_once"}, popcornUpdate{"popcorn_update_once"};
+using PopcornSimFn = void (*)(uintptr_t, float, uint32_t);
+using PopcornUpdateFn = void (*)(uintptr_t, uintptr_t, uintptr_t, float, float);
+std::atomic<bool> popcornSimOn{false}, popcornUpdateOn{false};
+PopcornSimFn originalPopcornSim = nullptr;
+PopcornUpdateFn originalPopcornUpdate = nullptr;
+std::atomic<uint32_t> popcornSimSkipped{0}, popcornUpdateSkipped{0};
+
+void PopcornSimHook(uintptr_t popcorn, float step, uint32_t inPlace) {
+    const PopcornSimFn call = Original(originalPopcornSim);
+    if (popcornSimOn.load(std::memory_order_relaxed) && gamepatch::Pass(passNow.load(std::memory_order_relaxed)) == gamepatch::Pass::Second) {
+        popcornSimSkipped.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    call(popcorn, step, inPlace);
+}
+
+void PopcornUpdateHook(uintptr_t popcorn, uintptr_t renderer, uintptr_t registry, float rawFrameTime, float frameTime) {
+    const PopcornUpdateFn call = Original(originalPopcornUpdate);
+    if (popcornUpdateOn.load(std::memory_order_relaxed) && gamepatch::Pass(passNow.load(std::memory_order_relaxed)) == gamepatch::Pass::Second) {
+        popcornUpdateSkipped.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    call(popcorn, renderer, registry, rawFrameTime, frameTime);
+}
+
+// One of the two: its function and its one call proven, then a hook over the function's first instructions.
+template <size_t N, size_t C, class Fn>
+void ApplyPopcorn(Patch& patch, std::atomic<bool>& on, uint64_t rva, const uint16_t (&sig)[N], uint32_t hookBytes, uint64_t callRva,
+                  const uint16_t (&callSig)[C], Fn detour, Fn* original, const char* what) {
+    if (!*original) {
+        uint8_t live[N > C ? N : C];
+        uint64_t differs = 0;
+        if (!Holds(rva, sig, live, differs) || !Holds(callRva, callSig, live, differs)) return NotYet(patch, differs);
+        if (!HookIn(rva, sig, hookBytes, detour, original)) return Refuse(patch, "the hook at RVA " + Hex(rva) + " was refused");
+    }
+    on.store(true);
+    patch.state = State::Applied;
+    Say(std::string(patch.key) + " applied: " + what + " runs in the first eye pass of a pair only - the second draws what it left (a hook at RVA " +
+        Hex(rva) + "; " + std::to_string(sizeof sig / 2 + sizeof callSig / 2) + " bytes of the game's code proven first)");
+}
+void ApplyPopcornSim() {
+    ApplyPopcorn(popcornSim, popcornSimOn, PopcornSimRva, PopcornSimSig, PopcornSimHookBytes, PopcornSimCallRva, PopcornSimCallSig,
+                 &PopcornSimHook, &originalPopcornSim, "the particle simulation");
+}
+void ApplyPopcornUpdate() {
+    ApplyPopcorn(popcornUpdate, popcornUpdateOn, PopcornUpdateRva, PopcornUpdateSig, PopcornUpdateHookBytes, PopcornUpdateCallRva,
+                 PopcornUpdateCallSig, &PopcornUpdateHook, &originalPopcornUpdate, "the particle system's update from the game's entities");
+}
+void RemovePopcornSim() {
+    popcornSimOn.store(false);
+    popcornSim.state = State::Off;
+    Say("popcorn_sim_once off: its hook stays in the game's code and passes every call through");
+}
+void RemovePopcornUpdate() {
+    popcornUpdateOn.store(false);
+    popcornUpdate.state = State::Off;
+    Say("popcorn_update_once off: its hook stays in the game's code and passes every call through");
+}
+void SayPopcorn(uint64_t now) {
+    static uint64_t saidAt = 0;
+    if (now - saidAt < 10000) return;
+    saidAt = now;
+    const uint32_t sim = popcornSimSkipped.exchange(0), update = popcornUpdateSkipped.exchange(0);
+    if (!sim && !update) return;
+    char text[200];
+    snprintf(text, sizeof text, "popcorn_once 10 s: %u second passes left the particle simulation out, %u its update from the game's entities",
+             sim, update);
+    Say(text);
+}
+
 // --- all of them ----------------------------------------------------------------------------------------------
 struct Entry { Patch* patch; void (*apply)(); void (*remove)(); };
 const Entry entries[] = {
@@ -1188,6 +1265,8 @@ const Entry entries[] = {
     {&poolKeep, &ApplyPoolKeep, &RemovePoolKeep},
     {&paletteOnce, &ApplyPaletteOnce, &RemovePaletteOnce},
     {&meshGuard, &ApplyMeshGuard, &RemoveMeshGuard},
+    {&popcornSim, &ApplyPopcornSim, &RemovePopcornSim},
+    {&popcornUpdate, &ApplyPopcornUpdate, &RemovePopcornUpdate},
 };
 
 std::atomic<bool> dirty{false};       // the settings changed, or something still waits for the game's code
@@ -1208,7 +1287,8 @@ std::string Summary() {
 void Configure(const Wanted& wanted) {
     const bool want[] = {wanted.transparentFilter, wanted.profilerAccounting, wanted.drawDebugNames,
                          wanted.selectionWalk, wanted.shadowsOnce, wanted.cullOnce, wanted.presentOnce, wanted.effectListenerGuard,
-                         wanted.uploadPoolKeep, wanted.paletteOnce, wanted.particleMeshGuard};
+                         wanted.uploadPoolKeep, wanted.paletteOnce, wanted.particleMeshGuard, wanted.popcornSimOnce,
+                         wanted.popcornUpdateOnce};
     static_assert(std::size(want) == std::size(entries), "one wish per patch, in the entries' order");
     if (poolAheadOn.exchange(wanted.uploadPoolAhead) != wanted.uploadPoolAhead || !configured.load())
         Say(std::string("[game_patches] upload_pool_ahead=") + (wanted.uploadPoolAhead ? "1: busy upload pools make the pages they keep ahead"
@@ -1247,6 +1327,7 @@ void BetweenFrames() {
     if (shadowsOn.load(std::memory_order_relaxed) || cullOn.load(std::memory_order_relaxed) || presentOn.load(std::memory_order_relaxed) ||
         endedOn.load(std::memory_order_relaxed)) Tally();
     if (meshGuardOn.load(std::memory_order_relaxed)) SayMeshGuard(GetTickCount64());
+    if (popcornSimOn.load(std::memory_order_relaxed) || popcornUpdateOn.load(std::memory_order_relaxed)) SayPopcorn(GetTickCount64());
     if (!dirty.load(std::memory_order_relaxed)) return;
     if (!configured.load()) return;
     const bool look = firstFrame || frames++ % LookEvery == 0;   // what waits for the game's code: not every frame

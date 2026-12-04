@@ -1,5 +1,38 @@
 # VR performance investigations
 
+## popcorn_sim_once and popcorn_update_once: the particle systems once a pair, December 3
+
+With the hitches gone (`upload_pool_ahead`, below), a 41-50 monster fight
+still cost about 7 ms of game update, 20 ms for the left eye's pass and 15 ms
+for the right eye's, with the draw thread 96-98% busy. Inside each pass the
+game's system update (`0xE39390`, `UpdateSystems`) took 2.1 ms, the same in
+both eyes. The largest parts were the particle system's:
+
+- the simulation, `0xEC27F0`, 0.5-0.7 ms (the task "Popcorn Simulation"); it
+  also starts the simulation job the render waits for;
+- its update from the game's entities, `0xEBF040`, 0.4-0.6 ms;
+- a per-entity update, `0xE3A8C0` with its dispatch `0xDF1B40`, about 1 ms
+  (not touched: it has other callers, and this mod poses the hero per eye).
+
+Both particle systems take the particle singleton (`[0x142800080]`), the frame
+time and the entity registry; nothing per eye. The second pass of a pair runs
+with the frame time held at 0.01 ms and the same game state, so they only
+repeat the first pass's work. Each now returns at once in a second pass, behind
+its own key (`[game_patches] popcorn_sim_once` and `popcorn_update_once`), so
+a fault can be told apart. The skipped simulation would have moved the
+particles 0.01 ms.
+
+Log: `popcorn_sim_once applied` and `popcorn_update_once applied`, then every
+10 s: the second passes that left each out.
+
+**First fight** (December 3, 21:55, 26-45 monsters): both left out in every
+second pass (230-440 a 10 s). In the busy stretches (left pass 12 ms or more)
+the right eye's pass was 61% of the left's, against 79% in the fight before:
+left 18.3 and right 11.2 ms on average, against 15.8 and 12.4. That is about
+3 ms a pair at the same load, more than the two systems' own 1-1.3 ms; the
+second pass probably no longer waits for a simulation job of its own before its
+particle collect (not checked). The owner saw no difference between the eyes.
+
 ## particle_mesh_guard: the busy-fight crashes, December 3
 
 Both crashes in busy fights on December 3 came from the same place in the
