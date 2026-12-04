@@ -169,8 +169,10 @@ inline constexpr Sig kSigs[] = {
     {"TlsfFree", 0x1215C30, Kind::Code, "48 85 D2 0F 84 ?? ?? ?? ?? 56 48 83 EC 20 48 89 5C 24 30 48 8B F1 48 8D 5A F0 48 89 7C 24 38 48 8B 43 08 48 8D 7B 08 48 83 E0 FC 48 83 4C 18 10 02 48 89 5C 18 08 48 83 0F 01 F6 07 02 74 27 48 8B 1B", 0x1215C30, 0, 0, 0, 0, "48 85 D2 0F 84 ?? ?? ?? ?? 56 48 83 EC 20 48 89 5C 24 30 48 8B F1 48 8D 5A F0 48 89 7C 24 38 48 8B 43 08 48 8D 7B 08 48 83 E0 FC 48 83 4C 18 10 02 48 89 5C 18 08 48 83 0F 01 F6 07 02 74 27", nullptr, "bigger memory pools", "Memory pools"},
     // Added by hand (2026-10-23, Map view = Full map, steamvr/wrist_full_map.h; patterns checked unique
     // in an in-memory image of 3.3.93847, whose addresses match 3.3.93787 here). The map panel's draw
-    // method (vtable slot 3), hooked
-    {"MapPanelDraw", 0x14E3480, Kind::Code, "4C 8B DC 55 53 56 57 41 54 49 8D 6B A1 48 81 EC E0 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 FF 4D 89 7B 18 48 8B F9 41 0F 29 73 C8 41 0F 29 7B B8 E8 ?? ?? ?? ?? 0F B6 88 18 01 00 00", 0x14E3480, 0, 0, 0, 0, "4C 8B DC 55 53 56 57 41 54 49 8D 6B A1", nullptr, "the wrist's full map zoom", "Map"},
+    // method (vtable slot 3), hooked. The pattern ends at +0x33: D2RLoader 1.4.0's automap details
+    // ([d2rcore.automap]) rewrite the 12 bytes there (a call and a flag read become xor ecx,ecx and
+    // nops) and its jump; both forms are unique in 3.4.95041.
+    {"MapPanelDraw", 0x14E3480, Kind::Code, "4C 8B DC 55 53 56 57 41 54 49 8D 6B A1 48 81 EC E0 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 FF 4D 89 7B 18 48 8B F9 41 0F 29 73 C8 41 0F 29 7B B8", 0x14E3480, 0, 0, 0, 0, "4C 8B DC 55 53 56 57 41 54 49 8D 6B A1", nullptr, "the wrist's full map zoom", "Map"},
     // the automap scale function (out, rect, extra, float zoom), hooked
     {"AutomapScale", 0xD1940, Kind::Code, "4C 89 44 24 18 53 55 56 57 41 54 41 56 41 57 48 83 EC 50 0F 10 02 33 C0 49 8B F8 F3 0F 59 1D ?? ?? ?? ?? 4C 8B FA", 0xD1940, 0, 0, 0, 0, "4C 89 44 24 18 53 55 56 57 41 54 41 56 41 57", nullptr, "the wrist's full map zoom", "Map"},
     // the map panel's vtable, from its constructor's lea rax, [vtable]; mov [rbx], rax
