@@ -30,6 +30,12 @@ whenever the first does. It is on for every install, like
 Log: `particle_mesh_guard applied`, then a line every 10 s only when it cut a
 loop, with the count and the session's total.
 
+**First fight with it** (December 3, 19:50, up to 42 monsters near, the
+biggest yet): 664 loops cut in 20 s (562, then 102), and no crash. At the peak
+it ran 22-27 pairs a second. A frame used up to 73 pages in one pool, with 151
+in flight, and the second eye took up to 896,567 bone blocks in 10 s from the
+first. Before and after the peak it ran at 39-44 pairs a second.
+
 ## palette_once: one bone block a pair, December 3
 
 **What the upload pages hold.** Each 24 KiB block that `upload_pool_keep`
