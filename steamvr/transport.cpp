@@ -155,6 +155,7 @@
 #include "npc_dialogue.h"
 #include "native_hud.h"
 #include "light_bounds.h"
+#include "ground_stencil.h"
 #include "render_resolution.h"
 #include "menu_controls.h"
 #include "ui_blit.h"
@@ -10267,6 +10268,7 @@ void BeginEye(int eye) {
         RenderTargetCompatible(format,UnormView(turnFormat))&&TypelessFamily(turnFormat)!=DXGI_FORMAT_UNKNOWN);
     hud::NativeGameplay(nativehud::Gameplay(Active(),inWorld&&inWorld(),wantsPanel&&wantsPanel(),spatialMode));
     lightbounds::SetActive(Active()&&inWorld&&inWorld());
+    groundstencil::SetActive(Active()&&inWorld&&inWorld());
     d2rcam::SetStereoUiEye(Active()?(eye&1):-1);
     d2rcam::TraceStereoLabels(capturePair?eye:-1);
     if(!Active()){foveation::EndWorld();return;}
@@ -10373,6 +10375,7 @@ void EndPair() {
     hud::EndNativeEye();
     hud::TakeInterface(false);
     lightbounds::SetActive(false);
+    groundstencil::SetActive(false);
     foveation::EndWorld();
     d2rcam::SetStereoUiEye(-1);
     std::lock_guard lock(mutex);pairDrawing=false;const bool turn=turnFrame;turnFrame=false;replayPair=false;if(!frame||!session)return;
