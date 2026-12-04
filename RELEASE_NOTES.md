@@ -1,224 +1,185 @@
-# D2R VR Unleashed v0.3.36 - Windows preview
+# D2R VR Unleashed v0.3.37 - Windows preview
 
-This update puts the main menu's act scenes around you in 3D and brings
-multiplayer through D2RLoader, a Whirlwind you steer with the walk stick and
-flails that swing. It also has a long list of community contributions.
+This update moves the mod to D2RLoader 1.4.0, ends the slideshow in busy fights
+and the full-view flash on the Steam Frame, and adds the stash's Collection tab,
+new loot beam filters and aimed movement skills.
 
-## Main menu
+## D2RLoader 1.4.0
 
-- **The main menu in 3D - contributed by Kudlatytrue:** character select's act
-  scenes stand round you, as the campfire does:
-  - Act 1: the forest and the tower's ruins, with wisps.
-  - Act 2: the road and dunes under a burning sky.
-  - Act 3: Kurast Docks.
-  - Act 4: the River of Flame.
-  - Act 5: the frozen highlands.
+- **D2RLoader 1.4.0-beta:** Setup now installs it. On 2 December 1.3.1-beta
+  was withdrawn upstream and its download began serving 1.4.0, so earlier Setups
+  stopped at the checksum. This release is made for 1.4.0-beta.
+- **Your saves move one way:** a character played under D2RLoader 1.4.0 is
+  saved in a format 1.3.1 cannot read. See **Updating** before you install.
+- **Control Flow Guard:** D2RLoader 1.4.0 does not start while Windows' Control
+  Flow Guard (CFG) is off for it: the game closes at once with no message. When
+  it is off, Setup shows a **Turn on CFG for D2RLoader** button (Windows asks for
+  administrator rights). Your system-wide setting stays as it is.
+- **A reminder to run Setup:** if the game folder was set up by an older Setup
+  than the mod needs, the headset shows a notice once at start.
+- **Setup retries downloads:** a stalled or dropped download is tried again and
+  resumes where it stopped, instead of failing.
+- **A Flatscreen shortcut - contributed by geekstreetstudios:** Setup adds a
+  **Flatscreen** entry to the Steam library, for the Steam and Battle.net
+  editions, to play the mod on your monitor.
 
-  Each act has its own sky, and switching acts no longer stalls the game. The
-  installer builds the scenes from your own game. `[frontend] scene` (on).
-- **Your heroes in order:** the main menu lists the five heroes you played last
-  first, then the rest by name. The mod changes only the save files' dates,
-  never their contents. `[frontend] sort_characters` (on).
-- **Campfire 1.0 - contributed by Kudlatytrue:** a new mountain panorama made
-  from three photographs, and the game's wind gusts along the wall left of the
-  gate.
+## Performance
 
-## Entering the world
+- **No more slideshow in busy fights:** with 20-55 monsters close by (the Bloody
+  Foothills), the game used to fall to 5-6 frames a second. In testing the same
+  fights held about 23-44 eye pairs a second, and the hitches every second or two are
+  gone. The game no longer destroys and re-creates its upload memory every
+  frame, and the second eye reuses work the first eye did.
 
-- **Area banner - contributed by ptkk73:** entering a new area shows its name
-  before your eyes, in the game's own font and language. In a terror zone it
-  also shows the terror level.
-- **Facing on arrival - contributed by ptkk73:** you face into a cave, dungeon
-  or new area with its entrance behind you. A town portal home leaves you facing
-  Cain, Fara or the traders, or in Harrogath the town itself.
-- **Town portal in front of you - contributed by ptkk73:** it opens ahead of
-  you, or at the nearest clear spot.
-- **Enemies wake farther away - contributed by RobinHeggelund:** offline,
-  enemies and objects become active up to 5 room rings round you, so they stop
-  popping in close by. **Graphics > Performance > Draw distance > Enemy
-  activation distance** sets 1-8 rings, or 0 for the game's own. More rings
-  cost more performance.
+## Stash - contributed by Kudlatytrue
 
-## Hands and potions
+- **The Collection tab:** a page in the game's style with three categories:
+  - **Uniques**, by item type. Ormus' Robes has 5 entries, the Hellfire Torch
+    one per class, Rainbow Facets one per element.
+  - **Sets**, in four level ranges. Each set's tile counts the pieces you have.
+    Point at a tile for the full-set bonus, or at a piece for its bonuses.
+  - **Runewords**, recognised with the base they were made in, with filters by
+    weapon group or item type.
 
-- **Hands on the controllers:** after body calibration, the middle of the hero's
-  palm sits on your controller's grip. An arm too short to reach your hand is
-  drawn longer, up to twice its length, so the hero's hands stay on yours at
-  full reach. `[arms] stretch` (on); `[arms] hand_along` moves the hand along
-  itself (-5 to 5 cm).
-- **Suggested potions - contributed by ptkk73:** when no belt column holds a
-  healing, mana or rejuvenation potion but your inventory does, it shows in the
-  belt at half opacity. Drink it, or feed it to your mercenary, as usual.
-  Potions are also easier to grab, by the neck too.
-- **A potion in each hand - contributed by ptkk73:** both hands can take a
-  potion from the belt at once, for you or your mercenary.
+  Put items in and take them out by hand. It is stored in 40 hidden shared
+  pages; you see your own 5 ("Page N / 5").
+- **The same controls everywhere in the stash:** the sticks move between tabs
+  and scroll, LB / RB go through the shared pages, and gems, runes and crafting
+  materials sort into their own tabs. A number pad sets gold amounts to drop,
+  deposit or withdraw.
 
-## Maps and menus
+## Loot and items - contributed by ptkk73
 
-- **Hand wheel:** the EQUIPMENT page is gone, and Stow / draw weapons with it.
-  Swap weapon sets over your shoulder and drink at the belt. The CHAT tab shows
-  only in multiplayer games.
-- **Floor map - contributed by geekstreetstudios:** set **Menus > Controller
-  menus > Detached map** to **Floor**.
-  - Pull the wrist map off and let go at any height: it lies see-through on the
-    ground ahead of you and comes along as you walk.
-  - Turn your head and hold it there, and the map comes round to your new
-    heading.
-  - **Floor map width** and **Ground map distance** set its size and place.
-  - **HUD** stays the default.
-- **Floating map - contributed by beadlebytes:**
-  - **Interface > Wrist > Map background** lets the world show through the
-    pulled-off map (100%, solid, by default).
-  - Its border now shows only while you point at it or hold it.
-  - A grab hint shows that Right Grip pulls the map off your wrist:
-    **Map grab hint** (on).
-- **Controller menu size - contributed by geekstreetstudios:** **Menus >
-  Controller menus > Controller menu size** (50-200%).
+- **Loot beams for charms, jewels and bases:** **Interface > Labels > Loot
+  beams**:
+  - **Magic finds** switches blue beams on for jewels, small, large and grand
+    charms.
+  - **Socketed bases** switches gray beams on for body armor, weapons, helms and
+    shields with sockets, ethereal ones included.
 
-## Combat
+  Each group has its own brightness, and all eight start Off. Each character
+  keeps its own choices: select **Apply** while playing it.
+- **Rune beams:** Off, High or All runes. **High runes start at** picks the
+  lowest rune the High filter shows (El to Zod; Vex by default).
+- **Pick up into the Horadric Cube:** hold Left Grip while you pick an item up,
+  and it goes into your Cube if there is room.
 
-- **Whirlwind on (Barbarian):** do the T (both arms straight out to the sides a
-  moment, both grips held) or press a button that holds Whirlwind, and Whirlwind
-  stays on.
-  - It lasts 5 seconds at level 1 and a tenth of a second more each level,
-    +skills counted, up to 8 seconds.
-  - The walk stick moves the hero, whirling. He turns as the stick turns, even
-    halfway through a whirl, and stops when you let go.
-  - Before you push the stick, the first whirl goes where you look.
-  - It ends when its time runs out, when you do the T or press the button
-    again, or when you cast something else. Running low on mana, entering
-    town, opening a menu or dying also end it.
-  - Holding the button still chains whirls for as long as you hold it.
-- **Flails swing:** with a Flail, Knout, Scourge, Khalim's Flail or Khalim's Will,
-  the chain and ball hang from the handle and swing with your hand, the same in
-  both eyes. A flail's hit now reaches its head, 0.9 m from the grip.
-  `[hands] flail_chain` (on).
-- **Warlock: Miasma Bolt leaves your hand,** as Fire Bolt does, and aims up and
-  down with your hand.
-- **Kick has an icon - contributed by beadlebytes,** in place of an empty plate.
-- **Monster abilities - contributed by ptkk73:** a monster's label lists its
-  abilities and immunities, in the game's own words.
+## Combat and movement
 
-## Graphics > Effects - contributed by DevilInLaw
+- **Movement skill aiming - contributed by ptkk73:** **Gameplay > Combat > Skills
+  and throws > Movement skill aiming** (Off by default). Choose a grip, then
+  hold it to aim Teleport, Leap, Leap Attack, Blade Warp or Whirlwind at a
+  marker on the ground. Where you can't land exactly there, you go as close as
+  you can.
+- **Every landed swing gets a reaction (Unleashed):** a swing the game's dice
+  would have missed still lands its damage, as before. Now the monster also
+  flinches and takes the swing's stagger or knockback.
+- **Flails swing heavy:** the ball weighs as much as a real one. It swings
+  less, dangles less and stops sooner, so it no longer floats like foam.
 
-Hide armors and buffs that block your view. They keep working while hidden.
-- **Ice Armor:** Off, Original, or Icicles (new, the default).
-- **Cyclone Armor:** Off, Original, or a white mist on your forearms.
-- **Psychic Ward:** Off, Original, or a purple mist on your forearms.
-- **Bone Armor:** Off or Bones.
-- **Auras** and **shout buffs:** on or off, yours and your companions'
-  separately.
-- **Assassin charges:** compact orbs on the forearm.
+## Interface
 
-## Voice casting - contributed by ptkk73
+- **Wrist orbs - contributed by ptkk73:** the wrist's life and mana orbs show
+  how far a drunk potion will still refill them, and the life orb turns green
+  while you are poisoned, as the game's own orbs do.
+- **Entrances - contributed by ptkk73:** walk into a staircase, cave or any
+  other entrance and press A. You no longer have to look straight at it.
+- **Character and skill pages - contributed by ptkk73:**
+  - the Advanced Stats button shows only on the Character tab, where it no
+    longer covers skill descriptions;
+  - its page scrolls with the pointer, the grip or the up and down buttons;
+  - the markers for unspent stat and skill points show.
+- **Menu frames - contributed by geekstreetstudios:**
+  - the stone frame and title sit centred on the Multiplayer, Options and
+    D2RLoader settings menus;
+  - no black box darkens the main menu any more;
+  - B closes Options without leaving the main menu stuck.
+- **Wrist chat - contributed by geekstreetstudios:** new messages scroll into
+  view once the list is full.
+- **The laser stays - contributed by ptkk73** while you buy in bulk or use the
+  X button in the inventory.
 
-**Gameplay > Voice** binds up to six sounds of your own to skills or army
-commands. Each character has its own.
-- Record a short sound (one example is enough, up to three), choose its skill,
-  select **On** and **Save changes**, then close settings to cast.
-- The page tests your sounds without casting, with a microphone meter and the
-  last match. Pick the microphone and the sensitivity there too.
-- It matches the sound itself, so any word in any language works.
-- The game's own mana, skill and cooldown checks apply. Voice casts work in
-  offline games, and not in menus.
-- Your recordings stay on your PC. Voice is off until you turn it on.
+## Visuals and fixes
 
-## Multiplayer (experimental)
-
-- **Multiplayer through D2RLoader - contributed by geekstreetstudios:** host or
-  join TCP/IP games from D2RLoader's multiplayer panel, with VR and desktop
-  players together.
-  - A joining VR player's swings hit with their real controllers, and the host
-    works out the damage.
-  - Other VR players' heads, arms, hands and weapons move as theirs do.
-  - The desktop host doesn't need a headset.
-  - Your party's and your mercenary's health show beside the wrist map, over
-    their heads, or both: **Labels > Names and bars > Ally health bars**
-    (Both by default).
-  - Loot beams show for joining players too, and the multiplayer panel's boxes
-    take the VR keyboard.
-- **Game chat - contributed by geekstreetstudios:** in a multiplayer game,
-  either hand wheel's **CHAT** tab shows the game's own chat, so VR and desktop
-  players see the same conversation. Type with the VR keyboard, or pull the
-  panel out to keep a read-only copy in view.
-
-## Fixes and performance
-
-- **The laser stays - contributed by ptkk73:** holding A or using an item in the
-  inventory no longer hides the laser.
-- **Monster health bars - contributed by ptkk73:** the red of a monster's bar no
-  longer disappears at some viewing angles, which made the monster look out of
-  health.
-- **Weapons collide, more quietly:** your weapon against your own shield or
-  your other weapon now clanks out loud only on a hard knock (3 m/s or more),
-  at most every half second. The controllers still feel every touch.
-- **Ceilings in Baal's and Mephisto's rooms:** the game-drawn ceiling now clears
-  the tallest pieces in these places:
-  - the Worldstone Keep's pillars and stairs;
-  - the Throne of Destruction;
-  - the Worldstone;
-  - Mephisto's compound in the Durance of Hate.
-
-  It used to sit at a raised hand's height there.
-- **Less work each frame:** props nobody touches are no longer physics bodies,
-  and finding monsters to target takes less of the game's time.
+- **No more flash on the Steam Frame:** with SteamVR 2.19, the whole view
+  flashed when you opened a spell wheel, looked around, moved or looked at the
+  belt. The mod's panels now keep fixed places that SteamVR never has to
+  remake. The leather hide stays under the inventory without flickering.
+- **The ground hides what stands behind it:** from below the Harrogath steps,
+  the NPC, corpses and props at the gate showed through the steps. The game
+  never lets the floor cover a unit, which suits its camera above. In the
+  headset the ground now hides them, as walls do. `[render] ground_hides_units`
+  (on).
+- **The Bloody Foothills fit together:** whole sections no longer stand about 6
+  units above or below the ground next to them, so you don't step up onto them
+  and drop back down. `[render] room_stitch_pieces` (on).
+- **The flatscreen character select has its sky - contributed by
+  geekstreetstudios.** The launch picks the game's own scene for flatscreen and
+  the 3D one for VR.
+- **No crash on death - contributed by ptkk73:** a crash shortly after dying or
+  returning to town is fixed.
+- **Multiplayer - contributed by geekstreetstudios:**
+  - two players standing close together no longer swap heads and hands;
+  - the game no longer asks to reconnect the controller after a portal or
+    waypoint;
+  - flatscreen players see a VR player's trigger attacks, then their hands again.
 
 ## Updating
 
-Download **D2R-PCVR-Setup-0.3.36.exe** for graphical installation, or
-**d2r-pcvr-windows.zip** for portable setup. Existing users should choose
-**Update / repair and keep calibration and video settings**.
+**Back up your saves first.** Once a character is played under D2RLoader 1.4.0,
+it is saved in a format 1.3.1 cannot read, so there is no going back to v0.3.36
+with it. Copy your `Saved Games\Diablo II Resurrected` folder somewhere safe
+before you update.
 
-An update keeps your saved settings, so changed defaults reach new full installs
-only. New installs start with **Terrain draw distance** 4 (was 6) and **Fog
-distance** 400 (was 600).
+Download **D2R-PCVR-Setup-0.3.37.exe** for graphical installation, or
+**d2r-pcvr-windows.zip** for portable setup. Close the game and fully exit Steam
+first. Existing users should choose **Update / repair and keep calibration and
+video settings**. Setup replaces D2RLoader 1.3.1 with 1.4.0-beta in your game
+folder.
 
-These new settings are on after either kind of install:
-- the 3D main menu (the installer builds its scenes from your game) and the
-  hero order;
-- Enemy activation distance 5;
-- arms reaching your controllers;
-- the map grab hint;
-- the flail chain;
-- Ice Armor's icicles.
+If the game closes at once with no window or message, turn on Control Flow Guard
+for `D2RLoader.exe`. Setup offers to do it; the steps are in
+[the installation instructions](https://github.com/bearstonem/d2r-pcvr/blob/v0.3.37-windows-preview/INSTALL-WINDOWS.md).
 
-The campfire's new panorama also sits at the right height after an update.
+An update keeps your saved settings. These new options start Off: the new loot
+beam groups and Movement skill aiming. These are on after either kind of
+install: the busy-fight fixes, the ground hiding units, and the Foothills fix.
 
 ## Verification and known issues
 
-Automated: the native Windows build and its 304 tests pass, with the release
-notes, identity and installer staging checks.
+Automated: the native Windows build and its 321 tests pass, with the release
+notes, identity and installer staging checks and the Setup suites.
 
-Tried in the headset (one PC, SteamVR, offline):
-- **Whirlwind on:** eight runs, steered by the walk stick through every turn.
-- **Flails:** the chain swinging in the game. The fix for the chain looking
-  different in each eye is confirmed in the log; how it looks has not been
-  reported yet.
-- **Hands on the controllers:** the arms reaching the controllers.
-- **Enemy activation distance:** enemies no longer popping in close.
-- **The 3D main menu:** switching act scenes, before the fix for its stall.
-- **From the logs:** untouched props with no physics bodies, no CHAT tab
-  offline, and the area banner and town portal running on Steam 3.4.95041.
+Tried in the headset (one PC, Steam Frame, SteamVR, offline, D2RLoader 1.4.0):
+- **D2RLoader 1.4.0:** the game starts once CFG is on for the loader, and the
+  title screen, orbs, melee, hand spells and the inventory's tabs work.
+- **The Steam Frame flash:** gone in play; SteamVR remade no layer after the
+  first half minute.
+- **Busy fights** in the Bloody Foothills with 40-50 monsters: 23-44 eye pairs a
+  second against 5-6 before, and one hitch in a whole fight against 15 in 40
+  seconds.
+- **The Bloody Foothills** sections and **the Harrogath steps:** both fixed.
+- **The stash and Collection tab**, played on the development build.
 
-Contributors tried their own work in their headsets on v0.3.35-based builds:
-- multiplayer, with a desktop host and a VR client;
-- chat, with a VR host and a VR client;
-- the floor map, the floating map's background and grab hint, and Kick's icon;
-- suggested potions, monster abilities, the area banner, facing on arrival, the
-  town portal, the health bars and the laser fix;
-- Graphics > Effects;
-- Campfire 1.0.
+Contributors tried their own work in their headsets:
+- the menu frames and Options, and the Flatscreen shortcut (Battle.net);
+- the multiplayer fixes, with VR and flatscreen players together;
+- the loot beam filters, entrances and movement skill aiming in long playthroughs.
 
 Not yet tried in a headset:
-- voice casting, which its contributor showed working in their game;
-- Miasma Bolt from the hand;
-- the new ceiling heights;
-- a hard knock's clank;
-- the fix for the act-switching stall;
-- multiplayer and chat on this release's combined build;
-- VR-with-VR multiplayer since the latest changes.
+- the reminder to run Setup;
+- a missed swing's reaction and the heavier flail ball;
+- the flatscreen character-select sky and the wrist chat;
+- the leather hide under the inventory since its last fix;
+- multiplayer on this release's combined build.
 
 Known issues:
+- **The wrist map's zoom** doesn't work yet under D2RLoader 1.4.0.
+- **D2R VR Launcher 0.3.5** says D2RLoader's files "are not the reviewed
+  1.3.1-beta ones". The warning is out of date: this release uses 1.4.0-beta.
+  Play works; don't use the launcher's Repair for D2RLoader.
+- **The biggest fights** can still crash the game in rare cases (seen once in
+  testing), when the game's own upload memory runs out.
 - **Multiplayer is experimental.** Let the first connection finish before you
   swing, and restart both games between sessions.
 - **Battle.net remains experimental.**
@@ -234,20 +195,15 @@ Known issues:
 ## Special thanks
 
 Thanks to these contributors:
-- **Kudlatytrue** for the 3D main menu and Campfire 1.0;
-- **geekstreetstudios** for multiplayer, game chat, the floor map and the
-  controller menu size;
-- **ptkk73** for voice casting, suggested potions, monster abilities, the area
-  banner, facing on arrival, the town portal in front, a potion in each hand,
-  the health bar and laser fixes;
-- **beadlebytes** for the floating map's background and grab hint, and Kick's
-  icon;
-- **DevilInLaw** for Graphics > Effects, the icicles, the forearm mists and the
-  charge orbs;
-- **RobinHeggelund** for the enemy activation distance.
+- **Kudlatytrue** for the stash's consistency overhaul and the Collection tab;
+- **ptkk73** for the loot beam filters, rune beams, movement skill aiming,
+  picking up into the Cube, the wrist orbs, easier entrances, the character and
+  skill page fixes, the laser and the crash fix;
+- **geekstreetstudios** for the multiplayer fixes, the Flatscreen shortcut, the
+  menu frames, the flatscreen character-select sky and the wrist chat.
 
-Thanks also to the players who reported Whirlwind's direction, the stiff flails,
-the Warlock's aim and the low ceilings in Baal's and Mephisto's rooms, and to
+Thanks also to the players who reported the failing Setup after D2RLoader's
+update, the stalled download, the Steam Frame flash and the busy fights, and to
 everyone testing, reporting bugs and helping improve the mod!
 
 D2R VR Unleashed is a mod by **monkeylashes**, with contributions from the
@@ -256,49 +212,47 @@ releases up to 0.3.28 stay available under the MIT license.
 
 ## Downloads and links
 
-- [Windows installer, portable ZIP and checksums](https://github.com/bearstonem/d2r-pcvr/releases/tag/v0.3.36-windows-preview)
-- [Installation instructions](https://github.com/bearstonem/d2r-pcvr/blob/v0.3.36-windows-preview/INSTALL-WINDOWS.md)
-- [Controls](https://github.com/bearstonem/d2r-pcvr/blob/v0.3.36-windows-preview/CONTROLS.md)
-- [Full source comparison](https://github.com/bearstonem/d2r-pcvr/compare/v0.3.35-windows-preview...v0.3.36-windows-preview)
+- [Windows installer, portable ZIP and checksums](https://github.com/bearstonem/d2r-pcvr/releases/tag/v0.3.37-windows-preview)
+- [Installation instructions](https://github.com/bearstonem/d2r-pcvr/blob/v0.3.37-windows-preview/INSTALL-WINDOWS.md)
+- [Controls](https://github.com/bearstonem/d2r-pcvr/blob/v0.3.37-windows-preview/CONTROLS.md)
+- [Full source comparison](https://github.com/bearstonem/d2r-pcvr/compare/v0.3.36-windows-preview...v0.3.37-windows-preview)
 - [Project on GitHub](https://github.com/bearstonem/d2r-pcvr)
 - [Discord](https://discord.gg/DmbFfJAnnm)
 - [Support](https://ko-fi.com/bearstonem)
 
 <!-- PCVR_IN_HEADSET_NOTES
-release: v0.3.36-windows-preview
-credits: Kudlatytrue, geekstreetstudios, ptkk73, beadlebytes, DevilInLaw, RobinHeggelund.
-- MAIN MENU IN 3D: each act's scene and sky stand round you - by Kudlatytrue.
-- The main menu lists your 5 last played heroes first, then the rest by name.
-- Campfire 1.0: a new mountain panorama and wind gusts - by Kudlatytrue.
-- Area banner: a new area's name before your eyes, with the terror level - by ptkk73.
-- You face into a new area, and a town portal home faces the town - by ptkk73.
-- The town portal opens in front of you - by ptkk73.
-- Enemies wake up to 5 room rings out, so no close pop-in - by RobinHeggelund.
-- Set it: Graphics > Performance > Draw distance > Enemy activation distance.
-- Hands on the controllers: the palm on the grip; arms reach your hands at full reach.
-- Suggested potions: a missing type shows in the belt from your inventory - by ptkk73.
-- Potions are easier to grab, and each hand can take one at once - by ptkk73.
-- Hand wheel: EQUIPMENT page removed; CHAT shows only in multiplayer games.
-- FLOOR MAP: Menus > Detached map > Floor - by geekstreetstudios.
-- Floating map: a see-through background and a grab hint - by beadlebytes.
-- Controller menu size: Menus > Controller menus - by geekstreetstudios.
-- WHIRLWIND ON: do the T or press its button; Whirlwind stays on for 5 to 8 seconds.
-- While it is on, the walk stick steers each whirl, even halfway; let go to stop.
-- FLAILS SWING: the chain and ball swing with your hand; the hit reaches the head.
-- Warlock: Miasma Bolt leaves your hand and aims up and down.
-- Kick has its own icon - by beadlebytes.
-- Monster labels list abilities and immunities - by ptkk73.
-- GRAPHICS > EFFECTS: hide armors, auras and shouts; they still work - by DevilInLaw.
-- Ice Armor icicles, forearm mists for Cyclone Armor and Psychic Ward - by DevilInLaw.
-- Assassin charges as compact orbs on the forearm - by DevilInLaw.
-- VOICE CASTING: Gameplay > Voice binds up to six sounds to skills - by ptkk73.
-- Record a sound, choose its skill, select On and Save; each character has its own.
-- MULTIPLAYER (experimental): TCP/IP games through D2RLoader - by geekstreetstudios.
-- A joining VR player's swings hit with real controllers; VR players' arms show to others.
-- Party and mercenary health: Labels > Names and bars > Ally health bars.
-- GAME CHAT on the wheel's CHAT tab in multiplayer games - by geekstreetstudios.
-- The laser stays while you hold A or use an item in the inventory - by ptkk73.
-- Monster health bars keep their red at every viewing angle - by ptkk73.
-- Weapons clank only on a hard knock; your hands still feel every touch.
-- Ceilings clear the tallest pieces in Baal's and Mephisto's rooms.
+release: v0.3.37-windows-preview
+credits: Kudlatytrue, ptkk73, geekstreetstudios.
+- D2RLOADER 1.4.0: Setup installs it; 1.3.1 was withdrawn upstream.
+- Saves are one way: characters played under 1.4.0 can't go back to 1.3.1.
+- The game closes at once? Turn on CFG for D2RLoader: Setup has a button for it.
+- A notice at start reminds you when Setup needs running again.
+- Setup retries and resumes a stalled download.
+- Flatscreen entry in the Steam library - by geekstreetstudios.
+- BUSY FIGHTS: no more slideshow with 20-55 monsters, and no more hitches.
+- NO MORE FLASH on the Steam Frame with SteamVR 2.19.
+- The leather hide stays under the inventory without flickering.
+- COLLECTION TAB in the stash: uniques, sets and runewords - by Kudlatytrue.
+- Stash: sticks and LB / RB everywhere; gems, runes, materials sort themselves.
+- A number pad for gold in the stash - by Kudlatytrue.
+- LOOT BEAMS for charms, jewels and socketed bases, per character - by ptkk73.
+- Set them: Interface > Labels > Loot beams > Magic finds / Socketed bases.
+- Rune beams: Off, High or All; you pick where High starts - by ptkk73.
+- Left Grip + pick up puts the item into your Horadric Cube - by ptkk73.
+- MOVEMENT SKILL AIMING: hold a grip to aim Teleport, Leap and more - by ptkk73.
+- Set it: Gameplay > Combat > Skills and throws > Movement skill aiming.
+- Unleashed: a swing the dice would have missed still makes the monster react.
+- Flails swing heavy, not like foam.
+- Wrist orbs show a potion's refill, and green while poisoned - by ptkk73.
+- Walk into an entrance and press A: no need to look straight at it - by ptkk73.
+- Advanced Stats on the Character tab only, and it scrolls - by ptkk73.
+- Unspent stat and skill point markers show - by ptkk73.
+- Menu frames centred, no black box, B closes Options - by geekstreetstudios.
+- Wrist chat scrolls to new messages - by geekstreetstudios.
+- The laser stays while you buy in bulk or use X - by ptkk73.
+- The ground hides people and objects behind it, as on the Harrogath steps.
+- The Bloody Foothills' raised and sunken sections fit together.
+- The flatscreen character select has its sky - by geekstreetstudios.
+- No crash shortly after dying or returning to town - by ptkk73.
+- Multiplayer: no body swaps up close, no reconnect prompt - by geekstreetstudios.
 PCVR_IN_HEADSET_NOTES -->
