@@ -768,6 +768,9 @@ struct PoolSeen {                             // draw thread only (the renderer'
     uintptr_t pool = 0;
     uint32_t native = 0, kept = 0, page = 0, frameMost = 0, keptMost = 0, inFlightMost = 0;
     gamepatch::PoolPeak peak;
+    // The pool's pages (in flight and spare) after its last advance; what the frames since made, and what an advance let go.
+    uint32_t totalAfter = 0, made = 0, madeMost = 0, letGo = 0;
+    bool counted = false;
 };
 PoolSeen poolsSeen[8];
 uint64_t poolSaidAt = 0;
@@ -784,12 +787,13 @@ void SayPools(uint64_t now) {
     poolSaidAt = now;
     std::string line;
     for (PoolSeen& s : poolsSeen) {
-        if (!s.pool || s.keptMost <= s.native) { s.frameMost = s.keptMost = s.inFlightMost = 0; continue; }
-        char part[220];
-        snprintf(part, sizeof part, "%s%.1f MiB pages: a frame used up to %u, up to %u kept spare (the game keeps %u), %u in flight at most",
-                 line.empty() ? "" : "; ", s.page / 1048576.0, s.frameMost, s.keptMost, s.native, s.inFlightMost);
+        if (!s.pool || (s.keptMost <= s.native && !s.made)) { s.frameMost = s.keptMost = s.inFlightMost = s.made = s.madeMost = s.letGo = 0; continue; }
+        char part[300];
+        snprintf(part, sizeof part, "%s%.1f MiB pages: a frame used up to %u, up to %u kept spare (the game keeps %u), %u in flight at most, "
+                 "%u made (at most %u in one frame), %u let go", line.empty() ? "" : "; ", s.page / 1048576.0, s.frameMost, s.keptMost,
+                 s.native, s.inFlightMost, s.made, s.madeMost, s.letGo);
         line += part;
-        s.frameMost = s.keptMost = s.inFlightMost = 0;
+        s.frameMost = s.keptMost = s.inFlightMost = s.made = s.madeMost = s.letGo = 0;
     }
     if (!line.empty()) Say("upload_pool_keep 10 s: " + line);
 }
@@ -821,8 +825,19 @@ uintptr_t PoolAdvanceHook(uintptr_t pool) {
         frame = std::max(frame, n);
         inFlight += n;
     }
+    const auto* spares = reinterpret_cast<const uint32_t*>(pool + PoolSpareCount);
+    const uint32_t before = inFlight + *spares;   // more than after the last advance: the frames since made pages
+    if (seen->counted && before > seen->totalAfter) {
+        seen->made += before - seen->totalAfter;
+        seen->madeMost = std::max(seen->madeMost, before - seen->totalAfter);
+    }
     const uint64_t now = GetTickCount64();
-    const uint32_t peak = gamepatch::PoolPeakNow(seen->peak, frame, now, PoolHoldMs);
+    uint32_t peak = gamepatch::PoolPeakNow(seen->peak, frame, now, PoolHoldMs);
+    // The pools of one page size keep spares for the busiest of them: which pool a render thread's draws use changes
+    // from frame to frame, and a pool that was idle for the hold would otherwise meet the busy one's load with no
+    // spares and make them all in one pass (60-100 ms left-eye hitches in the December 3 fights).
+    for (const PoolSeen& s : poolsSeen)
+        if (s.pool && s.page == seen->page && now - s.peak.at <= PoolHoldMs) peak = std::max(peak, s.peak.pages);
     seen->kept = gamepatch::PoolKeptNext(seen->kept, gamepatch::PoolKeepFor(seen->native, peak), PoolReleaseStep);
     seen->frameMost = std::max(seen->frameMost, frame);
     seen->keptMost = std::max(seen->keptMost, seen->kept);
@@ -830,6 +845,11 @@ uintptr_t PoolAdvanceHook(uintptr_t pool) {
     *cap = seen->kept;
     const uintptr_t result = call(pool);
     *cap = seen->native;
+    uint32_t after = *spares;
+    for (uint32_t i = 0; i < 3; ++i) after += PoolListLength(pool + PoolInFlight + 16 * i);
+    if (before > after) seen->letGo += before - after;
+    seen->totalAfter = after;
+    seen->counted = true;
     SayPools(now);
     return result;
 }

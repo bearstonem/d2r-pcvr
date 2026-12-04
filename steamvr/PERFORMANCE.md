@@ -126,8 +126,21 @@ was not. See `particle_mesh_guard` above. The log line `upload_pool_keep 10 s:
 
 Log: `upload_pool_keep applied`, then every 10 s while a pool keeps more than
 the game would: each pool's page size, the most pages a frame used, the most
-kept spare, and the most in flight. `[game_patches] upload_pool_keep=0`
-written by hand takes it out.
+kept spare, the most in flight, the pages made (and the most in one frame), and
+the pages let go. `[game_patches] upload_pool_keep=0` written by hand takes it
+out.
+
+**One peak for the pools of a page size** (December 3, 20:29). In the 40-55
+monster fights the left eye's pass jumped to 57-107 ms every second or two,
+all inside `Popcorn CollectDrawCalls` (62.7 ms at most, against 4.1 ms on
+average). Page making and mapping (`0xF15590`, `NtGdiDdDDILock2`) and
+destroying (`NtGdiDdDDIDestroyAllocation2`) still cost about 0.5 ms each a pass
+on average. There are three 1.5 MiB pools, and which one a render thread's
+draws use changes from frame to frame. Each kept spares for its own peak of the
+last 4 s, so a pool idle that long met the busy one's load with no spares and
+made 60-odd pages in one pass. The pools of one page size now keep spares for
+the busiest of them. A pool keeps only pages it has had, so this holds pages
+through a fight, not more than the fight used.
 
 ## Game-thread target scans, November 22
 
