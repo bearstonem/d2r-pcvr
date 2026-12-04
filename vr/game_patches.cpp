@@ -748,6 +748,112 @@ void Tally() {
     }
 }
 
+// --- upload_pool_keep ------------------------------------------------------------------------------------------
+// A hook on the upload pools' frame advance (game_patch_signatures.h). While a pool's frames lately needed more
+// pages than it keeps spare, the advance runs with a cap of that many and a quarter more (PoolKeepFor), so the
+// pages wait for the next frame instead of being destroyed and made again; the game's own cap is back as soon as
+// the advance returns. When the frames need fewer again (a fight over), the number kept comes down a few pages an
+// advance and the game frees the rest itself: nothing is held beyond what the frames of the last seconds used.
+Patch poolKeep{"upload_pool_keep"};
+using Fn1 = uintptr_t (*)(uintptr_t);
+std::atomic<bool> poolKeepOn{false};
+Fn1 originalPoolAdvance = nullptr;
+bool poolHookIn = false;
+constexpr uint64_t PoolHoldMs = 4000;         // a frame's pages are kept in mind this long
+constexpr uint32_t PoolReleaseStep = 4;       // spares given back at most an advance
+constexpr uint32_t PoolListLimit = 4096;      // a list longer than this is not walked further
+struct PoolSeen {                             // draw thread only (the renderer's frame start)
+    uintptr_t pool = 0;
+    uint32_t native = 0, kept = 0, page = 0, frameMost = 0, keptMost = 0, inFlightMost = 0;
+    gamepatch::PoolPeak peak;
+};
+PoolSeen poolsSeen[8];
+uint64_t poolSaidAt = 0;
+
+uint32_t PoolListLength(uintptr_t head) noexcept {
+    uint32_t n = 0;
+    for (uintptr_t node = *reinterpret_cast<const uintptr_t*>(head); node && node != head && n < PoolListLimit; ++n)
+        node = *reinterpret_cast<const uintptr_t*>(node);
+    return n;
+}
+
+void SayPools(uint64_t now) {
+    if (now - poolSaidAt < 10000) return;
+    poolSaidAt = now;
+    std::string line;
+    for (PoolSeen& s : poolsSeen) {
+        if (!s.pool || s.keptMost <= s.native) { s.frameMost = s.keptMost = s.inFlightMost = 0; continue; }
+        char part[220];
+        snprintf(part, sizeof part, "%s%.1f MiB pages: a frame used up to %u, up to %u kept spare (the game keeps %u), %u in flight at most",
+                 line.empty() ? "" : "; ", s.page / 1048576.0, s.frameMost, s.keptMost, s.native, s.inFlightMost);
+        line += part;
+        s.frameMost = s.keptMost = s.inFlightMost = 0;
+    }
+    if (!line.empty()) Say("upload_pool_keep 10 s: " + line);
+}
+
+uintptr_t PoolAdvanceHook(uintptr_t pool) {
+    const Fn1 call = Original(originalPoolAdvance);
+    if (!poolKeepOn.load(std::memory_order_relaxed) || pool < 0x10000) return call(pool);
+    auto* cap = reinterpret_cast<uint32_t*>(pool + PoolSpareCap);
+    PoolSeen* seen = nullptr;
+    for (PoolSeen& s : poolsSeen)
+        if (s.pool == pool) { seen = &s; break; }
+    if (!seen)
+        for (PoolSeen& s : poolsSeen)
+            if (!s.pool) {
+                s = {};
+                s.pool = pool;
+                s.native = s.kept = *cap;
+                s.page = *reinterpret_cast<const uint32_t*>(pool + PoolPageSize);
+                seen = &s;
+                break;
+            }
+    // More pools than slots, or a number that is no cap: the game's own advance, untouched.
+    if (!seen || seen->native == 0 || seen->native > 1024) return call(pool);
+    // The pages each of the three frames in flight used (the game changes these lists only in this advance and
+    // in its allocations, which do not run while the renderer starts a frame).
+    uint32_t frame = 0, inFlight = 0;
+    for (uint32_t i = 0; i < 3; ++i) {
+        const uint32_t n = PoolListLength(pool + PoolInFlight + 16 * i);
+        frame = std::max(frame, n);
+        inFlight += n;
+    }
+    const uint64_t now = GetTickCount64();
+    const uint32_t peak = gamepatch::PoolPeakNow(seen->peak, frame, now, PoolHoldMs);
+    seen->kept = gamepatch::PoolKeptNext(seen->kept, gamepatch::PoolKeepFor(seen->native, peak), PoolReleaseStep);
+    seen->frameMost = std::max(seen->frameMost, frame);
+    seen->keptMost = std::max(seen->keptMost, seen->kept);
+    seen->inFlightMost = std::max(seen->inFlightMost, inFlight);
+    *cap = seen->kept;
+    const uintptr_t result = call(pool);
+    *cap = seen->native;
+    SayPools(now);
+    return result;
+}
+
+void ApplyPoolKeep() {
+    if (!poolHookIn) {
+        uint8_t live[sizeof PoolAdvanceSig / 2];
+        uint64_t differs = 0;
+        if (!Holds(PoolAdvanceRva, PoolAdvanceSig, live, differs)) return NotYet(poolKeep, differs);
+        if (!originalPoolAdvance && !HookIn(PoolAdvanceRva, PoolAdvanceSig, PoolAdvanceHookBytes, &PoolAdvanceHook, &originalPoolAdvance))
+            return Refuse(poolKeep, "the hook at RVA " + Hex(PoolAdvanceRva) + " was refused");
+        poolHookIn = true;
+    }
+    poolKeepOn.store(true);
+    poolKeep.state = State::Applied;
+    Say("upload_pool_keep applied: the renderer's upload pools keep the spare pages their frames used in the last seconds instead of destroying "
+        "and re-creating them each frame (a hook at RVA " + Hex(PoolAdvanceRva) + ", " + std::to_string(sizeof PoolAdvanceSig / 2) +
+        " bytes of the game's code proven first); a pool whose frames need no more than it keeps runs as the game has it");
+}
+
+void RemovePoolKeep() {
+    poolKeepOn.store(false);
+    poolKeep.state = State::Off;
+    Say("upload_pool_keep off: its hook stays in the game's code and passes every call through; the pools keep what the game keeps");
+}
+
 // --- all of them ----------------------------------------------------------------------------------------------
 struct Entry { Patch* patch; void (*apply)(); void (*remove)(); };
 const Entry entries[] = {
@@ -759,6 +865,7 @@ const Entry entries[] = {
     {&cullOnce, &ApplyCull, &RemoveCull},
     {&presentOnce, &ApplyPresent, &RemovePresent},
     {&ended, &ApplyEnded, &RemoveEnded},
+    {&poolKeep, &ApplyPoolKeep, &RemovePoolKeep},
 };
 
 std::atomic<bool> dirty{false};       // the settings changed, or something still waits for the game's code
@@ -778,7 +885,8 @@ std::string Summary() {
 
 void Configure(const Wanted& wanted) {
     const bool want[] = {wanted.transparentFilter, wanted.profilerAccounting, wanted.drawDebugNames,
-                         wanted.selectionWalk, wanted.shadowsOnce, wanted.cullOnce, wanted.presentOnce, wanted.effectListenerGuard};
+                         wanted.selectionWalk, wanted.shadowsOnce, wanted.cullOnce, wanted.presentOnce, wanted.effectListenerGuard,
+                         wanted.uploadPoolKeep};
     static_assert(std::size(want) == std::size(entries), "one wish per patch, in the entries' order");
     bool changed = false;
     for (size_t i = 0; i < std::size(entries); ++i)

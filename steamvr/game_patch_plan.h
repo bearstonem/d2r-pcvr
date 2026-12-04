@@ -225,4 +225,27 @@ inline bool LeaSelf(const uint16_t* sig, size_t size, size_t at) noexcept {
     return int64_t(at) + 7 + disp == 0;
 }
 
+// upload_pool_keep (vr/game_patches.cpp): how many spare pages an upload pool keeps at a frame advance. The game
+// keeps `native` (8 for the 1.5 MiB pool) and destroys the rest; a frame that then needs more makes them anew.
+// While frames lately needed up to `framePeak` pages, a quarter more and two are kept, so the next frame finds
+// them; never fewer than the game's own number.
+inline constexpr uint32_t PoolKeepFor(uint32_t native, uint32_t framePeak) noexcept {
+    const uint32_t want = framePeak + framePeak / 4 + 2;
+    return want > native ? want : native;
+}
+// From one advance to the next the number kept goes up at once and down by at most `step`, so the spares of a
+// fight are given back over a few frames after it rather than all in one.
+inline constexpr uint32_t PoolKeptNext(uint32_t kept, uint32_t want, uint32_t step) noexcept {
+    return want >= kept ? want : (kept - want > step ? kept - step : want);
+}
+// A frame's pages lately: the most seen, held for `holdMs` after it was seen, then what the frames use now.
+struct PoolPeak {
+    uint32_t pages = 0;
+    uint64_t at = 0;
+};
+inline uint32_t PoolPeakNow(PoolPeak& peak, uint32_t frame, uint64_t nowMs, uint64_t holdMs) noexcept {
+    if (frame >= peak.pages || nowMs - peak.at > holdMs) { peak.pages = frame; peak.at = nowMs; }
+    return peak.pages;
+}
+
 }  // namespace gamepatch
