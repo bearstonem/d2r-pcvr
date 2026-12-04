@@ -47,6 +47,15 @@ int main() {
     Candidate c[4];
     // West: the first room to the west in the list is farW (not built) - the game stops there, so no west.
     assert(Candidates(layer,mid.at,edges,read,c)==3);
+    // In the game each read is a guarded system call: the room's list and place (2), each neighbour and its
+    // place once (2 x 6), and per direction its key, the table's search (its header and a few keys) and the
+    // entry's edges with its height together. It was the neighbours three times for each of the four directions.
+    int reads=0;
+    const auto counted=[&](uintptr_t a,auto& v){++reads;return m.Get(a,v);};
+    Candidate again[4];
+    assert(Candidates(layer,mid.at,edges,counted,again)==3);
+    assert(reads<=2+2*6+4*(1+1+4+1));
+    for(int d=0;d<4;++d)assert(again[d].have==c[d].have&&again[d].room==c[d].room&&again[d].h==c[d].h);
     assert(!c[West].have);
     assert(c[North].have&&c[North].room==n.at&&c[North].h==5+2-2);       // n's south edge 2, our north 2
     assert(c[East].have&&c[East].room==e.at&&c[East].h==12+4-3);         // e's west edge 4, our east 3

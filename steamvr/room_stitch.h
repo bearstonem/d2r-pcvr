@@ -42,10 +42,19 @@ constexpr int MaxNear=64;
 
 struct Candidate {bool have=false;uintptr_t room=0;int x=0,y=0;float h=0;};
 
+// Fields next to each other are read together: in the game each read is a guarded system call, and the hook runs
+// for every room height the game picks (about 1% of the draw thread in a busy fight, December 3).
+struct Span {uintptr_t data;uint64_t count;};   // a list's data and count, 8 bytes apart
+struct Place {int32_t x,y;};                     // a DRLG room's position
+struct EntryFloor {float edge[4];float height;}; // a table entry's edges W N E S (+0x28) and its height (+0x38)
+static_assert(TableCount==TableData+8&&NearCount==NearData+8&&PosY==PosX+4&&Height==0x38,"the fields read together are neighbours");
+
 // The table entry for a key, as 0x6B7450 finds it (0 when not built). read(address, value&) -> bool.
 template<class Read> uintptr_t Find(uintptr_t layer,uint64_t key,Read read) {
-    uintptr_t data=0;uint64_t count=0;
-    if(!read(layer+TableData,data)||!read(layer+TableCount,count)||!data||count>100000)return 0;
+    Span table{};
+    if(!read(layer+TableData,table))return 0;
+    const uintptr_t data=table.data;const uint64_t count=table.count;
+    if(!data||count>100000)return 0;
     uint64_t lo=0,hi=count;
     while(lo<hi) {
         const uint64_t mid=lo+(hi-lo)/2;uint64_t k=0;
@@ -61,22 +70,30 @@ template<class Read> uintptr_t Find(uintptr_t layer,uint64_t key,Read read) {
 // (W: x less, y equal; N: x equal, y less; E: x more, y equal; S: x equal, y more), if built.
 template<class Read> int Candidates(uintptr_t layer,uintptr_t room,const float edges[4],Read read,Candidate out[4]) {
     for(int d=0;d<4;++d)out[d]={};
-    uintptr_t data=0;uint64_t count=0;int32_t x=0,y=0;
-    if(!read(room+NearData,data)||!read(room+NearCount,count)||!read(room+PosX,x)||!read(room+PosY,y))return 0;
+    Span nearList{};Place at{};
+    if(!read(room+NearData,nearList)||!read(room+PosX,at))return 0;
+    const uintptr_t data=nearList.data;const uint64_t count=nearList.count;const int32_t x=at.x,y=at.y;
     if(!data||count>MaxNear)return 0;
+    // Each neighbour and its place once, for all four directions (they were read again for each).
+    uintptr_t neighbour[MaxNear];Place nearAt[MaxNear];bool usable[MaxNear];
+    for(uint64_t i=0;i<count;++i) {
+        neighbour[i]=0;nearAt[i]={};
+        usable[i]=read(data+i*8,neighbour[i])&&neighbour[i]&&read(neighbour[i]+PosX,nearAt[i]);
+    }
     int found=0;
     for(int d=0;d<4;++d) {
         for(uint64_t i=0;i<count;++i) {
-            uintptr_t nb=0;int32_t nx=0,ny=0;
-            if(!read(data+i*8,nb)||!nb||!read(nb+PosX,nx)||!read(nb+PosY,ny))continue;
+            if(!usable[i])continue;
+            const uintptr_t nb=neighbour[i];const int32_t nx=nearAt[i].x,ny=nearAt[i].y;
             const bool there=d==West?(nx<x&&ny==y):d==North?(nx==x&&ny<y):d==East?(nx>x&&ny==y):(nx==x&&ny>y);
             if(!there)continue;
             uint64_t key=0;
             if(!read(nb+Key,key))break;
             const uintptr_t entry=Find(layer,key,read);
-            float edge=0,h=0;
-            if(entry&&read(entry+FacingEdge[d],edge)&&read(entry+Height,h)&&std::isfinite(edge)&&std::isfinite(h)&&std::isfinite(edges[d])) {
-                out[d]={true,nb,nx,ny,edge-edges[d]+h};++found;
+            EntryFloor floor{};
+            if(entry&&read(entry+0x28,floor)) {
+                const float edge=floor.edge[(FacingEdge[d]-0x28)/4],h=floor.height;
+                if(std::isfinite(edge)&&std::isfinite(h)&&std::isfinite(edges[d])){out[d]={true,nb,nx,ny,edge-edges[d]+h};++found;}
             }
             break;   // the game looks at the first neighbour in each direction only
         }

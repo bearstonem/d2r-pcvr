@@ -291,6 +291,7 @@ add_executable(overlay-view-test overlay_view_test.cpp)
 add_executable(talk-stop-test talk_stop_test.cpp)
 add_executable(sheet-walk-test sheet_walk_test.cpp)
 add_executable(room-stitch-test room_stitch_test.cpp)
+target_compile_options(room-stitch-test PRIVATE -UNDEBUG)   # its checks are assert(): kept in a Release tree
 add_executable(ceiling-top-test ceiling_top_test.cpp)
 add_executable(bone-armor-height-test bone_armor_height_test.cpp)
 add_executable(bone-graft-test bone_graft_test.cpp)
