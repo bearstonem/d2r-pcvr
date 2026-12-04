@@ -244,7 +244,9 @@ uint8_t selectionWas[gamepatch::CallBytes] = {}, selectionNow[gamepatch::CallByt
 void ApplySelection() {
     uint8_t live[sizeof SelectionCallSig / 2];
     uint64_t differs = 0;
-    if (!Holds(SelectionCallRva, SelectionCallSig, live, differs)) return NotYet(selection, differs);
+    // The game's own window test after the call, or D2RLoader 1.4.0's jump in its place.
+    if (!Holds(SelectionCallRva, SelectionCallSig, live, differs) && !Holds(SelectionCallRva, SelectionCallSigLoader, live, differs))
+        return NotYet(selection, differs);
     // Nothing in the function may jump into the middle of the call.
     const uint64_t callRva = SelectionCallRva + SelectionCallAt;
     const uintptr_t function = d2rsig::Addr(SelectionFunctionRva), site = d2rsig::Addr(callRva);

@@ -212,6 +212,21 @@ static void SelectionWalk() {
     assert(next + int64_t(At(live + SelectionCallAt + 1)) == 0xfa8ee0);
     assert(live[SelectionCallAt + 5] == 0x41 && live[SelectionCallAt + 6] == 0x80 && live[SelectionCallAt + 7] == 0x3F && live[SelectionCallAt + 8] == 0x00);
     assert(SelectionCallRva >= SelectionFunctionRva && next < SelectionFunctionEnd);
+    {
+        // D2RLoader 1.4.0: its jump and five NOPs after the call (the bytes in the owner's log, 2026-12-03). The same
+        // arguments and call, so the same patch; the game's own signature does not match it.
+        const uint8_t loader[] = {0x49,0x8B,0x02,0x48,0x8D,0x55,0xB8,0x48,0x89,0x45,0xE8,0x48,0x8D,0x4D,0xC8,0x48,0x8D,0x45,0x50,0x4C,0x89,0x7D,
+            0xB8,0x48,0x89,0x45,0xC0,0xE8,0x98,0x76,0xFF,0xFF,0xE9,0x03,0xD8,0xE7,0x02,0x90,0x90,0x90,0x90,0x90};
+        static_assert(sizeof loader == sizeof SelectionCallSigLoader / 2);
+        assert(SigMatches(loader, SelectionCallSigLoader, sizeof loader) && !SigMatches(loader, SelectionCallSig, sizeof loader));
+        for (size_t i = 0; i < SelectionCallAt + CallBytes; ++i) assert(SelectionCallSigLoader[i] == SelectionCallSig[i]);
+        for (size_t i = 0; i < sizeof loader; ++i) {   // every compared byte is compared
+            if (SelectionCallSigLoader[i] == Any) continue;
+            uint8_t changed[sizeof loader];std::memcpy(changed, loader, sizeof loader);changed[i] ^= 0x01;
+            assert(!SigMatches(changed, SelectionCallSigLoader, sizeof loader));
+        }
+        static_assert(Any == 0x100);
+    }
     const CallNop plan = PlanCallNop(live + SelectionCallAt);
     const uint8_t nop[] = {0x0F, 0x1F, 0x44, 0x00, 0x00};
     assert(plan.ok && !std::memcmp(plan.bytes, nop, sizeof nop) && sizeof plan.bytes == CallBytes);
