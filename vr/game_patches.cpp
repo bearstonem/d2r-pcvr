@@ -1013,6 +1013,80 @@ void RemovePaletteOnce() {
              : "palette_once could NOT be taken out fully: the loader refused a write; its new code passes every call through until the game is closed");
 }
 
+// --- particle_mesh_guard -----------------------------------------------------------------------------------------
+// The particle system's mesh draw loops over a draw's instances, and reads each one's model entry from a list that
+// can be shorter than the instance count (game_patch_signatures.h). Where the game's bounds check fails, it asserts
+// and reads past the list's end (two crashes in busy fights, December 3). With the guard, that branch jumps to a
+// few bytes of new code. They count the cut and leave the loop the way it ends anyway. The instances drawn
+// before are kept; this view leaves out the rest of that one draw for one frame. The count is said every 10 s.
+Patch meshGuard{"particle_mesh_guard"};
+std::atomic<bool> meshGuardOn{false};
+std::atomic<uint32_t> meshCut{0};             // the cave adds to it (lock inc), on whichever thread builds the draw
+uint64_t meshCutAll = 0;                       // draw thread only
+uint8_t* meshCave = nullptr;
+uint8_t meshWas[gamepatch::CallBytes] = {}, meshNow[gamepatch::CallBytes] = {};
+static_assert(sizeof(std::atomic<uint32_t>) == 4 && std::atomic<uint32_t>::is_always_lock_free);
+
+void ApplyMeshGuard() {
+    uint8_t head[sizeof MeshLoopSig / 2], latch[sizeof MeshLatchSig / 2];
+    uint64_t differs = 0;
+    if (!Holds(MeshLoopRva, MeshLoopSig, head, differs) || !Holds(MeshLatchRva, MeshLatchSig, latch, differs)) return NotYet(meshGuard, differs);
+    const uintptr_t function = d2rsig::Addr(PaletteFunctionRva), site = d2rsig::Addr(MeshLoopRva + MeshGuardFailAt),
+                    exit = d2rsig::Addr(MeshLatchRva + MeshExitAt);
+    std::vector<uint8_t> body(size_t(PaletteFunctionEnd - PaletteFunctionRva));
+    if (!function || !site || !exit || !framevr::ReadMemory(body.data(), reinterpret_cast<const void*>(function), body.size()))
+        return NotYet(meshGuard, PaletteFunctionRva);
+    if (gamepatch::BranchesIntoInstruction(body.data(), body.size(), function, site - function, MeshGuardFailBytes))
+        return Refuse(meshGuard, "a jump in the game's function at RVA " + Hex(PaletteFunctionRva) + " may land inside the instruction at RVA " +
+                                     Hex(MeshLoopRva + MeshGuardFailAt));
+    if (!meshCave) {
+        auto* page = static_cast<uint8_t*>(PageNear(site));
+        if (!page) return Refuse(meshGuard, "no free memory within a relative jump of the game's code for the few bytes of new code");
+        const gamepatch::MeshGuardPlan plan = gamepatch::PlanMeshGuard(site, exit, reinterpret_cast<uintptr_t>(page), reinterpret_cast<uintptr_t>(&meshCut));
+        DWORD old = 0;
+        if (!plan.ok) { VirtualFree(page, 0, MEM_RELEASE); return Refuse(meshGuard, "the new code would be out of a relative jump's reach"); }
+        std::memset(page, 0xCC, 0x1000);
+        std::memcpy(page, plan.cave, sizeof plan.cave);
+        if (!VirtualProtect(page, 0x1000, PAGE_EXECUTE_READ, &old)) { VirtualFree(page, 0, MEM_RELEASE); return Refuse(meshGuard, "the new code's page could not be made runnable"); }
+        FlushInstructionCache(GetCurrentProcess(), page, 0x1000);
+        std::memcpy(meshWas, head + MeshGuardFailAt, sizeof meshWas);
+        std::memcpy(meshNow, plan.site, sizeof meshNow);
+        meshCave = page;
+    }
+    if (!d2rsig::Patch(MeshLoopRva + MeshGuardFailAt, meshWas, sizeof meshWas, meshNow, sizeof meshNow))
+        return Refuse(meshGuard, "the loader refused the write at RVA " + Hex(MeshLoopRva + MeshGuardFailAt));
+    meshGuardOn.store(true);
+    meshGuard.state = State::Applied;
+    Say("particle_mesh_guard applied: where the particle system's mesh draw would read an instance's model entry past the end of its list "
+        "(the game's bounds check fails and only asserts), the draw's loop ends there instead (a jump at RVA " + Hex(MeshLoopRva + MeshGuardFailAt) +
+        " to a few bytes of new code; " + std::to_string(sizeof head + sizeof latch) + " bytes of the game's code proven first). Each cut is counted here every 10 s");
+}
+
+void RemoveMeshGuard() {
+    meshGuardOn.store(false);
+    if (d2rsig::Patch(MeshLoopRva + MeshGuardFailAt, meshNow, sizeof meshNow, meshWas, sizeof meshWas)) {
+        meshGuard.state = State::Off;
+        Say("particle_mesh_guard taken out: the game's own bytes are back at RVA " + Hex(MeshLoopRva + MeshGuardFailAt));
+    } else {
+        meshGuard.state = State::Refused;
+        Say("particle_mesh_guard could NOT be taken out: the loader refused the write at RVA " + Hex(MeshLoopRva + MeshGuardFailAt) + "; it stays in until the game is closed");
+    }
+}
+
+void SayMeshGuard(uint64_t now) {
+    static uint64_t saidAt = 0;
+    if (now - saidAt < 10000) return;
+    saidAt = now;
+    const uint32_t cut = meshCut.exchange(0);
+    if (!cut) return;   // most sessions never have one
+    meshCutAll += cut;
+    char text[300];
+    snprintf(text, sizeof text, "particle_mesh_guard 10 s: %u particle mesh draws ended at the end of their instance list instead of reading past it "
+             "(each one a read the game would make out of bounds - a crash when that memory holds no model entry; %llu this session)", cut,
+             static_cast<unsigned long long>(meshCutAll));
+    Say(text);
+}
+
 // --- all of them ----------------------------------------------------------------------------------------------
 struct Entry { Patch* patch; void (*apply)(); void (*remove)(); };
 const Entry entries[] = {
@@ -1026,6 +1100,7 @@ const Entry entries[] = {
     {&ended, &ApplyEnded, &RemoveEnded},
     {&poolKeep, &ApplyPoolKeep, &RemovePoolKeep},
     {&paletteOnce, &ApplyPaletteOnce, &RemovePaletteOnce},
+    {&meshGuard, &ApplyMeshGuard, &RemoveMeshGuard},
 };
 
 std::atomic<bool> dirty{false};       // the settings changed, or something still waits for the game's code
@@ -1046,7 +1121,7 @@ std::string Summary() {
 void Configure(const Wanted& wanted) {
     const bool want[] = {wanted.transparentFilter, wanted.profilerAccounting, wanted.drawDebugNames,
                          wanted.selectionWalk, wanted.shadowsOnce, wanted.cullOnce, wanted.presentOnce, wanted.effectListenerGuard,
-                         wanted.uploadPoolKeep, wanted.paletteOnce};
+                         wanted.uploadPoolKeep, wanted.paletteOnce, wanted.particleMeshGuard};
     static_assert(std::size(want) == std::size(entries), "one wish per patch, in the entries' order");
     bool changed = false;
     for (size_t i = 0; i < std::size(entries); ++i)
@@ -1081,6 +1156,7 @@ void BetweenFrames() {
     if (presentOn.load(std::memory_order_relaxed)) PresentWatch();
     if (shadowsOn.load(std::memory_order_relaxed) || cullOn.load(std::memory_order_relaxed) || presentOn.load(std::memory_order_relaxed) ||
         endedOn.load(std::memory_order_relaxed)) Tally();
+    if (meshGuardOn.load(std::memory_order_relaxed)) SayMeshGuard(GetTickCount64());
     if (!dirty.load(std::memory_order_relaxed)) return;
     if (!configured.load()) return;
     const bool look = firstFrame || frames++ % LookEvery == 0;   // what waits for the game's code: not every frame

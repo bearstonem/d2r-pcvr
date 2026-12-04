@@ -53,6 +53,7 @@ static void Signatures() {
         {EndedCallerSig, sizeof EndedCallerSig / 2},
         {PoolAdvanceSig, sizeof PoolAdvanceSig / 2},
         {PaletteStretchSig, sizeof PaletteStretchSig / 2},
+        {MeshLoopSig, sizeof MeshLoopSig / 2}, {MeshLatchSig, sizeof MeshLatchSig / 2},
     };
     for (const auto& s : all) {
         uint8_t bytes[160];
@@ -518,10 +519,48 @@ static void PaletteOnce() {
     assert(!PlanPalette(allocSite, fillSite, allocSite + 0x90000000ull, allocate, fill).ok);
 }
 
+// particle_mesh_guard: the loop's head and latch as the fingerprints hold them, and the jump and cave it writes.
+static void MeshGuard() {
+    using namespace gamepatches::abi;
+    uint8_t h[sizeof MeshLoopSig / 2], l[sizeof MeshLatchSig / 2];
+    for (size_t i = 0; i < sizeof h; ++i) h[i] = uint8_t(MeshLoopSig[i]);
+    for (size_t i = 0; i < sizeof l; ++i) l[i] = uint8_t(MeshLatchSig[i]);
+    // The bounds check: cmp rdi, [rbp+0x3a8]; jb past the failing branch, to the read of the list.
+    const uint8_t check[] = {0x48, 0x3B, 0xBD, 0xA8, 0x03, 0x00, 0x00, 0x72};
+    assert(std::memcmp(h + MeshGuardFailAt - 9, check, sizeof check) == 0);
+    const uint32_t read = MeshGuardFailAt + int8_t(h[MeshGuardFailAt - 1]);
+    const uint8_t load[] = {0x48, 0x8B, 0x85, 0xA0, 0x03, 0x00, 0x00, 0x48, 0x8B, 0x0C, 0xC8};   // mov rax, [rbp+0x3a0]; mov rcx, [rax+rcx*8]
+    assert(read + 5 + sizeof load <= sizeof h && std::memcmp(h + read + 5, load, sizeof load) == 0);
+    // The failing branch begins with the 5-byte lea the jump replaces, and the game's assertion call follows it.
+    const uint8_t lea[] = {0x48, 0x8D, 0x44, 0x24, 0x58};
+    static_assert(MeshGuardFailBytes == sizeof lea && MeshGuardFailBytes == CallBytes);
+    assert(std::memcmp(h + MeshGuardFailAt, lea, sizeof lea) == 0 && h[read - 10] == 0xE8 && h[read - 1] == 0xCC);
+    // Only the jb and the je over int3 land in the branch's stretch; nothing lands inside the lea.
+    assert(BranchesIntoInstruction(h, sizeof h, MeshLoopRva, MeshGuardFailAt, MeshGuardFailBytes) == 0);
+    // The latch compares the index with [r14+0x1c8] and goes back to the head; the exit follows it.
+    const uint8_t latch[] = {0x49, 0x3B, 0xBE, 0xC8, 0x01, 0x00, 0x00, 0x0F, 0x82};
+    assert(std::memcmp(l + MeshExitAt - 6 - 7, latch, sizeof latch) == 0);
+    assert(MeshLatchRva + MeshExitAt + At(l + MeshExitAt - 4) == MeshLoopRva);
+    assert(l[MeshExitAt] == 0x44 && l[MeshExitAt + 1] == 0x0F && l[MeshExitAt + 2] == 0x28);   // movaps xmm9, ...
+    // The plan: the site jumps to the cave; the cave counts and jumps to the exit.
+    const uint64_t site = 0x141036750 + MeshGuardFailAt, exit = 0x1410372C1 + MeshExitAt, cave = 0x141100000, counter = 0x7FF812340040;
+    const MeshGuardPlan p = PlanMeshGuard(site, exit, cave, counter);
+    assert(p.ok && p.site[0] == 0xE9 && site + CallBytes + At(p.site + 1) == cave);
+    uint64_t imm = 0;
+    std::memcpy(&imm, p.cave + 2, 8);
+    assert(p.cave[0] == 0x48 && p.cave[1] == 0xB8 && imm == counter);
+    assert(p.cave[10] == 0xF0 && p.cave[11] == 0xFF && p.cave[12] == 0x00);
+    assert(p.cave[MeshGuardJumpAt] == 0xE9 && cave + MeshGuardJumpAt + 5 + At(p.cave + MeshGuardJumpAt + 1) == exit);
+    assert(p.cave[MeshGuardJumpAt + 5] == 0xCC && p.cave[MeshGuardCaveBytes - 1] == 0xCC);
+    // Out of a relative jump's reach: nothing.
+    assert(!PlanMeshGuard(site, exit, site + 0x90000000ull, counter).ok);
+}
+
 int main() {
     Signatures();
     PoolKeep();
     PaletteOnce();
+    MeshGuard();
     EffectEnded();
     SelectionWalk();
     ShadowPasses();

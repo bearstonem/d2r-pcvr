@@ -8,6 +8,8 @@
 // present_once (off unless written by hand; PERFORMANCE.md "One present a pair") holds back the first pass's desktop Present.
 // effect_listener_guard is no render change but a guard against a crash in the game's own effect code: a hook that
 // does not call the game's effect-ended listener for a handle that holds no effect (game_patch_signatures.h).
+// particle_mesh_guard is another crash guard: the particle system's mesh draw ends its loop where the game would
+// read an instance's model entry past the end of its list.
 //
 // A patch goes in, and comes out, only in BetweenFrames: on the thread that draws, before a frame's first eye
 // pass, when the game's render tasks of the frame before have all ended and no thread is in the code that
@@ -31,6 +33,8 @@ struct Wanted {
     bool uploadPoolKeep = true;       // [game_patches] upload_pool_keep
     // On for every install: the second eye takes the first's skinned bone blocks (owner 2026-12-03, busy fights).
     bool paletteOnce = true;          // [game_patches] palette_once
+    // On for every install: a crash guard - both busy-fight crashes of 2026-12-03 read past the particle mesh draw's list.
+    bool particleMeshGuard = true;    // [game_patches] particle_mesh_guard
 };
 
 // From the settings, on any thread, as often as they are read. The first call says what is wanted in the log.

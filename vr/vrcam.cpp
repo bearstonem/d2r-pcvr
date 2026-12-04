@@ -1642,6 +1642,7 @@ void LoadSettings() {
         patches.effectListenerGuard = IniB(L"game_patches", L"effect_listener_guard", true);   // a crash guard, not a render change (game_patches.h)
         patches.uploadPoolKeep = IniB(L"game_patches", L"upload_pool_keep", true);   // particle upload pages kept through fights (PERFORMANCE.md)
         patches.paletteOnce = IniB(L"game_patches", L"palette_once", true);   // the second eye takes the first's bone blocks (PERFORMANCE.md)
+        patches.particleMeshGuard = IniB(L"game_patches", L"particle_mesh_guard", true);   // a crash guard (game_patches.h)
         gamepatches::Configure(patches);
     }
     g_set.gameHeightFog.store(IniB(L"render", L"game_height_fog", false));

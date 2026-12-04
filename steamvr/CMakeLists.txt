@@ -224,6 +224,7 @@ target_sources(d2rl-pcvr PRIVATE draw_sampler_capture.cpp ${ROOT}/vr/render_task
 target_sources(d2rl-pcvr PRIVATE ${ROOT}/vr/game_patches.cpp)   # [game_patches]: small changes to the game's render code, each with a switch
 add_executable(cull-volume-test cull_volume_test.cpp)   # [game_patches] cull_once: one cull volume for both eyes, and the second eye proven inside it
 add_executable(game-patch-plan-test game_patch_plan_test.cpp)   # fingerprints with bytes left out; the bytes a patch writes for given addresses
+target_compile_options(game-patch-plan-test PRIVATE -UNDEBUG)   # its checks are assert(): kept in a Release tree
 add_executable(draw-sampler-test draw_sampler_test.cpp draw_sampler_capture.cpp)   # the tables from made-up samples and task records; live captures of a busy, a waiting and a lock-taking thread
 target_include_directories(draw-sampler-test PRIVATE ${ROOT}/vr)   # the render task fingerprints
 target_link_libraries(draw-sampler-test PRIVATE framevr-runtime)
