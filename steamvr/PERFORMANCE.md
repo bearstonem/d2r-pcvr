@@ -79,6 +79,20 @@ before, at 40-45 pairs a second. The owner saw nothing wrong in either eye. The
 game crashed later in the fight, in the particle mesh list read that
 `particle_mesh_guard` (above) now guards.
 
+**No lock, and no sharing within a pass** (December 3, 20:10, a draw-sampler
+capture at 21-27 pairs a second). The table's one lock cost about 0.7 ms a
+pass: `RtlReleaseSRWLockShared` and the hook's own probe were 0.4-0.8 ms of
+Popcorn's 5.4 ms on the left eye, with several render threads on one lock word.
+The table now takes none: a first pass claims a slot with one
+compare-and-swap and publishes it with a release store, and a second pass only
+reads. Its counts are each thread's own, handed on 64 at a time.
+
+A build that also let draws of the same pass share one block (the same object
+and bone set asked for again) found none: 0 of about 4,000 blocks a pass, in
+both eyes. Each block is a different object's or sub-mesh's (monsters, corpses,
+the hero and effect meshes all go through Popcorn's collect), so that idea was
+dropped.
+
 ## upload_pool_keep: busy fights, December 3
 
 **The fault.** Fights in Bloody Foothills (level 110, 20-55 monsters, D2RLoader

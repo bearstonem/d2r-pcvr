@@ -873,17 +873,31 @@ PaletteFillFn paletteFill = nullptr;
 uint8_t* paletteCave = nullptr;
 uint8_t paletteAllocWas[gamepatch::CallBytes] = {}, paletteAllocNow[gamepatch::CallBytes] = {};
 uint8_t paletteFillWas[gamepatch::CallBytes] = {}, paletteFillNow[gamepatch::CallBytes] = {};
+// The table takes no lock: the passes' render tasks run on several threads at once, about 4,000 blocks a pass in a
+// big fight, and one lock for them all cost about 0.7 ms a pass (draw sampler, December 3). A first pass only adds:
+// each block claims a free slot (`claim`, one compare-and-swap; the slots of one pair are distinct objects, so
+// threads seldom meet), writes it, then publishes it (`pair`, a release store). A second pass only reads, after the
+// first pass's render tasks have all ended, and takes a slot whose `pair` is this pair's.
 constexpr size_t PaletteSlots = size_t(1) << 14, PaletteProbe = 32, PaletteDesc = 24;
 struct PaletteEntry {                         // a first pass's block for an object and bone set; `pair` 0: never
     uintptr_t object = 0;
-    uint32_t index = 0, pair = 0;
+    uint32_t index = 0;
+    std::atomic<uint32_t> claim{0};           // the pair whose first pass took the slot
+    std::atomic<uint32_t> pair{0};            // the pair whose entry is written in full
     uint8_t desc[PaletteDesc] = {};           // what the allocation returned: the block's place, address and size
 };
 PaletteEntry paletteTable[PaletteSlots];
-SRWLOCK paletteLock = SRWLOCK_INIT;           // the passes' render tasks run on several threads at once
 std::atomic<uint32_t> palettePair{0};         // the pair now; a new one at each first pass
 thread_local bool paletteTaken = false;       // this thread's last allocation came from the first pass: no fill
-std::atomic<uint32_t> paletteReused{0}, paletteOwn{0}, paletteKept{0}, paletteFull{0};
+// Counts: each thread adds to its own and hands them on 64 at a time, not one shared counter per block.
+enum PaletteCount { PaletteReused, PaletteOwn, PaletteKept, PaletteFull, PaletteCounts };
+std::atomic<uint32_t> paletteCounts[PaletteCounts] = {};
+thread_local uint32_t paletteLocal[PaletteCounts] = {};
+void PaletteAdd(PaletteCount which) noexcept {
+    if (++paletteLocal[which] < 64) return;
+    paletteCounts[which].fetch_add(paletteLocal[which], std::memory_order_relaxed);
+    paletteLocal[which] = 0;
+}
 uint64_t paletteSaidAt = 0;
 
 size_t PaletteHash(uintptr_t object, uint32_t index) noexcept {
@@ -900,22 +914,17 @@ uintptr_t PaletteAllocHook(uintptr_t pool, uintptr_t out, uintptr_t object, uint
     const uint32_t pair = palettePair.load(std::memory_order_relaxed);
     const size_t home = PaletteHash(object, index);
     if (pass == gamepatch::Pass::Second) {
-        bool found = false;
-        uint8_t desc[PaletteDesc];
-        AcquireSRWLockShared(&paletteLock);
         for (size_t i = 0; i < PaletteProbe; ++i) {
             const PaletteEntry& e = paletteTable[(home + i) & (PaletteSlots - 1)];
-            if (e.pair != pair) break;                              // the end of this pair's entries here
-            if (e.object == object && e.index == index) { std::memcpy(desc, e.desc, sizeof desc); found = true; break; }
+            if (e.pair.load(std::memory_order_acquire) != pair) break;   // the end of this pair's entries here
+            if (e.object == object && e.index == index) {
+                std::memcpy(reinterpret_cast<void*>(out), e.desc, PaletteDesc);
+                paletteTaken = true;
+                PaletteAdd(PaletteReused);
+                return out;
+            }
         }
-        ReleaseSRWLockShared(&paletteLock);
-        if (found) {
-            std::memcpy(reinterpret_cast<void*>(out), desc, sizeof desc);
-            paletteTaken = true;
-            paletteReused.fetch_add(1, std::memory_order_relaxed);
-            return out;
-        }
-        paletteOwn.fetch_add(1, std::memory_order_relaxed);
+        PaletteAdd(PaletteOwn);
         return paletteAllocate(pool, out, PaletteBytes, PaletteAlign, extra);
     }
     const uintptr_t made = paletteAllocate(pool, out, PaletteBytes, PaletteAlign, extra);
@@ -926,17 +935,19 @@ uintptr_t PaletteAllocHook(uintptr_t pool, uintptr_t out, uintptr_t object, uint
     std::memcpy(&address, desc + 8, 8);
     std::memcpy(&size, desc + 20, 4);
     if (!address || size != PaletteBytes) return made;              // a block the game could not give: never offered again
-    bool kept = false;
-    AcquireSRWLockExclusive(&paletteLock);
     for (size_t i = 0; i < PaletteProbe; ++i) {
         PaletteEntry& e = paletteTable[(home + i) & (PaletteSlots - 1)];
-        if (e.pair == pair && (e.object != object || e.index != index)) continue;
-        if (e.pair != pair) { e.object = object; e.index = index; e.pair = pair; std::memcpy(e.desc, desc, sizeof desc); }
-        kept = true;                                                // the first block for it stays: the same bones
-        break;
+        uint32_t was = e.claim.load(std::memory_order_relaxed);
+        if (was == pair || !e.claim.compare_exchange_strong(was, pair, std::memory_order_acquire, std::memory_order_relaxed))
+            continue;                                               // this pair's already, or just taken by another thread
+        e.object = object;
+        e.index = index;
+        std::memcpy(e.desc, desc, sizeof desc);
+        e.pair.store(pair, std::memory_order_release);
+        PaletteAdd(PaletteKept);
+        return made;
     }
-    ReleaseSRWLockExclusive(&paletteLock);
-    (kept ? paletteKept : paletteFull).fetch_add(1, std::memory_order_relaxed);
+    PaletteAdd(PaletteFull);                                        // no slot free near its place: the second eye makes its own
     return made;
 }
 
@@ -948,7 +959,8 @@ void PaletteFillHook(uintptr_t object, uint32_t index, uintptr_t block, uintptr_
 void SayPalettes(uint64_t now) {
     if (now - paletteSaidAt < 10000) return;
     paletteSaidAt = now;
-    const uint32_t reused = paletteReused.exchange(0), own = paletteOwn.exchange(0), kept = paletteKept.exchange(0), full = paletteFull.exchange(0);
+    const uint32_t reused = paletteCounts[PaletteReused].exchange(0), own = paletteCounts[PaletteOwn].exchange(0),
+                   kept = paletteCounts[PaletteKept].exchange(0), full = paletteCounts[PaletteFull].exchange(0);
     if (!reused && !own && !full) return;
     char text[300];
     snprintf(text, sizeof text, "palette_once 10 s: %u bone blocks the second eye took from the first (%.0f MiB of upload not taken again), %u made "
