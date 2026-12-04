@@ -140,8 +140,43 @@ was not. See `particle_mesh_guard` above. The log line `upload_pool_keep 10 s:
 
 Log: `upload_pool_keep applied`, then every 10 s while a pool keeps more than
 the game would: each pool's page size, the most pages a frame used, the most
-kept spare, and the most in flight. `[game_patches] upload_pool_keep=0`
-written by hand takes it out.
+kept spare, the most in flight, the pages made (and the most in one frame), and
+the pages let go. `[game_patches] upload_pool_keep=0` written by hand takes it
+out.
+
+**One peak for the pools of a page size** (December 3, 20:29). In the 40-55
+monster fights the left eye's pass jumped to 57-107 ms every second or two,
+all inside `Popcorn CollectDrawCalls` (62.7 ms at most, against 4.1 ms on
+average). Page making and mapping (`0xF15590`, `NtGdiDdDDILock2`) and
+destroying (`NtGdiDdDDIDestroyAllocation2`) still cost about 0.5 ms each a pass
+on average. There are three 1.5 MiB pools, and which one a render thread's
+draws use changes from frame to frame. Each kept spares for its own peak of the
+last 4 s, so a pool idle that long met the busy one's load with no spares and
+made 60-odd pages in one pass. The pools of one page size now keep spares for
+the busiest of them. A pool keeps only pages it has had, so this holds pages
+through a fight, not more than the fight used.
+
+**Two frames, and pages made ahead** (December 3, 20:41, 41-46 monsters).
+The count of pages made showed that one shared peak was not enough. The busiest
+pool made 967 pages and let 908 go in 10 s, up to 55 in one frame, while it kept
+89 spares and its frames used about 70. A page stays in flight for three frames,
+and the busy draws land in a different pool from pair to pair. When the same
+pool draws the busy left eye of two pairs running, the first one's 70 pages are
+still in flight, so it owns about twice a frame's pages for a moment. A cap of
+one frame and a quarter let the second set go a few frames later, and it was
+made again the next time. That caused 15 hitches of 56-115 ms in 40 s.
+
+Now a busy pool keeps two frames' pages, a quarter and two (`PoolKeepFor`).
+With `upload_pool_ahead`, a pool that drew busy frames in the last 30 s makes
+those pages ahead, one per advance, until it owns that many. It does this
+through the game's own page call (`0xF15590`, proven with the creation path
+that links the new node nowhere): the spare list is set aside so the call makes
+a page, then the page goes to the end of the spares. A fight that grows then
+finds its pages made over a second or two instead of dozens in one pass. Two
+busy pools at 70 pages a frame own up to about 160 pages each (240 MiB), the
+same pages the game's own frames held at the worst moment, kept through the
+fight and let go a few per advance after it.
+`[game_patches] upload_pool_ahead=0` turns off making ahead.
 
 ## Game-thread target scans, November 22
 

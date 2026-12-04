@@ -31,6 +31,8 @@ struct Wanted {
     bool effectListenerGuard = true;  // [game_patches] effect_listener_guard
     // On for every install: busy fights re-created the particle upload pages every frame (owner 2026-12-03).
     bool uploadPoolKeep = true;       // [game_patches] upload_pool_keep
+    // A mode of upload_pool_keep: busy pools make the pages they keep one an advance, not dozens in one pass (owner 2026-12-03).
+    bool uploadPoolAhead = true;      // [game_patches] upload_pool_ahead
     // On for every install: the second eye takes the first's skinned bone blocks (owner 2026-12-03, busy fights).
     bool paletteOnce = true;          // [game_patches] palette_once
     // On for every install: a crash guard - both busy-fight crashes of 2026-12-03 read past the particle mesh draw's list.
