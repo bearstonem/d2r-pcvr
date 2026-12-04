@@ -751,17 +751,23 @@ void Tally() {
 }
 
 // --- upload_pool_keep ------------------------------------------------------------------------------------------
-// A hook on the upload pools' frame advance (game_patch_signatures.h). While a pool's frames lately needed more
-// pages than it keeps spare, the advance runs with a cap of that many and a quarter more (PoolKeepFor), so the
-// pages wait for the next frame instead of being destroyed and made again; the game's own cap is back as soon as
-// the advance returns. When the frames need fewer again (a fight over), the number kept comes down a few pages an
-// advance and the game frees the rest itself: nothing is held beyond what the frames of the last seconds used.
+// A hook on the upload pools' frame advance (game_patch_signatures.h). While the pools' frames lately needed more
+// pages than they keep spare, the advance runs with a cap of two such frames and a quarter more (PoolKeepFor), so
+// the pages wait for the next frames instead of being destroyed and made again; the game's own cap is back as soon
+// as the advance returns. A busy pool also makes those pages ahead, one an advance (upload_pool_ahead). When the
+// frames need fewer again (a fight over), the number kept comes down a few pages an advance and the game frees the
+// rest itself: nothing is held beyond what the frames of the last seconds asked for.
 Patch poolKeep{"upload_pool_keep"};
 using Fn1 = uintptr_t (*)(uintptr_t);
 std::atomic<bool> poolKeepOn{false};
 Fn1 originalPoolAdvance = nullptr;
 bool poolHookIn = false;
 constexpr uint64_t PoolHoldMs = 4000;         // a frame's pages are kept in mind this long
+// upload_pool_ahead: a pool that drew busy frames in the last 30 s makes one page an advance, onto its spare list,
+// while it owns fewer than it keeps (the game's own page call with the spare list set aside, so it makes one).
+std::atomic<bool> poolAheadOn{true};
+Fn1 poolGetPage = nullptr;                    // 0xf15590 once its bytes are proven; null: nothing made ahead
+constexpr uint64_t PoolBusyMs = 30000;
 constexpr uint32_t PoolReleaseStep = 4;       // spares given back at most an advance
 constexpr uint32_t PoolListLimit = 4096;      // a list longer than this is not walked further
 struct PoolSeen {                             // draw thread only (the renderer's frame start)
@@ -771,7 +777,34 @@ struct PoolSeen {                             // draw thread only (the renderer'
     // The pool's pages (in flight and spare) after its last advance; what the frames since made, and what an advance let go.
     uint32_t totalAfter = 0, made = 0, madeMost = 0, letGo = 0;
     bool counted = false;
+    uint64_t busyAt = 0;                       // when one of its frames last drew busy (gamepatch::PoolBusy)
+    uint32_t ahead = 0;                        // pages made ahead in these 10 s
 };
+
+// One new page onto the pool's spare list, made by the game's own page call (game_patch_signatures.h): the spare list
+// is set aside empty for the call, so the call makes a page instead of taking one, and is put back as it was; the
+// new node, linked to itself, goes to the list's end as the advance links a retired page. The draw thread, in the
+// frame advance, when nothing takes pages from the pool (the game's advance changes the same list there). 0: none.
+uintptr_t PoolMakeSpare(uintptr_t pool) {
+    auto* head = reinterpret_cast<uintptr_t*>(pool + PoolSpares);   // [0] the first node, [1] the last
+    auto* count = reinterpret_cast<uint32_t*>(pool + PoolSpareCount);
+    const uintptr_t sentinel = pool + PoolSpares, first = head[0], last = head[1];
+    const uint32_t had = *count;
+    head[0] = head[1] = sentinel;
+    *count = 0;
+    const uintptr_t page = poolGetPage(pool);
+    head[0] = first;                                                  // the spares' own links were never changed
+    head[1] = last;
+    *count = had;
+    if (!page) return 0;
+    auto* node = reinterpret_cast<uintptr_t*>(page);
+    node[0] = sentinel;
+    node[1] = last;
+    reinterpret_cast<uintptr_t*>(last)[0] = page;                     // the sentinel itself when the list was empty
+    head[1] = page;
+    ++*count;
+    return page;
+}
 PoolSeen poolsSeen[8];
 uint64_t poolSaidAt = 0;
 
@@ -787,13 +820,16 @@ void SayPools(uint64_t now) {
     poolSaidAt = now;
     std::string line;
     for (PoolSeen& s : poolsSeen) {
-        if (!s.pool || (s.keptMost <= s.native && !s.made)) { s.frameMost = s.keptMost = s.inFlightMost = s.made = s.madeMost = s.letGo = 0; continue; }
-        char part[300];
+        if (!s.pool || (s.keptMost <= s.native && !s.made && !s.ahead)) {
+            s.frameMost = s.keptMost = s.inFlightMost = s.made = s.madeMost = s.letGo = s.ahead = 0;
+            continue;
+        }
+        char part[340];
         snprintf(part, sizeof part, "%s%.1f MiB pages: a frame used up to %u, up to %u kept spare (the game keeps %u), %u in flight at most, "
-                 "%u made (at most %u in one frame), %u let go", line.empty() ? "" : "; ", s.page / 1048576.0, s.frameMost, s.keptMost,
-                 s.native, s.inFlightMost, s.made, s.madeMost, s.letGo);
+                 "%u made by frames (at most %u in one frame), %u made ahead, %u let go", line.empty() ? "" : "; ", s.page / 1048576.0,
+                 s.frameMost, s.keptMost, s.native, s.inFlightMost, s.made, s.madeMost, s.ahead, s.letGo);
         line += part;
-        s.frameMost = s.keptMost = s.inFlightMost = s.made = s.madeMost = s.letGo = 0;
+        s.frameMost = s.keptMost = s.inFlightMost = s.made = s.madeMost = s.letGo = s.ahead = 0;
     }
     if (!line.empty()) Say("upload_pool_keep 10 s: " + line);
 }
@@ -848,6 +884,14 @@ uintptr_t PoolAdvanceHook(uintptr_t pool) {
     uint32_t after = *spares;
     for (uint32_t i = 0; i < 3; ++i) after += PoolListLength(pool + PoolInFlight + 16 * i);
     if (before > after) seen->letGo += before - after;
+    // A pool that draws busy frames makes the pages it keeps before a frame needs them: one an advance, so a fight
+    // that grows does not make dozens in one pass.
+    if (gamepatch::PoolBusy(frame, peak)) seen->busyAt = now;
+    if (poolGetPage && poolAheadOn.load(std::memory_order_relaxed) && seen->busyAt && now - seen->busyAt <= PoolBusyMs &&
+        after < seen->kept && PoolMakeSpare(pool)) {
+        ++after;
+        ++seen->ahead;
+    }
     seen->totalAfter = after;
     seen->counted = true;
     SayPools(now);
@@ -862,12 +906,23 @@ void ApplyPoolKeep() {
         if (!originalPoolAdvance && !HookIn(PoolAdvanceRva, PoolAdvanceSig, PoolAdvanceHookBytes, &PoolAdvanceHook, &originalPoolAdvance))
             return Refuse(poolKeep, "the hook at RVA " + Hex(PoolAdvanceRva) + " was refused");
         poolHookIn = true;
+        // The page call, for making pages ahead: only once its three stretches are what this mod knows.
+        uint8_t get[sizeof PoolGetPageSig / 2], make[sizeof PoolMakeSig / 2], end[sizeof PoolPageEndSig / 2];
+        uint64_t pageDiffers = 0;
+        if (Holds(PoolGetPageRva, PoolGetPageSig, get, pageDiffers) && Holds(PoolMakeRva, PoolMakeSig, make, pageDiffers) &&
+            Holds(PoolPageEndRva, PoolPageEndSig, end, pageDiffers))
+            poolGetPage = reinterpret_cast<Fn1>(d2rsig::Addr(PoolGetPageRva));
+        else
+            Say("upload_pool_ahead off: the bytes of the pool's page call differ at RVA " + Hex(pageDiffers) + "; pages are made as the frames ask");
     }
     poolKeepOn.store(true);
     poolKeep.state = State::Applied;
     Say("upload_pool_keep applied: the renderer's upload pools keep the spare pages their frames used in the last seconds instead of destroying "
         "and re-creating them each frame (a hook at RVA " + Hex(PoolAdvanceRva) + ", " + std::to_string(sizeof PoolAdvanceSig / 2) +
-        " bytes of the game's code proven first); a pool whose frames need no more than it keeps runs as the game has it");
+        " bytes of the game's code proven first); a pool whose frames need no more than it keeps runs as the game has it" +
+        std::string(poolGetPage ? "; a pool that draws busy frames makes the pages it keeps ahead, one an advance (upload_pool_ahead; "
+                                  "the game's page call at RVA " + Hex(PoolGetPageRva) + " proven first)"
+                                : ""));
 }
 
 void RemovePoolKeep() {
@@ -1143,6 +1198,9 @@ void Configure(const Wanted& wanted) {
                          wanted.selectionWalk, wanted.shadowsOnce, wanted.cullOnce, wanted.presentOnce, wanted.effectListenerGuard,
                          wanted.uploadPoolKeep, wanted.paletteOnce, wanted.particleMeshGuard};
     static_assert(std::size(want) == std::size(entries), "one wish per patch, in the entries' order");
+    if (poolAheadOn.exchange(wanted.uploadPoolAhead) != wanted.uploadPoolAhead || !configured.load())
+        Say(std::string("[game_patches] upload_pool_ahead=") + (wanted.uploadPoolAhead ? "1: busy upload pools make the pages they keep ahead"
+                                                                                       : "0: upload pools make pages only as the frames ask"));
     bool changed = false;
     for (size_t i = 0; i < std::size(entries); ++i)
         if (entries[i].patch->wanted.exchange(want[i]) != want[i]) changed = true;

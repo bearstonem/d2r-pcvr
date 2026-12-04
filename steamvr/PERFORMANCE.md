@@ -142,6 +142,28 @@ made 60-odd pages in one pass. The pools of one page size now keep spares for
 the busiest of them. A pool keeps only pages it has had, so this holds pages
 through a fight, not more than the fight used.
 
+**Two frames, and pages made ahead** (December 3, 20:41, 41-46 monsters).
+The count of pages made showed that one shared peak was not enough. The busiest
+pool made 967 pages and let 908 go in 10 s, up to 55 in one frame, while it kept
+89 spares and its frames used about 70. A page stays in flight for three frames,
+and the busy draws land in a different pool from pair to pair. When the same
+pool draws the busy left eye of two pairs running, the first one's 70 pages are
+still in flight, so it owns about twice a frame's pages for a moment. A cap of
+one frame and a quarter let the second set go a few frames later, and it was
+made again the next time. That caused 15 hitches of 56-115 ms in 40 s.
+
+Now a busy pool keeps two frames' pages, a quarter and two (`PoolKeepFor`).
+With `upload_pool_ahead`, a pool that drew busy frames in the last 30 s makes
+those pages ahead, one per advance, until it owns that many. It does this
+through the game's own page call (`0xF15590`, proven with the creation path
+that links the new node nowhere): the spare list is set aside so the call makes
+a page, then the page goes to the end of the spares. A fight that grows then
+finds its pages made over a second or two instead of dozens in one pass. Two
+busy pools at 70 pages a frame own up to about 160 pages each (240 MiB), the
+same pages the game's own frames held at the worst moment, kept through the
+fight and let go a few per advance after it.
+`[game_patches] upload_pool_ahead=0` turns off making ahead.
+
 ## Game-thread target scans, November 22
 
 The November 22 SteamVR session on game build 3.4.95041 recorded about 21

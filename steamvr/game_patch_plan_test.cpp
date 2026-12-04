@@ -51,7 +51,8 @@ static void Signatures() {
         {PresentTargetSig, sizeof PresentTargetSig / 2},
         {EndedSig, sizeof EndedSig / 2}, {EndedSiblingSig, sizeof EndedSiblingSig / 2}, {EndedTellSig, sizeof EndedTellSig / 2},
         {EndedCallerSig, sizeof EndedCallerSig / 2},
-        {PoolAdvanceSig, sizeof PoolAdvanceSig / 2},
+        {PoolAdvanceSig, sizeof PoolAdvanceSig / 2}, {PoolGetPageSig, sizeof PoolGetPageSig / 2}, {PoolMakeSig, sizeof PoolMakeSig / 2},
+        {PoolPageEndSig, sizeof PoolPageEndSig / 2},
         {PaletteStretchSig, sizeof PaletteStretchSig / 2},
         {MeshLoopSig, sizeof MeshLoopSig / 2}, {MeshLatchSig, sizeof MeshLatchSig / 2},
     };
@@ -464,8 +465,30 @@ static void PoolKeep() {
     assert(PoolSpareCap == 0x64 && PoolAdvanceSig[PoolCapCompareAt] == 0x3b && PoolAdvanceSig[PoolCapCompareAt + 1] == 0x46 &&
            PoolAdvanceSig[PoolCapCompareAt + 2] == 0x64 && PoolAdvanceSig[PoolCapCompareAt + 3] == 0x0f && PoolAdvanceSig[PoolCapCompareAt + 4] == 0x86);
     assert(has({0x44, 0x8b, 0x41, 0x58}));   // the frame index the three lists turn on
-    // Calm (2 pages a frame) keeps the game's 8; the owner's fight (about 47 a frame) keeps 60.
-    assert(PoolKeepFor(8, 2) == 8 && PoolKeepFor(8, 0) == 8 && PoolKeepFor(8, 47) == 60 && PoolKeepFor(10, 6) == 10);
+    // Calm (2 pages a frame) keeps the game's 8; a fight of 47 pages a frame keeps two frames' and a quarter, 107.
+    assert(PoolKeepFor(8, 2) == 8 && PoolKeepFor(8, 0) == 8 && PoolKeepFor(8, 47) == 107 && PoolKeepFor(20, 6) == 20 && PoolKeepFor(10, 6) == 15);
+    // Busy: at least 8 pages and half the busiest pool's frame.
+    assert(PoolBusy(35, 70) && PoolBusy(70, 70) && !PoolBusy(34, 70) && !PoolBusy(7, 10) && PoolBusy(8, 0));
+    // The page call: rcx is the pool (mov rdi, rcx); the spare list's first node (+0x10) against its sentinel
+    // (lea rax, [rdi+0x10]); the count it takes one from (dec [rdi+0x20]); the jump to the common end.
+    auto in = [](const uint16_t* sig, size_t size, std::initializer_list<uint16_t> bytes) {
+        for (size_t at = 0; at + bytes.size() <= size; ++at)
+            if (std::equal(bytes.begin(), bytes.end(), sig + at)) return true;
+        return false;
+    };
+    const size_t getSize = sizeof PoolGetPageSig / 2, makeSize = sizeof PoolMakeSig / 2, endSize = sizeof PoolPageEndSig / 2;
+    assert(in(PoolGetPageSig, getSize, {0x48, 0x8b, 0xf9}) && in(PoolGetPageSig, getSize, {0x48, 0x8b, 0x5f, 0x10}) &&
+           in(PoolGetPageSig, getSize, {0x48, 0x8d, 0x47, 0x10}) && in(PoolGetPageSig, getSize, {0xff, 0x4f, 0x20}) && PoolSpares == 0x10);
+    uint8_t g[sizeof PoolGetPageSig / 2];
+    for (size_t i = 0; i < getSize; ++i) g[i] = uint8_t(PoolGetPageSig[i]);
+    assert(g[getSize - 5] == 0xE9 && PoolGetPageRva + getSize + At(g + getSize - 4) == PoolPageEndRva);
+    // The new page: a node linked to itself, +0x10/+0x18/+0x20 cleared, one more live page; the end sets +0x18 to 0
+    // (r12d is 0: xor r12d, r12d in the call's head) and returns the node.
+    assert(in(PoolMakeSig, makeSize, {0x48, 0x89, 0x00, 0x48, 0x89, 0x40, 0x08}) && in(PoolMakeSig, makeSize, {0xff, 0x47, 0x60}) &&
+           PoolLivePages == 0x60 && in(PoolGetPageSig, getSize, {0x45, 0x33, 0xe4}));
+    assert(PoolPageEndSig[0] == 0x44 && PoolPageEndSig[1] == 0x89 && PoolPageEndSig[2] == 0x63 && PoolPageEndSig[3] == 0x18 &&
+           in(PoolPageEndSig, endSize, {0x48, 0x8b, 0xc3}) && PoolPageEndSig[endSize - 1] == 0xc3);
+    assert(PoolMakeRva > PoolGetPageRva && PoolMakeRva < PoolPageEndRva);
     // Up at once, down a few pages an advance, never below what is wanted.
     assert(PoolKeptNext(8, 60, 4) == 60 && PoolKeptNext(60, 8, 4) == 56 && PoolKeptNext(10, 8, 4) == 8 && PoolKeptNext(60, 60, 4) == 60);
     uint32_t kept = 60, advances = 0;
