@@ -102,6 +102,8 @@ def select_frontend_scene(command, cwd, arguments):
         return  # older installs and optional scene-generation fallback
     from prepare_frontend_scene import PRESET
     active = mod / (MOD_NAME + '.mpq') / PRESET
+    if not active.is_file():
+        return  # [frontend] scene=0: the plugin put the scene aside (.pcvr-off) and puts it back itself
     desktop = DESKTOP_OPTION in arguments
     selected, previous = ('desktop', 'vr') if desktop else ('vr', 'desktop')
     data = (store / (selected + '.json')).read_bytes()

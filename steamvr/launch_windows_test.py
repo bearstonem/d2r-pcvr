@@ -89,6 +89,29 @@ class DesktopLaunchTests(unittest.TestCase):
                         launch.select_frontend_scene(command, cwd, route + [flag])
                     self.assertEqual(active.read_bytes(), expected)
 
+    def test_frontend_scene_put_aside_by_the_plugin_is_left_alone(self):
+        # [frontend] scene=0: the plugin moved the scene to .pcvr-off at its last load; both launches still start.
+        import prepare_frontend_scene as scene
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp)
+            (game / 'D2RLoader.exe').touch()
+            mod = game / 'mods' / launch.MOD_NAME
+            active = mod / (launch.MOD_NAME + '.mpq') / scene.PRESET
+            active.parent.mkdir(parents=True)
+            aside = active.with_name(active.name + '.pcvr-off')
+            aside.write_bytes(b'VR scene')
+            store = mod / 'pcvr-frontend-scenes'
+            store.mkdir()
+            for name, data in [('desktop', b'original sky'), ('vr', b'VR scene')]:
+                (store / (name + '.json')).write_bytes(data)
+            for route in ([str(game / 'D2R.exe')], ['--battlenet-game=' + str(game)]):
+                for flag in ('--frame-desktop', '--frame-vr'):
+                    with patch('game_install.validate_game'), patch('install.require_game_closed'):
+                        command, cwd = launch.prepare(route + [flag])
+                        launch.select_frontend_scene(command, cwd, route + [flag])
+                    self.assertFalse(active.exists())
+                    self.assertEqual(aside.read_bytes(), b'VR scene')
+
     def test_frame_modes_conflict_and_vr_clears_inherited_desktop_env(self):
         with tempfile.TemporaryDirectory() as temporary:
             game = Path(temporary)
