@@ -25,6 +25,14 @@ particles 0.01 ms.
 Log: `popcorn_sim_once applied` and `popcorn_update_once applied`, then every
 10 s: the second passes that left each out.
 
+**First fight** (December 3, 21:55, 26-45 monsters): both left out in every
+second pass (230-440 a 10 s). In the busy stretches (left pass 12 ms or more)
+the right eye's pass was 61% of the left's, against 79% in the fight before:
+left 18.3 and right 11.2 ms on average, against 15.8 and 12.4. That is about
+3 ms a pair at the same load, more than the two systems' own 1-1.3 ms; the
+second pass probably no longer waits for a simulation job of its own before its
+particle collect (not checked). The owner saw no difference between the eyes.
+
 ## particle_mesh_guard: the busy-fight crashes, December 3
 
 Both crashes in busy fights on December 3 came from the same place in the
