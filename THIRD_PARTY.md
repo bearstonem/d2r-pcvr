@@ -78,7 +78,7 @@ flags for MinGW; the loader's source is otherwise unchanged. D3D12 VRS enum and
 interface compatibility declarations follow Microsoft's
 [DirectX-Headers](https://github.com/microsoft/DirectX-Headers) API definitions.
 
-The installer downloads **D2RLoader 1.3.1-beta** from [d2rloader.net](https://d2rloader.net/)
+The installer downloads **D2RLoader 1.4.0-beta** from [d2rloader.net](https://d2rloader.net/)
 and **ReShade 6.8.0 with full add-on support** from [reshade.me](https://reshade.me/).
 These binaries are not bundled in the release ZIP. The original dependency
 licenses and terms govern them. Pinned archive checksums are in `steamvr/install.py`.

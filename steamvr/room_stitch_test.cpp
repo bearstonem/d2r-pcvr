@@ -47,6 +47,15 @@ int main() {
     Candidate c[4];
     // West: the first room to the west in the list is farW (not built) - the game stops there, so no west.
     assert(Candidates(layer,mid.at,edges,read,c)==3);
+    // In the game each read is a guarded system call: the room's list and place (2), each neighbour and its
+    // place once (2 x 6), and per direction its key, the table's search (its header and a few keys) and the
+    // entry's edges with its height together. It was the neighbours three times for each of the four directions.
+    int reads=0;
+    const auto counted=[&](uintptr_t a,auto& v){++reads;return m.Get(a,v);};
+    Candidate again[4];
+    assert(Candidates(layer,mid.at,edges,counted,again)==3);
+    assert(reads<=2+2*6+4*(1+1+4+1));
+    for(int d=0;d<4;++d)assert(again[d].have==c[d].have&&again[d].room==c[d].room&&again[d].h==c[d].h);
     assert(!c[West].have);
     assert(c[North].have&&c[North].room==n.at&&c[North].h==5+2-2);       // n's south edge 2, our north 2
     assert(c[East].have&&c[East].room==e.at&&c[East].h==12+4-3);         // e's west edge 4, our east 3
@@ -83,6 +92,28 @@ int main() {
     float nan=NAN;const float bad[4]={nan,nan,nan,nan};
     m.Put(mid.at+NearCount,uint64_t(6));
     assert(Candidates(layer,mid.at,bad,read,c)==0);
+
+    // Premade pieces: three rooms of piece A (one not premade-typed by mistake: type 1), one of piece B.
+    const uintptr_t pieceA=m.Alloc(0x10),pieceB=m.Alloc(0x10),regA=0xAAAA0000,regB=0xBBBB0000;
+    m.Put(pieceA+PieceAt,regA);m.Put(pieceB+PieceAt,regB);
+    const Room a1=mk(200,0,501),a2=mk(208,0,502),a3=mk(216,0,503),b1=mk(224,0,504);
+    for(const Room* r:{&a1,&a2,&a3,&b1})m.Put(r->at+RoomType,int32_t(PremadeType));
+    m.Put(a3.at+RoomType,int32_t(1));
+    m.Put(a1.at+RoomPiece,pieceA);m.Put(a2.at+RoomPiece,pieceA);m.Put(a3.at+RoomPiece,pieceA);m.Put(b1.at+RoomPiece,pieceB);
+    assert(PieceOf(a1.at,read)==regA&&PieceOf(a2.at,read)==regA&&PieceOf(b1.at,read)==regB);
+    assert(PieceOf(a3.at,read)==0&&PieceOf(mid.at,read)==0&&PieceOf(0,read)==0);   // not premade; no piece; none
+    // The table: a1 at 24 (stale), a2 at 30 (placed again), b1 at 18, a3 at 24.
+    const uintptr_t layer3=m.Alloc(0x400),table4=m.Alloc(4*Stride);
+    const Room* rooms[4]={&a1,&a2,&a3,&b1};const float hs[4]={24,30,24,18};
+    for(int i=0;i<4;++i){m.Put(table4+i*Stride,rooms[i]->key);m.Put(table4+i*Stride+EntryRoom,rooms[i]->at);m.Put(table4+i*Stride+Height,hs[i]);}
+    m.Put(layer3+TableData,table4);m.Put(layer3+TableCount,uint64_t(4));
+    const auto write=[&](uintptr_t a,float v){m.Put(a,v);return true;};
+    // Piece A placed again at 30: a1 comes along; a2 is at it; a3 is not premade; b1 is another piece.
+    assert(SetPieceHeight(layer3,regA,30,read,write)==1);
+    float got=0;
+    for(int i=0;i<4;++i){assert(m.Get(table4+i*Stride+Height,got));assert(got==(i==0||i==1?30.0f:hs[i]));}
+    assert(SetPieceHeight(layer3,regA,30,read,write)==0);   // nothing left to bring
+    assert(SetPieceHeight(layer3,0,30,read,write)==0&&SetPieceHeight(layer3,regB,NAN,read,write)==0);
     (void)h;
     return 0;
 }

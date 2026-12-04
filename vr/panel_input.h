@@ -17,4 +17,8 @@ void HoverStats(char* out,size_t size); // [dev] collection_log: pointer moves, 
 
 bool ControllerReady(); // UI thread: request native controller mode, report when committed
 bool ControllerAction(void (*action)(void*),void*); // synchronous native binding operation, controller bank only
+// UI thread, from D2RLoader's UI message listener (gamestate, the first of all listeners): a native panel message
+// begins. Only used when D2RLoader owns the panel dispatch and refuses a hook over it (1.4.0): it marks the laser's
+// pointer messages in place of the dispatch hook's scope.
+void BeginUiMessage(const char* target,const char* command);
 }

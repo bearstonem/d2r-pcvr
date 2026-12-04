@@ -116,10 +116,13 @@ inline constexpr Sig kSigs[] = {
     {"ComputeSelfWorldPose", 0xF78740, Kind::Code, "48 8B C4 53 56 57 48 81 EC A0 00 00 00 48 89 68 10 4C 89 60 E0", 0xF78740, 0, 0, 0, 0, "48 8B C4 53 56 57 48 81 EC A0 00 00 00 48 89 68 10", nullptr, "first-person body", "Body, sky, frame"},
     // biome change, hooked
     {"SetBiome", 0xE68C20, Kind::Code, "4C 8B DC 49 89 5B 20 56 57 41 57 48 81 EC C0 00 00 00 48 8B 05 ?? ?? ?? ??", 0xE68C20, 0, 0, 0, 0, "4C 8B DC 49 89 5B 20 56 57 41 57 48 81 EC C0 00 00 00", nullptr, "sky knows the area", "Body, sky, frame"},
-    // mov ecx, 10 before the background Sleep
-    {"BgSleep1", 0xB6C32, Kind::Code, "B9 ?? ?? ?? ?? 48 89 46 28 E8 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 80 20 01 00 00 49 3B C6", 0xB6C32, 0, 0, 0, 0, "B9 0A 00 00 00 48 89 46 28", nullptr, "full speed behind other windows", "Body, sky, frame"},
-    // mov ecx, 10 before the background Sleep
-    {"BgSleep2", 0xB6C92, Kind::Code, "B9 ?? ?? ?? ?? E8 ?? ?? ?? ?? E8 ?? ?? ?? ?? 0F B6 80 18 01 00 00 84 C0", 0xB6C92, 0, 0, 0, 0, "B9 0A 00 00 00 E8 ?? ?? ?? ??", nullptr, "full speed behind other windows", "Body, sky, frame"},
+    // The background Sleep's first site. D2RLoader 1.4.0 took its argument out with the profiler zones around it:
+    // NOPs, then the call, xor eax, eax and NOPs before cmp rax, r14 / jne (edited by hand, December 4: the 1.3.1
+    // pattern matched nowhere, so both entries were missing and the background sleep stayed in; unique in 3.4.95041)
+    {"BgSleep1", 0xB6C32, Kind::Code, "90 90 90 90 90 90 90 90 90 E8 ?? ?? ?? ?? 33 C0 90 90 90 90 90 90 90 90 90 90 49 3B C6 75 4B", 0xB6C32, 0, 0, 0, 0, "90 90 90 90 90", nullptr, "full speed behind other windows", "Body, sky, frame"},
+    // mov ecx, 10 before the background Sleep, its second site: the call, then xor eax, eax, NOPs and test al, al
+    // under D2RLoader 1.4.0 (the profiler call after it taken out; edited by hand, December 4; unique in 3.4.95041)
+    {"BgSleep2", 0xB6C92, Kind::Code, "B9 ?? ?? ?? ?? E8 ?? ?? ?? ?? 33 C0 90 90 90 90 90 90 90 90 90 90 84 C0 E9", 0xB6C92, 0, 0, 0, 0, "B9 0A 00 00 00 E8 ?? ?? ?? ??", nullptr, "full speed behind other windows", "Body, sky, frame"},
     // sDrawGameScreen, hooked
     {"DrawGameScreen", 0x93B40, Kind::Code, "4C 8B DC 49 89 5B 18 56 57 41 56 48 83 EC 60 48 8B 05 ?? ?? ?? ?? 48 33 C4", 0x93B40, 0, 0, 0, 0, "4C 8B DC 49 89 5B 18 56 57 41 56 48 83 EC 60 48 8B 05 ?? ?? ?? ??", nullptr, "stereo pair per game frame", "Body, sky, frame"},
     // GetFrameTime()

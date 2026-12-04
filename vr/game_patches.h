@@ -8,6 +8,9 @@
 // present_once (off unless written by hand; PERFORMANCE.md "One present a pair") holds back the first pass's desktop Present.
 // effect_listener_guard is no render change but a guard against a crash in the game's own effect code: a hook that
 // does not call the game's effect-ended listener for a handle that holds no effect (game_patch_signatures.h).
+// particle_mesh_guard is another crash guard: the particle system's mesh draw ends its loop where the game would
+// read an instance's model entry past the end of its list. popcorn_sim_once and popcorn_update_once are hooks that
+// act in the second eye pass of a pair: the particle simulation and its update from the entities return at once.
 //
 // A patch goes in, and comes out, only in BetweenFrames: on the thread that draws, before a frame's first eye
 // pass, when the game's render tasks of the frame before have all ended and no thread is in the code that
@@ -27,6 +30,18 @@ struct Wanted {
     bool presentOnce = false;        // [game_patches] present_once
     // On for every install: two Frozen Tundra crash reports (2026-11-08, 11-11) ended in the listener it guards.
     bool effectListenerGuard = true;  // [game_patches] effect_listener_guard
+    // On for every install: busy fights re-created the particle upload pages every frame (owner 2026-12-03).
+    bool uploadPoolKeep = true;       // [game_patches] upload_pool_keep
+    // A mode of upload_pool_keep: busy pools make the pages they keep one an advance, not dozens in one pass (owner 2026-12-03).
+    bool uploadPoolAhead = true;      // [game_patches] upload_pool_ahead
+    // On for every install: the second eye takes the first's skinned bone blocks (owner 2026-12-03, busy fights).
+    bool paletteOnce = true;          // [game_patches] palette_once
+    // On for every install: a crash guard - both busy-fight crashes of 2026-12-03 read past the particle mesh draw's list.
+    bool particleMeshGuard = true;    // [game_patches] particle_mesh_guard
+    // On for every install: the second eye pass leaves out the particle simulation and its update from the game's
+    // entities, which only repeat the first pass's (owner 2026-12-03, busy fights).
+    bool popcornSimOnce = true;       // [game_patches] popcorn_sim_once
+    bool popcornUpdateOnce = true;    // [game_patches] popcorn_update_once
 };
 
 // From the settings, on any thread, as often as they are read. The first call says what is wanted in the log.

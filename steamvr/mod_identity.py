@@ -57,8 +57,10 @@ OTHER_MARKS = (b'BodyWalk Game Link', 'd2r_vr_skill_icons'.encode('utf-16-le'))
 # Only D2R PCVR's plugin carries these: its icon cache folder (UTF-16, every
 # release) and, from this version on, its own plugin id.
 OWN_MARKS = ('d2r_vr_icons'.encode('utf-16-le'), b'd2r-pcvr-vrcam')
-# D2RLoader's own files (one D2RLoader serves every mod in the folder).
+# D2RLoader's own files (one D2RLoader serves every mod in the folder): its binaries, and from 1.4.0-beta its
+# third-party notices beside them.
 LOADER_NAMES = ('d2rloader.exe', 'd2rcore.dll', 'd2rloader.mpq')
+LOADER_FILES = LOADER_NAMES + ('third_party_notices.txt',)
 
 
 def modinfo_bytes():
@@ -68,12 +70,12 @@ def modinfo_bytes():
 
 
 def loader_file(relative):
-    r"""True for a file of D2RLoader itself (from its archive), not one of this mod's: the loader's exe, core and
-    mpq, its d2rloader\ folder except the plugins, the runtime and this mod's record, and a mods\ folder other
-    than this mod's."""
+    r"""True for a file of D2RLoader itself (from its archive), not one of this mod's: the loader's exe, core, mpq
+    and notices, its d2rloader\ folder except the plugins, the runtime and this mod's record, and a mods\ folder
+    other than this mod's."""
     parts = [part.lower() for part in Path(relative).parts]
     if len(parts) == 1:
-        return parts[0] in LOADER_NAMES
+        return parts[0] in LOADER_FILES
     if parts[0] == 'd2rloader':
         return parts[1] not in ('plugins', 'runtime') and Path(relative).as_posix().lower() != RECORD.as_posix().lower()
     return parts[0] == 'mods' and parts[1] != MOD_NAME.lower()

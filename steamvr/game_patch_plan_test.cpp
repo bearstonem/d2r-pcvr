@@ -1,4 +1,5 @@
 // [game_patches]: fingerprints with bytes left out, and the bytes the transparent filter patch writes.
+#include <algorithm>
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -50,6 +51,12 @@ static void Signatures() {
         {PresentTargetSig, sizeof PresentTargetSig / 2},
         {EndedSig, sizeof EndedSig / 2}, {EndedSiblingSig, sizeof EndedSiblingSig / 2}, {EndedTellSig, sizeof EndedTellSig / 2},
         {EndedCallerSig, sizeof EndedCallerSig / 2},
+        {PoolAdvanceSig, sizeof PoolAdvanceSig / 2}, {PoolGetPageSig, sizeof PoolGetPageSig / 2}, {PoolMakeSig, sizeof PoolMakeSig / 2},
+        {PoolPageEndSig, sizeof PoolPageEndSig / 2},
+        {PaletteStretchSig, sizeof PaletteStretchSig / 2},
+        {MeshLoopSig, sizeof MeshLoopSig / 2}, {MeshLatchSig, sizeof MeshLatchSig / 2},
+        {PopcornSimSig, sizeof PopcornSimSig / 2}, {PopcornSimCallSig, sizeof PopcornSimCallSig / 2},
+        {PopcornUpdateSig, sizeof PopcornUpdateSig / 2}, {PopcornUpdateCallSig, sizeof PopcornUpdateCallSig / 2},
     };
     for (const auto& s : all) {
         uint8_t bytes[160];
@@ -212,6 +219,21 @@ static void SelectionWalk() {
     assert(next + int64_t(At(live + SelectionCallAt + 1)) == 0xfa8ee0);
     assert(live[SelectionCallAt + 5] == 0x41 && live[SelectionCallAt + 6] == 0x80 && live[SelectionCallAt + 7] == 0x3F && live[SelectionCallAt + 8] == 0x00);
     assert(SelectionCallRva >= SelectionFunctionRva && next < SelectionFunctionEnd);
+    {
+        // D2RLoader 1.4.0: its jump and five NOPs after the call (the bytes in the owner's log, 2026-12-03). The same
+        // arguments and call, so the same patch; the game's own signature does not match it.
+        const uint8_t loader[] = {0x49,0x8B,0x02,0x48,0x8D,0x55,0xB8,0x48,0x89,0x45,0xE8,0x48,0x8D,0x4D,0xC8,0x48,0x8D,0x45,0x50,0x4C,0x89,0x7D,
+            0xB8,0x48,0x89,0x45,0xC0,0xE8,0x98,0x76,0xFF,0xFF,0xE9,0x03,0xD8,0xE7,0x02,0x90,0x90,0x90,0x90,0x90};
+        static_assert(sizeof loader == sizeof SelectionCallSigLoader / 2);
+        assert(SigMatches(loader, SelectionCallSigLoader, sizeof loader) && !SigMatches(loader, SelectionCallSig, sizeof loader));
+        for (size_t i = 0; i < SelectionCallAt + CallBytes; ++i) assert(SelectionCallSigLoader[i] == SelectionCallSig[i]);
+        for (size_t i = 0; i < sizeof loader; ++i) {   // every compared byte is compared
+            if (SelectionCallSigLoader[i] == Any) continue;
+            uint8_t changed[sizeof loader];std::memcpy(changed, loader, sizeof loader);changed[i] ^= 0x01;
+            assert(!SigMatches(changed, SelectionCallSigLoader, sizeof loader));
+        }
+        static_assert(Any == 0x100);
+    }
     const CallNop plan = PlanCallNop(live + SelectionCallAt);
     const uint8_t nop[] = {0x0F, 0x1F, 0x44, 0x00, 0x00};
     assert(plan.ok && !std::memcmp(plan.bytes, nop, sizeof nop) && sizeof plan.bytes == CallBytes);
@@ -425,8 +447,188 @@ static void EffectEnded() {
     assert(!EndedOther(0, 0x5678) && !EndedOther(0x1234, 0));
 }
 
+// upload_pool_keep: the hook's two instructions, the layout it reads, and the number of spares it keeps.
+static void PoolKeep() {
+    using namespace gamepatches::abi;
+    // The hook covers push rsi; sub rsp, 0x20 - two whole instructions, six bytes.
+    const uint16_t prologue[] = {0x40, 0x56, 0x48, 0x83, 0xec, 0x20};
+    static_assert(PoolAdvanceHookBytes == sizeof prologue / 2);
+    for (size_t i = 0; i < std::size(prologue); ++i) assert(PoolAdvanceSig[i] == prologue[i]);
+    // The fields read come from the fingerprint itself: the lists (lea r8, [rcx+0x28]), the spare count
+    // (mov eax, [rcx+0x20]) and the cap compare (cmp eax, [rsi+0x64]) that the jump past the destroying loop follows.
+    auto has = [](std::initializer_list<uint16_t> bytes) {
+        const size_t n = bytes.size(), size = sizeof PoolAdvanceSig / 2;
+        for (size_t at = 0; at + n <= size; ++at)
+            if (std::equal(bytes.begin(), bytes.end(), PoolAdvanceSig + at)) return true;
+        return false;
+    };
+    assert(PoolInFlight == 0x28 && has({0x4c, 0x8d, 0x41, 0x28}));
+    assert(PoolSpareCount == 0x20 && has({0x8b, 0x41, 0x20}) && has({0xff, 0x46, 0x20}));
+    assert(PoolSpareCap == 0x64 && PoolAdvanceSig[PoolCapCompareAt] == 0x3b && PoolAdvanceSig[PoolCapCompareAt + 1] == 0x46 &&
+           PoolAdvanceSig[PoolCapCompareAt + 2] == 0x64 && PoolAdvanceSig[PoolCapCompareAt + 3] == 0x0f && PoolAdvanceSig[PoolCapCompareAt + 4] == 0x86);
+    assert(has({0x44, 0x8b, 0x41, 0x58}));   // the frame index the three lists turn on
+    // Calm (2 pages a frame) keeps the game's 8; a fight of 47 pages a frame keeps two frames' and a quarter, 107.
+    assert(PoolKeepFor(8, 2) == 8 && PoolKeepFor(8, 0) == 8 && PoolKeepFor(8, 47) == 107 && PoolKeepFor(20, 6) == 20 && PoolKeepFor(10, 6) == 15);
+    // Busy: at least 8 pages and half the busiest pool's frame.
+    assert(PoolBusy(35, 70) && PoolBusy(70, 70) && !PoolBusy(34, 70) && !PoolBusy(7, 10) && PoolBusy(8, 0));
+    // The page call: rcx is the pool (mov rdi, rcx); the spare list's first node (+0x10) against its sentinel
+    // (lea rax, [rdi+0x10]); the count it takes one from (dec [rdi+0x20]); the jump to the common end.
+    auto in = [](const uint16_t* sig, size_t size, std::initializer_list<uint16_t> bytes) {
+        for (size_t at = 0; at + bytes.size() <= size; ++at)
+            if (std::equal(bytes.begin(), bytes.end(), sig + at)) return true;
+        return false;
+    };
+    const size_t getSize = sizeof PoolGetPageSig / 2, makeSize = sizeof PoolMakeSig / 2, endSize = sizeof PoolPageEndSig / 2;
+    assert(in(PoolGetPageSig, getSize, {0x48, 0x8b, 0xf9}) && in(PoolGetPageSig, getSize, {0x48, 0x8b, 0x5f, 0x10}) &&
+           in(PoolGetPageSig, getSize, {0x48, 0x8d, 0x47, 0x10}) && in(PoolGetPageSig, getSize, {0xff, 0x4f, 0x20}) && PoolSpares == 0x10);
+    uint8_t g[sizeof PoolGetPageSig / 2];
+    for (size_t i = 0; i < getSize; ++i) g[i] = uint8_t(PoolGetPageSig[i]);
+    assert(g[getSize - 5] == 0xE9 && PoolGetPageRva + getSize + At(g + getSize - 4) == PoolPageEndRva);
+    // The new page: a node linked to itself, +0x10/+0x18/+0x20 cleared, one more live page; the end sets +0x18 to 0
+    // (r12d is 0: xor r12d, r12d in the call's head) and returns the node.
+    assert(in(PoolMakeSig, makeSize, {0x48, 0x89, 0x00, 0x48, 0x89, 0x40, 0x08}) && in(PoolMakeSig, makeSize, {0xff, 0x47, 0x60}) &&
+           PoolLivePages == 0x60 && in(PoolGetPageSig, getSize, {0x45, 0x33, 0xe4}));
+    assert(PoolPageEndSig[0] == 0x44 && PoolPageEndSig[1] == 0x89 && PoolPageEndSig[2] == 0x63 && PoolPageEndSig[3] == 0x18 &&
+           in(PoolPageEndSig, endSize, {0x48, 0x8b, 0xc3}) && PoolPageEndSig[endSize - 1] == 0xc3);
+    assert(PoolMakeRva > PoolGetPageRva && PoolMakeRva < PoolPageEndRva);
+    // Up at once, down a few pages an advance, never below what is wanted.
+    assert(PoolKeptNext(8, 60, 4) == 60 && PoolKeptNext(60, 8, 4) == 56 && PoolKeptNext(10, 8, 4) == 8 && PoolKeptNext(60, 60, 4) == 60);
+    uint32_t kept = 60, advances = 0;
+    while (kept > 8) { kept = PoolKeptNext(kept, 8, 4); ++advances; }
+    assert(advances == 13);
+    // The peak holds for its time after it was last reached, then follows the frames.
+    PoolPeak peak;
+    assert(PoolPeakNow(peak, 47, 1000, 4000) == 47 && PoolPeakNow(peak, 30, 3000, 4000) == 47 && PoolPeakNow(peak, 47, 4500, 4000) == 47);
+    assert(PoolPeakNow(peak, 30, 8000, 4000) == 47 && PoolPeakNow(peak, 2, 8501, 4000) == 2 && PoolPeakNow(peak, 3, 8600, 4000) == 3);
+}
+
+// palette_once: the stretch's two calls, the registers the cave reads, and the cave and calls it writes.
+static void PaletteOnce() {
+    using namespace gamepatches::abi;
+    uint8_t s[sizeof PaletteStretchSig / 2];
+    for (size_t i = 0; i < sizeof s; ++i) s[i] = uint8_t(PaletteStretchSig[i]);
+    // Both are relative calls whose displacements land on the allocation and the fill.
+    assert(s[PaletteAllocAt] == 0xE8 && s[PaletteFillAt] == 0xE8 && PaletteFillAt + CallBytes == sizeof s);
+    assert(PaletteStretchRva + PaletteAllocAt + CallBytes + At(s + PaletteAllocAt + 1) == PaletteAllocRva);
+    assert(PaletteStretchRva + PaletteFillAt + CallBytes + At(s + PaletteFillAt + 1) == PaletteFillRva);
+    // The allocation's fixed size and alignment (what the cave's stub replaces with the object and bone set) ...
+    const uint8_t sizeAlign[] = {0x41, 0xB9, 0x00, 0x01, 0x00, 0x00, 0x89, 0x74, 0x24, 0x20, 0x41, 0xB8, 0x00, 0x60, 0x00, 0x00};
+    assert(std::memcmp(s + 12, sizeAlign, sizeof sizeAlign) == 0 && PaletteBytes == 0x6000 && PaletteAlign == 0x100);
+    // ... and the fill's object and bone set, from r13 and r15d, just before its call.
+    const uint8_t fillArgs[] = {0x41, 0x8B, 0xD7, 0x49, 0x8B, 0xCD};   // mov edx, r15d; mov rcx, r13
+    assert(std::memcmp(s + PaletteFillAt - sizeof fillArgs, fillArgs, sizeof fillArgs) == 0);
+    // No write to r13 or r15 in between: no instruction in the stretch has them as a destination (REX.B with
+    // reg 5 or 7 in a mov's r/m, or REX.R with an lea/mov load into them).
+    for (size_t i = 0; i + 2 < PaletteFillAt; ++i) {
+        const uint8_t rex = s[i], op = s[i + 1], modrm = s[i + 2];
+        if ((rex & 0xF0) != 0x40) continue;
+        const bool loadInto = (op == 0x8B || op == 0x8D) && (rex & 4) && (((modrm >> 3) & 7) == 5 || ((modrm >> 3) & 7) == 7);
+        const bool movTo = op == 0x89 && (rex & 1) && (modrm >> 6) == 3 && ((modrm & 7) == 5 || (modrm & 7) == 7);
+        assert(!loadInto && !movTo);
+    }
+    // The plan: two stubs and two calls of the same length.
+    const uint64_t allocSite = 0x141036F67, fillSite = 0x141036FE3, cave = 0x141100000, allocate = 0x7FF812340000, fill = 0x7FF812350000;
+    const PalettePlan p = PlanPalette(allocSite, fillSite, cave, allocate, fill);
+    assert(p.ok);
+    const uint8_t head[] = {0x4D, 0x89, 0xE8, 0x45, 0x89, 0xF9, 0x48, 0xB8};   // mov r8, r13; mov r9d, r15d; mov rax, imm64
+    assert(std::memcmp(p.cave, head, sizeof head) == 0);
+    uint64_t imm = 0;
+    std::memcpy(&imm, p.cave + 8, 8);
+    assert(imm == allocate && p.cave[16] == 0xFF && p.cave[17] == 0xE0 && p.cave[18] == 0xCC);
+    assert(p.cave[PaletteFillStub] == 0x48 && p.cave[PaletteFillStub + 1] == 0xB8);
+    std::memcpy(&imm, p.cave + PaletteFillStub + 2, 8);
+    assert(imm == fill && p.cave[PaletteFillStub + 10] == 0xFF && p.cave[PaletteFillStub + 11] == 0xE0);
+    assert(p.allocCall[0] == 0xE8 && allocSite + CallBytes + At(p.allocCall + 1) == cave);
+    assert(p.fillCall[0] == 0xE8 && fillSite + CallBytes + At(p.fillCall + 1) == cave + PaletteFillStub);
+    // Out of a relative call's reach: nothing.
+    assert(!PlanPalette(allocSite, fillSite, allocSite + 0x90000000ull, allocate, fill).ok);
+    // The table's key: the object and the bone set in one word, distinct for distinct pairs; 0 (not kept) when either
+    // does not fit.
+    const uint64_t object = 0x7FF812345670ull;
+    assert(PaletteKey(object, 3) == ((object << 16) | 3) && PaletteKey(object, 3) != PaletteKey(object, 4));
+    assert(PaletteKey(object, 3) != PaletteKey(object + 0x10, 3) && PaletteKey(object, 0) != 0 && PaletteKey(object, 0xFFFF) != 0);
+    assert(PaletteKey(0, 1) == 0 && PaletteKey(uint64_t(1) << 47, 1) == 0 && PaletteKey(object, 0x10000) == 0);
+    // A slot is claimable when its state is another pair's, written or still marked busy; never this pair's.
+    assert(!PaletteClaimable(5, 5) && !PaletteClaimable(5 | PaletteBusy, 5));
+    assert(PaletteClaimable(4, 5) && PaletteClaimable(4 | PaletteBusy, 5) && PaletteClaimable(0, 5));
+}
+
+// particle_mesh_guard: the loop's head and latch as the fingerprints hold them, and the jump and cave it writes.
+// popcorn_sim_once / popcorn_update_once: each call site loads the particle singleton, reads the frame time and calls
+// its system; each hook covers whole instructions of a prologue with no branch and no address in it.
+static void PopcornOnce() {
+    using namespace gamepatches::abi;
+    uint8_t s[sizeof PopcornSimCallSig / 2], u[sizeof PopcornUpdateCallSig / 2];
+    for (size_t i = 0; i < sizeof s; ++i) s[i] = uint8_t(PopcornSimCallSig[i]);
+    for (size_t i = 0; i < sizeof u; ++i) u[i] = uint8_t(PopcornUpdateCallSig[i]);
+    auto rel = [](uint64_t siteRva, const uint8_t* bytes, size_t at, size_t len) { return siteRva + at + len + At(bytes + at + len - 4); };
+    // The simulation's call: the frame time first, then mov rcx, [singleton] (48 8b 0d) and the call, the call's own last bytes.
+    assert(s[0] == 0xE8 && rel(PopcornSimCallRva, s, 0, 5) == FrameTimeRva);
+    assert(s[36] == 0x48 && s[37] == 0x8B && s[38] == 0x0D && rel(PopcornSimCallRva, s, 36, 7) == PopcornSingletonRva);
+    assert(s[43] == 0xE8 && 43 + 5 == sizeof s && rel(PopcornSimCallRva, s, 43, 5) == PopcornSimRva);
+    const uint8_t stepInXmm1[] = {0x0F, 0x28, 0xC8};   // movaps xmm1, xmm0: the step goes in as the second argument
+    assert(std::memcmp(s + 33, stepInXmm1, sizeof stepInXmm1) == 0);
+    // The update's call: mov rbx, [singleton] (48 8b 1d), the frame time and the raw frame time, the call.
+    assert(u[0] == 0x48 && u[1] == 0x8B && u[2] == 0x1D && rel(PopcornUpdateCallRva, u, 0, 7) == PopcornSingletonRva);
+    assert(u[7] == 0xE8 && rel(PopcornUpdateCallRva, u, 7, 5) == FrameTimeRva);
+    assert(u[15] == 0xE8 && rel(PopcornUpdateCallRva, u, 15, 5) == RawFrameTimeRva);
+    assert(u[38] == 0xE8 && rel(PopcornUpdateCallRva, u, 38, 5) == PopcornUpdateRva);
+    // The hooks' bytes: whole instructions (the instruction after them starts where the hook ends).
+    const uint16_t simHead[] = {0x48, 0x8b, 0xc4, 0x53, 0x56, 0x57, 0x41, 0x55, 0x48, 0x83, 0xec, 0x58};
+    static_assert(PopcornSimHookBytes == sizeof simHead / 2);
+    for (size_t i = 0; i < std::size(simHead); ++i) assert(PopcornSimSig[i] == simHead[i]);
+    assert(PopcornSimSig[PopcornSimHookBytes] == 0x48 && PopcornSimSig[PopcornSimHookBytes + 1] == 0x89);   // mov [rax+0x10], rbp
+    const uint16_t updateHead[] = {0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 0x10, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57};
+    static_assert(PopcornUpdateHookBytes == sizeof updateHead / 2);
+    for (size_t i = 0; i < std::size(updateHead); ++i) assert(PopcornUpdateSig[i] == updateHead[i]);
+    assert(PopcornUpdateSig[PopcornUpdateHookBytes] == 0x48 && PopcornUpdateSig[PopcornUpdateHookBytes + 1] == 0x8d);   // lea rbp, [rsp-0x70]
+    // The simulation keeps its step from xmm1 (movaps xmm6, xmm1) and its byte from r8b (movzx r14d, r8b).
+    const uint16_t keeps[] = {0x45, 0x0f, 0xb6, 0xf0, 0x0f, 0x29, 0x70, 0xb8, 0x0f, 0x28, 0xf1};
+    for (size_t i = 0; i < std::size(keeps); ++i) assert(PopcornSimSig[27 + i] == keeps[i]);
+}
+
+static void MeshGuard() {
+    using namespace gamepatches::abi;
+    uint8_t h[sizeof MeshLoopSig / 2], l[sizeof MeshLatchSig / 2];
+    for (size_t i = 0; i < sizeof h; ++i) h[i] = uint8_t(MeshLoopSig[i]);
+    for (size_t i = 0; i < sizeof l; ++i) l[i] = uint8_t(MeshLatchSig[i]);
+    // The bounds check: cmp rdi, [rbp+0x3a8]; jb past the failing branch, to the read of the list.
+    const uint8_t check[] = {0x48, 0x3B, 0xBD, 0xA8, 0x03, 0x00, 0x00, 0x72};
+    assert(std::memcmp(h + MeshGuardFailAt - 9, check, sizeof check) == 0);
+    const uint32_t read = MeshGuardFailAt + int8_t(h[MeshGuardFailAt - 1]);
+    const uint8_t load[] = {0x48, 0x8B, 0x85, 0xA0, 0x03, 0x00, 0x00, 0x48, 0x8B, 0x0C, 0xC8};   // mov rax, [rbp+0x3a0]; mov rcx, [rax+rcx*8]
+    assert(read + 5 + sizeof load <= sizeof h && std::memcmp(h + read + 5, load, sizeof load) == 0);
+    // The failing branch begins with the 5-byte lea the jump replaces, and the game's assertion call follows it.
+    const uint8_t lea[] = {0x48, 0x8D, 0x44, 0x24, 0x58};
+    static_assert(MeshGuardFailBytes == sizeof lea && MeshGuardFailBytes == CallBytes);
+    assert(std::memcmp(h + MeshGuardFailAt, lea, sizeof lea) == 0 && h[read - 10] == 0xE8 && h[read - 1] == 0xCC);
+    // Only the jb and the je over int3 land in the branch's stretch; nothing lands inside the lea.
+    assert(BranchesIntoInstruction(h, sizeof h, MeshLoopRva, MeshGuardFailAt, MeshGuardFailBytes) == 0);
+    // The latch compares the index with [r14+0x1c8] and goes back to the head; the exit follows it.
+    const uint8_t latch[] = {0x49, 0x3B, 0xBE, 0xC8, 0x01, 0x00, 0x00, 0x0F, 0x82};
+    assert(std::memcmp(l + MeshExitAt - 6 - 7, latch, sizeof latch) == 0);
+    assert(MeshLatchRva + MeshExitAt + At(l + MeshExitAt - 4) == MeshLoopRva);
+    assert(l[MeshExitAt] == 0x44 && l[MeshExitAt + 1] == 0x0F && l[MeshExitAt + 2] == 0x28);   // movaps xmm9, ...
+    // The plan: the site jumps to the cave; the cave counts and jumps to the exit.
+    const uint64_t site = 0x141036750 + MeshGuardFailAt, exit = 0x1410372C1 + MeshExitAt, cave = 0x141100000, counter = 0x7FF812340040;
+    const MeshGuardPlan p = PlanMeshGuard(site, exit, cave, counter);
+    assert(p.ok && p.site[0] == 0xE9 && site + CallBytes + At(p.site + 1) == cave);
+    uint64_t imm = 0;
+    std::memcpy(&imm, p.cave + 2, 8);
+    assert(p.cave[0] == 0x48 && p.cave[1] == 0xB8 && imm == counter);
+    assert(p.cave[10] == 0xF0 && p.cave[11] == 0xFF && p.cave[12] == 0x00);
+    assert(p.cave[MeshGuardJumpAt] == 0xE9 && cave + MeshGuardJumpAt + 5 + At(p.cave + MeshGuardJumpAt + 1) == exit);
+    assert(p.cave[MeshGuardJumpAt + 5] == 0xCC && p.cave[MeshGuardCaveBytes - 1] == 0xCC);
+    // Out of a relative jump's reach: nothing.
+    assert(!PlanMeshGuard(site, exit, site + 0x90000000ull, counter).ok);
+}
+
 int main() {
     Signatures();
+    PoolKeep();
+    PaletteOnce();
+    MeshGuard();
+    PopcornOnce();
     EffectEnded();
     SelectionWalk();
     ShadowPasses();

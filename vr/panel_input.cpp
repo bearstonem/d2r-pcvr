@@ -90,6 +90,10 @@ Focus originalFocus=nullptr;
 Activity originalPointer[6]{};
 bool pointerIn[6]{},activityIn=false,requestIn=false,controllerIn=false,dispatchIn=false,focusIn=false,cursorSnapIn=false;
 std::atomic<bool> ready{false},reported{false};
+// D2RLoader 1.4.0 detours the panel dispatch itself and refuses a plugin's hook over its detour (owner 2026-12-03:
+// every click on the inventory closed it - this adapter never became ready). Then its UI message listener marks each
+// message as it begins (BeginUiMessage), and the mark counts only while the laser owns the pointer.
+std::atomic<bool> dispatchByListener{false},listenerSawPointer{false};
 std::atomic<bool> pointerFocus{false};
 thread_local bool pointerContext=false;
 thread_local bool bindingContext=false;
@@ -214,16 +218,18 @@ constexpr uint8_t MoveSig[]={0x40,0x57,0x48,0x83,0xec,0x20,0x48,0x8b,0xf9,0xe8,0
 constexpr uint8_t ButtonSig[]={0x48,0x89,0x74,0x24,0x20,0x55,0x48,0x8d,0xac,0x24,0xe0,0xfd,0xff,0xff,0x48,0x81,0xec,0x20,0x03,0x00,0x00};
 
 bool Owns(){return ready.load(std::memory_order_acquire)&&lease.Active(GetTickCount64());}
+// The pointer scope as the queries see it: the listener's mark only while the laser owns the pointer (it has no end).
+bool PointerNow(){return pointerContext&&(!dispatchByListener.load(std::memory_order_relaxed)||Owns());}
 bool ControllerMode(){
     if(bindingContext)return true;
-    if(pointerContext)return false;
+    if(PointerNow())return false;
     if(ItemHoverActive()&&tooltipTiming.load()!=2&&reinterpret_cast<uintptr_t>(_ReturnAddress())==tooltipDelayReturn)return false;
     return isController();
 }
 bool CursorSnap(){
     const bool itemQuery=reinterpret_cast<uintptr_t>(_ReturnAddress())==itemCursorReturn;
     const bool snap=framevr::panels::ItemCursorSnap(ItemHoverActive(),itemQuery,
-        framevr::panels::CursorSnapAllowed(pointerContext,bindingContext)&&originalCursorSnap());
+        framevr::panels::CursorSnapAllowed(PointerNow(),bindingContext)&&originalCursorSnap());
     if(itemQuery){++statItemQueries;if(snap)++statItemNative;}
     return snap;
 }
@@ -237,6 +243,13 @@ void OnDispatch(const void* message) {
     if(message){std::memcpy(&target,message,8);std::memcpy(&command,static_cast<const char*>(message)+0x88,8);}
     framevr::panels::PointerScope scope(pointerContext,Owns()&&framevr::panels::PointerMessage(target,command));
     originalDispatch(message);
+}
+void BeginMessage(const char* target,const char* command) {
+    if(!dispatchByListener.load(std::memory_order_acquire))return;
+    const uint64_t t=target?framevr::panels::MessageHash(target):0,c=command?framevr::panels::MessageHash(command):0;
+    pointerContext=Owns()&&framevr::panels::PointerMessage(t,c);
+    if(pointerContext&&!listenerSawPointer.exchange(true))
+        framevr::logging::Write("Frame panels: the first laser pointer message marked from D2RLoader's UI message listener");
 }
 // FocusManager's own clear of a focus no control is near (0x867cf9..0x867d4e) and its mouse path
 // (0x867d89: hovered +0x178, vtable +0xb0 takes the focus). Checked before they are mirrored.
@@ -398,6 +411,7 @@ bool ControllerReady(){
     originalRequest(1); // native transition; its UI update commits/reloads layouts
     return false;
 }
+void BeginUiMessage(const char* target,const char* command){BeginMessage(target,command);}
 void Install() {
     InstallImeWatch();
     InstallCanvasSize();
@@ -417,10 +431,15 @@ void Install() {
     if(!controllerIn)controllerIn=d2rsig::Hook(ControllerRva,ControllerSig,sizeof ControllerSig,reinterpret_cast<void*>(&ControllerMode),reinterpret_cast<void**>(&isController));
     if(!activityIn)activityIn=d2rsig::Hook(ActivityRva,ActivitySig,sizeof ActivitySig,reinterpret_cast<void*>(&OnActivity),reinterpret_cast<void**>(&originalActivity));
     if(!requestIn)requestIn=d2rsig::Hook(RequestRva,RequestSig,sizeof RequestSig,reinterpret_cast<void*>(&OnRequest),reinterpret_cast<void**>(&originalRequest));
-    if(!dispatchIn)dispatchIn=d2rsig::Hook(DispatchRva,DispatchSig,sizeof DispatchSig,reinterpret_cast<void*>(&OnDispatch),reinterpret_cast<void**>(&originalDispatch));
+    if(!dispatchIn&&!dispatchByListener.load())dispatchIn=d2rsig::Hook(DispatchRva,DispatchSig,sizeof DispatchSig,reinterpret_cast<void*>(&OnDispatch),reinterpret_cast<void**>(&originalDispatch));
+    if(!dispatchIn&&!dispatchByListener.load()&&d2rsig::Check(DispatchRva,DispatchSig,sizeof DispatchSig)) {
+        // The game's code is there behind D2RLoader's own jump, and the loader refuses a hook over it.
+        dispatchByListener.store(true,std::memory_order_release);
+        framevr::logging::Write("Frame panels: D2RLoader owns the panel dispatch (no hook over it); the laser's messages are marked from its UI message listener");
+    }
     if(!focusIn)focusIn=d2rsig::Hook(FocusRva,FocusSig,sizeof FocusSig,reinterpret_cast<void*>(&OnFocus),reinterpret_cast<void**>(&originalFocus));
     if(!cursorSnapIn)cursorSnapIn=d2rsig::Hook(CursorSnapRva,CursorSnapSig,sizeof CursorSnapSig,reinterpret_cast<void*>(&CursorSnap),reinterpret_cast<void**>(&originalCursorSnap));
-    bool complete=activityIn&&requestIn&&controllerIn&&dispatchIn&&focusIn&&cursorSnapIn;
+    bool complete=activityIn&&requestIn&&controllerIn&&(dispatchIn||dispatchByListener.load())&&focusIn&&cursorSnapIn;
     for(int i=0;i<6;++i) {
         if(!pointerIn[i])pointerIn[i]=d2rsig::Hook(PointerRvas[i],i?ButtonSig:MoveSig,i?sizeof ButtonSig:sizeof MoveSig,
             reinterpret_cast<void*>(pointerHooks[i]),reinterpret_cast<void**>(&originalPointer[i]));

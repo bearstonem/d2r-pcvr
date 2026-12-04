@@ -431,6 +431,7 @@ panels::Placement noticePlacement{};
 uint64_t noticePaintRequest=0,noticeRequestedSequence=0,noticePaintedSequence=0;
 char noticeMessage[256]{};   // a notice::Message card's text (the mod's own words)
 // The mod's own message on the notice card, e.g. a VR Settings paint failure.
+std::mutex pendingNoticeMutex;std::string pendingNotice;   // QueuePlayerNotice: shown by the next EndPair
 void TellPlayer(const std::string& text) {
     std::snprintf(noticeMessage,sizeof noticeMessage,"%s",text.c_str());
     noticeCards.Push(notice::Message,GetTickCount64());
@@ -1141,7 +1142,35 @@ std::atomic<bool> campfireMenuHit{false};   // the laser on the campfire's menu 
 // The board's capture failed at this campfire: the menu stays as the game draws it until the
 // scene is left (never the session-wide fallback below, which would take the in-game boards too).
 std::atomic<bool> campfireBoardFailed{false};
-DeferredWindowFocus windowFocus;
+// The game window to the front, for a deliberate menu action (FocusGameForUi; on the window's own thread,
+// DeferredWindowFocus). Windows refuses SetForegroundWindow to a process that is not in front, and under
+// D2RLoader 1.4.0 the loader's own start-up window closes first, so the game is never given the focus
+// (owner 2026-12-03: the laser's presses on the title screen did nothing until an Alt-Tab). Then the call
+// is made again with the front window's input shared, and last with Alt-Tab's own switch.
+BOOL WINAPI TakeForeground(HWND window) {
+    static int said=0;
+    const auto say=[](int outcome,const char* line){if(outcome!=said){said=outcome;Say(line);}};
+    if(SetForegroundWindow(window)&&GetForegroundWindow()==window)return TRUE;
+    const HWND front=GetForegroundWindow();
+    const DWORD mine=GetCurrentThreadId(),theirs=front?GetWindowThreadProcessId(front,nullptr):0;
+    const bool shared=theirs&&theirs!=mine&&AttachThreadInput(mine,theirs,TRUE);
+    BringWindowToTop(window);SetForegroundWindow(window);
+    if(shared)AttachThreadInput(mine,theirs,FALSE);
+    if(GetForegroundWindow()==window) {
+        say(1,"Frame focus: Windows refused the game window the focus; taken with the front window's input shared");
+        return TRUE;
+    }
+    using SwitchFn=void(WINAPI*)(HWND,BOOL);
+    static const auto switchTo=reinterpret_cast<SwitchFn>(GetProcAddress(GetModuleHandleW(L"user32.dll"),"SwitchToThisWindow"));
+    if(switchTo)switchTo(window,FALSE);   // not as Alt-Tab: TRUE can bring up the switcher
+    if(GetForegroundWindow()==window) {
+        say(2,"Frame focus: Windows refused the game window the focus; taken with Alt-Tab's switch");
+        return TRUE;
+    }
+    say(3,"Frame focus: Windows refused the game window the focus; the laser's menu presses wait until the game is in front (Alt-Tab to it)");
+    return FALSE;
+}
+DeferredWindowFocus windowFocus(&TakeForeground);
 XrInstance instance=XR_NULL_HANDLE;
 XrSystemId system=XR_NULL_SYSTEM_ID;
 XrSession session=XR_NULL_HANDLE;
@@ -2445,6 +2474,7 @@ bool MakeSlots() {
 // The swapchains the native menus' and the map's places showed last, while they live: their stand-ins
 // show those again (a swapchain with an image handed back), so the place keeps its size.
 XrSwapchain slotUiChain=XR_NULL_HANDLE,slotMapChain=XR_NULL_HANDLE;
+XrRect2Di slotHideRect{};   // the hide's rect in the static atlas, for its place's stand-in (layer_slots.h Kind::Hide)
 // The frame's layers on the steady places (layer_slots.h): each picture on its place, the atlases'
 // copied into the slot image (the quad grown by the cell's margin, so it shows as before), a stand-in
 // a millimetre behind the head on each place nothing uses. layers and count are replaced; quads holds
@@ -2464,6 +2494,7 @@ bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uin
             if(!chain)k=Kind::None;
             else if(chain==eyes[0].chain||chain==eyes[1].chain)k=eye?Kind::None:Kind::Eye;
             else if(chain==uiEye.chain)k=Kind::Ui;
+            else if(chain==staticChain&&q.subImage.imageRect.offset.x==panelatlas::Leather.x&&q.subImage.imageRect.offset.y==panelatlas::Leather.y)k=Kind::Hide;
             else if(chain==mapEye.chain)k=Kind::Map;
             else if((chain==staticChain&&staticMaster)||(chain==sharedChain&&sharedMaster))k=ClassFor(e.width,e.height);
         }
@@ -2490,6 +2521,7 @@ bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uin
         const auto& q=*reinterpret_cast<const XrCompositionLayerQuad*>(placed[size_t(p)]);
         if(PlaceKind(p)==Kind::Ui){slotUiChain=q.subImage.swapchain;slotUiRect=q.subImage.imageRect;}
         else if(PlaceKind(p)==Kind::Map)slotMapChain=q.subImage.swapchain;
+        else if(PlaceKind(p)==Kind::Hide)slotHideRect=q.subImage.imageRect;
     }
     if(slotUiChain!=uiEye.chain)slotUiChain=XR_NULL_HANDLE;
     if(slotMapChain!=mapEye.chain)slotMapChain=XR_NULL_HANDLE;
@@ -2502,11 +2534,17 @@ bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uin
         q.pose.orientation.w=1;q.pose.position.z=1;q.size={.001f,.001f};   // a millimetre, behind the head
         const Kind k=PlaceKind(p);
         if(k==Kind::Ui&&slotUiChain){q.subImage.swapchain=slotUiChain;q.subImage.imageRect=slotUiRect;}
+        else if(k==Kind::Hide&&staticChain) {
+            // The static atlas is always there: the hide's own rect, so the place keeps the hide's size.
+            q.subImage.swapchain=staticChain;
+            q.subImage.imageRect=slotHideRect.extent.width>0?slotHideRect:XrRect2Di{{panelatlas::Leather.x,panelatlas::Leather.y},
+                {int32_t(leatherArt.width),int32_t(leatherArt.height)}};
+        }
         else if(k==Kind::Map&&slotMapChain){q.subImage.swapchain=slotMapChain;q.subImage.imageRect={{0,0},{int32_t(mapSide),int32_t(mapSide)}};}
         else {
             // A copy class's own cell; the map's a cell of its size; the eyes' and the menus' (nothing of theirs
             // to show again) the largest cell.
-            const Cell c=Copied(k)?CellOf(p):k==Kind::Map?CellOf(6):CellOf(2);
+            const Cell c=Copied(k)?CellOf(p):k==Kind::Map?CellOf(6):CellOf(1);
             q.subImage.swapchain=slotChain;q.subImage.imageRect={{c.x,c.y},{c.w,c.h}};
         }
         placed[size_t(p)]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);++standIns;
@@ -2514,7 +2552,7 @@ bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uin
     // Left out (no free place of their size): said, a line per ten seconds at most.
     static ULONGLONG leftSaidAt=0;static int leftSince=0;leftSince+=left;
     if(leftSince&&GetTickCount64()>=leftSaidAt) {
-        char line[160];std::snprintf(line,sizeof line,"Frame layers: %d pictures left out over ten seconds (no free place of their size; this frame %d of %u)",leftSince,left,count);
+        char line[320];std::snprintf(line,sizeof line,"Frame layers: %d pictures left out over ten seconds (no free place of their size, or not from an atlas, the native menus or the map: CONTRIBUTING.md, Panels in the headset; this frame %d of %u)",leftSince,left,count);
         Say(line);leftSince=0;leftSaidAt=GetTickCount64()+10000;
     }
     layers=placed;count=uint32_t(places);
@@ -6158,7 +6196,7 @@ void Input() {
     }
     if(interactionOutput.toggleLeftStrikes) {
         const auto current=vrsettings::Read();
-        settings::Request request{current.values,current.values,0,current.sequence+1};
+        settings::Request request{current.values,current.values,0,current.sequence+1,current.lootProfile};
         request.values[settings::LeftHandStrikes]=float(interactionInput.leftStrikes==1?0:1);
         request.changed=settings::Changed(request.base,request.values);
         if(!leftStrikesSequence&&current.ready&&request.changed&&vrsettings::Submit(request)) {
@@ -6526,7 +6564,7 @@ void Input() {
     auto saveGlyphs=[&](settings::Key key,float value) {
         const auto current=vrsettings::Read();
         if(!current.ready||glyphSaveSequence)return false;
-        settings::Request save{current.values,current.values,0,current.sequence+1};
+        settings::Request save{current.values,current.values,0,current.sequence+1,current.lootProfile};
         save.values[key]=value;save.changed=settings::Changed(save.base,save.values);
         if(!save.changed)return true;
         if(!vrsettings::Submit(save))return false;
@@ -10051,6 +10089,20 @@ void AfterEffects(reshade::api::effect_runtime* rt) {
     static bool once=false;if(!once){once=true;Say("Frame OpenXR: first effects callback");}
     std::lock_guard lock(mutex);
     gameWindow=static_cast<HWND>(rt->get_hwnd());
+    // At start-up the game takes the focus, as any game does: under D2RLoader 1.4.0 its own start-up window closes after
+    // the game's is up and Windows leaves the focus elsewhere, so the mod's own key and mouse input (SendInput) went to
+    // whatever was in front (owner 2026-12-03: the title screen ignored the laser; Windows' app overview opened at
+    // launch). Asked once a second, on the window's own thread, until the game has had the focus, for a minute at most.
+    {
+        static HWND startWindow=nullptr;static ULONGLONG startAt=0,askAt=0;static bool startDone=false;
+        const ULONGLONG now=GetTickCount64();
+        if(gameWindow!=startWindow){startWindow=gameWindow;startAt=now;askAt=0;startDone=false;}
+        if(!startDone&&gameWindow&&IsWindowVisible(gameWindow)) {
+            if(GetForegroundWindow()==gameWindow)startDone=true;
+            else if(now-startAt>60000){startDone=true;Say("Frame focus: the game window never came to the front in its first minute");}
+            else if(now>=askAt){askAt=now+1000;windowFocus.Request(gameWindow);}
+        }
+    }
     if(gameSwapchain&&rt->get_current_back_buffer().handle==gameSwapchain->get_current_back_buffer().handle) {
         if(capturePair&&pairDrawing&&afr&&afr->enabled&&!panelMode) {
             const unsigned eye=(afr->eye^afr->swap)&1u;
@@ -10127,6 +10179,12 @@ void ConfigureDeferredWait(bool on) {
     if(deferredWait.exchange(on)!=on)Say(on?"Frame OpenXR: GPU wait deferred until copy allocator reuse":"Frame OpenXR: conservative GPU wait before image release");
 }
 void ConfigureSymmetricProjection(bool on) {symmetricProjection.store(on);}
+void QueuePlayerNotice(const char* text){std::lock_guard lock(pendingNoticeMutex);pendingNotice=text?text:"";}
+std::atomic<bool> steadyPlaces{true};
+void ConfigureSteadyPlaces(bool on) {
+    if(steadyPlaces.exchange(on)!=on)Say(on?"Frame layers: steady places on ([render] steady_places=1)"
+                                           :"Frame layers: steady places off ([render] steady_places=0) - the layers are placed as before (SteamVR may flash as panels come and go)");
+}
 void ConfigureFrameGenerationLateWait(bool on) {
     if(lateWaitWanted.exchange(on)!=on)Say(on?"Frame generation: late wait wanted ([render] frame_generation_late_wait=1); used while OFXR Bridge makes frames on SteamVR"
                                              :"Frame generation: late wait not wanted ([render] frame_generation_late_wait=0)");
@@ -10318,6 +10376,21 @@ void EndPair() {
     foveation::EndWorld();
     d2rcam::SetStereoUiEye(-1);
     std::lock_guard lock(mutex);pairDrawing=false;const bool turn=turnFrame;turnFrame=false;replayPair=false;if(!frame||!session)return;
+    // Held until the character is in the world and Calibrate body, which every character load opens, is done with:
+    // on the title screen it came and went before the headset was on, and the loading screen covered it (owner
+    // 2026-12-03: "move it to after the vr body calibration menu that shows up at first character start"). A second
+    // of that, so it does not come up under the calibration's own close.
+    {
+        static ULONGLONG readySince=0;
+        const bool ready=calibrationPrompted&&!bodyCalibration.Active()&&!calibrationRelease.blocked&&inWorld&&inWorld()&&
+                         gamestate::LocalPlayer()!=0&&!gamestate::MenuOpen()&&!settingsModel.open&&!panelMode;
+        const ULONGLONG nowMs=GetTickCount64();
+        if(!ready)readySince=0;else if(!readySince)readySince=nowMs;
+        if(readySince&&nowMs-readySince>=1000) {
+            std::string queued;{std::lock_guard notices(pendingNoticeMutex);queued.swap(pendingNotice);}
+            if(!queued.empty())TellPlayer(queued);
+        }
+    }
     // A late wait still owed (no eye was copied, so nothing took an image): the frame is begun to be ended,
     // each xrEndFrame with its own xrWaitFrame and xrBeginFrame.
     if(waitOwed&&!SettleFrame())return;
@@ -11045,7 +11118,7 @@ void EndPair() {
     // Steady places (layer_slots.h): every place keeps one size, so SteamVR never remakes its copy of one
     // (each remake flashes across the view on SteamVR 2.19). Without the slot image, as before below.
     std::array<XrCompositionLayerQuad,layerslots::PlaceCount> slotQuads{};uint32_t standInCount=0;
-    const bool slotted=!padQuads&&headSpace&&count&&(slotChain||MakeSlots())&&PlaceInSlots(layers,count,capacity,slotQuads,standInCount);
+    const bool slotted=steadyPlaces.load()&&!padQuads&&headSpace&&count&&(slotChain||MakeSlots())&&PlaceInSlots(layers,count,capacity,slotQuads,standInCount);
     // Else each layer at a place whose SteamVR copy has its size, stand-ins between.
     std::array<XrCompositionLayerQuad,composition::MaxPlaces> standIns{};
     if(!slotted&&!padQuads&&headSpace&&pointerChain&&count) {
@@ -11858,7 +11931,7 @@ void Shutdown(bool preserveResolution) {
     if(sharedChain&&pDestroySwapchain)pDestroySwapchain(sharedChain);sharedChain=XR_NULL_HANDLE;
     sharedImages.clear();sharedMaster.Reset();sharedCommands.Reset();sharedAllocator.Reset();sharedFence=0;sharedDirty=false;sharedLag={};sharedSeen={};
     if(slotChain&&pDestroySwapchain)pDestroySwapchain(slotChain);slotChain=XR_NULL_HANDLE;
-    slotImages.clear();slotClear.Reset();slotCommands.Reset();slotAllocator.Reset();slotFence=0;slotsFailed=false;slotUiRect={};slotUiChain=slotMapChain=XR_NULL_HANDLE;
+    slotImages.clear();slotClear.Reset();slotCommands.Reset();slotAllocator.Reset();slotFence=0;slotsFailed=false;slotUiRect={};slotHideRect={};slotUiChain=slotMapChain=XR_NULL_HANDLE;
     atlasUploads.clear();atlasStagingFree.clear();atlasChains.clear();interactionPaintKey=~0ull;interactionPrefetchSession=0;interactionPrefetchRevision=~0u;interactions.Reset();interactionstate::Cancel();
     interactionPaintRequest=0;interactionRequestedKey=~0ull;interactionPaintValid=false;interactionPaintContext={};interactionRequestedContext={};interactionPaintAt=0;
     allyAtlasPending=allyPaintValid=false;allyPaintRequest=allyPaintAt=0;allyPainted={};allyRequested={};

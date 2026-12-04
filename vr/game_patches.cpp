@@ -244,7 +244,9 @@ uint8_t selectionWas[gamepatch::CallBytes] = {}, selectionNow[gamepatch::CallByt
 void ApplySelection() {
     uint8_t live[sizeof SelectionCallSig / 2];
     uint64_t differs = 0;
-    if (!Holds(SelectionCallRva, SelectionCallSig, live, differs)) return NotYet(selection, differs);
+    // The game's own window test after the call, or D2RLoader 1.4.0's jump in its place.
+    if (!Holds(SelectionCallRva, SelectionCallSig, live, differs) && !Holds(SelectionCallRva, SelectionCallSigLoader, live, differs))
+        return NotYet(selection, differs);
     // Nothing in the function may jump into the middle of the call.
     const uint64_t callRva = SelectionCallRva + SelectionCallAt;
     const uintptr_t function = d2rsig::Addr(SelectionFunctionRva), site = d2rsig::Addr(callRva);
@@ -748,6 +750,513 @@ void Tally() {
     }
 }
 
+// --- upload_pool_keep ------------------------------------------------------------------------------------------
+// A hook on the upload pools' frame advance (game_patch_signatures.h). While the pools' frames lately needed more
+// pages than they keep spare, the advance runs with a cap of two such frames and a quarter more (PoolKeepFor), so
+// the pages wait for the next frames instead of being destroyed and made again; the game's own cap is back as soon
+// as the advance returns. A busy pool also makes those pages ahead, one an advance (upload_pool_ahead). When the
+// frames need fewer again (a fight over), the number kept comes down a few pages an advance and the game frees the
+// rest itself: nothing is held beyond what the frames of the last seconds asked for.
+Patch poolKeep{"upload_pool_keep"};
+using Fn1 = uintptr_t (*)(uintptr_t);
+std::atomic<bool> poolKeepOn{false};
+Fn1 originalPoolAdvance = nullptr;
+bool poolHookIn = false;
+constexpr uint64_t PoolHoldMs = 4000;         // a frame's pages are kept in mind this long
+// upload_pool_ahead: a pool that drew busy frames in the last 30 s makes one page an advance, onto its spare list,
+// while it owns fewer than it keeps (the game's own page call with the spare list set aside, so it makes one).
+std::atomic<bool> poolAheadOn{true};
+Fn1 poolGetPage = nullptr;                    // 0xf15590 once its bytes are proven; null: nothing made ahead
+constexpr uint64_t PoolBusyMs = 30000;
+constexpr uint32_t PoolReleaseStep = 4;       // spares given back at most an advance
+constexpr uint32_t PoolListLimit = 4096;      // a list longer than this is not walked further
+struct PoolSeen {                             // draw thread only (the renderer's frame start)
+    uintptr_t pool = 0;
+    uint32_t native = 0, kept = 0, page = 0, frameMost = 0, keptMost = 0, inFlightMost = 0;
+    gamepatch::PoolPeak peak;
+    // The pool's pages (in flight and spare) after its last advance; what the frames since made, and what an advance let go.
+    uint32_t totalAfter = 0, made = 0, madeMost = 0, letGo = 0;
+    bool counted = false;
+    uint64_t busyAt = 0;                       // when one of its frames last drew busy (gamepatch::PoolBusy)
+    uint32_t ahead = 0;                        // pages made ahead in these 10 s
+};
+
+// One new page onto the pool's spare list, made by the game's own page call (game_patch_signatures.h): the spare list
+// is set aside empty for the call, so the call makes a page instead of taking one, and is put back as it was; the
+// new node, linked to itself, goes to the list's end as the advance links a retired page. The draw thread, in the
+// frame advance, when nothing takes pages from the pool (the game's advance changes the same list there). 0: none.
+uintptr_t PoolMakeSpare(uintptr_t pool) {
+    auto* head = reinterpret_cast<uintptr_t*>(pool + PoolSpares);   // [0] the first node, [1] the last
+    auto* count = reinterpret_cast<uint32_t*>(pool + PoolSpareCount);
+    const uintptr_t sentinel = pool + PoolSpares, first = head[0], last = head[1];
+    const uint32_t had = *count;
+    head[0] = head[1] = sentinel;
+    *count = 0;
+    const uintptr_t page = poolGetPage(pool);
+    head[0] = first;                                                  // the spares' own links were never changed
+    head[1] = last;
+    *count = had;
+    if (!page) return 0;
+    auto* node = reinterpret_cast<uintptr_t*>(page);
+    node[0] = sentinel;
+    node[1] = last;
+    reinterpret_cast<uintptr_t*>(last)[0] = page;                     // the sentinel itself when the list was empty
+    head[1] = page;
+    ++*count;
+    return page;
+}
+PoolSeen poolsSeen[8];
+uint64_t poolSaidAt = 0;
+
+uint32_t PoolListLength(uintptr_t head) noexcept {
+    uint32_t n = 0;
+    for (uintptr_t node = *reinterpret_cast<const uintptr_t*>(head); node && node != head && n < PoolListLimit; ++n)
+        node = *reinterpret_cast<const uintptr_t*>(node);
+    return n;
+}
+
+void SayPools(uint64_t now) {
+    if (now - poolSaidAt < 10000) return;
+    poolSaidAt = now;
+    std::string line;
+    for (PoolSeen& s : poolsSeen) {
+        if (!s.pool || (s.keptMost <= s.native && !s.made && !s.ahead)) {
+            s.frameMost = s.keptMost = s.inFlightMost = s.made = s.madeMost = s.letGo = s.ahead = 0;
+            continue;
+        }
+        char part[340];
+        snprintf(part, sizeof part, "%s%.1f MiB pages: a frame used up to %u, up to %u kept spare (the game keeps %u), %u in flight at most, "
+                 "%u made by frames (at most %u in one frame), %u made ahead, %u let go", line.empty() ? "" : "; ", s.page / 1048576.0,
+                 s.frameMost, s.keptMost, s.native, s.inFlightMost, s.made, s.madeMost, s.ahead, s.letGo);
+        line += part;
+        s.frameMost = s.keptMost = s.inFlightMost = s.made = s.madeMost = s.letGo = s.ahead = 0;
+    }
+    if (!line.empty()) Say("upload_pool_keep 10 s: " + line);
+}
+
+uintptr_t PoolAdvanceHook(uintptr_t pool) {
+    const Fn1 call = Original(originalPoolAdvance);
+    if (!poolKeepOn.load(std::memory_order_relaxed) || pool < 0x10000) return call(pool);
+    auto* cap = reinterpret_cast<uint32_t*>(pool + PoolSpareCap);
+    PoolSeen* seen = nullptr;
+    for (PoolSeen& s : poolsSeen)
+        if (s.pool == pool) { seen = &s; break; }
+    if (!seen)
+        for (PoolSeen& s : poolsSeen)
+            if (!s.pool) {
+                s = {};
+                s.pool = pool;
+                s.native = s.kept = *cap;
+                s.page = *reinterpret_cast<const uint32_t*>(pool + PoolPageSize);
+                seen = &s;
+                break;
+            }
+    // More pools than slots, or a number that is no cap: the game's own advance, untouched.
+    if (!seen || seen->native == 0 || seen->native > 1024) return call(pool);
+    // The pages each of the three frames in flight used (the game changes these lists only in this advance and
+    // in its allocations, which do not run while the renderer starts a frame).
+    uint32_t frame = 0, inFlight = 0;
+    for (uint32_t i = 0; i < 3; ++i) {
+        const uint32_t n = PoolListLength(pool + PoolInFlight + 16 * i);
+        frame = std::max(frame, n);
+        inFlight += n;
+    }
+    const auto* spares = reinterpret_cast<const uint32_t*>(pool + PoolSpareCount);
+    const uint32_t before = inFlight + *spares;   // more than after the last advance: the frames since made pages
+    if (seen->counted && before > seen->totalAfter) {
+        seen->made += before - seen->totalAfter;
+        seen->madeMost = std::max(seen->madeMost, before - seen->totalAfter);
+    }
+    const uint64_t now = GetTickCount64();
+    uint32_t peak = gamepatch::PoolPeakNow(seen->peak, frame, now, PoolHoldMs);
+    // The pools of one page size keep spares for the busiest of them: which pool a render thread's draws use changes
+    // from frame to frame, and a pool that was idle for the hold would otherwise meet the busy one's load with no
+    // spares and make them all in one pass (60-100 ms left-eye hitches in the December 3 fights).
+    for (const PoolSeen& s : poolsSeen)
+        if (s.pool && s.page == seen->page && now - s.peak.at <= PoolHoldMs) peak = std::max(peak, s.peak.pages);
+    seen->kept = gamepatch::PoolKeptNext(seen->kept, gamepatch::PoolKeepFor(seen->native, peak), PoolReleaseStep);
+    seen->frameMost = std::max(seen->frameMost, frame);
+    seen->keptMost = std::max(seen->keptMost, seen->kept);
+    seen->inFlightMost = std::max(seen->inFlightMost, inFlight);
+    *cap = seen->kept;
+    const uintptr_t result = call(pool);
+    *cap = seen->native;
+    uint32_t after = *spares;
+    for (uint32_t i = 0; i < 3; ++i) after += PoolListLength(pool + PoolInFlight + 16 * i);
+    if (before > after) seen->letGo += before - after;
+    // A pool that draws busy frames makes the pages it keeps before a frame needs them: one an advance, so a fight
+    // that grows does not make dozens in one pass.
+    if (gamepatch::PoolBusy(frame, peak)) seen->busyAt = now;
+    if (poolGetPage && poolAheadOn.load(std::memory_order_relaxed) && seen->busyAt && now - seen->busyAt <= PoolBusyMs &&
+        after < seen->kept && PoolMakeSpare(pool)) {
+        ++after;
+        ++seen->ahead;
+    }
+    seen->totalAfter = after;
+    seen->counted = true;
+    SayPools(now);
+    return result;
+}
+
+void ApplyPoolKeep() {
+    if (!poolHookIn) {
+        uint8_t live[sizeof PoolAdvanceSig / 2];
+        uint64_t differs = 0;
+        if (!Holds(PoolAdvanceRva, PoolAdvanceSig, live, differs)) return NotYet(poolKeep, differs);
+        if (!originalPoolAdvance && !HookIn(PoolAdvanceRva, PoolAdvanceSig, PoolAdvanceHookBytes, &PoolAdvanceHook, &originalPoolAdvance))
+            return Refuse(poolKeep, "the hook at RVA " + Hex(PoolAdvanceRva) + " was refused");
+        poolHookIn = true;
+        // The page call, for making pages ahead: only once its three stretches are what this mod knows.
+        uint8_t get[sizeof PoolGetPageSig / 2], make[sizeof PoolMakeSig / 2], end[sizeof PoolPageEndSig / 2];
+        uint64_t pageDiffers = 0;
+        if (Holds(PoolGetPageRva, PoolGetPageSig, get, pageDiffers) && Holds(PoolMakeRva, PoolMakeSig, make, pageDiffers) &&
+            Holds(PoolPageEndRva, PoolPageEndSig, end, pageDiffers))
+            poolGetPage = reinterpret_cast<Fn1>(d2rsig::Addr(PoolGetPageRva));
+        else
+            Say("upload_pool_ahead off: the bytes of the pool's page call differ at RVA " + Hex(pageDiffers) + "; pages are made as the frames ask");
+    }
+    poolKeepOn.store(true);
+    poolKeep.state = State::Applied;
+    Say("upload_pool_keep applied: the renderer's upload pools keep the spare pages their frames used in the last seconds instead of destroying "
+        "and re-creating them each frame (a hook at RVA " + Hex(PoolAdvanceRva) + ", " + std::to_string(sizeof PoolAdvanceSig / 2) +
+        " bytes of the game's code proven first); a pool whose frames need no more than it keeps runs as the game has it" +
+        std::string(poolGetPage ? "; a pool that draws busy frames makes the pages it keeps ahead, one an advance (upload_pool_ahead; "
+                                  "the game's page call at RVA " + Hex(PoolGetPageRva) + " proven first)"
+                                : ""));
+}
+
+void RemovePoolKeep() {
+    poolKeepOn.store(false);
+    poolKeep.state = State::Off;
+    Say("upload_pool_keep off: its hook stays in the game's code and passes every call through; the pools keep what the game keeps");
+}
+
+// --- palette_once ----------------------------------------------------------------------------------------------
+// The second eye pass of a pair draws the same game frame as the first, so a skinned draw's 24 KiB bone block for an
+// object and bone set the first pass already filled is taken from the first pass (game_patch_signatures.h): the
+// allocation's call returns the first pass's block, and its fill is not made again (the GPU may still read the block
+// for the first eye; the bytes would be the same). Each block stays the pool's until three of its frame advances
+// later - one a pass - and every pair waits for its GPU work before the next (transport EndPair), so the second eye's
+// draws are done with it long before. A draw the first pass had no block for, a draw that stands alone, and every
+// first pass take and fill their own as the game does.
+Patch paletteOnce{"palette_once"};
+using PaletteAllocFn = uintptr_t (*)(uintptr_t, uintptr_t, uint32_t, uint32_t, uint32_t);
+using PaletteFillFn = void (*)(uintptr_t, uint32_t, uintptr_t, uintptr_t, uint32_t);
+std::atomic<bool> paletteOn{false};
+PaletteAllocFn paletteAllocate = nullptr;
+PaletteFillFn paletteFill = nullptr;
+uint8_t* paletteCave = nullptr;
+uint8_t paletteAllocWas[gamepatch::CallBytes] = {}, paletteAllocNow[gamepatch::CallBytes] = {};
+uint8_t paletteFillWas[gamepatch::CallBytes] = {}, paletteFillNow[gamepatch::CallBytes] = {};
+// The table takes no lock: the passes' render tasks run on several threads at once, about 4,000 blocks a pass in a
+// big fight, and one lock for them all cost about 0.7 ms a pass (draw sampler, December 3). A first pass only adds:
+// each block claims a free slot (its state to the pair and PaletteBusy, one compare-and-swap; the slots of one pair
+// are distinct objects, so threads seldom meet), writes it, then publishes it (the state to the pair, a release
+// store). A second pass only reads, after the first pass's render tasks have all ended, and takes a slot whose state
+// is this pair's. An entry is one half of a cache line (gamepatch::PaletteKey), and the first pass asks for its line
+// before it calls the game's allocation, so the line is there when the slot is claimed.
+constexpr size_t PaletteSlots = size_t(1) << 14, PaletteProbe = 32, PaletteDesc = 24, PaletteDescKept = 20;
+struct alignas(32) PaletteEntry {             // a first pass's block for an object and bone set; state 0: never
+    uint64_t key = 0;                         // gamepatch::PaletteKey(object, bone set)
+    std::atomic<uint32_t> state{0};           // the pair whose entry is written in full (| PaletteBusy: being written)
+    uint8_t desc[PaletteDescKept] = {};           // what the allocation returned less its size, always PaletteBytes
+};
+static_assert(sizeof(PaletteEntry) == 32 && PaletteDescKept + 4 == PaletteDesc, "an entry is half a cache line; the size is the desc's last word");
+alignas(64) PaletteEntry paletteTable[PaletteSlots];
+std::atomic<uint32_t> palettePair{0};         // the pair now; a new one at each first pass
+thread_local bool paletteTaken = false;       // this thread's last allocation came from the first pass: no fill
+// Counts: each thread adds to its own and hands them on 64 at a time, not one shared counter per block.
+enum PaletteCount { PaletteReused, PaletteOwn, PaletteKept, PaletteFull, PaletteCounts };
+std::atomic<uint32_t> paletteCounts[PaletteCounts] = {};
+thread_local uint32_t paletteLocal[PaletteCounts] = {};
+void PaletteAdd(PaletteCount which) noexcept {
+    if (++paletteLocal[which] < 64) return;
+    paletteCounts[which].fetch_add(paletteLocal[which], std::memory_order_relaxed);
+    paletteLocal[which] = 0;
+}
+uint64_t paletteSaidAt = 0;
+
+size_t PaletteHash(uintptr_t object, uint32_t index) noexcept {
+    uint64_t h = (uint64_t(object) >> 4) * 0x9E3779B97F4A7C15ull ^ (uint64_t(index) + 1) * 0xC2B2AE3D27D4EB4Full;
+    return size_t(h ^ (h >> 29)) & (PaletteSlots - 1);
+}
+
+uintptr_t PaletteAllocHook(uintptr_t pool, uintptr_t out, uintptr_t object, uintptr_t bones, uint32_t extra) {
+    const uint32_t index = uint32_t(bones);
+    const auto pass = gamepatch::Pass(passNow.load(std::memory_order_relaxed));
+    paletteTaken = false;
+    if (!paletteOn.load(std::memory_order_relaxed) || pass == gamepatch::Pass::Alone || !object)
+        return paletteAllocate(pool, out, PaletteBytes, PaletteAlign, extra);
+    const uint32_t pair = palettePair.load(std::memory_order_relaxed) & ~gamepatch::PaletteBusy;
+    const uint64_t key = gamepatch::PaletteKey(object, index);
+    if (!key) return paletteAllocate(pool, out, PaletteBytes, PaletteAlign, extra);   // not kept: both passes their own
+    const size_t home = PaletteHash(object, index);
+    if (pass == gamepatch::Pass::Second) {
+        for (size_t i = 0; i < PaletteProbe; ++i) {
+            const PaletteEntry& e = paletteTable[(home + i) & (PaletteSlots - 1)];
+            if (e.state.load(std::memory_order_acquire) != pair) break;   // the end of this pair's entries here
+            if (e.key == key) {
+                const uint32_t size = PaletteBytes;
+                std::memcpy(reinterpret_cast<void*>(out), e.desc, PaletteDescKept);
+                std::memcpy(reinterpret_cast<uint8_t*>(out) + PaletteDescKept, &size, sizeof size);
+                paletteTaken = true;
+                PaletteAdd(PaletteReused);
+                return out;
+            }
+        }
+        PaletteAdd(PaletteOwn);
+        return paletteAllocate(pool, out, PaletteBytes, PaletteAlign, extra);
+    }
+    __builtin_prefetch(&paletteTable[home], 1, 3);   // the slot's line, for writing, while the game allocates
+    const uintptr_t made = paletteAllocate(pool, out, PaletteBytes, PaletteAlign, extra);
+    uint8_t desc[PaletteDesc];
+    std::memcpy(desc, reinterpret_cast<const void*>(made), sizeof desc);
+    uint64_t address = 0;
+    uint32_t size = 0;
+    std::memcpy(&address, desc + 8, 8);
+    std::memcpy(&size, desc + 20, 4);
+    if (!address || size != PaletteBytes) return made;              // a block the game could not give: never offered again
+    for (size_t i = 0; i < PaletteProbe; ++i) {
+        PaletteEntry& e = paletteTable[(home + i) & (PaletteSlots - 1)];
+        uint32_t was = e.state.load(std::memory_order_relaxed);
+        if (!gamepatch::PaletteClaimable(was, pair) ||
+            !e.state.compare_exchange_strong(was, pair | gamepatch::PaletteBusy, std::memory_order_acquire, std::memory_order_relaxed))
+            continue;                                               // this pair's already, or just taken by another thread
+        e.key = key;
+        std::memcpy(e.desc, desc, PaletteDescKept);
+        e.state.store(pair, std::memory_order_release);
+        PaletteAdd(PaletteKept);
+        return made;
+    }
+    PaletteAdd(PaletteFull);                                        // no slot free near its place: the second eye makes its own
+    return made;
+}
+
+void PaletteFillHook(uintptr_t object, uint32_t index, uintptr_t block, uintptr_t previous, uint32_t most) {
+    if (paletteTaken) { paletteTaken = false; return; }
+    paletteFill(object, index, block, previous, most);
+}
+
+void SayPalettes(uint64_t now) {
+    if (now - paletteSaidAt < 10000) return;
+    paletteSaidAt = now;
+    const uint32_t reused = paletteCounts[PaletteReused].exchange(0), own = paletteCounts[PaletteOwn].exchange(0),
+                   kept = paletteCounts[PaletteKept].exchange(0), full = paletteCounts[PaletteFull].exchange(0);
+    if (!reused && !own && !full) return;
+    char text[300];
+    snprintf(text, sizeof text, "palette_once 10 s: %u bone blocks the second eye took from the first (%.0f MiB of upload not taken again), %u made "
+             "anew (no first-eye block for that object), %u kept by first passes, %u not kept (table full)", reused,
+             reused * double(PaletteBytes) / 1048576.0, own, kept, full);
+    Say(text);
+}
+
+void ApplyPaletteOnce() {
+    uint8_t live[sizeof PaletteStretchSig / 2];
+    uint64_t differs = 0;
+    if (!Holds(PaletteStretchRva, PaletteStretchSig, live, differs)) return NotYet(paletteOnce, differs);
+    const uintptr_t function = d2rsig::Addr(PaletteFunctionRva), allocSite = d2rsig::Addr(PaletteStretchRva + PaletteAllocAt),
+                    fillSite = d2rsig::Addr(PaletteStretchRva + PaletteFillAt);
+    std::vector<uint8_t> body(size_t(PaletteFunctionEnd - PaletteFunctionRva));
+    if (!function || !allocSite || !fillSite || !framevr::ReadMemory(body.data(), reinterpret_cast<const void*>(function), body.size()))
+        return NotYet(paletteOnce, PaletteFunctionRva);
+    const size_t allocOwn = size_t(PaletteStretchRva + PaletteAllocAt - PaletteFunctionRva), fillOwn = size_t(PaletteStretchRva + PaletteFillAt - PaletteFunctionRva);
+    if (gamepatch::BranchesIntoInstruction(body.data(), body.size(), function, allocOwn, gamepatch::CallBytes) ||
+        gamepatch::BranchesIntoInstruction(body.data(), body.size(), function, fillOwn, gamepatch::CallBytes))
+        return Refuse(paletteOnce, "a jump in the game's function at RVA " + Hex(PaletteFunctionRva) + " may land inside one of the two calls");
+    if (!paletteCave) {
+        paletteAllocate = reinterpret_cast<PaletteAllocFn>(d2rsig::Addr(PaletteAllocRva));
+        paletteFill = reinterpret_cast<PaletteFillFn>(d2rsig::Addr(PaletteFillRva));
+        if (!paletteAllocate || !paletteFill) return NotYet(paletteOnce, PaletteAllocRva);
+        auto* page = static_cast<uint8_t*>(PageNear(allocSite));
+        if (!page) return Refuse(paletteOnce, "no free memory within a relative jump of the game's code for the few bytes of new code");
+        const gamepatch::PalettePlan plan = gamepatch::PlanPalette(allocSite, fillSite, reinterpret_cast<uintptr_t>(page),
+                                                                   reinterpret_cast<uintptr_t>(&PaletteAllocHook), reinterpret_cast<uintptr_t>(&PaletteFillHook));
+        DWORD old = 0;
+        if (!plan.ok) { VirtualFree(page, 0, MEM_RELEASE); return Refuse(paletteOnce, "the new code would be out of a relative jump's reach"); }
+        std::memset(page, 0xCC, 0x1000);
+        std::memcpy(page, plan.cave, sizeof plan.cave);
+        if (!VirtualProtect(page, 0x1000, PAGE_EXECUTE_READ, &old)) { VirtualFree(page, 0, MEM_RELEASE); return Refuse(paletteOnce, "the new code's page could not be made runnable"); }
+        FlushInstructionCache(GetCurrentProcess(), page, 0x1000);
+        std::memcpy(paletteAllocWas, live + PaletteAllocAt, gamepatch::CallBytes);
+        std::memcpy(paletteFillWas, live + PaletteFillAt, gamepatch::CallBytes);
+        std::memcpy(paletteAllocNow, plan.allocCall, gamepatch::CallBytes);
+        std::memcpy(paletteFillNow, plan.fillCall, gamepatch::CallBytes);
+        paletteCave = page;
+    }
+    // The fill first: alone it passes every call through. Then the allocation.
+    if (!d2rsig::Patch(PaletteStretchRva + PaletteFillAt, paletteFillWas, gamepatch::CallBytes, paletteFillNow, gamepatch::CallBytes))
+        return Refuse(paletteOnce, "the loader refused the write at RVA " + Hex(PaletteStretchRva + PaletteFillAt));
+    if (!d2rsig::Patch(PaletteStretchRva + PaletteAllocAt, paletteAllocWas, gamepatch::CallBytes, paletteAllocNow, gamepatch::CallBytes)) {
+        d2rsig::Patch(PaletteStretchRva + PaletteFillAt, paletteFillNow, gamepatch::CallBytes, paletteFillWas, gamepatch::CallBytes);
+        return Refuse(paletteOnce, "the loader refused the write at RVA " + Hex(PaletteStretchRva + PaletteAllocAt));
+    }
+    paletteOn.store(true);
+    paletteOnce.state = State::Applied;
+    Say("palette_once applied: the second eye pass of a pair takes the first's 24 KiB bone block for an object it drew already, instead of a new "
+        "block filled again (the calls at RVA " + Hex(PaletteStretchRva + PaletteAllocAt) + " and " + Hex(PaletteStretchRva + PaletteFillAt) +
+        " go through new code; " + std::to_string(sizeof live) + " bytes of the game's code proven first)");
+}
+
+void RemovePaletteOnce() {
+    paletteOn.store(false);
+    const bool alloc = d2rsig::Patch(PaletteStretchRva + PaletteAllocAt, paletteAllocNow, gamepatch::CallBytes, paletteAllocWas, gamepatch::CallBytes);
+    const bool fill = alloc && d2rsig::Patch(PaletteStretchRva + PaletteFillAt, paletteFillNow, gamepatch::CallBytes, paletteFillWas, gamepatch::CallBytes);
+    paletteOnce.state = fill ? State::Off : State::Refused;
+    Say(fill ? "palette_once taken out: the game's own calls are back"
+             : "palette_once could NOT be taken out fully: the loader refused a write; its new code passes every call through until the game is closed");
+}
+
+// --- particle_mesh_guard -----------------------------------------------------------------------------------------
+// The particle system's mesh draw loops over a draw's instances, and reads each one's model entry from a list that
+// can be shorter than the instance count (game_patch_signatures.h). Where the game's bounds check fails, it asserts
+// and reads past the list's end (two crashes in busy fights, December 3). With the guard, that branch jumps to a
+// few bytes of new code. They count the cut and leave the loop the way it ends anyway. The instances drawn
+// before are kept; this view leaves out the rest of that one draw for one frame. The count is said every 10 s.
+Patch meshGuard{"particle_mesh_guard"};
+std::atomic<bool> meshGuardOn{false};
+std::atomic<uint32_t> meshCut{0};             // the cave adds to it (lock inc), on whichever thread builds the draw
+uint64_t meshCutAll = 0;                       // draw thread only
+uint8_t* meshCave = nullptr;
+uint8_t meshWas[gamepatch::CallBytes] = {}, meshNow[gamepatch::CallBytes] = {};
+static_assert(sizeof(std::atomic<uint32_t>) == 4 && std::atomic<uint32_t>::is_always_lock_free);
+
+void ApplyMeshGuard() {
+    uint8_t head[sizeof MeshLoopSig / 2], latch[sizeof MeshLatchSig / 2];
+    uint64_t differs = 0;
+    if (!Holds(MeshLoopRva, MeshLoopSig, head, differs) || !Holds(MeshLatchRva, MeshLatchSig, latch, differs)) return NotYet(meshGuard, differs);
+    const uintptr_t function = d2rsig::Addr(PaletteFunctionRva), site = d2rsig::Addr(MeshLoopRva + MeshGuardFailAt),
+                    exit = d2rsig::Addr(MeshLatchRva + MeshExitAt);
+    std::vector<uint8_t> body(size_t(PaletteFunctionEnd - PaletteFunctionRva));
+    if (!function || !site || !exit || !framevr::ReadMemory(body.data(), reinterpret_cast<const void*>(function), body.size()))
+        return NotYet(meshGuard, PaletteFunctionRva);
+    if (gamepatch::BranchesIntoInstruction(body.data(), body.size(), function, site - function, MeshGuardFailBytes))
+        return Refuse(meshGuard, "a jump in the game's function at RVA " + Hex(PaletteFunctionRva) + " may land inside the instruction at RVA " +
+                                     Hex(MeshLoopRva + MeshGuardFailAt));
+    if (!meshCave) {
+        auto* page = static_cast<uint8_t*>(PageNear(site));
+        if (!page) return Refuse(meshGuard, "no free memory within a relative jump of the game's code for the few bytes of new code");
+        const gamepatch::MeshGuardPlan plan = gamepatch::PlanMeshGuard(site, exit, reinterpret_cast<uintptr_t>(page), reinterpret_cast<uintptr_t>(&meshCut));
+        DWORD old = 0;
+        if (!plan.ok) { VirtualFree(page, 0, MEM_RELEASE); return Refuse(meshGuard, "the new code would be out of a relative jump's reach"); }
+        std::memset(page, 0xCC, 0x1000);
+        std::memcpy(page, plan.cave, sizeof plan.cave);
+        if (!VirtualProtect(page, 0x1000, PAGE_EXECUTE_READ, &old)) { VirtualFree(page, 0, MEM_RELEASE); return Refuse(meshGuard, "the new code's page could not be made runnable"); }
+        FlushInstructionCache(GetCurrentProcess(), page, 0x1000);
+        std::memcpy(meshWas, head + MeshGuardFailAt, sizeof meshWas);
+        std::memcpy(meshNow, plan.site, sizeof meshNow);
+        meshCave = page;
+    }
+    if (!d2rsig::Patch(MeshLoopRva + MeshGuardFailAt, meshWas, sizeof meshWas, meshNow, sizeof meshNow))
+        return Refuse(meshGuard, "the loader refused the write at RVA " + Hex(MeshLoopRva + MeshGuardFailAt));
+    meshGuardOn.store(true);
+    meshGuard.state = State::Applied;
+    Say("particle_mesh_guard applied: where the particle system's mesh draw would read an instance's model entry past the end of its list "
+        "(the game's bounds check fails and only asserts), the draw's loop ends there instead (a jump at RVA " + Hex(MeshLoopRva + MeshGuardFailAt) +
+        " to a few bytes of new code; " + std::to_string(sizeof head + sizeof latch) + " bytes of the game's code proven first). Each cut is counted here every 10 s");
+}
+
+void RemoveMeshGuard() {
+    meshGuardOn.store(false);
+    if (d2rsig::Patch(MeshLoopRva + MeshGuardFailAt, meshNow, sizeof meshNow, meshWas, sizeof meshWas)) {
+        meshGuard.state = State::Off;
+        Say("particle_mesh_guard taken out: the game's own bytes are back at RVA " + Hex(MeshLoopRva + MeshGuardFailAt));
+    } else {
+        meshGuard.state = State::Refused;
+        Say("particle_mesh_guard could NOT be taken out: the loader refused the write at RVA " + Hex(MeshLoopRva + MeshGuardFailAt) + "; it stays in until the game is closed");
+    }
+}
+
+void SayMeshGuard(uint64_t now) {
+    static uint64_t saidAt = 0;
+    if (now - saidAt < 10000) return;
+    saidAt = now;
+    const uint32_t cut = meshCut.exchange(0);
+    if (!cut) return;   // most sessions never have one
+    meshCutAll += cut;
+    char text[300];
+    snprintf(text, sizeof text, "particle_mesh_guard 10 s: %u particle mesh draws ended at the end of their instance list instead of reading past it "
+             "(each one a read the game would make out of bounds - a crash when that memory holds no model entry; %llu this session)", cut,
+             static_cast<unsigned long long>(meshCutAll));
+    Say(text);
+}
+
+// --- popcorn_sim_once / popcorn_update_once -----------------------------------------------------------------------
+// The particle system's simulation and its update from the game's entities (game_patch_signatures.h) run once a
+// pair: in the second pass they return at once. The first pass of the pair simulated the same game frame; the second
+// would advance the particles 0.01 ms (the held frame time) and sync the same entities again. The draw thread, in
+// the system update (0xe39390), before the pass's render tasks start. A pass that stands alone runs both as the game
+// does. Each is its own key, so one can be taken out by hand to tell which a fault is.
+Patch popcornSim{"popcorn_sim_once"}, popcornUpdate{"popcorn_update_once"};
+using PopcornSimFn = void (*)(uintptr_t, float, uint32_t);
+using PopcornUpdateFn = void (*)(uintptr_t, uintptr_t, uintptr_t, float, float);
+std::atomic<bool> popcornSimOn{false}, popcornUpdateOn{false};
+PopcornSimFn originalPopcornSim = nullptr;
+PopcornUpdateFn originalPopcornUpdate = nullptr;
+std::atomic<uint32_t> popcornSimSkipped{0}, popcornUpdateSkipped{0};
+
+void PopcornSimHook(uintptr_t popcorn, float step, uint32_t inPlace) {
+    const PopcornSimFn call = Original(originalPopcornSim);
+    if (popcornSimOn.load(std::memory_order_relaxed) && gamepatch::Pass(passNow.load(std::memory_order_relaxed)) == gamepatch::Pass::Second) {
+        popcornSimSkipped.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    call(popcorn, step, inPlace);
+}
+
+void PopcornUpdateHook(uintptr_t popcorn, uintptr_t renderer, uintptr_t registry, float rawFrameTime, float frameTime) {
+    const PopcornUpdateFn call = Original(originalPopcornUpdate);
+    if (popcornUpdateOn.load(std::memory_order_relaxed) && gamepatch::Pass(passNow.load(std::memory_order_relaxed)) == gamepatch::Pass::Second) {
+        popcornUpdateSkipped.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    call(popcorn, renderer, registry, rawFrameTime, frameTime);
+}
+
+// One of the two: its function and its one call proven, then a hook over the function's first instructions.
+template <size_t N, size_t C, class Fn>
+void ApplyPopcorn(Patch& patch, std::atomic<bool>& on, uint64_t rva, const uint16_t (&sig)[N], uint32_t hookBytes, uint64_t callRva,
+                  const uint16_t (&callSig)[C], Fn detour, Fn* original, const char* what) {
+    if (!*original) {
+        uint8_t live[N > C ? N : C];
+        uint64_t differs = 0;
+        if (!Holds(rva, sig, live, differs) || !Holds(callRva, callSig, live, differs)) return NotYet(patch, differs);
+        if (!HookIn(rva, sig, hookBytes, detour, original)) return Refuse(patch, "the hook at RVA " + Hex(rva) + " was refused");
+    }
+    on.store(true);
+    patch.state = State::Applied;
+    Say(std::string(patch.key) + " applied: " + what + " runs in the first eye pass of a pair only - the second draws what it left (a hook at RVA " +
+        Hex(rva) + "; " + std::to_string(sizeof sig / 2 + sizeof callSig / 2) + " bytes of the game's code proven first)");
+}
+void ApplyPopcornSim() {
+    ApplyPopcorn(popcornSim, popcornSimOn, PopcornSimRva, PopcornSimSig, PopcornSimHookBytes, PopcornSimCallRva, PopcornSimCallSig,
+                 &PopcornSimHook, &originalPopcornSim, "the particle simulation");
+}
+void ApplyPopcornUpdate() {
+    ApplyPopcorn(popcornUpdate, popcornUpdateOn, PopcornUpdateRva, PopcornUpdateSig, PopcornUpdateHookBytes, PopcornUpdateCallRva,
+                 PopcornUpdateCallSig, &PopcornUpdateHook, &originalPopcornUpdate, "the particle system's update from the game's entities");
+}
+void RemovePopcornSim() {
+    popcornSimOn.store(false);
+    popcornSim.state = State::Off;
+    Say("popcorn_sim_once off: its hook stays in the game's code and passes every call through");
+}
+void RemovePopcornUpdate() {
+    popcornUpdateOn.store(false);
+    popcornUpdate.state = State::Off;
+    Say("popcorn_update_once off: its hook stays in the game's code and passes every call through");
+}
+void SayPopcorn(uint64_t now) {
+    static uint64_t saidAt = 0;
+    if (now - saidAt < 10000) return;
+    saidAt = now;
+    const uint32_t sim = popcornSimSkipped.exchange(0), update = popcornUpdateSkipped.exchange(0);
+    if (!sim && !update) return;
+    char text[200];
+    snprintf(text, sizeof text, "popcorn_once 10 s: %u second passes left the particle simulation out, %u its update from the game's entities",
+             sim, update);
+    Say(text);
+}
+
 // --- all of them ----------------------------------------------------------------------------------------------
 struct Entry { Patch* patch; void (*apply)(); void (*remove)(); };
 const Entry entries[] = {
@@ -759,6 +1268,11 @@ const Entry entries[] = {
     {&cullOnce, &ApplyCull, &RemoveCull},
     {&presentOnce, &ApplyPresent, &RemovePresent},
     {&ended, &ApplyEnded, &RemoveEnded},
+    {&poolKeep, &ApplyPoolKeep, &RemovePoolKeep},
+    {&paletteOnce, &ApplyPaletteOnce, &RemovePaletteOnce},
+    {&meshGuard, &ApplyMeshGuard, &RemoveMeshGuard},
+    {&popcornSim, &ApplyPopcornSim, &RemovePopcornSim},
+    {&popcornUpdate, &ApplyPopcornUpdate, &RemovePopcornUpdate},
 };
 
 std::atomic<bool> dirty{false};       // the settings changed, or something still waits for the game's code
@@ -778,8 +1292,13 @@ std::string Summary() {
 
 void Configure(const Wanted& wanted) {
     const bool want[] = {wanted.transparentFilter, wanted.profilerAccounting, wanted.drawDebugNames,
-                         wanted.selectionWalk, wanted.shadowsOnce, wanted.cullOnce, wanted.presentOnce, wanted.effectListenerGuard};
+                         wanted.selectionWalk, wanted.shadowsOnce, wanted.cullOnce, wanted.presentOnce, wanted.effectListenerGuard,
+                         wanted.uploadPoolKeep, wanted.paletteOnce, wanted.particleMeshGuard, wanted.popcornSimOnce,
+                         wanted.popcornUpdateOnce};
     static_assert(std::size(want) == std::size(entries), "one wish per patch, in the entries' order");
+    if (poolAheadOn.exchange(wanted.uploadPoolAhead) != wanted.uploadPoolAhead || !configured.load())
+        Say(std::string("[game_patches] upload_pool_ahead=") + (wanted.uploadPoolAhead ? "1: busy upload pools make the pages they keep ahead"
+                                                                                       : "0: upload pools make pages only as the frames ask"));
     bool changed = false;
     for (size_t i = 0; i < std::size(entries); ++i)
         if (entries[i].patch->wanted.exchange(want[i]) != want[i]) changed = true;
@@ -797,7 +1316,12 @@ void EyePass(Pass pass) {
     shadowsKept.store(false, std::memory_order_release);   // each pass decides anew, in its shadow update
     // What a first pass left is for the second of the same pair only. A draw that stands alone in between (it
     // runs the game's own update and cull) clears it in the hooks themselves.
-    if (pass == Pass::First) { shadowPair = {}; cullPair = {}; }
+    if (pass == Pass::First) {
+        shadowPair = {};
+        cullPair = {};
+        palettePair.fetch_add(1, std::memory_order_relaxed);   // the first pass's blocks are this pair's (palette_once)
+        if (paletteOn.load(std::memory_order_relaxed)) SayPalettes(GetTickCount64());
+    }
     presentThread.store(GetCurrentThreadId(), std::memory_order_relaxed);
     gamepatch::PresentPass(presentOn.load(std::memory_order_relaxed), gamepatch::Pass(pass), presentPair);
 }
@@ -808,6 +1332,8 @@ void BetweenFrames() {
     if (presentOn.load(std::memory_order_relaxed)) PresentWatch();
     if (shadowsOn.load(std::memory_order_relaxed) || cullOn.load(std::memory_order_relaxed) || presentOn.load(std::memory_order_relaxed) ||
         endedOn.load(std::memory_order_relaxed)) Tally();
+    if (meshGuardOn.load(std::memory_order_relaxed)) SayMeshGuard(GetTickCount64());
+    if (popcornSimOn.load(std::memory_order_relaxed) || popcornUpdateOn.load(std::memory_order_relaxed)) SayPopcorn(GetTickCount64());
     if (!dirty.load(std::memory_order_relaxed)) return;
     if (!configured.load()) return;
     const bool look = firstFrame || frames++ % LookEvery == 0;   // what waits for the game's code: not every frame

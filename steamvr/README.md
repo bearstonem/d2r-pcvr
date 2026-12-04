@@ -826,6 +826,6 @@ include a UTC offset when analyzing logs away from the capture machine's timezon
 - Further checks remain for menus, HUD layout, combat and longer play sessions.
 
 Upstream provenance: `natpoh/diablo2-vr-port` at
-`10cfb0a2a9080184101794d3ac8c238c35717967`; official D2RLoader 1.3.1-beta and
+`10cfb0a2a9080184101794d3ac8c238c35717967`; official D2RLoader (1.4.0-beta; 1.3.1-beta until 2026-12-03) and
 ReShade 6.8.0 with full add-on support. Existing copyright and license notices
 are retained. The original `emmericp/D2R-3D` checkout remains separate.

@@ -327,7 +327,7 @@ framevr::wrist::MapLease g_menuMapLease;
 const InventoryService* g_inventory = nullptr;
 const ItemService* g_items = nullptr;
 const SharedEventService* g_events = nullptr;
-SharedEvents::ListenerHandle g_uiListener = 0;
+SharedEvents::ListenerHandle g_uiListener = 0, g_uiFirstListener = 0;
 
 HANDLE g_map = nullptr;
 D2RVR_State* g_state = nullptr;
@@ -753,6 +753,8 @@ void ProbeStashWidgets(const PluginContext* ctx) {
 }
 
 // On the UI thread: the two hands of the active set.
+void QueueMenuSurvey(const char* panel);   // below: the menu survey
+void RunMenuSurvey();
 void __cdecl ReadItems(const PluginContext* ctx, void* token) noexcept {
     {std::lock_guard lock(g_readMutex);if(!g_readTicket.Claim(reinterpret_cast<uintptr_t>(token)))return;}
     PlayerHandle player = InvalidPlayerHandle;
@@ -769,6 +771,7 @@ void __cdecl ReadItems(const PluginContext* ctx, void* token) noexcept {
         g_cursorItemAt.store(GetTickCount64());
     }
     ProbeStashWidgets(ctx);
+    RunMenuSurvey();
 #ifdef D2RVR_NATIVE_OPENXR
     respec::Poll();   // Reset Skills & Stats: the minted token's native use (respec.cpp)
     panelinput::MaintainWorldController(havePlayer,g_menu.load()!=0);
@@ -1244,6 +1247,7 @@ SharedEvents::UiMessageAction __cdecl OnUiMessage(const PluginContext* ctx, cons
 #ifdef D2RVR_DEVELOPER   // a diagnostic: developer builds only
         if(g_leatherMenu.load()&&!strcmp(command,"OpenPanel"))TellSheetRects(text);
 #endif
+        if(!strcmp(command,"OpenPanel")||!strcmp(command,"OpenExclusivePanel"))QueueMenuSurvey(text);   // every build: once a panel
         if (menu != before) {
             std::string list;
             for (const std::string& n : g_panels) list += n + " ";
@@ -1375,6 +1379,15 @@ void Init(const PluginContext* ctx) {
         l.priority = -1000;   // after everyone: only listens
         l.callback = &OnUiMessage;
         if (g_events->registerUiMessageListener(ctx, &l, &g_uiListener) != SharedEvents::Result::Success) Log("gamestate: could not listen to UI messages");
+        // Before everyone: each message's start, for the panel adapter when D2RLoader owns the dispatch (panelinput::BeginUiMessage).
+        SharedEvents::UiMessageListener first{};
+        first.structSize = sizeof first;
+        first.priority = 1000000;
+        first.callback = [](const PluginContext*, const SharedEvents::UiMessageEvent* e, void*) noexcept {
+            if (e) panelinput::BeginUiMessage(e->target, e->command);
+            return SharedEvents::UiMessageAction::Continue;
+        };
+        if (g_events->registerUiMessageListener(ctx, &first, &g_uiFirstListener) != SharedEvents::Result::Success) Log("gamestate: could not listen first to UI messages");
     }
     // Low integrity may read it too (BodyWalk and the game can run at different levels).
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, FALSE};
@@ -1619,6 +1632,47 @@ void TellSheetRects(const char* opened) {
         const auto found=g_widgets->findPanel(g_ctx,name,&panel);
         const auto read=found==Widgets::Result::Success?g_widgets->getWidgetRect(g_ctx,panel,&r):found;
         char b[200];snprintf(b,sizeof b,"gamestate: leather menu panel '%s' rect %d,%d %dx%d (result %u)",name,r.x,r.y,r.width,r.height,unsigned(read));Log(b);
+    }
+}
+// The menu survey (owner 2026-12-03: "apply #635's menu fix more broadly"): once a session per panel, where the
+// game put each panel it opens and the panel's Background (the stone frame #635 replaced for Options, the gear
+// and the multiplayer panel), in layout units and on the native UI screen, a moment after the open (built by
+// then). The offset of the frame's centre from the panel's says which menus sit off like those did. UI thread.
+struct MenuSurveyItem { std::string panel; ULONGLONG at; };
+std::vector<MenuSurveyItem> g_menuSurvey;
+void QueueMenuSurvey(const char* panel) {
+    if(!panel||!*panel||g_menuSurvey.size()>=16)return;
+    g_menuSurvey.push_back({panel,GetTickCount64()+300});
+}
+void RunMenuSurvey() {
+    if(g_menuSurvey.empty()||!g_widgets||!g_widgets->findPanel||!g_widgets->getWidgetRect)return;
+    static std::set<std::string> told;
+    const bool screen=HasWidgetServiceField(g_widgets,WidgetServiceGetWidgetScreenRectFieldEnd)&&g_widgets->getWidgetScreenRect;
+    const bool child=g_widgets->findWidget!=nullptr;
+    const ULONGLONG now=GetTickCount64();
+    for(size_t i=0;i<g_menuSurvey.size();) {
+        if(now<g_menuSurvey[i].at){++i;continue;}
+        const std::string name=g_menuSurvey[i].panel;g_menuSurvey.erase(g_menuSurvey.begin()+i);
+        if(told.size()>=64||!told.insert(name).second)continue;
+        Widgets::WidgetHandle panel=0,frame=0;Widgets::Rect r{},f{};Widgets::ScreenRect rs{},fs{};
+        if(g_widgets->findPanel(g_ctx,name.c_str(),&panel)!=Widgets::Result::Success||
+           g_widgets->getWidgetRect(g_ctx,panel,&r)!=Widgets::Result::Success){told.erase(name);continue;}
+        const bool haveFrame=child&&g_widgets->findWidget(g_ctx,panel,"Background",&frame)==Widgets::Result::Success&&
+                             g_widgets->getWidgetRect(g_ctx,frame,&f)==Widgets::Result::Success;
+        const bool panelScreen=screen&&g_widgets->getWidgetScreenRect(g_ctx,panel,&rs)==Widgets::Result::Success;
+        const bool frameScreen=screen&&haveFrame&&g_widgets->getWidgetScreenRect(g_ctx,frame,&fs)==Widgets::Result::Success;
+        char b[420];
+        if(!haveFrame) {
+            snprintf(b,sizeof b,"Frame menu survey: '%s' at %d,%d %dx%d; screen %.0f,%.0f %.0fx%.0f; no Background",name.c_str(),
+                     r.x,r.y,r.width,r.height,rs.x,rs.y,rs.width,rs.height);
+        } else {
+            const float dx=frameScreen&&panelScreen?(fs.x+fs.width*.5f)-(rs.x+rs.width*.5f):0.f;
+            const float dy=frameScreen&&panelScreen?(fs.y+fs.height*.5f)-(rs.y+rs.height*.5f):0.f;
+            snprintf(b,sizeof b,"Frame menu survey: '%s' at %d,%d %dx%d, Background %d,%d %dx%d; screen %.0f,%.0f %.0fx%.0f, Background "
+                     "%.0f,%.0f %.0fx%.0f; Background centre off the panel's by %.0f,%.0f%s",name.c_str(),r.x,r.y,r.width,r.height,
+                     f.x,f.y,f.width,f.height,rs.x,rs.y,rs.width,rs.height,fs.x,fs.y,fs.width,fs.height,dx,dy,screen?"":" (no screen rects)");
+        }
+        Log(b);
     }
 }
 }  // namespace

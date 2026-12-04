@@ -4,6 +4,7 @@
 #include <atomic>
 #include <algorithm>
 #include <cstdio>
+#include "unit_stats.h"
 #include "interactionstate.h"
 #include "skeletons.h"
 #include "logging.h"
@@ -328,6 +329,7 @@ void Init(const D2RL::PluginContext* ctx) {
     devscenarios::Init(ctx);
     companionstate::Init(ctx);
     effectstate::Init(ctx);
+    unitstats::Init(ctx);   // before the readers: the loader's stat service
     nativeui::Init(ctx);
     quickitems::Init(ctx);
     context=ctx;inventory=Service<D2RL::InventoryService>(ctx);items=Service<D2RL::ItemService>(ctx);threads=Service<D2RL::ThreadService>(ctx);

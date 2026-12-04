@@ -66,7 +66,7 @@ if ($pythonSignature.Status -ne 'Valid' -or $pythonSignature.SignerCertificate.S
 Set-Content -LiteralPath (Join-Path $pythonDirectory 'python312._pth') -Encoding ASCII -Value @('python312.zip', '.', '../../steamvr', '../..')
 
 $sdkRepos = @(
-    @{name = 'D2RLoader-PluginSDK'; url = 'https://github.com/D2RLoader/PluginSDK.git'; commit = '03a5af9e0feb3f95f95e148e330e01f6635950df'},
+    @{name = 'D2RLoader-PluginSDK'; url = 'https://github.com/D2RLoader/PluginSDK.git'; commit = '0c9b99a032c88d6326f791b0b097eec80f943c4e'},
     @{name = 'OpenXR-SDK'; url = 'https://github.com/KhronosGroup/OpenXR-SDK.git'; commit = '57af7fc61f9f2d492580cb28aab6d0ea59d8d417'},
     # Box3D v0.1.0 (MIT): rigid-body physics for dropped empty bottles.
     @{name = 'box3d'; url = 'https://github.com/erincatto/box3d.git'; commit = '8441b4a06d6d09dcfb0b0f704df4d847d1437b92'}
@@ -82,6 +82,15 @@ foreach ($sdkRepo in $sdkRepos) {
         if ($LASTEXITCODE -ne 0) { throw 'SDK fetch failed' }
         git -C $checkout checkout --detach FETCH_HEAD
         if ($LASTEXITCODE -ne 0) { throw 'SDK checkout failed' }
+    }
+    if ((git -C $checkout rev-parse HEAD) -ne $sdkRepo.commit) {
+        # A checkout made for an older pin (main moved it, e.g. PluginSDK 0.4.0 on 2026-12-03): brought to the pinned
+        # revision, so a developer who syncs main only reruns this script (Sync-Dev.cmd does).
+        Write-Host "Updating $($sdkRepo.name) to $($sdkRepo.commit)"
+        git -C $checkout fetch --depth 1 origin $sdkRepo.commit
+        if ($LASTEXITCODE -ne 0) { throw "SDK fetch failed: $($sdkRepo.name)" }
+        git -C $checkout checkout --detach FETCH_HEAD
+        if ($LASTEXITCODE -ne 0) { throw "SDK checkout failed (local changes?): $checkout" }
     }
     if ((git -C $checkout rev-parse HEAD) -ne $sdkRepo.commit) {
         throw "Wrong SDK revision: $checkout"

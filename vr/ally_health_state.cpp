@@ -5,6 +5,7 @@
 #include "../steamvr/ally_native.h"
 #include "memory.h"
 #include "sigscan.h"
+#include "unit_stats.h"
 #include <windows.h>
 #include <mutex>
 #include <cstring>
@@ -25,13 +26,12 @@ uintptr_t ClientTable(){
  return fn+10+intptr_t(displacement);
 }
 bool StatsReady(){using namespace nativeui::abi;
- return d2rsig::Check(StatRva,StatSig,sizeof StatSig)&&d2rsig::Check(StatBodyRva,StatBodySig,sizeof StatBodySig)&&d2rsig::Check(StatLookupRva,StatLookupSig,sizeof StatLookupSig);
+ return unitstats::Service()||d2rsig::Check(StatRva,StatSig,sizeof StatSig)&&d2rsig::Check(StatBodyRva,StatBodySig,sizeof StatBodySig)&&d2rsig::Check(StatLookupRva,StatLookupSig,sizeof StatLookupSig);
 }
 bool Life(uintptr_t unit,uint32_t type,uint32_t id,float* health,float* maximum) noexcept {
  uint32_t h[3]{};if(!Read(unit,h,sizeof h)||h[0]!=type||h[2]!=id)return false;
- const auto fn=d2rsig::Addr(nativeui::abi::StatRva);if(!fn)return false;
  __try {
-  const auto stat=reinterpret_cast<int(*)(uintptr_t,int,int)>(fn);
+  const auto stat=&unitstats::GetStat;
   const int rawLife=stat(unit,6,0),rawMax=stat(unit,7,0);
   float hp=rawLife/256.f,max=rawMax/256.f;
   // Client monster life can be a 0..32768 fraction while stat 7 remains

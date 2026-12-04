@@ -25,6 +25,7 @@
 #include "combat.h"
 #include "projectiles.h"
 #include "sigscan.h"
+#include "unit_stats.h"
 #include "memory.h"
 #include "logging.h"
 #include "../shared/d2r_vr_state.h"
@@ -431,7 +432,7 @@ int Fly(uintptr_t game,uintptr_t unit) {
         if(logSession!=a.flight.shot.session){logSession=a.flight.shot.session;hitSamples=0;}
         const bool logHit=holy&&hitSamples<32;
         using StatFn=int(*)(uintptr_t,int,int);
-        const auto stat=reinterpret_cast<StatFn>(d2rsig::Addr(nativeui::abi::StatRva));
+        const auto stat=StatFn(&unitstats::GetStat);
         const int before=logHit?stat(t.unit,6,0):0;
         const int result=reinterpret_cast<int(*)(uintptr_t,uintptr_t,uintptr_t,int)>(d2rsig::Addr(HitRva))(game,unit,t.unit,0);
         if(logHit) {

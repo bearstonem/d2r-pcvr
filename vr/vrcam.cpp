@@ -29,6 +29,7 @@
 #endif
 #include "pcvr_mod_layout.h"
 #include "../steamvr/profile.h"
+#include "../steamvr/setup_generation.h"
 #include "../steamvr/resource_descriptions.h"
 #include "../steamvr/vr_settings.h"
 #include "../steamvr/biome_list.h"
@@ -285,6 +286,7 @@ struct Settings {
     std::atomic<float> modelRadius{framevr::settings::Definitions[framevr::settings::ObjectDistance].defaultValue};
     std::atomic<float> bigRadius{framevr::settings::Definitions[framevr::settings::BigObjectDistance].defaultValue};
     std::atomic<bool>  roomStitch{true};    // [render] room_stitch: rooms built to meet the way toward the hero (roomstitchvr)
+    std::atomic<bool>  roomPieces{true};    // [render] room_stitch_pieces: every room of a premade piece at the piece's height (roomstitchvr::Preset)
     std::atomic<int>   hudMap{0};           // [hud] map: 0 in the picture, 1 out of it, into its own texture
     // Per view since the Home page (2026-10-05): [hud_top], [hud_third], [hud_floor], [hud_inside]
     // - the Interface tab of each view - falling back to [hud] where unset.
@@ -1207,6 +1209,7 @@ void LoadSettings() {
     framevr::profile::ConfigureHooks(IniB(L"debug",L"profile_hooks",true));
     framevr::ConfigureDeferredWait(IniB(L"render",L"defer_gpu_wait",false));
     framevr::ConfigureSymmetricProjection(IniB(L"render",L"symmetric_projection",true));
+    framevr::ConfigureSteadyPlaces(IniB(L"render",L"steady_places",true));
     framevr::ConfigureFrameGeneration(IniF(L"render",L"frame_generation",0),IniF(L"render",L"frame_generation_preset",1),IniF(L"render",L"frame_generation_scale",2));
     // A trial, off unless set (steamvr/late_wait.h): with frame generation making frames on SteamVR, the pair's xrWaitFrame after its first eye's draw.
     framevr::ConfigureFrameGenerationLateWait(IniB(L"render",L"frame_generation_late_wait",true));
@@ -1482,6 +1485,7 @@ void LoadSettings() {
     g_set.rings.store(std::clamp((int)IniF(L"render", L"rings", framevr::settings::Definitions[framevr::settings::DrawDistance].defaultValue), 1, 8));
     g_set.modelRadius.store(std::clamp(IniF(L"render", L"model_radius", framevr::settings::Definitions[framevr::settings::ObjectDistance].defaultValue), 10.0f, 10000.0f));
     g_set.roomStitch.store(IniB(L"render", L"room_stitch", true));
+    g_set.roomPieces.store(IniB(L"render", L"room_stitch_pieces", true));
     g_set.bigRadius.store(farobjects::Normalize(IniF(L"render", L"big_radius", framevr::settings::Definitions[framevr::settings::BigObjectDistance].defaultValue)));
     g_set.mouseLook.store(IniB(L"input", L"mouse_look", false));
     g_set.hudHide.store(std::clamp((int)IniF(L"hud", L"hide", 0.0f), 0, 2));
@@ -1638,6 +1642,12 @@ void LoadSettings() {
         patches.cullOnce = IniB(L"game_patches", L"cull_once", true);
         patches.presentOnce = IniB(L"game_patches", L"present_once", false);   // off: to be measured (PERFORMANCE.md "One present a pair")
         patches.effectListenerGuard = IniB(L"game_patches", L"effect_listener_guard", true);   // a crash guard, not a render change (game_patches.h)
+        patches.uploadPoolKeep = IniB(L"game_patches", L"upload_pool_keep", true);   // particle upload pages kept through fights (PERFORMANCE.md)
+        patches.uploadPoolAhead = IniB(L"game_patches", L"upload_pool_ahead", true);   // ... and made ahead, one an advance
+        patches.paletteOnce = IniB(L"game_patches", L"palette_once", true);   // the second eye takes the first's bone blocks (PERFORMANCE.md)
+        patches.particleMeshGuard = IniB(L"game_patches", L"particle_mesh_guard", true);   // a crash guard (game_patches.h)
+        patches.popcornSimOnce = IniB(L"game_patches", L"popcorn_sim_once", true);         // the particle simulation once a pair
+        patches.popcornUpdateOnce = IniB(L"game_patches", L"popcorn_update_once", true);   // ... and its update from the entities
         gamepatches::Configure(patches);
     }
     g_set.gameHeightFog.store(IniB(L"render", L"game_height_fog", false));
@@ -6498,8 +6508,19 @@ bool SewerInteractionLayoutReady() {
     else if(!told.exchange(true))Log("Frame sewer interaction: layout unavailable; keeping native selection");
     return found;
 }
+bool GameDrawNow(uint32_t* serial);
 uintptr_t NearbyEntranceInteraction() {
     if(!g_enabled.load()||!g_inWorld.load()||!g_eyeOk.load()||!FullBody()||gamestate::MenuOpen())return 0;
+    // Once a game draw: the game's panels ask for Interact's target in every eye pass, several times, and nothing
+    // the search looks at changes inside one game frame. Each search walks the hero's rooms with a guarded read per
+    // field (up to 417 cells; about 1 ms a pair in a busy fight, December 3). A query outside a game draw - the
+    // cast of an A press - searches afresh.
+    struct Cached {uint32_t serial=0;uintptr_t unit=0;bool valid=false;};
+    static thread_local Cached cached;
+    uint32_t serial=0;
+    const bool inDraw=GameDrawNow(&serial);
+    if(inDraw&&cached.valid&&cached.serial==serial)return cached.unit;
+    cached.valid=false;
     const auto now=GetTickCount64(),session=gamestate::LocalPlayer();
     const int level=interactionstate::CurrentLevel(session,now);
     if(level<=0)return 0;
@@ -6522,6 +6543,7 @@ uintptr_t NearbyEntranceInteraction() {
         LogF("Frame entrance interaction: level=%d nearby=%u facing=%u selected=%p id=%u range=%.2f cells visited=%u tiles=%u first_class=%u",
             level,result.warps,result.facing,reinterpret_cast<void*>(result.unit),result.id,result.distance,result.visited,result.tiles,result.firstTileClass);
     }
+    if(inDraw)cached={serial,result.unit,true};
     return result.unit;
 }
 void UpdateSewerPrompt(uintptr_t target) {
@@ -7059,7 +7081,7 @@ namespace rs = framevr::roomstitch;
 using HeightFn = float(__fastcall*)(void* layer, void* room, const float* edges);
 HeightFn volatile o_height = nullptr;
 std::atomic<bool> g_in{false};
-ULONGLONG g_tryAt = 0, g_reportAt = 0;
+ULONGLONG g_tryAt = 0, g_reportAt = 0, g_presetTryAt = 0;
 std::atomic<uintptr_t> g_heroRoom{0};
 std::atomic<int> g_hx{0}, g_hy{0};
 std::atomic<bool> g_heroKnown{false};
@@ -7077,10 +7099,59 @@ bool HighestFloor(uintptr_t level, float& top) {
     ReleaseSRWLockShared(&g_floorsLock);
     return ok;
 }
-float Pick(void* layer, void* room, const float* edges);
+float Pick(void* layer, void* room, const float* edges, bool piece);
+
+// Premade pieces ([render] room_stitch_pieces; owner, December 4: sections of the Bloody Foothills stood 6 above
+// the ground next to them and the hero stepped up onto them). Outdoor levels are built of premade pieces (rs::PieceOf).
+// LevelTranslationLayer::ActivateTranslatedPreset (0x6A0E20) places a piece as one model at the height
+// CalculateHeightOffset (0x6A2A40, hooked below) gives the room it is placed from; rooms of the piece built later
+// copy the first of its rooms in the table. When the hero enters a room whose border with a neighbour does not
+// meet, the game builds that neighbour again (0x6AF860 -> 0x6B0200): its piece is placed again at a new height,
+// and only that room's entry gets it. The others kept the old one, and the next border checks, room stitch's
+// picks and the rooms copied later went by it: the ground under the hero jumped 6 at those borders (a trace that
+// day). Now the piece placed, every room of it in the table gets the height it was placed at, and its height is
+// picked from neighbours of other pieces only (its own rooms carry its old height).
+using PresetFn = bool(__fastcall*)(void* layer, void* level, void* region, void* room, float* edgesOut, float* heightOut);
+PresetFn volatile o_preset = nullptr;
+std::atomic<bool> g_presetIn{false};
+thread_local bool t_placing = false;   // inside 0x6A0E20 on this thread
+thread_local bool t_placed = false;    // ... and it asked 0x6A2A40 for the piece's height: placed now (not copied)
+std::atomic<uint32_t> g_piecesPlaced{0}, g_pieceRoomsSet{0}, g_samePieceSkipped{0};
+uintptr_t PieceOf(uintptr_t room) { return rs::PieceOf(room, [](uintptr_t a, auto& v) { return Rd(a, v); }); }
+// rs::SetPieceHeight on the game's own thread, inside its placing of the piece: the table does not change under
+// us, so plain reads and writes, guarded as a whole.
+int SetPieceRooms(uintptr_t layer, uintptr_t piece, float h) {
+    int set = 0;
+    __try {
+        set = rs::SetPieceHeight(layer, piece, h, [](uintptr_t a, auto& v) { memcpy(&v, reinterpret_cast<const void*>(a), sizeof v); return true; },
+                                 [](uintptr_t a, float v) { *reinterpret_cast<float*>(a) = v; return true; });
+    } __except (EXCEPTION_EXECUTE_HANDLER) { set = 0; }
+    return set;
+}
+bool __fastcall Preset(void* layer, void* level, void* region, void* room, float* edgesOut, float* heightOut) {
+    PresetFn original = o_preset;
+    for (int i = 0; !original && i < (1 << 20); ++i) { YieldProcessor(); original = o_preset; }
+    if (!original) return false;
+    const bool wasPlacing = t_placing, wasPlaced = t_placed;
+    t_placing = true; t_placed = false;
+    const bool ok = original(layer, level, region, room, edgesOut, heightOut);
+    const bool placed = t_placed;
+    t_placing = wasPlacing; t_placed = wasPlaced;
+    float h = 0;
+    if (!ok || !placed || !heightOut || !region || !g_set.roomStitch.load() || !g_set.roomPieces.load() || !Rd((uintptr_t)heightOut, h) ||
+        !std::isfinite(h))
+        return ok;
+    g_piecesPlaced.fetch_add(1);
+    g_pieceRoomsSet.fetch_add((uint32_t)SetPieceRooms((uintptr_t)layer, (uintptr_t)region, h));
+    return ok;
+}
+
 // The game's room-height pick, hooked: the stitch's pick, and the built room's floors kept for the ceiling.
 float __fastcall Height(void* layer, void* room, const float* edges) {
-    const float h = Pick(layer, room, edges);
+    static const uintptr_t base = (uintptr_t)GetModuleHandleW(nullptr);
+    const bool piece = t_placing && (uintptr_t)__builtin_return_address(0) == base + rs::PresetHeightReturn;   // a premade piece's height
+    if (piece) t_placed = true;
+    const float h = Pick(layer, room, edges, piece);
     uintptr_t level = 0;
     if (edges && Rd((uintptr_t)room + 0x90, level) && level >= 0x10000) {   // DRLG room -> its level (game_layout drlgroom::Level)
         AcquireSRWLockExclusive(&g_floorsLock);
@@ -7089,20 +7160,30 @@ float __fastcall Height(void* layer, void* room, const float* edges) {
     }
     return h;
 }
-float Pick(void* layer, void* room, const float* edges) {
+// piece: asked for a premade piece's height while it is placed (Preset).
+float Pick(void* layer, void* room, const float* edges, bool piece) {
     HeightFn original = o_height;
     for (int i = 0; !original && i < (1 << 20); ++i) { YieldProcessor(); original = o_height; }   // the trampoline lands after the detour
     const float game = original ? original(layer, room, edges) : 0.0f;
     if (!original || !g_set.roomStitch.load() || !edges) return game;
     rs::Candidate c[4];
     const auto read = [](uintptr_t a, auto& v) { return Rd(a, v); };
-    if (!rs::Candidates((uintptr_t)layer, (uintptr_t)room, edges, read, c)) return game;
+    int found = rs::Candidates((uintptr_t)layer, (uintptr_t)room, edges, read, c);
+    if (!found) return game;
     const uintptr_t hero = g_heroRoom.load();
     const int theirs = rs::GameChoice(c, hero);
     if (std::fabs(rs::HeightOf(c, theirs) - game) > 0.01f) {   // our copy of the game's pick is off (a stale hero room, a layout change)
         if (g_disagree.fetch_add(1) == 0)
             LogF("vrcam: room stitch - the game picked height %.2f, our copy of its pick %.2f; the game's stands where they differ", game, rs::HeightOf(c, theirs));
         return game;
+    }
+    // A premade piece placed (again): its own rooms in the table carry its old height, not a floor to meet.
+    if (piece && g_set.roomPieces.load()) {
+        if (const uintptr_t mine = PieceOf((uintptr_t)room)) {
+            for (int d = 0; d < 4; ++d)
+                if (c[d].have && PieceOf(c[d].room) == mine) { c[d] = {}; --found; g_samePieceSkipped.fetch_add(1); }
+            if (!found) return game;
+        }
     }
     const int ours = rs::Choice(c, hero, g_heroKnown.load(), g_hx.load(), g_hy.load());
     const float h = rs::HeightOf(c, ours);
@@ -7134,15 +7215,27 @@ void Tick(ULONGLONG now) {
             Log("vrcam: room stitch - in: each room built meets the built neighbour nearest the hero's room ([render] room_stitch)");
         }
     }
+    if (g_in.load() && !g_presetIn.load() && now - g_presetTryAt >= 500) {   // after the height pick's: it marks the piece's height
+        g_presetTryAt = now;
+        if (Matches(rs::PresetRva, rs::PresetSig, sizeof rs::PresetSig) &&
+            d2rsig::Hook(rs::PresetRva, rs::PresetSig, sizeof rs::PresetSig, reinterpret_cast<void*>(&Preset),
+                         reinterpret_cast<void**>(const_cast<PresetFn*>(&o_preset)))) {
+            g_presetIn.store(true);
+            Log("vrcam: room stitch - premade pieces in: a piece placed again brings all its rooms to its height ([render] room_stitch_pieces)");
+        }
+    }
     uintptr_t hero = 0, path = 0, room = 0, drlg = 0; int32_t x = 0, y = 0;
     const bool known = g_inWorld.load() && SewerInteractionLayoutReady() && combat::LocalPlayerUnit(hero) && Rd(hero + 0x38, path) &&
                        Rd(path + 0x20, room) && Rd(room + 0x18, drlg) && drlg >= 0x10000 && Rd(drlg + rs::PosX, x) && Rd(drlg + rs::PosY, y);
     uintptr_t level = 0;
     if (known) { g_heroRoom.store(drlg); g_hx.store(x); g_hy.store(y); if (Rd(drlg + 0x90, level)) g_heroLevel.store(level); }
     g_heroKnown.store(known);
-    if (now - g_reportAt >= 60000 && g_moved.load()) {
+    if (now - g_reportAt >= 60000 && (g_moved.load() || g_pieceRoomsSet.load())) {
         g_reportAt = now;
         LogF("vrcam: room stitch - %u of %u rooms built met the way toward the hero instead of the game's pick", g_moved.load(), g_built.load());
+        if (g_presetIn.load())
+            LogF("vrcam: room stitch - premade pieces: %u placed, %u of their rooms built before brought to the height placed at, "
+                 "%u neighbours of a piece's own left out of its pick", g_piecesPlaced.load(), g_pieceRoomsSet.load(), g_samePieceSkipped.load());
     }
 }
 }  // namespace roomstitchvr
@@ -7807,12 +7900,14 @@ uintptr_t HookSetBiome(const char* name) {
 void ApplyBackgroundSleep() {
     static const uint64_t kSites[2] = {0xB6C32, 0xB6C92};
     static const uint8_t kTen[5] = {0xB9, 0x0A, 0x00, 0x00, 0x00}, kZero[5] = {0xB9, 0x00, 0x00, 0x00, 0x00};   // mov ecx, 10 / 0
+    // D2RLoader 1.4.0 has already taken the first site's argument out (NOPs there): nothing of ours to do at it.
+    static const uint8_t kNops[5] = {0x90, 0x90, 0x90, 0x90, 0x90};
     static int told = -1;
     if (!g_ctx) return;
     const bool want = g_set.bgFullSpeed.load();
     int done = 0;
     for (uint64_t rva : kSites) {
-        if (Matches(rva, want ? kZero : kTen, 5)) { ++done; continue; }
+        if (Matches(rva, want ? kZero : kTen, 5) || Matches(rva, kNops, 5)) { ++done; continue; }
         if (Matches(rva, want ? kTen : kZero, 5) && d2rsig::Patch(rva, want ? kTen : kZero, 5, want ? kZero : kTen, 5)) ++done;
     }
     const int state = done == 2 ? (want ? 1 : 0) : 2;
@@ -13959,8 +14054,29 @@ D2RL_PLUGIN_EXPORT bool D2RLoaderLoadPlugin(const PluginContext* ctx) noexcept {
     FrontendPresetSwitch();   // [frontend] enabled: the menu's headset scene in or out, before the game reads it
     g_mouseLookOn.store(MouseLookForView());
     LogF("vrcam: " D2RPCVR_NAME " %s (plugin " D2RPCVR_PLUGIN_ID ", " D2RPCVR_PLUGIN_FILE "): game build %s (%s), "
-         "made for D2R 3.3.93787 under D2RLoader 1.3.1", g_info_version,
+         "made for D2R 3.3.93787 under D2RLoader 1.4.0-beta", g_info_version,
          ctx->buildVersion ? ctx->buildVersion : "?", ctx->buildName ? ctx->buildName : "?");
+    // Setup's generation (steamvr/setup_generation.h): a game folder set up by an older Setup misses what only Setup
+    // puts there (owner 2026-12-03: developers who sync main and copy the DLL never run Setup). The record sits in the
+    // game folder, beside D2RLoader.exe, the process this runs in. Said in the log, and on the card once a start.
+    {
+        wchar_t exe[MAX_PATH]{};std::wstring record;
+        if(GetModuleFileNameW(nullptr,exe,MAX_PATH)){record=exe;record=record.substr(0,record.find_last_of(L"\\/")+1)+L"d2rloader\\pcvr-install.json";}
+        std::string text;bool exists=false;
+        if(FILE* in=record.empty()?nullptr:_wfopen(record.c_str(),L"rb")) {
+            exists=true;char chunk[4096];size_t got=0;
+            while(text.size()<(1u<<20)&&(got=std::fread(chunk,1,sizeof chunk,in))>0)text.append(chunk,got);
+            std::fclose(in);
+        }
+        const int recorded=framevr::setupgen::Recorded(text,exists),current=framevr::setupgen::Current;
+        if(recorded<current) {
+            LogF("vrcam: WARNING this game folder has %s; this build needs setup generation %d (%s) - run Setup again, or Sync-Dev.cmd --apply from the checkout",
+                 recorded<0?"no Setup record":recorded==0?"a Setup from before setup generations":"an older setup generation",current,framevr::setupgen::Needs);
+            char notice[240];std::snprintf(notice,sizeof notice,"Setup is out of date for this build (generation %d of %d): run Setup again, or Sync-Dev.cmd --apply.",
+                                           recorded<0?0:recorded,current);
+            framevr::QueuePlayerNotice(notice);
+        } else LogF("vrcam: setup generation %d (current)",recorded);
+    }
     // Every game address this build has, before any hook rewrites the bytes it is found by.
     d2rsig::SetShiftTest(GetPrivateProfileIntW(L"debug", L"sig_shift_test", 0, g_iniPath));
     d2rsig::Resolve(ctx);

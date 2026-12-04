@@ -45,6 +45,15 @@ graphical setup. It keeps its helpers in
 adds removal under **Windows Settings → Apps → Installed apps → D2R VR Unleashed**.
 Rerun Setup to update or repair while keeping calibration and video settings.
 
+**Control Flow Guard must be on for D2RLoader.** D2RLoader 1.4.0 does not start when Windows' Control Flow
+Guard (CFG) is turned off for the whole PC (a common performance tweak): the game closes at once without a
+message. Setup checks this and offers a **Turn on CFG for D2RLoader** button. To do it yourself,
+open **Windows Security > App & browser control > Exploit protection settings > Program settings >
+Add program to customize > Add by program name**, enter `D2RLoader.exe`, find **Control flow guard (CFG)**,
+tick **Override system settings**, switch it **On** and choose **Apply**. Or run this in an administrator
+PowerShell: `Set-ProcessMitigation -Name D2RLoader.exe -Enable CFG`. Your system-wide setting stays as it is.
+See [Before you start](INSTALL-WINDOWS.md#before-you-start).
+
 For the portable option (including v0.3.7), download **d2r-pcvr-windows.zip**,
 extract it to a permanent folder, then double-click **Install-Windows.cmd**.
 The setup wizard installs the mod, lets you choose your headset and connection,

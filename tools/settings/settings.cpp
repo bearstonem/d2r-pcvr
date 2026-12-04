@@ -196,8 +196,8 @@ std::vector<Item> g_items = {
     Only(kVr, Group(L"Status")),
     Status(L"d2rloader", L"D2RLoader"),
     // Download and install D2RLoader: shown while there is no D2RLoader.exe beside D2R.exe (D2RLoaderStatus).
-    Hide(Button(L"@run", L"d2rloader_get", L"Download and install D2RLoader 1.3.1",
-           L"Downloads D2RLoader 1.3.1 from d2rloader.net, checks it against the SHA-256 the site publishes and unpacks it "
+    Hide(Button(L"@run", L"d2rloader_get", L"Download and install D2RLoader 1.4.0",
+           L"Downloads D2RLoader 1.4.0-beta from d2rloader.net, checks it against the SHA-256 of the reviewed release and unpacks it "
            L"into the game's folder, beside D2R.exe. The mod runs only under D2RLoader.")),
     Status(L"reshade", L"ReShade and the mod's effect"),
     // Install ReShade: shown while there is no ReShade64.dll beside D2R.exe (RefreshStatus).
@@ -2682,14 +2682,16 @@ void ShowUpdateRow(bool download, bool changelog) {
 // manual: the "Check for updates" button - asks even with [update] check=0.
 // ---------------------------------------------------------------------------
 // D2RLoader: its row on the Home page's Status, and the button that puts it in.
-// The mod runs under D2RLoader 1.3.1 (vrcam is made for its layout). A player
-// found its download refused by Edge and Chrome (2026-10-08): the button fetches
-// that very file from d2rloader.net, checks it against the SHA-256 the site
-// publishes and unpacks it beside D2R.exe - only when the player clicks it.
+// The mod runs under D2RLoader 1.4.0-beta (1.3.1-beta was taken down upstream on
+// 2026-12-02, issue #643). A player found its download refused by Edge and Chrome
+// (2026-10-08): the button fetches that very file from d2rloader.net (which sends
+// it on to the v1.4.0-beta GitHub release), checks it against the SHA-256 Setup
+// pins (steamvr/install.py LOADER_HASHES) and unpacks it beside D2R.exe - only
+// when the player clicks it.
 constexpr wchar_t kD2RLoaderHost[] = L"d2rloader.net";
-constexpr wchar_t kD2RLoaderPath[] = L"/downloads/D2RLoader-1.3.1-beta.zip";
-constexpr wchar_t kD2RLoaderZip[] = L"D2RLoader-1.3.1-beta.zip";
-constexpr char kD2RLoaderSha256[] = "9286c6b5bff7f1043658411dbea305faa9698b6a455e6441668fc6d02c22aad7";
+constexpr wchar_t kD2RLoaderPath[] = L"/downloads/D2RLoader-1.4.0-beta.zip";
+constexpr wchar_t kD2RLoaderZip[] = L"D2RLoader-1.4.0-beta.zip";
+constexpr char kD2RLoaderSha256[] = "a4f45cbf28b597874e802019162bb19b1a6d40336761a4c3bf6b0ce9d64c0c95";
 constexpr UINT WM_APP_D2RL = WM_APP + 2;
 std::atomic<bool> g_d2rlBusy{false};
 std::wstring g_d2rlError;   // the last try's failure, kept on the row until D2RLoader is there (UI thread)
@@ -2818,7 +2820,7 @@ void D2RLoaderThread(HWND wnd, std::wstring game) {
                 const int pct = total ? (int)((uint64_t)data.size() * 100 / total) : -1;
                 if (pct >= 0 && pct / 5 != shown / 5) {
                     shown = pct;
-                    PostD2RL(wnd, kUnknown, L"Downloading D2RLoader 1.3.1 from d2rloader.net... " + std::to_wstring(pct) + L"%", false);
+                    PostD2RL(wnd, kUnknown, L"Downloading D2RLoader 1.4.0 from d2rloader.net... " + std::to_wstring(pct) + L"%", false);
                 }
             }
         }
@@ -2873,8 +2875,8 @@ void D2RLoaderThread(HWND wnd, std::wstring game) {
         return;
     }
     EnableGlobalExtensions(game);
-    LogLine(L"d2rloader: 1.3.1 installed into " + game);
-    PostD2RL(wnd, kOk, L"D2RLoader 1.3.1 installed - start the game with D2RLoader.exe", true);
+    LogLine(L"d2rloader: 1.4.0-beta installed into " + game);
+    PostD2RL(wnd, kOk, L"D2RLoader 1.4.0 installed - start the game with D2RLoader.exe", true);
 }
 
 // ---- Install ReShade (Home > Status): reshade.me's current setup with add-on support,
@@ -3023,7 +3025,7 @@ void StartD2RLoaderInstall() {
     }
     if (g_d2rlBusy.exchange(true)) return;
     if (Item* b = FindItem(L"@run", L"d2rloader_get")) EnableWindow(b->ctl, FALSE);
-    SetStatus(L"d2rloader", kUnknown, L"Downloading D2RLoader 1.3.1 from d2rloader.net...");
+    SetStatus(L"d2rloader", kUnknown, L"Downloading D2RLoader 1.4.0 from d2rloader.net...");
     try {
         std::thread(D2RLoaderThread, g_main, GameFolder()).detach();
     } catch (const std::exception&) {
