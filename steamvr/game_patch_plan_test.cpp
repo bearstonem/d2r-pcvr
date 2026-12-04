@@ -542,6 +542,15 @@ static void PaletteOnce() {
     assert(p.fillCall[0] == 0xE8 && fillSite + CallBytes + At(p.fillCall + 1) == cave + PaletteFillStub);
     // Out of a relative call's reach: nothing.
     assert(!PlanPalette(allocSite, fillSite, allocSite + 0x90000000ull, allocate, fill).ok);
+    // The table's key: the object and the bone set in one word, distinct for distinct pairs; 0 (not kept) when either
+    // does not fit.
+    const uint64_t object = 0x7FF812345670ull;
+    assert(PaletteKey(object, 3) == ((object << 16) | 3) && PaletteKey(object, 3) != PaletteKey(object, 4));
+    assert(PaletteKey(object, 3) != PaletteKey(object + 0x10, 3) && PaletteKey(object, 0) != 0 && PaletteKey(object, 0xFFFF) != 0);
+    assert(PaletteKey(0, 1) == 0 && PaletteKey(uint64_t(1) << 47, 1) == 0 && PaletteKey(object, 0x10000) == 0);
+    // A slot is claimable when its state is another pair's, written or still marked busy; never this pair's.
+    assert(!PaletteClaimable(5, 5) && !PaletteClaimable(5 | PaletteBusy, 5));
+    assert(PaletteClaimable(4, 5) && PaletteClaimable(4 | PaletteBusy, 5) && PaletteClaimable(0, 5));
 }
 
 // particle_mesh_guard: the loop's head and latch as the fingerprints hold them, and the jump and cave it writes.

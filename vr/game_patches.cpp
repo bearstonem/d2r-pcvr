@@ -950,18 +950,19 @@ uint8_t paletteAllocWas[gamepatch::CallBytes] = {}, paletteAllocNow[gamepatch::C
 uint8_t paletteFillWas[gamepatch::CallBytes] = {}, paletteFillNow[gamepatch::CallBytes] = {};
 // The table takes no lock: the passes' render tasks run on several threads at once, about 4,000 blocks a pass in a
 // big fight, and one lock for them all cost about 0.7 ms a pass (draw sampler, December 3). A first pass only adds:
-// each block claims a free slot (`claim`, one compare-and-swap; the slots of one pair are distinct objects, so
-// threads seldom meet), writes it, then publishes it (`pair`, a release store). A second pass only reads, after the
-// first pass's render tasks have all ended, and takes a slot whose `pair` is this pair's.
-constexpr size_t PaletteSlots = size_t(1) << 14, PaletteProbe = 32, PaletteDesc = 24;
-struct PaletteEntry {                         // a first pass's block for an object and bone set; `pair` 0: never
-    uintptr_t object = 0;
-    uint32_t index = 0;
-    std::atomic<uint32_t> claim{0};           // the pair whose first pass took the slot
-    std::atomic<uint32_t> pair{0};            // the pair whose entry is written in full
-    uint8_t desc[PaletteDesc] = {};           // what the allocation returned: the block's place, address and size
+// each block claims a free slot (its state to the pair and PaletteBusy, one compare-and-swap; the slots of one pair
+// are distinct objects, so threads seldom meet), writes it, then publishes it (the state to the pair, a release
+// store). A second pass only reads, after the first pass's render tasks have all ended, and takes a slot whose state
+// is this pair's. An entry is one half of a cache line (gamepatch::PaletteKey), and the first pass asks for its line
+// before it calls the game's allocation, so the line is there when the slot is claimed.
+constexpr size_t PaletteSlots = size_t(1) << 14, PaletteProbe = 32, PaletteDesc = 24, PaletteDescKept = 20;
+struct alignas(32) PaletteEntry {             // a first pass's block for an object and bone set; state 0: never
+    uint64_t key = 0;                         // gamepatch::PaletteKey(object, bone set)
+    std::atomic<uint32_t> state{0};           // the pair whose entry is written in full (| PaletteBusy: being written)
+    uint8_t desc[PaletteDescKept] = {};           // what the allocation returned less its size, always PaletteBytes
 };
-PaletteEntry paletteTable[PaletteSlots];
+static_assert(sizeof(PaletteEntry) == 32 && PaletteDescKept + 4 == PaletteDesc, "an entry is half a cache line; the size is the desc's last word");
+alignas(64) PaletteEntry paletteTable[PaletteSlots];
 std::atomic<uint32_t> palettePair{0};         // the pair now; a new one at each first pass
 thread_local bool paletteTaken = false;       // this thread's last allocation came from the first pass: no fill
 // Counts: each thread adds to its own and hands them on 64 at a time, not one shared counter per block.
@@ -986,14 +987,18 @@ uintptr_t PaletteAllocHook(uintptr_t pool, uintptr_t out, uintptr_t object, uint
     paletteTaken = false;
     if (!paletteOn.load(std::memory_order_relaxed) || pass == gamepatch::Pass::Alone || !object)
         return paletteAllocate(pool, out, PaletteBytes, PaletteAlign, extra);
-    const uint32_t pair = palettePair.load(std::memory_order_relaxed);
+    const uint32_t pair = palettePair.load(std::memory_order_relaxed) & ~gamepatch::PaletteBusy;
+    const uint64_t key = gamepatch::PaletteKey(object, index);
+    if (!key) return paletteAllocate(pool, out, PaletteBytes, PaletteAlign, extra);   // not kept: both passes their own
     const size_t home = PaletteHash(object, index);
     if (pass == gamepatch::Pass::Second) {
         for (size_t i = 0; i < PaletteProbe; ++i) {
             const PaletteEntry& e = paletteTable[(home + i) & (PaletteSlots - 1)];
-            if (e.pair.load(std::memory_order_acquire) != pair) break;   // the end of this pair's entries here
-            if (e.object == object && e.index == index) {
-                std::memcpy(reinterpret_cast<void*>(out), e.desc, PaletteDesc);
+            if (e.state.load(std::memory_order_acquire) != pair) break;   // the end of this pair's entries here
+            if (e.key == key) {
+                const uint32_t size = PaletteBytes;
+                std::memcpy(reinterpret_cast<void*>(out), e.desc, PaletteDescKept);
+                std::memcpy(reinterpret_cast<uint8_t*>(out) + PaletteDescKept, &size, sizeof size);
                 paletteTaken = true;
                 PaletteAdd(PaletteReused);
                 return out;
@@ -1002,6 +1007,7 @@ uintptr_t PaletteAllocHook(uintptr_t pool, uintptr_t out, uintptr_t object, uint
         PaletteAdd(PaletteOwn);
         return paletteAllocate(pool, out, PaletteBytes, PaletteAlign, extra);
     }
+    __builtin_prefetch(&paletteTable[home], 1, 3);   // the slot's line, for writing, while the game allocates
     const uintptr_t made = paletteAllocate(pool, out, PaletteBytes, PaletteAlign, extra);
     uint8_t desc[PaletteDesc];
     std::memcpy(desc, reinterpret_cast<const void*>(made), sizeof desc);
@@ -1012,13 +1018,13 @@ uintptr_t PaletteAllocHook(uintptr_t pool, uintptr_t out, uintptr_t object, uint
     if (!address || size != PaletteBytes) return made;              // a block the game could not give: never offered again
     for (size_t i = 0; i < PaletteProbe; ++i) {
         PaletteEntry& e = paletteTable[(home + i) & (PaletteSlots - 1)];
-        uint32_t was = e.claim.load(std::memory_order_relaxed);
-        if (was == pair || !e.claim.compare_exchange_strong(was, pair, std::memory_order_acquire, std::memory_order_relaxed))
+        uint32_t was = e.state.load(std::memory_order_relaxed);
+        if (!gamepatch::PaletteClaimable(was, pair) ||
+            !e.state.compare_exchange_strong(was, pair | gamepatch::PaletteBusy, std::memory_order_acquire, std::memory_order_relaxed))
             continue;                                               // this pair's already, or just taken by another thread
-        e.object = object;
-        e.index = index;
-        std::memcpy(e.desc, desc, sizeof desc);
-        e.pair.store(pair, std::memory_order_release);
+        e.key = key;
+        std::memcpy(e.desc, desc, PaletteDescKept);
+        e.state.store(pair, std::memory_order_release);
         PaletteAdd(PaletteKept);
         return made;
     }
