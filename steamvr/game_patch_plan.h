@@ -238,6 +238,67 @@ inline constexpr uint32_t PoolKeepFor(uint32_t native, uint32_t framePeak) noexc
 inline constexpr uint32_t PoolKeptNext(uint32_t kept, uint32_t want, uint32_t step) noexcept {
     return want >= kept ? want : (kept - want > step ? kept - step : want);
 }
+// palette_once (vr/game_patches.cpp): the two calls of the game's palette stretch go through a cave of two stubs.
+// At 0: mov r8, r13; mov r9d, r15d (the object and the bone set in place of the size and the alignment, which are
+// fixed there); mov rax, <allocate>; jmp rax. At PaletteFillStub: mov rax, <fill>; jmp rax (the arguments are the
+// game's). Each call keeps its length: e8 and a displacement to its stub. The rest of the page is int3.
+inline constexpr size_t PaletteCaveBytes = 0x40, PaletteFillStub = 0x20;
+struct PalettePlan {
+    bool ok = false;
+    uint8_t cave[PaletteCaveBytes] = {};
+    uint8_t allocCall[CallBytes] = {}, fillCall[CallBytes] = {};
+};
+inline PalettePlan PlanPalette(uint64_t allocSite, uint64_t fillSite, uint64_t cave, uint64_t allocate, uint64_t fill) noexcept {
+    PalettePlan p;
+    std::memset(p.cave, 0xCC, sizeof p.cave);
+    const uint8_t head[] = {0x4D, 0x89, 0xE8, 0x45, 0x89, 0xF9, 0x48, 0xB8};
+    std::memcpy(p.cave, head, sizeof head);
+    std::memcpy(p.cave + sizeof head, &allocate, 8);
+    p.cave[sizeof head + 8] = 0xFF;
+    p.cave[sizeof head + 9] = 0xE0;
+    p.cave[PaletteFillStub] = 0x48;
+    p.cave[PaletteFillStub + 1] = 0xB8;
+    std::memcpy(p.cave + PaletteFillStub + 2, &fill, 8);
+    p.cave[PaletteFillStub + 10] = 0xFF;
+    p.cave[PaletteFillStub + 11] = 0xE0;
+    int32_t toAlloc = 0, toFill = 0;
+    if (!Rel32(allocSite + CallBytes, cave, toAlloc) || !Rel32(fillSite + CallBytes, cave + PaletteFillStub, toFill)) return p;
+    p.allocCall[0] = p.fillCall[0] = 0xE8;
+    std::memcpy(p.allocCall + 1, &toAlloc, 4);
+    std::memcpy(p.fillCall + 1, &toFill, 4);
+    p.ok = true;
+    return p;
+}
+
+// particle_mesh_guard (vr/game_patches.cpp): the failing branch of the particle mesh loop's bounds check (a 5-byte
+// lea, the first instruction of the game's assertion call) becomes jmp <cave>. The cave adds one to the 32-bit
+// number at `counter` and jumps to the loop's own exit: mov rax, <counter>; lock inc dword [rax]; jmp <exit>. The
+// rest of the cave is int3.
+inline constexpr size_t MeshGuardCaveBytes = 0x20, MeshGuardJumpAt = 13;
+struct MeshGuardPlan {
+    bool ok = false;
+    uint8_t cave[MeshGuardCaveBytes] = {};
+    uint8_t site[CallBytes] = {};
+};
+inline MeshGuardPlan PlanMeshGuard(uint64_t site, uint64_t exit, uint64_t cave, uint64_t counter) noexcept {
+    MeshGuardPlan p;
+    std::memset(p.cave, 0xCC, sizeof p.cave);
+    p.cave[0] = 0x48;
+    p.cave[1] = 0xB8;
+    std::memcpy(p.cave + 2, &counter, 8);
+    p.cave[10] = 0xF0;   // lock inc dword ptr [rax]
+    p.cave[11] = 0xFF;
+    p.cave[12] = 0x00;
+    int32_t toExit = 0, toCave = 0;
+    if (!Rel32(cave + MeshGuardJumpAt + 5, exit, toExit) || !Rel32(site + CallBytes, cave, toCave)) return p;
+    p.cave[MeshGuardJumpAt] = 0xE9;
+    std::memcpy(p.cave + MeshGuardJumpAt + 1, &toExit, 4);
+    p.site[0] = 0xE9;
+    std::memcpy(p.site + 1, &toCave, 4);
+    p.ok = true;
+    return p;
+}
+
 // A frame's pages lately: the most seen, held for `holdMs` after it was seen, then what the frames use now.
 struct PoolPeak {
     uint32_t pages = 0;

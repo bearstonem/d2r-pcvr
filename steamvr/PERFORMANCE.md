@@ -1,5 +1,84 @@
 # VR performance investigations
 
+## particle_mesh_guard: the busy-fight crashes, December 3
+
+Both crashes in busy fights on December 3 came from the same place in the
+particle system's mesh draw builder (`0x10364D0`, under `Popcorn
+CollectDrawCalls`). For an instanced mesh, the builder first lists one model
+entry per instance (`0x100F200`). It then loops over the draw's instance count
+(`[r14+0x1C8]`), and each instance reads its entry from that list. The list can
+be shorter than the count, because `0x100F200` leaves out an instance whose mesh
+id no model in the draw holds. The game's bounds check then only asserts, and
+the read goes past the list's end. Each crash report has the assertion
+`dynamic_array.h` `n < m_size` just before the crash:
+
+- 16:33, n 166 of 166: the bad entry gave the object pointer 2, and the bone
+  fill read through it at `0xF3EC84`. The block it filled was valid. (This
+  crash was first put down to the upload pool running out at 223 pages; that
+  was wrong.)
+- 19:28, n 729 of 729 (`palette_once` and `upload_pool_keep` in, 40 pairs a
+  second, 80 pages in flight at most): the entry was null, read at `0x10367C0`.
+
+**The guard.** `[game_patches] particle_mesh_guard` turns the bounds check's
+failing branch into a jump to a few bytes of new code. They count the cut and
+leave the loop through its own exit. The instances already drawn are kept. That
+view leaves out the rest of that one draw for one frame. The two later reads of
+the list in the loop test the same mesh flags with the same index, so they pass
+whenever the first does. It is on for every install, like
+`effect_listener_guard`.
+
+Log: `particle_mesh_guard applied`, then a line every 10 s only when it cut a
+loop, with the count and the session's total.
+
+**First fight with it** (December 3, 19:50, up to 42 monsters near, the
+biggest yet): 664 loops cut in 20 s (562, then 102), and no crash. At the peak
+it ran 22-27 pairs a second. A frame used up to 73 pages in one pool, with 151
+in flight, and the second eye took up to 896,567 bone blocks in 10 s from the
+first. Before and after the peak it ran at 39-44 pairs a second.
+
+## palette_once: one bone block a pair, December 3
+
+**What the upload pages hold.** Each 24 KiB block that `upload_pool_keep`
+(below) keeps is one skinned draw's bone palette. That includes monsters, the
+hero, and the particle system's animated effect meshes. The draw builder
+(`0x10364D0`) takes the block at `0x1036F67` (`0xF159A0`: `0x6000` bytes,
+alignment `0x100`). It fills the block at `0x1036FE3` through `0xF3EC70`, which
+copies `count × 48` bytes of the object's 3×4 bone matrices into each half:
+this frame's at the start, and the frame before's at `+0x3000`. The object is
+in `r13` and the bone set in `r15d`.
+
+Both eye passes of a pair draw the same game frame, so the second pass's
+blocks are the first's filled a second time. In the December 3 fight that was
+half of the 40-75 pages a frame.
+
+**The patch.** `[game_patches] palette_once` sends the two calls through a
+code cave:
+
+- In a first pass, the allocation is the game's, and each `(object, bone set)`
+  records its block's description (24 bytes) in a table for the pair.
+- In the second pass, a match returns the first pass's block, and the fill
+  that follows is skipped. The GPU may still read that block for the first
+  eye, and the bytes would be the same anyway.
+- A draw only the second eye has, a draw that stands alone, and every first
+  pass take and fill their own blocks as the game does.
+
+**Why it is safe.** A block stays the pool's until three of its frame
+advances later, at one advance a pass. Every pair waits on its GPU fence
+before the next begins (transport `EndPair`). So the second eye's draws are
+done with a block before it can come back.
+
+Log: `palette_once applied`, then every 10 s: the blocks the second eye took
+from the first (and the MiB of upload saved), those it made anew, those first
+passes kept, and those not kept (table full). With `upload_pool_keep`'s line,
+the busiest pool's "in flight at most" should be about half what it was.
+
+**First fight** (December 3, 19:28, the same area): up to 462,947 blocks in
+10 s taken from the first eye (about 10.6 GiB of upload not made again), and
+2% made anew. The busiest pool held at most 80 pages in flight, against 192
+before, at 40-45 pairs a second. The owner saw nothing wrong in either eye. The
+game crashed later in the fight, in the particle mesh list read that
+`particle_mesh_guard` (above) now guards.
+
 ## upload_pool_keep: busy fights, December 3
 
 **The fault.** Fights in Bloody Foothills (level 110, 20-55 monsters, D2RLoader
@@ -40,12 +119,10 @@ again, the number kept comes down 4 pages an advance and the game frees the
 rest itself, so nothing is held after a fight. Writing the cap to 256 by hand
 in a live game held the same fight at 34-40 pairs a second.
 
-**The game's own limit.** That hand test crashed when the pool reached 223
-pages, all in flight and none spare. The 24 KiB allocation came back empty
-and `0xF3EC84` (in `Collect Draw Calls`) read through it. Spares do not count
-there; frames that need about 224 pages at once do, with or without this
-patch. The log line `upload_pool_keep 10 s: ... in flight at most` shows how
-near a fight comes.
+**The crash in that test** (223 pages in flight) was not the pool running out:
+the block was valid, and the object read past the end of a particle mesh list
+was not. See `particle_mesh_guard` above. The log line `upload_pool_keep 10 s:
+... in flight at most` still shows how many pages a fight holds.
 
 Log: `upload_pool_keep applied`, then every 10 s while a pool keeps more than
 the game would: each pool's page size, the most pages a frame used, the most
