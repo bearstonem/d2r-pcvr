@@ -1644,6 +1644,8 @@ void LoadSettings() {
         patches.uploadPoolAhead = IniB(L"game_patches", L"upload_pool_ahead", true);   // ... and made ahead, one an advance
         patches.paletteOnce = IniB(L"game_patches", L"palette_once", true);   // the second eye takes the first's bone blocks (PERFORMANCE.md)
         patches.particleMeshGuard = IniB(L"game_patches", L"particle_mesh_guard", true);   // a crash guard (game_patches.h)
+        patches.popcornSimOnce = IniB(L"game_patches", L"popcorn_sim_once", true);         // the particle simulation once a pair
+        patches.popcornUpdateOnce = IniB(L"game_patches", L"popcorn_update_once", true);   // ... and its update from the entities
         gamepatches::Configure(patches);
     }
     g_set.gameHeightFog.store(IniB(L"render", L"game_height_fog", false));

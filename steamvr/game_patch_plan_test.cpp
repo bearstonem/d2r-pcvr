@@ -55,6 +55,8 @@ static void Signatures() {
         {PoolPageEndSig, sizeof PoolPageEndSig / 2},
         {PaletteStretchSig, sizeof PaletteStretchSig / 2},
         {MeshLoopSig, sizeof MeshLoopSig / 2}, {MeshLatchSig, sizeof MeshLatchSig / 2},
+        {PopcornSimSig, sizeof PopcornSimSig / 2}, {PopcornSimCallSig, sizeof PopcornSimCallSig / 2},
+        {PopcornUpdateSig, sizeof PopcornUpdateSig / 2}, {PopcornUpdateCallSig, sizeof PopcornUpdateCallSig / 2},
     };
     for (const auto& s : all) {
         uint8_t bytes[160];
@@ -543,6 +545,39 @@ static void PaletteOnce() {
 }
 
 // particle_mesh_guard: the loop's head and latch as the fingerprints hold them, and the jump and cave it writes.
+// popcorn_sim_once / popcorn_update_once: each call site loads the particle singleton, reads the frame time and calls
+// its system; each hook covers whole instructions of a prologue with no branch and no address in it.
+static void PopcornOnce() {
+    using namespace gamepatches::abi;
+    uint8_t s[sizeof PopcornSimCallSig / 2], u[sizeof PopcornUpdateCallSig / 2];
+    for (size_t i = 0; i < sizeof s; ++i) s[i] = uint8_t(PopcornSimCallSig[i]);
+    for (size_t i = 0; i < sizeof u; ++i) u[i] = uint8_t(PopcornUpdateCallSig[i]);
+    auto rel = [](uint64_t siteRva, const uint8_t* bytes, size_t at, size_t len) { return siteRva + at + len + At(bytes + at + len - 4); };
+    // The simulation's call: the frame time first, then mov rcx, [singleton] (48 8b 0d) and the call, the call's own last bytes.
+    assert(s[0] == 0xE8 && rel(PopcornSimCallRva, s, 0, 5) == FrameTimeRva);
+    assert(s[36] == 0x48 && s[37] == 0x8B && s[38] == 0x0D && rel(PopcornSimCallRva, s, 36, 7) == PopcornSingletonRva);
+    assert(s[43] == 0xE8 && 43 + 5 == sizeof s && rel(PopcornSimCallRva, s, 43, 5) == PopcornSimRva);
+    const uint8_t stepInXmm1[] = {0x0F, 0x28, 0xC8};   // movaps xmm1, xmm0: the step goes in as the second argument
+    assert(std::memcmp(s + 33, stepInXmm1, sizeof stepInXmm1) == 0);
+    // The update's call: mov rbx, [singleton] (48 8b 1d), the frame time and the raw frame time, the call.
+    assert(u[0] == 0x48 && u[1] == 0x8B && u[2] == 0x1D && rel(PopcornUpdateCallRva, u, 0, 7) == PopcornSingletonRva);
+    assert(u[7] == 0xE8 && rel(PopcornUpdateCallRva, u, 7, 5) == FrameTimeRva);
+    assert(u[15] == 0xE8 && rel(PopcornUpdateCallRva, u, 15, 5) == RawFrameTimeRva);
+    assert(u[38] == 0xE8 && rel(PopcornUpdateCallRva, u, 38, 5) == PopcornUpdateRva);
+    // The hooks' bytes: whole instructions (the instruction after them starts where the hook ends).
+    const uint16_t simHead[] = {0x48, 0x8b, 0xc4, 0x53, 0x56, 0x57, 0x41, 0x55, 0x48, 0x83, 0xec, 0x58};
+    static_assert(PopcornSimHookBytes == sizeof simHead / 2);
+    for (size_t i = 0; i < std::size(simHead); ++i) assert(PopcornSimSig[i] == simHead[i]);
+    assert(PopcornSimSig[PopcornSimHookBytes] == 0x48 && PopcornSimSig[PopcornSimHookBytes + 1] == 0x89);   // mov [rax+0x10], rbp
+    const uint16_t updateHead[] = {0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 0x10, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57};
+    static_assert(PopcornUpdateHookBytes == sizeof updateHead / 2);
+    for (size_t i = 0; i < std::size(updateHead); ++i) assert(PopcornUpdateSig[i] == updateHead[i]);
+    assert(PopcornUpdateSig[PopcornUpdateHookBytes] == 0x48 && PopcornUpdateSig[PopcornUpdateHookBytes + 1] == 0x8d);   // lea rbp, [rsp-0x70]
+    // The simulation keeps its step from xmm1 (movaps xmm6, xmm1) and its byte from r8b (movzx r14d, r8b).
+    const uint16_t keeps[] = {0x45, 0x0f, 0xb6, 0xf0, 0x0f, 0x29, 0x70, 0xb8, 0x0f, 0x28, 0xf1};
+    for (size_t i = 0; i < std::size(keeps); ++i) assert(PopcornSimSig[27 + i] == keeps[i]);
+}
+
 static void MeshGuard() {
     using namespace gamepatches::abi;
     uint8_t h[sizeof MeshLoopSig / 2], l[sizeof MeshLatchSig / 2];
@@ -584,6 +619,7 @@ int main() {
     PoolKeep();
     PaletteOnce();
     MeshGuard();
+    PopcornOnce();
     EffectEnded();
     SelectionWalk();
     ShadowPasses();
