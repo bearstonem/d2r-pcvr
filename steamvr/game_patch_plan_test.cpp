@@ -52,6 +52,7 @@ static void Signatures() {
         {EndedSig, sizeof EndedSig / 2}, {EndedSiblingSig, sizeof EndedSiblingSig / 2}, {EndedTellSig, sizeof EndedTellSig / 2},
         {EndedCallerSig, sizeof EndedCallerSig / 2},
         {PoolAdvanceSig, sizeof PoolAdvanceSig / 2},
+        {PaletteStretchSig, sizeof PaletteStretchSig / 2},
     };
     for (const auto& s : all) {
         uint8_t bytes[160];
@@ -475,9 +476,52 @@ static void PoolKeep() {
     assert(PoolPeakNow(peak, 30, 8000, 4000) == 47 && PoolPeakNow(peak, 2, 8501, 4000) == 2 && PoolPeakNow(peak, 3, 8600, 4000) == 3);
 }
 
+// palette_once: the stretch's two calls, the registers the cave reads, and the cave and calls it writes.
+static void PaletteOnce() {
+    using namespace gamepatches::abi;
+    uint8_t s[sizeof PaletteStretchSig / 2];
+    for (size_t i = 0; i < sizeof s; ++i) s[i] = uint8_t(PaletteStretchSig[i]);
+    // Both are relative calls whose displacements land on the allocation and the fill.
+    assert(s[PaletteAllocAt] == 0xE8 && s[PaletteFillAt] == 0xE8 && PaletteFillAt + CallBytes == sizeof s);
+    assert(PaletteStretchRva + PaletteAllocAt + CallBytes + At(s + PaletteAllocAt + 1) == PaletteAllocRva);
+    assert(PaletteStretchRva + PaletteFillAt + CallBytes + At(s + PaletteFillAt + 1) == PaletteFillRva);
+    // The allocation's fixed size and alignment (what the cave's stub replaces with the object and bone set) ...
+    const uint8_t sizeAlign[] = {0x41, 0xB9, 0x00, 0x01, 0x00, 0x00, 0x89, 0x74, 0x24, 0x20, 0x41, 0xB8, 0x00, 0x60, 0x00, 0x00};
+    assert(std::memcmp(s + 12, sizeAlign, sizeof sizeAlign) == 0 && PaletteBytes == 0x6000 && PaletteAlign == 0x100);
+    // ... and the fill's object and bone set, from r13 and r15d, just before its call.
+    const uint8_t fillArgs[] = {0x41, 0x8B, 0xD7, 0x49, 0x8B, 0xCD};   // mov edx, r15d; mov rcx, r13
+    assert(std::memcmp(s + PaletteFillAt - sizeof fillArgs, fillArgs, sizeof fillArgs) == 0);
+    // No write to r13 or r15 in between: no instruction in the stretch has them as a destination (REX.B with
+    // reg 5 or 7 in a mov's r/m, or REX.R with an lea/mov load into them).
+    for (size_t i = 0; i + 2 < PaletteFillAt; ++i) {
+        const uint8_t rex = s[i], op = s[i + 1], modrm = s[i + 2];
+        if ((rex & 0xF0) != 0x40) continue;
+        const bool loadInto = (op == 0x8B || op == 0x8D) && (rex & 4) && (((modrm >> 3) & 7) == 5 || ((modrm >> 3) & 7) == 7);
+        const bool movTo = op == 0x89 && (rex & 1) && (modrm >> 6) == 3 && ((modrm & 7) == 5 || (modrm & 7) == 7);
+        assert(!loadInto && !movTo);
+    }
+    // The plan: two stubs and two calls of the same length.
+    const uint64_t allocSite = 0x141036F67, fillSite = 0x141036FE3, cave = 0x141100000, allocate = 0x7FF812340000, fill = 0x7FF812350000;
+    const PalettePlan p = PlanPalette(allocSite, fillSite, cave, allocate, fill);
+    assert(p.ok);
+    const uint8_t head[] = {0x4D, 0x89, 0xE8, 0x45, 0x89, 0xF9, 0x48, 0xB8};   // mov r8, r13; mov r9d, r15d; mov rax, imm64
+    assert(std::memcmp(p.cave, head, sizeof head) == 0);
+    uint64_t imm = 0;
+    std::memcpy(&imm, p.cave + 8, 8);
+    assert(imm == allocate && p.cave[16] == 0xFF && p.cave[17] == 0xE0 && p.cave[18] == 0xCC);
+    assert(p.cave[PaletteFillStub] == 0x48 && p.cave[PaletteFillStub + 1] == 0xB8);
+    std::memcpy(&imm, p.cave + PaletteFillStub + 2, 8);
+    assert(imm == fill && p.cave[PaletteFillStub + 10] == 0xFF && p.cave[PaletteFillStub + 11] == 0xE0);
+    assert(p.allocCall[0] == 0xE8 && allocSite + CallBytes + At(p.allocCall + 1) == cave);
+    assert(p.fillCall[0] == 0xE8 && fillSite + CallBytes + At(p.fillCall + 1) == cave + PaletteFillStub);
+    // Out of a relative call's reach: nothing.
+    assert(!PlanPalette(allocSite, fillSite, allocSite + 0x90000000ull, allocate, fill).ok);
+}
+
 int main() {
     Signatures();
     PoolKeep();
+    PaletteOnce();
     EffectEnded();
     SelectionWalk();
     ShadowPasses();

@@ -29,6 +29,8 @@ struct Wanted {
     bool effectListenerGuard = true;  // [game_patches] effect_listener_guard
     // On for every install: busy fights re-created the particle upload pages every frame (owner 2026-12-03).
     bool uploadPoolKeep = true;       // [game_patches] upload_pool_keep
+    // On for every install: the second eye takes the first's skinned bone blocks (owner 2026-12-03, busy fights).
+    bool paletteOnce = true;          // [game_patches] palette_once
 };
 
 // From the settings, on any thread, as often as they are read. The first call says what is wanted in the log.

@@ -1,5 +1,41 @@
 # VR performance investigations
 
+## palette_once: one bone block a pair, December 3
+
+**What the upload pages hold.** Each 24 KiB block that `upload_pool_keep`
+(below) keeps is one skinned draw's bone palette. That includes monsters, the
+hero, and the particle system's animated effect meshes. The draw builder
+(`0x10364D0`) takes the block at `0x1036F67` (`0xF159A0`: `0x6000` bytes,
+alignment `0x100`). It fills the block at `0x1036FE3` through `0xF3EC70`, which
+copies `count × 48` bytes of the object's 3×4 bone matrices into each half:
+this frame's at the start, and the frame before's at `+0x3000`. The object is
+in `r13` and the bone set in `r15d`.
+
+Both eye passes of a pair draw the same game frame, so the second pass's
+blocks are the first's filled a second time. In the December 3 fight that was
+half of the 40-75 pages a frame.
+
+**The patch.** `[game_patches] palette_once` sends the two calls through a
+code cave:
+
+- In a first pass, the allocation is the game's, and each `(object, bone set)`
+  records its block's description (24 bytes) in a table for the pair.
+- In the second pass, a match returns the first pass's block, and the fill
+  that follows is skipped. The GPU may still read that block for the first
+  eye, and the bytes would be the same anyway.
+- A draw only the second eye has, a draw that stands alone, and every first
+  pass take and fill their own blocks as the game does.
+
+**Why it is safe.** A block stays the pool's until three of its frame
+advances later, at one advance a pass. Every pair waits on its GPU fence
+before the next begins (transport `EndPair`). So the second eye's draws are
+done with a block before it can come back.
+
+Log: `palette_once applied`, then every 10 s: the blocks the second eye took
+from the first (and the MiB of upload saved), those it made anew, those first
+passes kept, and those not kept (table full). With `upload_pool_keep`'s line,
+the busiest pool's "in flight at most" should be about half what it was.
+
 ## upload_pool_keep: busy fights, December 3
 
 **The fault.** Fights in Bloody Foothills (level 110, 20-55 monsters, D2RLoader

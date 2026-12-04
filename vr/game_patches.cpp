@@ -856,6 +856,163 @@ void RemovePoolKeep() {
     Say("upload_pool_keep off: its hook stays in the game's code and passes every call through; the pools keep what the game keeps");
 }
 
+// --- palette_once ----------------------------------------------------------------------------------------------
+// The second eye pass of a pair draws the same game frame as the first, so a skinned draw's 24 KiB bone block for an
+// object and bone set the first pass already filled is taken from the first pass (game_patch_signatures.h): the
+// allocation's call returns the first pass's block, and its fill is not made again (the GPU may still read the block
+// for the first eye; the bytes would be the same). Each block stays the pool's until three of its frame advances
+// later - one a pass - and every pair waits for its GPU work before the next (transport EndPair), so the second eye's
+// draws are done with it long before. A draw the first pass had no block for, a draw that stands alone, and every
+// first pass take and fill their own as the game does.
+Patch paletteOnce{"palette_once"};
+using PaletteAllocFn = uintptr_t (*)(uintptr_t, uintptr_t, uint32_t, uint32_t, uint32_t);
+using PaletteFillFn = void (*)(uintptr_t, uint32_t, uintptr_t, uintptr_t, uint32_t);
+std::atomic<bool> paletteOn{false};
+PaletteAllocFn paletteAllocate = nullptr;
+PaletteFillFn paletteFill = nullptr;
+uint8_t* paletteCave = nullptr;
+uint8_t paletteAllocWas[gamepatch::CallBytes] = {}, paletteAllocNow[gamepatch::CallBytes] = {};
+uint8_t paletteFillWas[gamepatch::CallBytes] = {}, paletteFillNow[gamepatch::CallBytes] = {};
+constexpr size_t PaletteSlots = size_t(1) << 14, PaletteProbe = 32, PaletteDesc = 24;
+struct PaletteEntry {                         // a first pass's block for an object and bone set; `pair` 0: never
+    uintptr_t object = 0;
+    uint32_t index = 0, pair = 0;
+    uint8_t desc[PaletteDesc] = {};           // what the allocation returned: the block's place, address and size
+};
+PaletteEntry paletteTable[PaletteSlots];
+SRWLOCK paletteLock = SRWLOCK_INIT;           // the passes' render tasks run on several threads at once
+std::atomic<uint32_t> palettePair{0};         // the pair now; a new one at each first pass
+thread_local bool paletteTaken = false;       // this thread's last allocation came from the first pass: no fill
+std::atomic<uint32_t> paletteReused{0}, paletteOwn{0}, paletteKept{0}, paletteFull{0};
+uint64_t paletteSaidAt = 0;
+
+size_t PaletteHash(uintptr_t object, uint32_t index) noexcept {
+    uint64_t h = (uint64_t(object) >> 4) * 0x9E3779B97F4A7C15ull ^ (uint64_t(index) + 1) * 0xC2B2AE3D27D4EB4Full;
+    return size_t(h ^ (h >> 29)) & (PaletteSlots - 1);
+}
+
+uintptr_t PaletteAllocHook(uintptr_t pool, uintptr_t out, uintptr_t object, uintptr_t bones, uint32_t extra) {
+    const uint32_t index = uint32_t(bones);
+    const auto pass = gamepatch::Pass(passNow.load(std::memory_order_relaxed));
+    paletteTaken = false;
+    if (!paletteOn.load(std::memory_order_relaxed) || pass == gamepatch::Pass::Alone || !object)
+        return paletteAllocate(pool, out, PaletteBytes, PaletteAlign, extra);
+    const uint32_t pair = palettePair.load(std::memory_order_relaxed);
+    const size_t home = PaletteHash(object, index);
+    if (pass == gamepatch::Pass::Second) {
+        bool found = false;
+        uint8_t desc[PaletteDesc];
+        AcquireSRWLockShared(&paletteLock);
+        for (size_t i = 0; i < PaletteProbe; ++i) {
+            const PaletteEntry& e = paletteTable[(home + i) & (PaletteSlots - 1)];
+            if (e.pair != pair) break;                              // the end of this pair's entries here
+            if (e.object == object && e.index == index) { std::memcpy(desc, e.desc, sizeof desc); found = true; break; }
+        }
+        ReleaseSRWLockShared(&paletteLock);
+        if (found) {
+            std::memcpy(reinterpret_cast<void*>(out), desc, sizeof desc);
+            paletteTaken = true;
+            paletteReused.fetch_add(1, std::memory_order_relaxed);
+            return out;
+        }
+        paletteOwn.fetch_add(1, std::memory_order_relaxed);
+        return paletteAllocate(pool, out, PaletteBytes, PaletteAlign, extra);
+    }
+    const uintptr_t made = paletteAllocate(pool, out, PaletteBytes, PaletteAlign, extra);
+    uint8_t desc[PaletteDesc];
+    std::memcpy(desc, reinterpret_cast<const void*>(made), sizeof desc);
+    uint64_t address = 0;
+    uint32_t size = 0;
+    std::memcpy(&address, desc + 8, 8);
+    std::memcpy(&size, desc + 20, 4);
+    if (!address || size != PaletteBytes) return made;              // a block the game could not give: never offered again
+    bool kept = false;
+    AcquireSRWLockExclusive(&paletteLock);
+    for (size_t i = 0; i < PaletteProbe; ++i) {
+        PaletteEntry& e = paletteTable[(home + i) & (PaletteSlots - 1)];
+        if (e.pair == pair && (e.object != object || e.index != index)) continue;
+        if (e.pair != pair) { e.object = object; e.index = index; e.pair = pair; std::memcpy(e.desc, desc, sizeof desc); }
+        kept = true;                                                // the first block for it stays: the same bones
+        break;
+    }
+    ReleaseSRWLockExclusive(&paletteLock);
+    (kept ? paletteKept : paletteFull).fetch_add(1, std::memory_order_relaxed);
+    return made;
+}
+
+void PaletteFillHook(uintptr_t object, uint32_t index, uintptr_t block, uintptr_t previous, uint32_t most) {
+    if (paletteTaken) { paletteTaken = false; return; }
+    paletteFill(object, index, block, previous, most);
+}
+
+void SayPalettes(uint64_t now) {
+    if (now - paletteSaidAt < 10000) return;
+    paletteSaidAt = now;
+    const uint32_t reused = paletteReused.exchange(0), own = paletteOwn.exchange(0), kept = paletteKept.exchange(0), full = paletteFull.exchange(0);
+    if (!reused && !own && !full) return;
+    char text[300];
+    snprintf(text, sizeof text, "palette_once 10 s: %u bone blocks the second eye took from the first (%.0f MiB of upload not taken again), %u made "
+             "anew (no first-eye block for that object), %u kept by first passes, %u not kept (table full)", reused,
+             reused * double(PaletteBytes) / 1048576.0, own, kept, full);
+    Say(text);
+}
+
+void ApplyPaletteOnce() {
+    uint8_t live[sizeof PaletteStretchSig / 2];
+    uint64_t differs = 0;
+    if (!Holds(PaletteStretchRva, PaletteStretchSig, live, differs)) return NotYet(paletteOnce, differs);
+    const uintptr_t function = d2rsig::Addr(PaletteFunctionRva), allocSite = d2rsig::Addr(PaletteStretchRva + PaletteAllocAt),
+                    fillSite = d2rsig::Addr(PaletteStretchRva + PaletteFillAt);
+    std::vector<uint8_t> body(size_t(PaletteFunctionEnd - PaletteFunctionRva));
+    if (!function || !allocSite || !fillSite || !framevr::ReadMemory(body.data(), reinterpret_cast<const void*>(function), body.size()))
+        return NotYet(paletteOnce, PaletteFunctionRva);
+    const size_t allocOwn = size_t(PaletteStretchRva + PaletteAllocAt - PaletteFunctionRva), fillOwn = size_t(PaletteStretchRva + PaletteFillAt - PaletteFunctionRva);
+    if (gamepatch::BranchesIntoInstruction(body.data(), body.size(), function, allocOwn, gamepatch::CallBytes) ||
+        gamepatch::BranchesIntoInstruction(body.data(), body.size(), function, fillOwn, gamepatch::CallBytes))
+        return Refuse(paletteOnce, "a jump in the game's function at RVA " + Hex(PaletteFunctionRva) + " may land inside one of the two calls");
+    if (!paletteCave) {
+        paletteAllocate = reinterpret_cast<PaletteAllocFn>(d2rsig::Addr(PaletteAllocRva));
+        paletteFill = reinterpret_cast<PaletteFillFn>(d2rsig::Addr(PaletteFillRva));
+        if (!paletteAllocate || !paletteFill) return NotYet(paletteOnce, PaletteAllocRva);
+        auto* page = static_cast<uint8_t*>(PageNear(allocSite));
+        if (!page) return Refuse(paletteOnce, "no free memory within a relative jump of the game's code for the few bytes of new code");
+        const gamepatch::PalettePlan plan = gamepatch::PlanPalette(allocSite, fillSite, reinterpret_cast<uintptr_t>(page),
+                                                                   reinterpret_cast<uintptr_t>(&PaletteAllocHook), reinterpret_cast<uintptr_t>(&PaletteFillHook));
+        DWORD old = 0;
+        if (!plan.ok) { VirtualFree(page, 0, MEM_RELEASE); return Refuse(paletteOnce, "the new code would be out of a relative jump's reach"); }
+        std::memset(page, 0xCC, 0x1000);
+        std::memcpy(page, plan.cave, sizeof plan.cave);
+        if (!VirtualProtect(page, 0x1000, PAGE_EXECUTE_READ, &old)) { VirtualFree(page, 0, MEM_RELEASE); return Refuse(paletteOnce, "the new code's page could not be made runnable"); }
+        FlushInstructionCache(GetCurrentProcess(), page, 0x1000);
+        std::memcpy(paletteAllocWas, live + PaletteAllocAt, gamepatch::CallBytes);
+        std::memcpy(paletteFillWas, live + PaletteFillAt, gamepatch::CallBytes);
+        std::memcpy(paletteAllocNow, plan.allocCall, gamepatch::CallBytes);
+        std::memcpy(paletteFillNow, plan.fillCall, gamepatch::CallBytes);
+        paletteCave = page;
+    }
+    // The fill first: alone it passes every call through. Then the allocation.
+    if (!d2rsig::Patch(PaletteStretchRva + PaletteFillAt, paletteFillWas, gamepatch::CallBytes, paletteFillNow, gamepatch::CallBytes))
+        return Refuse(paletteOnce, "the loader refused the write at RVA " + Hex(PaletteStretchRva + PaletteFillAt));
+    if (!d2rsig::Patch(PaletteStretchRva + PaletteAllocAt, paletteAllocWas, gamepatch::CallBytes, paletteAllocNow, gamepatch::CallBytes)) {
+        d2rsig::Patch(PaletteStretchRva + PaletteFillAt, paletteFillNow, gamepatch::CallBytes, paletteFillWas, gamepatch::CallBytes);
+        return Refuse(paletteOnce, "the loader refused the write at RVA " + Hex(PaletteStretchRva + PaletteAllocAt));
+    }
+    paletteOn.store(true);
+    paletteOnce.state = State::Applied;
+    Say("palette_once applied: the second eye pass of a pair takes the first's 24 KiB bone block for an object it drew already, instead of a new "
+        "block filled again (the calls at RVA " + Hex(PaletteStretchRva + PaletteAllocAt) + " and " + Hex(PaletteStretchRva + PaletteFillAt) +
+        " go through new code; " + std::to_string(sizeof live) + " bytes of the game's code proven first)");
+}
+
+void RemovePaletteOnce() {
+    paletteOn.store(false);
+    const bool alloc = d2rsig::Patch(PaletteStretchRva + PaletteAllocAt, paletteAllocNow, gamepatch::CallBytes, paletteAllocWas, gamepatch::CallBytes);
+    const bool fill = alloc && d2rsig::Patch(PaletteStretchRva + PaletteFillAt, paletteFillNow, gamepatch::CallBytes, paletteFillWas, gamepatch::CallBytes);
+    paletteOnce.state = fill ? State::Off : State::Refused;
+    Say(fill ? "palette_once taken out: the game's own calls are back"
+             : "palette_once could NOT be taken out fully: the loader refused a write; its new code passes every call through until the game is closed");
+}
+
 // --- all of them ----------------------------------------------------------------------------------------------
 struct Entry { Patch* patch; void (*apply)(); void (*remove)(); };
 const Entry entries[] = {
@@ -868,6 +1025,7 @@ const Entry entries[] = {
     {&presentOnce, &ApplyPresent, &RemovePresent},
     {&ended, &ApplyEnded, &RemoveEnded},
     {&poolKeep, &ApplyPoolKeep, &RemovePoolKeep},
+    {&paletteOnce, &ApplyPaletteOnce, &RemovePaletteOnce},
 };
 
 std::atomic<bool> dirty{false};       // the settings changed, or something still waits for the game's code
@@ -888,7 +1046,7 @@ std::string Summary() {
 void Configure(const Wanted& wanted) {
     const bool want[] = {wanted.transparentFilter, wanted.profilerAccounting, wanted.drawDebugNames,
                          wanted.selectionWalk, wanted.shadowsOnce, wanted.cullOnce, wanted.presentOnce, wanted.effectListenerGuard,
-                         wanted.uploadPoolKeep};
+                         wanted.uploadPoolKeep, wanted.paletteOnce};
     static_assert(std::size(want) == std::size(entries), "one wish per patch, in the entries' order");
     bool changed = false;
     for (size_t i = 0; i < std::size(entries); ++i)
@@ -907,7 +1065,12 @@ void EyePass(Pass pass) {
     shadowsKept.store(false, std::memory_order_release);   // each pass decides anew, in its shadow update
     // What a first pass left is for the second of the same pair only. A draw that stands alone in between (it
     // runs the game's own update and cull) clears it in the hooks themselves.
-    if (pass == Pass::First) { shadowPair = {}; cullPair = {}; }
+    if (pass == Pass::First) {
+        shadowPair = {};
+        cullPair = {};
+        palettePair.fetch_add(1, std::memory_order_relaxed);   // the first pass's blocks are this pair's (palette_once)
+        if (paletteOn.load(std::memory_order_relaxed)) SayPalettes(GetTickCount64());
+    }
     presentThread.store(GetCurrentThreadId(), std::memory_order_relaxed);
     gamepatch::PresentPass(presentOn.load(std::memory_order_relaxed), gamepatch::Pass(pass), presentPair);
 }
