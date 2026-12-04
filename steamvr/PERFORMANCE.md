@@ -168,6 +168,22 @@ both eyes. Each block is a different object's or sub-mesh's (monsters, corpses,
 the hero and effect meshes all go through Popcorn's collect), so that idea was
 dropped.
 
+**One cache line an entry** (December 3, 23:35, the out-of-process sampler).
+With the lock gone, the hook's own time was still 1.4-1.9% of the draw thread.
+25 of its 33 samples sat on the instruction after the first pass's writes into a
+new entry. An entry was 48 bytes, so two of three straddled two cache lines:
+the compare-and-swap missed on the first and the descriptor's tail missed again
+on the second. An entry is now 32 bytes, half a line:
+
+- the object and the bone set are one key word (`gamepatch::PaletteKey`; a user-mode
+  address fits in 47 bits, a bone set in 16);
+- the claim and the publish are one state word, the pair with a busy bit while
+  it is written;
+- the descriptor's last word, always the block's size (`0x6000`), is not kept.
+
+The first pass also asks for the slot's line before it calls the game's
+allocation, so the line is there when the claim needs it.
+
 ## upload_pool_keep: busy fights, December 3
 
 **The fault.** Fights in Bloody Foothills (level 110, 20-55 monsters, D2RLoader

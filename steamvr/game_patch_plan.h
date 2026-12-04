@@ -304,6 +304,18 @@ inline MeshGuardPlan PlanMeshGuard(uint64_t site, uint64_t exit, uint64_t cave, 
     return p;
 }
 
+// palette_once's table (vr/game_patches.cpp): an entry is 32 bytes, one half of a cache line, so the first pass's
+// claim and its writes miss once (48-byte entries straddled two lines in two cases of three; December 3, most of the
+// hook's own time). The object (a user-mode address, under 2^47) and the bone set (under 2^16) are one key word;
+// 0 when either does not fit, and such a block is not kept. A slot's state is the pair whose entry is written in
+// full, or that pair with PaletteBusy while its first pass writes it.
+inline constexpr uint64_t PaletteKey(uint64_t object, uint32_t index) noexcept {
+    return object && object < (uint64_t(1) << 47) && index <= 0xFFFF ? (object << 16) | index : 0;
+}
+inline constexpr uint32_t PaletteBusy = 0x80000000u;
+// A first pass may claim a slot whose state is another pair's, written or not (a pair's writes all end before the next).
+inline constexpr bool PaletteClaimable(uint32_t state, uint32_t pair) noexcept { return (state & ~PaletteBusy) != pair; }
+
 // A frame's pages lately: the most seen, held for `holdMs` after it was seen, then what the frames use now.
 struct PoolPeak {
     uint32_t pages = 0;
