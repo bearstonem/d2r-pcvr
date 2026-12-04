@@ -149,6 +149,7 @@ namespace gamestate {bool RunOnUi(D2RL::Threads::Callback callback);}
 #include "depth_barrier_compare.h"
 #endif
 #include "light_bounds.h"
+#include "ground_stencil.h"
 #include "game_device_only.h"
 #include "menu_controls.h"
 #include "xinput_rumble.h"
@@ -1486,6 +1487,9 @@ void LoadSettings() {
     g_set.modelRadius.store(std::clamp(IniF(L"render", L"model_radius", framevr::settings::Definitions[framevr::settings::ObjectDistance].defaultValue), 10.0f, 10000.0f));
     g_set.roomStitch.store(IniB(L"render", L"room_stitch", true));
     g_set.roomPieces.store(IniB(L"render", L"room_stitch_pieces", true));
+#ifdef D2RVR_NATIVE_OPENXR
+    framevr::groundstencil::SetEnabled(IniB(L"render", L"ground_hides_units", true));   // the ground hides units behind it (ground_stencil.h)
+#endif
     g_set.bigRadius.store(farobjects::Normalize(IniF(L"render", L"big_radius", framevr::settings::Definitions[framevr::settings::BigObjectDistance].defaultValue)));
     g_set.mouseLook.store(IniB(L"input", L"mouse_look", false));
     g_set.hudHide.store(std::clamp((int)IniF(L"hud", L"hide", 0.0f), 0, 2));
@@ -13363,6 +13367,7 @@ void TryRegister() {
     // registered: its resource, list and present hooks ran in every mode.)
     framevr::scenedepth::Register(&Log);
     framevr::lightbounds::Register(&Log);
+    framevr::groundstencil::Register(&Log);
 #endif
 #ifdef D2RVR_NATIVE_OPENXR
     reshade::register_event<reshade::addon_event::reshade_begin_effects>(&d2rvr::D3D12Only<&OnBeginEffects>::Call);
