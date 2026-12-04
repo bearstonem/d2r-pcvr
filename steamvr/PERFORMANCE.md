@@ -1,5 +1,47 @@
 # VR performance investigations
 
+## Between the eye passes, and the mod's own hooks, December 3
+
+The in-plugin draw sampler only looks inside an eye pass. To see the rest, an
+out-of-process sampler (50 Hz on the draw thread, a stack walk a sample, the
+thread paused about 2 ms each) took 10 s of calm play and 40 s of a fight. It
+split each sample by whether the game's per-pass draw (`sDrawGameScreen`,
+`0x93B40`) was on its stack. In the fight (25.7 pairs a second, 26-36
+monsters) 79% of the draw thread was inside the eye passes and 21% between
+them, about 8 ms a pair:
+
+| Between the passes | about, a pair |
+| --- | --- |
+| The game's own tick (its simulation) | 4-5 ms |
+| Frame end through the frame generation layer and SteamVR | 1.4 ms |
+| Frame begin, poses, input | 0.6 ms |
+| The mod's own code in the tick | 1.5 ms |
+
+The frame generation layer (OFXR Bridge 0.2.1) reads its INI file in every
+`xrEndFrame` (0.07 ms a pair). Its one build is named `_diagnostic`, after its
+optional flight recorder, which is off; there is no other build to use.
+
+Counting only the mod's own code (each sample given to its innermost mod frame
+when nothing of the game lies between it and the leaf), the mod took about 10%
+of the draw thread, 4 ms a pair. The largest parts had one cause, guarded reads
+(a system call each) made over and over for an answer that did not change:
+
+- **The nearby-entrance search** (`NearbyEntranceInteraction`, about 1 ms a
+  pair, inside the passes). The game's panels ask for Interact's target in
+  every pass, several times, and with nothing under the pointer each ask walked
+  the hero's rooms (up to 417 cells, a read per field), even outdoors with no
+  entrance near. It now searches once a game draw (`GameDrawNow`'s serial); an
+  ask outside a game draw, such as the cast of an A press, searches afresh.
+- **The upper-body skin hook** (about 0.4 ms a pair). It runs for every bone
+  fill (about 4,000 a pass) and took a shared lock to scan 16 slots that fill
+  only for other players' bodies, so offline it never found one. It now skips
+  the lock and scan when nothing was published within the slots' lifetime.
+- **The room height hook** (`roomstitchvr::Height`, about 0.4 ms a pair in the
+  tick). For each of the four directions it read every neighbour's pointer and
+  both coordinates again. It now reads each neighbour and its place once, and
+  neighbouring fields together: about 40 reads a room instead of about 100
+  (`room_stitch_test` counts them).
+
 ## popcorn_sim_once and popcorn_update_once: the particle systems once a pair, December 3
 
 With the hitches gone (`upload_pool_ahead`, below), a 41-50 monster fight

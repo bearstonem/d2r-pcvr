@@ -6506,8 +6506,19 @@ bool SewerInteractionLayoutReady() {
     else if(!told.exchange(true))Log("Frame sewer interaction: layout unavailable; keeping native selection");
     return found;
 }
+bool GameDrawNow(uint32_t* serial);
 uintptr_t NearbyEntranceInteraction() {
     if(!g_enabled.load()||!g_inWorld.load()||!g_eyeOk.load()||!FullBody()||gamestate::MenuOpen())return 0;
+    // Once a game draw: the game's panels ask for Interact's target in every eye pass, several times, and nothing
+    // the search looks at changes inside one game frame. Each search walks the hero's rooms with a guarded read per
+    // field (up to 417 cells; about 1 ms a pair in a busy fight, December 3). A query outside a game draw - the
+    // cast of an A press - searches afresh.
+    struct Cached {uint32_t serial=0;uintptr_t unit=0;bool valid=false;};
+    static thread_local Cached cached;
+    uint32_t serial=0;
+    const bool inDraw=GameDrawNow(&serial);
+    if(inDraw&&cached.valid&&cached.serial==serial)return cached.unit;
+    cached.valid=false;
     const auto now=GetTickCount64(),session=gamestate::LocalPlayer();
     const int level=interactionstate::CurrentLevel(session,now);
     if(level<=0)return 0;
@@ -6530,6 +6541,7 @@ uintptr_t NearbyEntranceInteraction() {
         LogF("Frame entrance interaction: level=%d nearby=%u facing=%u selected=%p id=%u range=%.2f cells visited=%u tiles=%u first_class=%u",
             level,result.warps,result.facing,reinterpret_cast<void*>(result.unit),result.id,result.distance,result.visited,result.tiles,result.firstTileClass);
     }
+    if(inDraw)cached={serial,result.unit,true};
     return result.unit;
 }
 void UpdateSewerPrompt(uintptr_t target) {
