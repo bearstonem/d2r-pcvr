@@ -27,6 +27,8 @@ struct Wanted {
     bool presentOnce = false;        // [game_patches] present_once
     // On for every install: two Frozen Tundra crash reports (2026-11-08, 11-11) ended in the listener it guards.
     bool effectListenerGuard = true;  // [game_patches] effect_listener_guard
+    // On for every install: busy fights re-created the particle upload pages every frame (owner 2026-12-03).
+    bool uploadPoolKeep = true;       // [game_patches] upload_pool_keep
 };
 
 // From the settings, on any thread, as often as they are read. The first call says what is wanted in the log.

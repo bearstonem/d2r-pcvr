@@ -1,5 +1,57 @@
 # VR performance investigations
 
+## upload_pool_keep: busy fights, December 3
+
+**The fault.** Fights in Bloody Foothills (level 110, 20-55 monsters, D2RLoader
+1.4.0) fell from about 44 pairs a second to 5-6, and once to 0.8. The draw
+thread was idle half the time, and each eye's GPU span was 50-57 ms. An
+out-of-process stack sampler (50 Hz, draw thread) put about half its time in
+the graphics kernel: `NtGdiDdDDIDestroyAllocation2` (20-23%), `Lock2`
+(17-21%), `FreeGpuVirtualAddress`, `CreateAllocation`, and a residency wait in
+resource creation. All of it was under one game routine.
+
+The game's renderer hands out upload space from pools of pages. The pool that
+particle (Popcorn) draw calls fill has pages of 1.5 MiB, and those calls take
+24 KiB each (`0x1036F61`: size `0x6000`, alignment `0x100`). A page goes back
+to the pool's spare list three frames later, in the frame advance at
+`0xF15AA0`. Spares beyond the pool's cap (`[pool+0x64]`, 8 here) are destroyed
+there with `Release`, and made again (`CreateCommittedResource`, then `Map` at
+`0x10EC180`) when a frame needs them. A read-only probe of the live pool
+showed 2 pages in flight in calm play, and 140-158 in the fight. That is 40-75
+pages a frame with two eye passes, so every frame destroyed and re-created
+about 50 pages. The in-plugin draw sampler named the task: `Popcorn
+CollectDrawCalls` took 39.5 ms a pass, against 0.27 ms in the 1.3.1 capture
+of November 23 (a level 90 fight with 20 monsters).
+
+**Not the cause.** D2RLoader: its frames are only the outer wrappers in the
+chain (its WinMain hook, the main loop, and the loading screen's wrapper
+around `D2Prism Render`). The combat observers: a build without them was a
+slideshow too. The spot-light shadow assertion: it fired on the
+character-select screen. Older 1.3.1 fights were mostly at level 90, and dense
+ones there fell to slideshows as well (0.8 pairs a second with 36 monsters,
+November 12).
+
+**The patch.** A hook on the frame advance (fingerprint: its first 131 bytes,
+which prove the lists, the spare count and the cap compare). While a pool's
+frames needed more pages than it keeps, the advance runs with a cap of the
+most one frame used in the last 4 s, plus a quarter and two. The game's own
+cap is back as soon as the advance returns. When frames need fewer pages
+again, the number kept comes down 4 pages an advance and the game frees the
+rest itself, so nothing is held after a fight. Writing the cap to 256 by hand
+in a live game held the same fight at 34-40 pairs a second.
+
+**The game's own limit.** That hand test crashed when the pool reached 223
+pages, all in flight and none spare. The 24 KiB allocation came back empty
+and `0xF3EC84` (in `Collect Draw Calls`) read through it. Spares do not count
+there; frames that need about 224 pages at once do, with or without this
+patch. The log line `upload_pool_keep 10 s: ... in flight at most` shows how
+near a fight comes.
+
+Log: `upload_pool_keep applied`, then every 10 s while a pool keeps more than
+the game would: each pool's page size, the most pages a frame used, the most
+kept spare, and the most in flight. `[game_patches] upload_pool_keep=0`
+written by hand takes it out.
+
 ## Game-thread target scans, November 22
 
 The November 22 SteamVR session on game build 3.4.95041 recorded about 21

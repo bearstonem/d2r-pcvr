@@ -1,4 +1,5 @@
 // [game_patches]: fingerprints with bytes left out, and the bytes the transparent filter patch writes.
+#include <algorithm>
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -50,6 +51,7 @@ static void Signatures() {
         {PresentTargetSig, sizeof PresentTargetSig / 2},
         {EndedSig, sizeof EndedSig / 2}, {EndedSiblingSig, sizeof EndedSiblingSig / 2}, {EndedTellSig, sizeof EndedTellSig / 2},
         {EndedCallerSig, sizeof EndedCallerSig / 2},
+        {PoolAdvanceSig, sizeof PoolAdvanceSig / 2},
     };
     for (const auto& s : all) {
         uint8_t bytes[160];
@@ -440,8 +442,42 @@ static void EffectEnded() {
     assert(!EndedOther(0, 0x5678) && !EndedOther(0x1234, 0));
 }
 
+// upload_pool_keep: the hook's two instructions, the layout it reads, and the number of spares it keeps.
+static void PoolKeep() {
+    using namespace gamepatches::abi;
+    // The hook covers push rsi; sub rsp, 0x20 - two whole instructions, six bytes.
+    const uint16_t prologue[] = {0x40, 0x56, 0x48, 0x83, 0xec, 0x20};
+    static_assert(PoolAdvanceHookBytes == sizeof prologue / 2);
+    for (size_t i = 0; i < std::size(prologue); ++i) assert(PoolAdvanceSig[i] == prologue[i]);
+    // The fields read come from the fingerprint itself: the lists (lea r8, [rcx+0x28]), the spare count
+    // (mov eax, [rcx+0x20]) and the cap compare (cmp eax, [rsi+0x64]) that the jump past the destroying loop follows.
+    auto has = [](std::initializer_list<uint16_t> bytes) {
+        const size_t n = bytes.size(), size = sizeof PoolAdvanceSig / 2;
+        for (size_t at = 0; at + n <= size; ++at)
+            if (std::equal(bytes.begin(), bytes.end(), PoolAdvanceSig + at)) return true;
+        return false;
+    };
+    assert(PoolInFlight == 0x28 && has({0x4c, 0x8d, 0x41, 0x28}));
+    assert(PoolSpareCount == 0x20 && has({0x8b, 0x41, 0x20}) && has({0xff, 0x46, 0x20}));
+    assert(PoolSpareCap == 0x64 && PoolAdvanceSig[PoolCapCompareAt] == 0x3b && PoolAdvanceSig[PoolCapCompareAt + 1] == 0x46 &&
+           PoolAdvanceSig[PoolCapCompareAt + 2] == 0x64 && PoolAdvanceSig[PoolCapCompareAt + 3] == 0x0f && PoolAdvanceSig[PoolCapCompareAt + 4] == 0x86);
+    assert(has({0x44, 0x8b, 0x41, 0x58}));   // the frame index the three lists turn on
+    // Calm (2 pages a frame) keeps the game's 8; the owner's fight (about 47 a frame) keeps 60.
+    assert(PoolKeepFor(8, 2) == 8 && PoolKeepFor(8, 0) == 8 && PoolKeepFor(8, 47) == 60 && PoolKeepFor(10, 6) == 10);
+    // Up at once, down a few pages an advance, never below what is wanted.
+    assert(PoolKeptNext(8, 60, 4) == 60 && PoolKeptNext(60, 8, 4) == 56 && PoolKeptNext(10, 8, 4) == 8 && PoolKeptNext(60, 60, 4) == 60);
+    uint32_t kept = 60, advances = 0;
+    while (kept > 8) { kept = PoolKeptNext(kept, 8, 4); ++advances; }
+    assert(advances == 13);
+    // The peak holds for its time after it was last reached, then follows the frames.
+    PoolPeak peak;
+    assert(PoolPeakNow(peak, 47, 1000, 4000) == 47 && PoolPeakNow(peak, 30, 3000, 4000) == 47 && PoolPeakNow(peak, 47, 4500, 4000) == 47);
+    assert(PoolPeakNow(peak, 30, 8000, 4000) == 47 && PoolPeakNow(peak, 2, 8501, 4000) == 2 && PoolPeakNow(peak, 3, 8600, 4000) == 3);
+}
+
 int main() {
     Signatures();
+    PoolKeep();
     EffectEnded();
     SelectionWalk();
     ShadowPasses();
