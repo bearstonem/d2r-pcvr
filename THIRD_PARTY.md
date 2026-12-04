@@ -83,19 +83,24 @@ and **ReShade 6.8.0 with full add-on support** from [reshade.me](https://reshade
 These binaries are not bundled in the release ZIP. The original dependency
 licenses and terms govern them. Pinned archive checksums are in `steamvr/install.py`.
 
-On native Windows the installer also downloads **OFXR Bridge 0.2.1 (build V116)**
+On native Windows the installer also downloads **OFXR Bridge 0.4.0 (build v1185)**
 by tig3rmast3r, an experimental OpenXR API layer for frame generation, from its
-[GitHub release](https://github.com/tig3rmast3r/OFXR-Bridge/releases/tag/0.2.1).
+[GitHub release](https://github.com/tig3rmast3r/OFXR-Bridge/releases/tag/v0.4.0).
 Source: [tig3rmast3r/OFXR-Bridge](https://github.com/tig3rmast3r/OFXR-Bridge),
-release commit `dad56acafc6e1dde219940427738b926cf2ea555`. OFXR Bridge is
-licensed under LGPL-3.0-or-later; it statically links AMD FidelityFX Optical Flow
-(MIT) and uses NVIDIA's Optical Flow SDK headers. Setup installs its unmodified
-layer DLL with its `LICENSE`, `THIRD_PARTY.md` and `licenses/` in
-`mods/D2R-PCVR/d2rloader/plugins/ofxr`, plus a layer manifest and settings file
-that Setup writes; its tray program is not installed. The mod loads the layer
-only while VR Settings > Graphics > Frames > Frame generation is on. It is not bundled in the
-release ZIP, and its archive checksum is pinned in `steamvr/install.py`. If the
-download fails, frame generation is unavailable and the rest of the mod installs.
+release commit `665fcf4a8302d94ca6c95b14d3f9b217399d0413`. OFXR Bridge is
+licensed under GPL-3.0-or-later (0.2.1 and earlier were LGPL-3.0-or-later); it
+links AMD FidelityFX Optical Flow (MIT) and uses NVIDIA's Optical Flow SDK
+headers. Its release's layer folder also carries AMD FidelityFX frame generation
+and NVIDIA DLSS frame generation (`nvngx_dlssg.dll`, under NVIDIA's DLSS license)
+for its other routes. Setup installs that folder unmodified, with its `LICENSE`,
+`THIRD_PARTY.md` and `licenses/`, in `mods/D2R-PCVR/d2rloader/plugins/ofxr`, plus a
+layer manifest and settings file that Setup writes; its tray program, 32-bit
+layer and RIFE tools are not installed, and nothing else is downloaded for it.
+The mod loads the layer only while VR Settings > Graphics > Frames > Frame
+generation is on, and writes the layer's own settings to `plugins/ofxr/profile`.
+It is not bundled in the release ZIP, and its archive checksum is pinned in
+`steamvr/install.py`. If the download fails, frame generation is unavailable and
+the rest of the mod installs.
 
 The portable ZIP setup downloads the official **CPython 3.12.10 x64 embeddable
 package** from [python.org](https://www.python.org/downloads/release/python-31210/)
