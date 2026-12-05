@@ -163,9 +163,10 @@ class BattleNetTests(unittest.TestCase):
                     patch.object(setup, 'folder', side_effect=[root / 'steam', game, saves]), \
                     patch.object(setup, 'wait_for_closed'), patch.object(setup, 'require_closed'), \
                     patch.object(setup.subprocess, 'run') as run, patch.object(setup.subprocess, 'Popen') as popen, \
+                    patch.object(setup.cfg_check, 'check', return_value={'cfg_warning': ''}), \
                     patch('launch_windows.vdxr_manifest', return_value=game / 'D2R.exe'), \
                     patch.object(setup.sys, 'argv', ['setup_windows.py']), \
-                    patch('builtins.input', side_effect=['2', '2', '2', '1', '2']), \
+                    patch('builtins.input', side_effect=['2', '2', '2', '1', '1', '2']), \
                     contextlib.redirect_stdout(io.StringIO()) as output:
                 setup.main()
             self.assertIn('Which game installation?', output.getvalue())
