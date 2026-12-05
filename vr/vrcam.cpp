@@ -47,6 +47,7 @@
 #include "../steamvr/arm_pointing.h"
 #include "../steamvr/aim_reach.h"
 #include "../steamvr/grip_aim.h"
+#include "../steamvr/grip_surface_readback.h"
 #include "../steamvr/gaze_aim.h"
 #include "../steamvr/torch_light.h"
 #include "../steamvr/light_radius.h"
@@ -5375,6 +5376,17 @@ bool TeleportGripPoint(float playerX,float playerY,float& x,float& y) {
     }
     o[1]+=scale*origin[1];d[1]+=direction[1];
     AcquireSRWLockShared(&g_lookLock);memcpy(L,g_lookAt,sizeof L);ReleaseSRWLockShared(&g_lookLock);
+    const float len=std::sqrt(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]);
+    if(!std::isfinite(len)||len<.001f)return false;
+    const framevr::gripsurface::Ray ray{{o[0],o[1],o[2]},{d[0]/len,d[1]/len,d[2]/len},gamestate::LocalPlayer(),GetTickCount64(),hand};
+    framevr::gripsurface::Request(ray);
+    framevr::math::Vec hit;
+    if(framevr::gripsurface::Point(ray,hit)){
+        const auto grid=framevr::coordinates::GridPlane(hit);
+        x=grid.x*.5f;y=grid.z*.5f;
+        if(framevr::aimreach::Within(x-playerX,y-playerY)&&std::hypot(x-playerX,y-playerY)>=framevr::spellaim::GroundMinDistance)
+            return ga::Cell(x,y);
+    }
     float dx=0,dy=0;
     if(!ga::Delta({o[0],o[1],o[2]},{d[0],d[1],d[2]},L[1],playerX,playerY,dx,dy))return false;
     x=playerX+dx;y=playerY+dy;return ga::Cell(x,y);
@@ -11733,7 +11745,8 @@ void CheckUniforms(reshade::api::effect_runtime* rt) {
     if (rt->find_uniform_variable("D2R_DepthFog.fx", "OwnDepth").handle != kept->second.handle) g_uniforms.clear();
 }
 
-void Forget(reshade::api::effect_runtime*) {
+void Forget(reshade::api::effect_runtime* rt) {
+    framevr::gripsurface::readback.Reset(rt);
     for (auto& size : g_tech) size[0] = size[1] = {0};
     g_pieceBound[0] = g_pieceBound[1] = g_pieceBound[2] = 0;
     g_uniforms.clear();
@@ -11801,7 +11814,7 @@ bool RingWanted() {
             const auto now=GetTickCount64();
             framevr::telegraph::Current().Place(x,y,now,250,5,1.2f,0,0,0,framevr::telegraph::GripRightMark);
         }
-        else framevr::telegraph::Current().ClearSkill(framevr::telegraph::GripRightMark);
+        else {framevr::telegraph::Current().ClearSkill(framevr::telegraph::GripRightMark);framevr::gripsurface::Request({});}
         framevr::telegraph::Current().ClearSkill(framevr::telegraph::GripLeftMark);
     }
     const bool tacticalActive = companionai::IsTacticalCommandsEnabled() &&
@@ -12041,8 +12054,9 @@ bool ApplySkyPictures(reshade::api::effect_runtime* rt) {
 // turned on from reshade_begin_effects, ReShade went on to draw an effect whose
 // resources it had not created yet, and the game died in D3D12 (null+0x19C).
 // From here it takes effect on the next frame, with everything in place.
-void OnFinishEffects(reshade::api::effect_runtime* rt, reshade::api::command_list*, reshade::api::resource_view, reshade::api::resource_view) {
+void OnFinishEffects(reshade::api::effect_runtime* rt, reshade::api::command_list* cl, reshade::api::resource_view, reshade::api::resource_view) {
     FRAME_PROFILE(EffectsFinish);
+    framevr::gripsurface::readback.End(rt,cl);
     if (const double b = pairtime::g_effBegin.exchange(0.0); b > 0.0) pairtime::g_effSum.store(pairtime::g_effSum.load() + pairtime::UsNow() - b);
     if (ApplySkyPictures(rt)) return;   // the effect reloads with the new pictures
     for (int s = 0; s < fxp::SizeCount; ++s)
@@ -13063,6 +13077,14 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
                 snprintf(n, sizeof n, "CamBack%d", e); SetFloats(rt, n, s.axes + 6, 3);
             }
         }
+        {
+            auto ray=framevr::gripsurface::Requested();
+            if(!rings||GetTickCount64()-ray.stamp>=100)ray={};
+            framevr::gripsurface::readback.Begin(rt,ray,{sv[0].hero[0],sv[0].hero[1],sv[0].hero[2]});
+            const float origin[4]={ray.origin.x-sv[0].hero[0],ray.origin.y-sv[0].hero[1],ray.origin.z-sv[0].hero[2],ray.session?1.f:0.f};
+            const float direction[3]={ray.direction.x,ray.direction.y,ray.direction.z};
+            SetFloats(rt,"GripRayOrigin",origin,4);SetFloats(rt,"GripRayDirection",direction,3);
+        }
         if (rings) {   // landing circles: each one's cell, put on the floor the hero stood on when it was cast
             using namespace framevr::telegraph;
             static uint32_t anchored[MaxMarks] = {};
@@ -13075,6 +13097,14 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
                 const auto& mark = marks[k];
                 const auto draw = Sample(mark, now);
                 if (draw.on && mark.sequence != anchored[k]) { anchored[k] = mark.sequence; floorY[k] = sv[0].hero[1]; }
+                if(framevr::telegraph::GripMark(mark.skill)){
+                    framevr::math::Vec hit;
+                    floorY[k]=sv[0].hero[1];
+                    if(framevr::gripsurface::Point(framevr::gripsurface::Requested(),hit)){
+                        const auto grid=framevr::coordinates::GridPlane(hit);
+                        if(int(grid.x*.5f)==int(mark.x)&&int(grid.z*.5f)==int(mark.y))floorY[k]=hit.y;
+                    }
+                }
                 // xyz: centre relative to the hero; w: alpha (0 = not drawn)
                 const float ring[4] = {mark.x * 2.0f + floorY[k] * shear - sv[0].hero[0], floorY[k] - sv[0].hero[1],
                                        mark.y * 2.0f + floorY[k] * shear - sv[0].hero[2], draw.on ? draw.alpha * (framevr::telegraph::GripMark(mark.skill) ? .9f : 1.f) : 0.0f};
