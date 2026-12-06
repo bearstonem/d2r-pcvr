@@ -139,7 +139,7 @@ ItemInfo InfoOf(uint32_t classId) {
 beams::Beam ClassifyItem(uintptr_t unit,uint32_t classId,uint32_t quality,const beams::Wanted& want) {
     auto rarity=want;rarity.bases=0; // equipment rules below also enforce the selected tiers
     const auto basic=beams::Classify(quality,RuneOf(classId),rarity);
-    if(basic!=beams::Beam::None||quality>4||quality<1||(!want.magic&&!want.bases&&!want.popular&&!want.classGear))return basic;
+    if(basic!=beams::Beam::None||quality>4||quality<1||(!want.magic&&!want.bases&&!want.popular&&!want.classGear&&!want.runewordOnly))return basic;
     uint32_t flags=0;uintptr_t data=0;
     if(!Read(unit+0x10,data)||!Read(data+0x18,flags))return beams::Beam::None;
     const auto info=InfoOf(classId);
@@ -153,9 +153,10 @@ beams::Beam ClassifyItem(uintptr_t unit,uint32_t classId,uint32_t quality,const 
     return beams::EquipmentBeam(quality,want,info.kind,(flags&0x800)!=0,(flags&0x04000000)!=0,info.equipment,res,compatible);
 }
 void ExtraFilters(beams::Wanted& want,const framevr::settings::Values& values){
-    using namespace framevr::settings;want.magic=want.bases=want.tiers=0;
+    using namespace framevr::settings;want.magic=want.bases=want.tiers=want.classes=0;
     for(int i=0;i<3;++i)if(values[LootBeamNormal+i]>.5f)want.tiers|=1u<<i;
     want.runewordOnly=values[LootBeamRunewordOnly]>.5f;
+    for(int i=0;i<8;++i)if(values[LootBeamClassAmazon+i]>.5f)want.classes|=1u<<i;
     want.popular=values[LootBeamPopular]>.5f;want.classGear=values[LootBeamClass]>.5f;
     for(int i=0;i<4;++i){if(values[LootBeamJewels+i]>.5f)want.magic|=1u<<i;
         if(values[LootBeamArmor+i]>.5f)want.bases|=1u<<i;}

@@ -418,7 +418,12 @@ inline const char* SwitchWord(const content::ContentRow& r){return r.label;}
 // Runes"), or "Off: none" when every one is Off.
 inline std::string FilterSummary(Key head,const Values& values,const Tables& t=ContentTables()){
     const FilterSwitches f=FilterOf(head,t);std::string s;
+    if(head==LootBeamClass){
+        int n=0;for(int i=0;i<8;++i)n+=values[LootBeamClassAmazon+i]>.5f;
+        return n?std::to_string(n)+" classes selected":"Choose classes in Filter";
+    }
     if(head==LootBeamBaseBrightness){
+        if(values[LootBeamRunewordOnly]>.5f)return "Runewords only";
         int types=0,tiers=0;for(int i=0;i<4;++i)types+=values[LootBeamArmor+i]>.5f;
         for(int i=0;i<3;++i)tiers+=values[LootBeamNormal+i]>.5f;
         return !types||!tiers?"Off: none":std::to_string(types)+" types / "+std::to_string(tiers)+" tiers";
@@ -437,6 +442,7 @@ inline std::string FilterSummary(Key head,const Values& values,const Tables& t=C
 inline bool Blocked(const Model& m){return !m.open||!m.ready||m.Busy();}
 // Why a shown row is locked now, or nullptr.
 inline const char* LockReason(const Model& m,Key key){
+    if(key>=LootBeamArmor&&key<=LootBeamElite&&m.Get()[LootBeamRunewordOnly]>.5f)return "Runewords only: manual filters inactive";
     if(hooks::BodyMeasurements(key)){
         if(!m.ready)return "Unavailable";
         if(m.Busy())return "Saving...";
@@ -447,7 +453,7 @@ inline const char* LockReason(const Model& m,Key key){
     return nullptr;
 }
 inline bool Editable(const Model& m,Key key){
-    return key>=0&&key<Count&&!Blocked(m)&&RowEnabled(m.Get(),key);
+    return key>=0&&key<Count&&!Blocked(m)&&RowEnabled(m.Get(),key)&&!(key>=LootBeamArmor&&key<=LootBeamElite&&m.Get()[LootBeamRunewordOnly]>.5f);
 }
 // Offline difficulty without the offline scaling adapter: main shows its
 // notice and leaves the row editable (the saved value applies once it loads).
@@ -828,7 +834,7 @@ struct Builder {
         int left=right;
         using content::RowKind;
         const bool chips=UsesChips(r);
-        if(r.kind==RowKind::Toggle){
+        if(r.kind==RowKind::Toggle||k==LootBeamClass){
             const bool on=v>.5f&&!locked;
             left=right-ToggleW;
             if(k==LootBeamPopular){
@@ -1660,7 +1666,7 @@ struct Builder {
         if(titleH)Add(Role::PopoverTitle,{card.x+PopPad,card.y+PopPad,card.w-2*PopPad,titleH},{},k,0,LabelOf(r,c));
         const int colW=(card.w-2*PopPad)/columns;
         const int top=card.y+PopPad+titleH;const int drawnH=cellP-PopCellGap;
-        std::string hint=k==LootBeamBaseBrightness?"Select item types AND tiers. Apply saves for this character.":"Choose each filter. Apply saves for this character.";
+        std::string hint=k==LootBeamBaseBrightness?"Choose manual types AND tiers, OR Runewords only.":"Choose each filter. Apply saves for this character.";
         for(int i=0;i<n;++i){
             const auto& s=*f.rows[size_t(i)];const Key key=s.key;const float v=m.Get()[key];
             const char* locked=LockReason(m,key);
@@ -1675,7 +1681,8 @@ struct Builder {
             auto& e=Add(Role::PopoverSwitch,{cell.x+cell.w-12-controlW,cell.y+PopCellGap/2,controlW,drawnH},hit,k,
                         uint16_t((armed?Enabled:0)|(on?Selected:0)|(Same(v,Definitions[key].defaultValue)?IsDefault:0)|(Dirty(key)?Changed:0)|(locked?Locked:0)),text);
             e.key=key;e.option=i;e.hitRect=cell;
-            if(choice&&in.hover==hit)hint=s.help;
+            if(locked&&in.hover==hit)hint=locked;
+            else if((choice||k==LootBeamClass)&&in.hover==hit)hint=s.help;
             else if(in.hover==hit)hint=std::string(SwitchWord(s))+(on?": On. Press to turn it Off.":": Off. Press to turn it On.");
         }
         Add(Role::PopoverHint,{card.x+PopPad,card.y+card.h-PopPad-hintH,card.w-2*PopPad,hintH},{},k,0,hint);

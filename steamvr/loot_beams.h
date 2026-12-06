@@ -94,7 +94,7 @@ inline std::array<Lying,MaxBeams> Select(const Lying* items,size_t n,int hx,int 
     }
     return out;
 }
-struct Wanted {bool rare=true,set=true,unique=true,runes=true;int highRune=DefaultHighRune;uint8_t magic=0,bases=0,tiers=7;bool popular=false,classGear=false;int heroClass=-1;bool runewordOnly=false;};
+struct Wanted {bool rare=true,set=true,unique=true,runes=true;int highRune=DefaultHighRune;uint8_t magic=0,bases=0,tiers=7;bool popular=false,classGear=false;int heroClass=-1;bool runewordOnly=false;uint8_t classes=0;};
 inline constexpr void RuneMode(Wanted& wanted,float mode,int minimum=DefaultHighRune){
     wanted.runes=mode==1||mode==2;
     wanted.highRune=mode==2?FirstRune:minimum<FirstRune?FirstRune:minimum>LastRune?LastRune:minimum;
@@ -153,13 +153,14 @@ enum class Tier:uint8_t {Unknown,Normal,Exceptional,Elite};
 struct Equipment {Tier tier=Tier::Unknown;bool popular=false,paladinShield=false;int classId=-1;};
 inline constexpr Beam EquipmentBeam(uint32_t quality,const Wanted& wanted,Kind kind,bool socketed,bool runeword,const Equipment& item,bool allResist,bool runewordCompatible=false) {
     if(runeword)return Beam::None;
-    if(wanted.classGear&&wanted.heroClass>=0&&item.classId==wanted.heroClass) {
+    if(wanted.classGear&&item.classId>=0&&item.classId<8&&(wanted.classes&(1u<<item.classId))) {
         if(quality==QualityMagic)return Beam::Magic;
         if(quality>=1&&quality<=3)return Beam::Base;
     }
     if(quality<1||quality>3)return Beam::None;
     if(!socketed&&quality>=2&&wanted.popular&&(item.popular||(item.paladinShield&&allResist)))return Beam::Base;
-    if(socketed&&(!wanted.runewordOnly||runewordCompatible)&&item.tier!=Tier::Unknown&&(wanted.tiers&(1u<<(unsigned(item.tier)-1)))&&kind>=Kind::Armor&&kind<=Kind::Shield&&
+    if(socketed&&wanted.runewordOnly)return runewordCompatible?Beam::Base:Beam::None;
+    if(socketed&&item.tier!=Tier::Unknown&&(wanted.tiers&(1u<<(unsigned(item.tier)-1)))&&kind>=Kind::Armor&&kind<=Kind::Shield&&
        (wanted.bases&(1u<<(unsigned(kind)-unsigned(Kind::Armor)))))return Beam::Base;
     return Beam::None;
 }

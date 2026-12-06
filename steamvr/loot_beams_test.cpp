@@ -31,7 +31,9 @@ int main() {
         Wanted w;w.bases=15;w.runewordOnly=true;Equipment e{Tier::Elite};
         assert(EquipmentBeam(2,w,Kind::Shield,true,false,e,false,false)==Beam::None);
         assert(EquipmentBeam(2,w,Kind::Shield,true,false,e,false,true)==Beam::Base);
-        w.tiers=0;assert(EquipmentBeam(2,w,Kind::Shield,true,false,e,false,true)==Beam::None);
+        w.tiers=0;w.bases=0;assert(EquipmentBeam(2,w,Kind::Shield,true,false,e,false,true)==Beam::Base);
+        assert(EquipmentBeam(2,w,Kind::Shield,true,false,e,false,false)==Beam::None);
+        w.runewordOnly=false;assert(EquipmentBeam(2,w,Kind::Shield,true,false,e,false,true)==Beam::None);
     }
 
     {
@@ -55,9 +57,11 @@ int main() {
         assert(beam(4,true)==Beam::None&&beam(2,true,true)==Beam::None);
         assert(beam(2)==Beam::None);w.popular=true;assert(beam(2)==Beam::Base&&beam(3)==Beam::Base&&beam(1)==Beam::None);
         item.popular=false;item.paladinShield=true;assert(beam(2)==Beam::None&&beam(2,false,false,true)==Beam::Base);
-        w.popular=false;w.classGear=true;w.heroClass=2;
+        w.popular=false;w.classGear=true;w.classes=(1u<<2)|(1u<<5);w.heroClass=0;
         assert(beam(2)==Beam::Base&&beam(4)==Beam::Magic&&beam(4,false,true)==Beam::None);
-        w.heroClass=5;assert(beam(2)==Beam::None&&beam(4)==Beam::None);
+        item.classId=5;assert(beam(2)==Beam::Base&&beam(4)==Beam::Magic);
+        item.classId=1;assert(beam(2)==Beam::None&&beam(4)==Beam::None);
+        for(int cls=0;cls<8;++cls)for(int other=0;other<8;++other){w.classes=1u<<cls;item.classId=other;assert(beam(4)==(cls==other?Beam::Magic:Beam::None));}
         w.classGear=false;w.tiers=0;assert(beam(2,true)==Beam::None);
         w.tiers=7;item.tier=Tier::Unknown;assert(beam(2,true)==Beam::None);
         for(int selected=1;selected<=3;++selected)for(int tier=1;tier<=3;++tier){

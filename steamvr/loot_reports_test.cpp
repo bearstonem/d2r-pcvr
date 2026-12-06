@@ -20,10 +20,10 @@ Result __cdecl SC(const PluginContext*,ChannelHandle,PeerHandle p,uint16_t id,co
 Result __cdecl Peer(const PluginContext*,ChannelHandle,PeerHandle,PlayerHandle*p)noexcept{assert(onGame);*p=peerValid?123:0;return Result::Success;}
 Threads::Result __cdecl Game(const PluginContext*,Threads::Callback f,void*d)noexcept{jobs.push_back({f,d,true});return Threads::Result::Success;}
 Threads::Result __cdecl Ui(const PluginContext*,Threads::Callback f,void*d)noexcept{if(!uiOk)return Threads::Result::Unavailable;jobs.push_back({f,d,false});return Threads::Result::Success;}
-bool Sample(uint32_t id,const framevr::lootbeams::Wanted&w,lootscan::Shown&s){assert(onGame&&id==100&&w.highRune==26&&w.rare&&w.magic==5&&w.bases==10&&w.tiers==4&&w.popular&&w.classGear&&w.runewordOnly);++samples;lootreports::Get(7,100,GetTickCount64());s={};s.count=count;for(size_t i=0;i<count&&i<s.items.size();++i)s.items[i]={uint32_t(200+i),int(10+i),20,framevr::lootbeams::Beam::Rare};return sampleOk;}
+bool Sample(uint32_t id,const framevr::lootbeams::Wanted&w,lootscan::Shown&s){assert(onGame&&id==100&&w.highRune==26&&w.rare&&w.magic==5&&w.bases==10&&w.tiers==4&&w.popular&&w.classGear&&w.runewordOnly&&w.classes==0xA4);++samples;lootreports::Get(7,100,GetTickCount64());s={};s.count=count;for(size_t i=0;i<count&&i<s.items.size();++i)s.items[i]={uint32_t(200+i),int(10+i),20,framevr::lootbeams::Beam::Rare};return sampleOk;}
 void run(){assert(!jobs.empty());auto j=jobs.front();jobs.erase(jobs.begin());onGame=j.game;onUi=!j.game;j.cb(&ctx,j.data);onGame=onUi=false;}
 void receive(const Packet&p){reg.clientMessage(&ctx,77,p.id,p.b.data(),uint32_t(p.b.size()),nullptr);}
-void request(){framevr::lootbeams::Wanted w{};w.magic=5;w.bases=10;w.tiers=4;w.popular=w.classGear=w.runewordOnly=true;lootreports::Tick(7,100,true,w);assert(jobs.size()==1);run();assert(!host.empty());}
+void request(){framevr::lootbeams::Wanted w{};w.classes=0xA4;w.magic=5;w.bases=10;w.tiers=4;w.popular=w.classGear=w.runewordOnly=true;lootreports::Tick(7,100,true,w);assert(jobs.size()==1);run();assert(!host.empty());}
 void serve(const Packet&p,PeerHandle peer=9){reg.hostMessage(&ctx,77,peer,p.id,p.b.data(),uint32_t(p.b.size()),nullptr);assert(jobs.size()==1);run();if(peerValid&&sampleOk&&count<=8){assert(jobs.size()==1);run();}}
 }
 int main(){

@@ -5,9 +5,9 @@ In VR Settings > Interface > Loot beams:
 - **Loot beams**: overall brightness and unique, set, rare and rune filters.
 - **Magic finds**: independent blue jewel, small charm, large charm and grand charm switches; blue beams.
 - **Socketed bases**: the Filter card has item types on the left (body armor, weapons, helms, shields) and tiers on the right (Normal, Exceptional, Elite). An item must match both. All tiers start enabled to preserve existing choices; item types start off. Runewords and magic-or-higher items do not qualify. Gray beams.
-- **Runewords only**: optional checkbox in the Socketed bases filter, off by default. Requires the base type and exact socket count to match an enabled native runeword recipe, including inherited item types and exclusions. Still respects your selected types and tiers; does not check rune ownership or season eligibility.
+- **Runewords only**: optional checkbox in the Socketed bases filter, off by default. Requires the base type and exact socket count to match an enabled native runeword recipe, including inherited item types and exclusions. Replaces manual type/tier choices while enabled; those controls are disabled and their selections restored when switched off. Does not check rune ownership or season eligibility.
 - **Sought-after bases**: a separate, default-off filter for normal/superior **zero-socket** bases below. Ethereal versions also qualify. Independent of socketed types/tiers.
-- **My class gear**: a separate, default-off filter for white/gray and blue equipment matching the current character. White/gray gets a gray beam; magic gets blue. Runewords excluded. Independent of socketed types/tiers.
+- **Class gear**: turn On and use Filter to select any combination of the eight classes. Classes start off. Highlights white/gray and blue equipment for the selected classes, regardless of which character you are playing. White/gray gets a gray beam; magic gets blue. Runewords excluded. Independent of socketed types/tiers.
 
 Press the **?** button beside Sought-after bases to see the complete matching list and rules in-game. Close or press outside the help card to return without changing filters.
 
@@ -32,6 +32,6 @@ Also includes every Paladin shield base with **positive resistance to all four e
 
 Use **Apply** to save for the current character. Profiles use the validated character name, class and game data bank. Other characters start with their own defaults. The socketed-base brightness also scales gray beams from the new filters; Magic finds brightness scales blue beams. Both multiply overall brightness.
 
-The existing distance, occlusion and nearest-eight beam limit remain. Multiplayer reports require matching protocol v4 on host and client. The host resolves the requesting player's class from its player unit, not the host character or a client-supplied class.
+The existing distance, occlusion and nearest-eight beam limit remain. Multiplayer reports require matching protocol v5 on host and client. Clients send their selected class filters to the host; the farming character's class does not restrict those choices.
 
 Item categories and tiers are resolved from the active SDK data bank and cached by revision. Tier-column detection checks two complete item families; unknown tiers do not qualify for socketed beams. No game assets or extracted tables are distributed.
