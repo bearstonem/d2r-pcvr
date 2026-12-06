@@ -1,6 +1,8 @@
 #include <cassert>
+#include "loot_runewords.h"
 #include "loot_beams.h"
 #include <cassert>
+#include "loot_runewords.h"
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
@@ -14,6 +16,24 @@ constexpr uint32_t Code(const char* s) {
 }
 
 int main() {
+    {
+        using namespace framevr::lootbeams;
+        std::vector<TypeParents> parents(6);parents[2]={1,0};parents[3]={2,0};parents[4]={1,5};parents[5]={4,0};
+        RuneRecipe recipe;recipe.include[0]=1;recipe.exclude[0]=4;recipe.sockets=4;
+        const std::array recipes{recipe};
+        assert(RunewordSockets(3,parents,recipes)==16); // inherited sword/weapon family
+        assert(RunewordSockets(4,parents,recipes)==0); // excluded type, cyclic parents bounded
+        assert(RunewordSockets(0,parents,recipes)==0);
+        std::array<uint8_t,232> row{};row[68]=1;row[74]=1;
+        for(int i=0;i<6;++i){int32_t r=i<3?600+i:-1;std::memcpy(row.data()+92+i*4,&r,4);}
+        RuneRecipe decoded;assert(ReadRecipe(row,6,decoded)&&decoded.sockets==3);
+        row[68]=0;assert(!ReadRecipe(row,6,decoded));row[68]=1;row[74]=6;assert(!ReadRecipe(row,6,decoded));
+        Wanted w;w.bases=15;w.runewordOnly=true;Equipment e{Tier::Elite};
+        assert(EquipmentBeam(2,w,Kind::Shield,true,false,e,false,false)==Beam::None);
+        assert(EquipmentBeam(2,w,Kind::Shield,true,false,e,false,true)==Beam::Base);
+        w.tiers=0;assert(EquipmentBeam(2,w,Kind::Shield,true,false,e,false,true)==Beam::None);
+    }
+
     {
         std::array<std::array<uint32_t,3>,2> codes{{{1,2,3},{4,5,6}}};
         auto word=[&](int f,int t,size_t o)->uint32_t {

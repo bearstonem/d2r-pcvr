@@ -253,7 +253,7 @@ static int FitCheck(){
         }
     }
     for(int hero:Classes){
-        Setup x=Base(View::Labels,hero);x.m.popoverKey=LootBeamPopular;x.m.popoverAt=0;
+        Setup x=Base(View::LootBeams,hero);x.m.popoverKey=LootBeamPopular;x.m.popoverAt=0;
         const auto l=MeasuredLayout(x.m,x.in);
         Report("sought-after base list",FitProblems(l));
         if(!FindRole(l,L::Role::PopoverHint))Fail("sought-after base list missing");

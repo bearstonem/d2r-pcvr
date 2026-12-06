@@ -7,6 +7,7 @@
 #include "client_combat.h"
 #include "combat.h"
 #include "../steamvr/server_loot_scan.h"
+#include "../steamvr/loot_runewords.h"
 #include <D2RLPlugin/reimplementation_exports.h>
 namespace gamestate {uint64_t LocalPlayer();}
 #include "settings_menu.h"
@@ -60,7 +61,7 @@ int RuneOf(uint32_t classId) {
 }
 
 // SDK table views stay on the game thread. Cache copied metadata by bank/revision.
-struct ItemInfo {beams::Kind kind=beams::Kind::None;beams::Equipment equipment{};};
+struct ItemInfo {beams::Kind kind=beams::Kind::None;beams::Equipment equipment{};uint8_t runewordSockets=0;};
 ItemInfo InfoOf(uint32_t classId) {
     using namespace D2RL::DataTables;
     if(!tables||!tables->getRow||!tables->findRowByCode||!runes.bank)return {};
@@ -71,10 +72,10 @@ ItemInfo InfoOf(uint32_t classId) {
     static uint64_t revision=~uint64_t(0);static int bank=0,typeOffset=-1,codeOffset=-1,tierOffsets[3]={-1,-1,-1};
     struct Type {uint32_t id;beams::Kind kind;int owner;bool paladin;};
     static std::vector<Type> types;static std::unordered_map<uint32_t,ItemInfo> cache;
-    static std::vector<uint32_t> popular;
+    static std::vector<uint32_t> popular;static std::vector<uint8_t> runewordMasks;
     auto word=[](const RowView& r,int o){uint32_t v=0;if(o>=0&&unsigned(o)+4<=r.rowSize)memcpy(&v,static_cast<const uint8_t*>(r.row)+o,4);return v;};
     if(revision!=item.revision||bank!=runes.bank){
-        revision=item.revision;bank=runes.bank;cache.clear();types.clear();popular.clear();typeOffset=codeOffset=-1;
+        revision=item.revision;bank=runes.bank;cache.clear();types.clear();popular.clear();runewordMasks.clear();typeOffset=codeOffset=-1;
         for(auto& o:tierOffsets)o=-1;
         RowView probes[4]{},expected[4]{};bool ok=true;
         const char* codes[4][2]={{"sbw ","bow "},{"lxb ","xbow"},{"ssd ","swor"},{"hax ","axe "}};
@@ -104,6 +105,19 @@ ItemInfo InfoOf(uint32_t classId) {
         for(auto c:{"orb ","staf"})add(c,beams::Kind::Weapon,1);
         add("wand",beams::Kind::Weapon,2);add("scep",beams::Kind::Weapon,3);
         for(auto c:{"h2h ","h2h2"})add(c,beams::Kind::Weapon,6);
+        // Active-bank recipes and both item-type parents, copied on the game thread.
+        TableView typeTable{},runeTable{};typeTable.structSize=sizeof typeTable;runeTable.structSize=sizeof runeTable;
+        if(tables->getTable&&tables->getTable(context,Bank(bank),TableId::ItemTypes,&typeTable)==Result::Success&&
+           tables->getTable(context,Bank(bank),TableId::Runes,&runeTable)==Result::Success&&
+           typeTable.rows&&runeTable.rows&&typeTable.rowSize==232&&runeTable.rowSize==232&&typeTable.rowCount<=512&&runeTable.rowCount<=4096){
+            std::vector<beams::TypeParents> parents(typeTable.rowCount);
+            for(size_t n=0;n<parents.size();++n)memcpy(parents[n].data(),static_cast<const uint8_t*>(typeTable.rows)+n*232+4,4);
+            std::vector<beams::RuneRecipe> recipes;
+            for(uint32_t n=0;n<runeTable.rowCount;++n){beams::RuneRecipe recipe;
+                if(beams::ReadRecipe({static_cast<const uint8_t*>(runeTable.rows)+size_t(n)*232,232},parents.size(),recipe))recipes.push_back(recipe);}
+            runewordMasks.resize(parents.size());
+            for(size_t n=0;n<parents.size();++n)runewordMasks[n]=beams::RunewordSockets(uint16_t(n),parents,recipes);
+        }
         // Explicit shortlist, verified against the installed game's item tables.
         for(const auto& base:beams::PopularBases){
             RowView r{};if(row(TableId::Items,base.code,r))popular.push_back(r.rowIndex);
@@ -115,6 +129,7 @@ ItemInfo InfoOf(uint32_t classId) {
         RowView r{};if(row(TableId::Items,pair.first,r)&&r.rowIndex==classId)out.kind=pair.second;
     }
     if(typeOffset>=0&&unsigned(typeOffset)+2<=item.rowSize){uint16_t type=0;memcpy(&type,static_cast<const uint8_t*>(item.row)+typeOffset,2);
+        if(type<runewordMasks.size())out.runewordSockets=runewordMasks[type];
         for(const auto& t:types)if(t.id==type){out.kind=t.kind;out.equipment.classId=t.owner;out.equipment.paladinShield=t.paladin;break;}}
     const uint32_t code=word(item,codeOffset);
     if(code)for(int t=0;t<3;++t)if(code==word(item,tierOffsets[t])){out.equipment.tier=beams::Tier(t+1);break;}
@@ -134,11 +149,13 @@ beams::Beam ClassifyItem(uintptr_t unit,uint32_t classId,uint32_t quality,const 
     if(want.popular&&info.equipment.paladinShield&&quality>=2&&quality<=3&&!(flags&0x800)){
         res=true;for(int stat:{39,41,43,45}){int value=0;res=res&&combat::UnitStat(unit,stat,value)&&value>0;}
     }
-    return beams::EquipmentBeam(quality,want,info.kind,(flags&0x800)!=0,(flags&0x04000000)!=0,info.equipment,res);
+    int sockets=0;const bool compatible=want.runewordOnly&&combat::UnitStat(unit,194,sockets)&&sockets>=2&&sockets<=6&&(info.runewordSockets&(1u<<sockets));
+    return beams::EquipmentBeam(quality,want,info.kind,(flags&0x800)!=0,(flags&0x04000000)!=0,info.equipment,res,compatible);
 }
 void ExtraFilters(beams::Wanted& want,const framevr::settings::Values& values){
     using namespace framevr::settings;want.magic=want.bases=want.tiers=0;
     for(int i=0;i<3;++i)if(values[LootBeamNormal+i]>.5f)want.tiers|=1u<<i;
+    want.runewordOnly=values[LootBeamRunewordOnly]>.5f;
     want.popular=values[LootBeamPopular]>.5f;want.classGear=values[LootBeamClass]>.5f;
     for(int i=0;i<4;++i){if(values[LootBeamJewels+i]>.5f)want.magic|=1u<<i;
         if(values[LootBeamArmor+i]>.5f)want.bases|=1u<<i;}
@@ -162,7 +179,7 @@ void __cdecl Scan(const D2RL::PluginContext*,void*) noexcept {
         std::lock_guard lock(shownMutex);shown={};return;
     }
     KnowRunes(game);
-    // VR Settings > Interface > Labels > Loot beams: which rarities, read live (Apply takes at the next scan).
+    // VR Settings > Interface > Loot beams: which rarities, read live (Apply takes at the next scan).
     const auto values=vrsettings::Read().values;
     beams::Wanted want=wanted;   // rune mode below defines the displayed cutoff
     want.unique=values[framevr::settings::LootBeamUnique]>.5f;
@@ -238,7 +255,7 @@ void Init(const D2RL::PluginContext* ctx,bool on,const beams::Wanted& want) {
        !D2RL::HasDataTableServiceField(tables,D2RL::DataTableServiceRequiredSize))tables=nullptr;
     enabled.store(on&&threads&&threads->runOnGameThread);
     char line[160];
-    snprintf(line,sizeof line,"Frame loot beams: %s (rune mode and rarities: VR Settings > Interface > Labels)",
+    snprintf(line,sizeof line,"Frame loot beams: %s (rune mode and rarities: VR Settings > Interface > Loot beams)",
              enabled.load()?"on":on?"off: no game-thread service":"off ([loot] beams=0)");
     framevr::logging::Write(line);
 }

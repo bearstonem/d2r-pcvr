@@ -655,7 +655,8 @@ sets the page's rows back to their defaults, with **Undo reset** for 6 seconds.
 | Controls > Vibration | Overall vibration and separate melee, short melee taps, bow draw, bow/throw release, spell, loot/potion/menu and alert strengths; **Feel it** on a row's card |
 | Interface > Wrist | Life and mana location and tilt, skill cooldowns between the orbs, map and compass location, map view (Isometric, Top-down, Full map or Full top-down), turning the map with you, buffs and companions |
 | Interface > Menus | Menu distance with **Hold menu** beside it (Leather by default: the tabbed menu on a hide in your left hand; Menu only: no hide; Off) and item details delay |
-| Interface > Labels | Loot name size with **Loot pick** beside it, weak monster bars, and loot beams with their rarity filter |
+| Interface > Labels | Loot name size with **Loot pick** beside it and health bars |
+| Interface > Loot beams | Rarity, rune, magic-find and base filters, including tiers and Runewords only |
 | Interface > Outlines | The aimed monster's outline: its strength, which hands show it, and each hand's outline color (By range or one color, shown as a swatch) |
 | Interface > Warnings | The low life and mana alert, heartbeat, blood on the visor and wiping it, and Arcane Decay's low mana warning with its fade, starting level and strength |
 | Graphics > Performance | Eyes drawn per frame (Both / One by turns, One by turns by default), render resolution (Headset size by default), lower detail at edges (Off / Fixed / Eye tracked) and its edge detail reduction, terrain and scenery distances with **Big objects** beside Scenery distance (600 by default). Under them, the readout: the actual VR source size, a Defer GPU wait button while frames wait for the GPU, warnings while the game's Vertical Sync is on or its anti-aliasing is not FXAA, each second's frame rate and where the frame's time goes, whether the CPU's part fits the headset's frame, and the game's own graphics options |
@@ -2755,7 +2756,7 @@ recoloured.
 - Hidden while a menu is open, like the landing circles, and never drawn over
   item names, labels or chat left in the picture.
 
-**VR Settings > Interface > Labels > Loot beams**: its slider sets how bright the beams
+**VR Settings > Interface > Loot beams**: its slider sets how bright the beams
 are, pillar and floor glow alike, from 10% to 100% (the default). Its **Filter**
 button opens a card of four switches, **Unique**, **Set**, **Rare** and
 **Runes**, all On by default, and the row's line names the ones that are On.
@@ -2772,7 +2773,7 @@ the inventory (see DEVELOPMENT_SCENARIOS.md); drop them.
 | `beams_unique`, `beams_set`, `beams_rare`, `beams_runes` | `1` | The four VR Settings switches. |
 | `beams_brightness` | `100` | The VR Settings slider, `10` to `100` (%). |
 | `beams` | `1` | `0` = no loot beams at all (read at start; not in the menu). |
-| `beams_runes` | `1` | 0 = Off, 1 = High (chosen rune through Zod), 2 = All (El through Zod). Choose in Labels > Loot beams > Filter. |
+| `beams_runes` | `1` | 0 = Off, 1 = High (chosen rune through Zod), 2 = All (El through Zod). Choose in Loot beams > Filter. |
 
 ## Aim with your eyes
 

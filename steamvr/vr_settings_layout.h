@@ -1626,7 +1626,10 @@ struct Builder {
     // closes it (Press). Every line's help is the Filter row's own card.
     void PopularBasesPopover(){
         constexpr int h=560;
-        const Rect card{ContentX,PopoverTop(h),ContentW,h};out.popover=card;
+        // The full list is an informational modal, with its own Close button.
+        // Unlike filter controls it need not leave the originating row exposed.
+        out.popoverRow={};
+        const Rect card{ContentX,ViewTop+(FooterY-ViewTop-h)/2,ContentW,h};out.popover=card;
         const Key k=LootBeamPopular;
         Add(Role::PopoverDim,PanelInner,{Kind::PopoverClose},k,Enabled);
         Add(Role::Popover,card,{Kind::Card},k,Enabled);

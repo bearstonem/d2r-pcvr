@@ -65,7 +65,7 @@ inline constexpr uintptr_t ServerItemTable=0x5c6*8;
 inline constexpr size_t MaxBeams=8;           // D2R_DepthFog.fx draws BeamPos0..7
 inline constexpr int RangeCells=60;           // farther than this from the hero, no beam
 struct Lying {uint32_t id=0;int x=0,y=0;Beam beam=Beam::None;};
-// VR Settings > Interface > Labels > Loot beams' slider ([loot] beams_brightness, 10% to 100%) as the
+// VR Settings > Interface > Loot beams' slider ([loot] beams_brightness, 10% to 100%) as the
 // beams' strength (D2R_DepthFog.fx BeamShape.w: the pillar and its floor glow alike). An
 // out-of-range ini value is held to the slider's ends; never 0, which the filter is for.
 inline constexpr float Strength(float percent) {
@@ -94,7 +94,7 @@ inline std::array<Lying,MaxBeams> Select(const Lying* items,size_t n,int hx,int 
     }
     return out;
 }
-struct Wanted {bool rare=true,set=true,unique=true,runes=true;int highRune=DefaultHighRune;uint8_t magic=0,bases=0,tiers=7;bool popular=false,classGear=false;int heroClass=-1;};
+struct Wanted {bool rare=true,set=true,unique=true,runes=true;int highRune=DefaultHighRune;uint8_t magic=0,bases=0,tiers=7;bool popular=false,classGear=false;int heroClass=-1;bool runewordOnly=false;};
 inline constexpr void RuneMode(Wanted& wanted,float mode,int minimum=DefaultHighRune){
     wanted.runes=mode==1||mode==2;
     wanted.highRune=mode==2?FirstRune:minimum<FirstRune?FirstRune:minimum>LastRune?LastRune:minimum;
@@ -151,7 +151,7 @@ EquipmentColumns FindEquipmentColumns(size_t bytes,Word word,const std::array<st
 }
 enum class Tier:uint8_t {Unknown,Normal,Exceptional,Elite};
 struct Equipment {Tier tier=Tier::Unknown;bool popular=false,paladinShield=false;int classId=-1;};
-inline constexpr Beam EquipmentBeam(uint32_t quality,const Wanted& wanted,Kind kind,bool socketed,bool runeword,const Equipment& item,bool allResist) {
+inline constexpr Beam EquipmentBeam(uint32_t quality,const Wanted& wanted,Kind kind,bool socketed,bool runeword,const Equipment& item,bool allResist,bool runewordCompatible=false) {
     if(runeword)return Beam::None;
     if(wanted.classGear&&wanted.heroClass>=0&&item.classId==wanted.heroClass) {
         if(quality==QualityMagic)return Beam::Magic;
@@ -159,7 +159,7 @@ inline constexpr Beam EquipmentBeam(uint32_t quality,const Wanted& wanted,Kind k
     }
     if(quality<1||quality>3)return Beam::None;
     if(!socketed&&quality>=2&&wanted.popular&&(item.popular||(item.paladinShield&&allResist)))return Beam::Base;
-    if(socketed&&item.tier!=Tier::Unknown&&(wanted.tiers&(1u<<(unsigned(item.tier)-1)))&&kind>=Kind::Armor&&kind<=Kind::Shield&&
+    if(socketed&&(!wanted.runewordOnly||runewordCompatible)&&item.tier!=Tier::Unknown&&(wanted.tiers&(1u<<(unsigned(item.tier)-1)))&&kind>=Kind::Armor&&kind<=Kind::Shield&&
        (wanted.bases&(1u<<(unsigned(kind)-unsigned(Kind::Armor)))))return Beam::Base;
     return Beam::None;
 }
