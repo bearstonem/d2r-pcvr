@@ -138,7 +138,7 @@ static const GoldenRow Golden[]={
     {"loot.beams_normal",View::Labels,1,content::RowKind::Toggle,"Normal",0,0},
     {"loot.beams_exceptional",View::Labels,1,content::RowKind::Toggle,"Exceptional",0,0},
     {"loot.beams_elite",View::Labels,1,content::RowKind::Toggle,"Elite",0,0},
-    {"loot.beams_popular",View::Labels,1,content::RowKind::Toggle,"Sought-after white bases",0,0},
+    {"loot.beams_popular",View::Labels,1,content::RowKind::Toggle,"Sought-after bases",0,0},
     {"loot.beams_class",View::Labels,1,content::RowKind::Toggle,"My class gear",0,0},
     {"gameplay.target_outline_pct",View::Outlines,0,content::RowKind::Slider,"Monster outline",0,1},
     {"gameplay.aim_highlights",View::Outlines,0,content::RowKind::Choice,"Outlines shown",2,0},
@@ -323,6 +323,18 @@ int main(int argc,char** argv){
         Model m;m.Open(Ready());m.view=View::Labels;m.popoverKey=head;m.popoverAt=0;
         L::LayoutInput in;in.nowMs=1000;CheckLayout(L::Build(m,{},in),"new loot filter card");
         for(int i=1;i<=4;++i)Check(m.Get()[int(head)+i]==0,"new filters default off");
+    }
+    {
+        Model m;m.Open(Ready());m.view=View::Labels;const auto before=m.Get();
+        L::LayoutInput in;in.nowMs=1000;auto page=L::Build(m,{},in);
+        bool question=false;for(const auto& e:page.elements)if(e.text=="?"&&e.hit==Hit{Kind::Popover,LootBeamPopular})question=true;
+        Check(question,"sought-after bases has an explicit question-mark button");
+        L::Press(m,{Kind::Popover,LootBeamPopular},1000);in.nowMs=1400;
+        const auto shown=L::Build(m,{},in);CheckLayout(shown,"sought-after base list");
+        const auto* body=FindRole(shown,L::Role::PopoverHint);Check(body!=nullptr,"base list body visible");
+        if(body){for(const auto& base:framevr::lootbeams::PopularBases)Check(body->text.find(base.name)!=std::string::npos,std::string("help lists ")+base.name);
+            for(const char* rule:{"ALL four elements","Zero sockets","ethereal","No inferior","Independent"})Check(body->text.find(rule)!=std::string::npos,rule);}
+        L::Press(m,{Kind::PopoverClose},1500);Check(m.popoverKey<0&&m.Get()==before,"help closes without changing any filters");
     }
     // ---- golden: the merged rows equal the table they replaced ----
     {

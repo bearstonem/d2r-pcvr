@@ -33,6 +33,7 @@
 //   ChangeLine an old -> new line on the card (Warn: a comfort line)
 //   CardTitle Changed: not applied; Locked: locked; Selected: your setting (custom)
 #include "vr_settings_help.h"
+#include "loot_beams.h"
 #include "vr_settings_content.h"
 #include "vr_settings_hooks.h"
 #include <algorithm>
@@ -830,7 +831,11 @@ struct Builder {
         if(r.kind==RowKind::Toggle){
             const bool on=v>.5f&&!locked;
             left=right-ToggleW;
-            control(Role::Toggle,{left,cy,ToggleW,ctlH},{Kind::Set,k,0,on?0.f:1.f},uint16_t((live?Enabled:0)|(on?Selected:0)|(Same(v,d.defaultValue)?IsDefault:0)|(dirty?Changed:0)|(locked?Locked:0)),on?"On":"Off");
+            if(k==LootBeamPopular){
+                left-=MinTarget+PairGap;
+                control(Role::Button,{left,cy,MinTarget,ctlH},{Kind::Popover,k},live?Enabled:0,"?");
+            }
+            control(Role::Toggle,{right-ToggleW,cy,ToggleW,ctlH},{Kind::Set,k,0,on?0.f:1.f},uint16_t((live?Enabled:0)|(on?Selected:0)|(Same(v,d.defaultValue)?IsDefault:0)|(dirty?Changed:0)|(locked?Locked:0)),on?"On":"Off");
         }else if(chips){
             const auto options=OptionsOf(r,v,c);
             std::vector<int> widths;for(const auto& o:options)widths.push_back(std::max(ChipMin,int(std::ceil(W(o.label,draw::TextStyle::Value)))+ChipPad));
@@ -1567,6 +1572,7 @@ struct Builder {
     void Popover(){
         const Key k=Key(m.popoverKey);const auto* r=t.Row(k);
         if(!r||out.popoverRow.w<=0)return;
+        if(k==LootBeamPopular){PopularBasesPopover();return;}
         if(r->kind==content::RowKind::Swatch){ColorPopover(*r);return;}
         if(r->kind==content::RowKind::Filter){FilterPopover(*r);return;}
         const float v=m.Get()[k];const auto& d=Definitions[k];
@@ -1618,6 +1624,21 @@ struct Builder {
     // On / Off pill at the right; the whole line is the pill's hit box. A press flips that
     // switch and the card stays open, so several can change; an outside press or Close
     // closes it (Press). Every line's help is the Filter row's own card.
+    void PopularBasesPopover(){
+        constexpr int h=560;
+        const Rect card{ContentX,PopoverTop(h),ContentW,h};out.popover=card;
+        const Key k=LootBeamPopular;
+        Add(Role::PopoverDim,PanelInner,{Kind::PopoverClose},k,Enabled);
+        Add(Role::Popover,card,{Kind::Card},k,Enabled);
+        Add(Role::PopoverTitle,{card.x+PopPad,card.y+PopPad,card.w-2*PopPad-120,44},{},k,0,"Sought-after white bases");
+        Add(Role::PopoverOption,{card.x+card.w-PopPad-112,card.y+PopPad,112,64},{Kind::PopoverClose},k,Enabled,"Close");
+        std::string text="Included bases:\n";
+        for(const auto& base:lootbeams::PopularBases){if(text.back()!='\n')text+=", ";text+=base.name;}
+        text+=".\n\nAlso: every Paladin shield with positive resistance to ALL four elements."
+              "\n\nZero sockets only. Normal or superior quality; ethereal also qualifies. No inferior, magic, rare, set, unique or runeword items."
+              "\n\nIndependent of socketed-base type/tier filters. No skill-bonus or enhanced-defense/damage requirement.";
+        Add(Role::PopoverHint,{card.x+24,card.y+88,card.w-48,card.h-112},{},k,0,text);
+    }
     void FilterPopover(const content::ContentRow& r){
         const Key k=r.key;const FilterSwitches f=FilterOf(k,t);const int n=f.count;
         if(n<1)return;

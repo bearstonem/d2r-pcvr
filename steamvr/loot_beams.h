@@ -100,6 +100,37 @@ inline constexpr void RuneMode(Wanted& wanted,float mode,int minimum=DefaultHigh
     wanted.highRune=mode==2?FirstRune:minimum<FirstRune?FirstRune:minimum>LastRune?LastRune:minimum;
 }
 enum class Kind:uint8_t {None,Jewel,SmallCharm,LargeCharm,GrandCharm,Armor,Weapon,Helm,Shield};
+// One shortlist for scanning and the settings help; labels cannot drift from the filter.
+struct PopularBase {const char* code;const char* name;};
+inline constexpr PopularBase PopularBases[]={
+    {"uit ","Monarch"},
+    {"7s8 ","Thresher"},
+    {"7wc ","Giant Thresher"},
+    {"amb ","Matriarchal Bow"},
+    {"amc ","Grand Matron Bow"},
+    {"7cr ","Phase Blade"},
+    {"7wa ","Berserker Axe"},
+    {"crs ","Crystal Sword"},
+    {"bsd ","Broad Sword"},
+    {"fla ","Flail"},
+    {"wsp ","War Scepter"},
+    {"9ws ","Divine Scepter"},
+    {"7ws ","Caduceus"},
+    {"7vo ","Colossus Voulge"},
+    {"7pa ","Cryptic Axe"},
+    {"7h7 ","Great Poleaxe"},
+    {"scy ","Scythe"},
+    {"9pa ","Partizan"},
+    {"7br ","Mancatcher"},
+    {"xtp ","Mage Plate"},
+    {"uui ","Dusk Shroud"},
+    {"urs ","Great Hauberk"},
+    {"uar ","Sacred Armor"},
+    {"utp ","Archon Plate"},
+    {"uh9 ","Bone Visage"},
+    {"usk ","Demonhead"},
+    {"ci3 ","Diadem"},
+};
 struct EquipmentColumns {int code=-1;std::array<int,3> tiers{-1,-1,-1};};
 // Family columns are contiguous. A separate graphics-code column can duplicate
 // the normal code; matching that column alone would incorrectly reject normal tiers.

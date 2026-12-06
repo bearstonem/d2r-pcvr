@@ -252,6 +252,12 @@ static int FitCheck(){
         if(seen!=(mode==2.f?3:1))Fail("gray chips: saw "+std::to_string(seen)+" chosen");
         }
     }
+    for(int hero:Classes){
+        Setup x=Base(View::Labels,hero);x.m.popoverKey=LootBeamPopular;x.m.popoverAt=0;
+        const auto l=MeasuredLayout(x.m,x.in);
+        Report("sought-after base list",FitProblems(l));
+        if(!FindRole(l,L::Role::PopoverHint))Fail("sought-after base list missing");
+    }
     int cards=0;
     auto check=[&](const Setup& x,const std::string& where)->L::Layout{
         auto l=MeasuredLayout(x.m,x.in);++cards;

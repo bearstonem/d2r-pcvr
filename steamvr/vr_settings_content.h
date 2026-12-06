@@ -791,8 +791,8 @@ inline constexpr Override Overrides[]={
      .help="Socketed bases must match both a selected item type and a selected tier.",.inFilter=true},
     {.id="loot.beams_elite",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Elite",
      .help="Socketed bases must match both a selected item type and a selected tier.",.inFilter=true},
-    {.id="loot.beams_popular",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Sought-after white bases",
-     .help="Gray beams for selected unsocketed runeword bases, including ethereal. Paladin shields need positive all resistance. Independent of socketed filters."},
+    {.id="loot.beams_popular",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Sought-after bases",
+     .help="Gray beams for selected zero-socket bases. Press ? for the full list and matching rules. Includes ethereal. Saved for this character."},
     {.id="loot.beams_class",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="My class gear",
      .help="White/gray or blue class gear: wands/heads for Necromancer, pelts for Druid, etc. Gray or blue beams. Runewords excluded. Saved for this character.",.beside=true},
     // Outlines: Monster outline

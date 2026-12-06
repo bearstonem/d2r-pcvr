@@ -5,8 +5,10 @@ In VR Settings > Interface > Labels:
 - **Loot beams**: overall brightness and unique, set, rare and rune filters.
 - **Magic finds**: independent blue jewel, small charm, large charm and grand charm switches; blue beams.
 - **Socketed bases**: the Filter card has item types on the left (body armor, weapons, helms, shields) and tiers on the right (Normal, Exceptional, Elite). An item must match both. All tiers start enabled to preserve existing choices; item types start off. Runewords and magic-or-higher items do not qualify. Gray beams.
-- **Sought-after white bases**: a separate, default-off filter for normal/superior **zero-socket** bases below. Ethereal versions also qualify. Independent of socketed types/tiers.
+- **Sought-after bases**: a separate, default-off filter for normal/superior **zero-socket** bases below. Ethereal versions also qualify. Independent of socketed types/tiers.
 - **My class gear**: a separate, default-off filter for white/gray and blue equipment matching the current character. White/gray gets a gray beam; magic gets blue. Runewords excluded. Independent of socketed types/tiers.
+
+Press the **?** button beside Sought-after bases to see the complete matching list and rules in-game. Close or press outside the help card to return without changing filters.
 
 ## Sought-after shortlist
 

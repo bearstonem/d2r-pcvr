@@ -105,10 +105,8 @@ ItemInfo InfoOf(uint32_t classId) {
         add("wand",beams::Kind::Weapon,2);add("scep",beams::Kind::Weapon,3);
         for(auto c:{"h2h ","h2h2"})add(c,beams::Kind::Weapon,6);
         // Explicit shortlist, verified against the installed game's item tables.
-        for(auto c:{"uit ","7s8 ","7wc ","amb ","amc ","7cr ","7wa ","crs ","bsd ","fla ",
-                    "wsp ","9ws ","7ws ","7vo ","7pa ","7h7 ","scy ","9pa ","7br ",
-                    "xtp ","uui ","urs ","uar ","utp ","uh9 ","usk ","ci3 "}){
-            RowView r{};if(row(TableId::Items,c,r))popular.push_back(r.rowIndex);
+        for(const auto& base:beams::PopularBases){
+            RowView r{};if(row(TableId::Items,base.code,r))popular.push_back(r.rowIndex);
         }
     }
     if(auto it=cache.find(classId);it!=cache.end())return it->second;
