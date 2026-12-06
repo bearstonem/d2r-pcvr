@@ -471,10 +471,10 @@ bool UiBlit::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D12R
         UINT backBits,angleBits;std::memcpy(&backBits,&backAlpha,4);std::memcpy(&angleBits,&groundBearing,4);   // no frame on the floor
         // A glance may reposition the floor panel, but must not turn the dungeon underfoot.
         // Compensate for the panel yaw, independent of the wrist/HUD turn setting; the arrow turns separately.
-        const float arrow=bearing-groundBearing;UINT arrowBits;std::memcpy(&arrowBits,&arrow,4);
+        const float arrow=bearing-((mapFlags&8u)?.78539816f:0.f);UINT arrowBits;std::memcpy(&arrowBits,&arrow,4);
         list->SetGraphicsRoot32BitConstant(1,arrowBits,17);
         UINT spanBitsGround;std::memcpy(&spanBitsGround,&groundSpan,4);list->SetGraphicsRoot32BitConstant(1,spanBitsGround,6);
-        list->SetGraphicsRoot32BitConstant(1,mapFlags|32u|4u,2);list->SetGraphicsRoot32BitConstant(1,angleBits,3);
+        list->SetGraphicsRoot32BitConstant(1,(mapFlags|32u)&~4u,2);list->SetGraphicsRoot32BitConstant(1,angleBits,3);
         list->SetGraphicsRoot32BitConstant(1,groundTop,10);list->SetGraphicsRoot32BitConstant(1,backBits,11);
         list->DrawInstanced(3,1,0,0);
     }
