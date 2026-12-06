@@ -2,6 +2,10 @@
 #include <atomic>
 #include <cstdint>
 #include <vector>
+#include <filesystem>
+#include <fstream>
+#include <cstdlib>
+#include <cstring>
 namespace framevr::wear {
 inline std::atomic<uint32_t> slots{0};
 constexpr unsigned State(int n,int max){return max<=0||n<0?0:n==0?2:int64_t(n)*5<=max?1:0;}
@@ -20,5 +24,31 @@ inline constexpr Shape shapes[]={
  {10,{{17,28},{22,29},{22,34},{24,33},{24,37},{21,40},{17,39},{16,34}},8},
  {10,{{42,28},{46,28},{47,35},{45,39},{41,38},{40,34}},6}};
 inline bool Inside(const Shape&s,float x,float y){bool hit=false;for(int i=0,j=s.n-1;i<s.n;j=i++){auto a=s.p[i],b=s.p[j];if((a.y>y)!=(b.y>y)&&x<(b.x-a.x)*(y-a.y)/(b.y-a.y)+a.x)hit=!hit;}return hit;}
-inline std::vector<uint8_t> Paint(uint32_t bits){std::vector<uint8_t> out(96*96*4);for(auto&s:shapes){unsigned v=(bits>>(2*s.slot))&3;if(!v)continue;for(int y=0;y<96;++y)for(int x=0;x<96;++x){int hits=0;for(int j=0;j<2;++j)for(int i=0;i<2;++i)hits+=Inside(s,(x+.25f+.5f*i)/1.5f,(y+.25f+.5f*j)/1.5f);if(hits){auto p=&out[(96*y+x)*4];p[0]=255;p[1]=v==2?44:174;p[2]=v==2?33:42;p[3]=uint8_t(255*hits/4);}}}return out;}
+inline std::vector<uint8_t> PaintFallback(uint32_t bits){std::vector<uint8_t> out(96*96*4);for(auto&s:shapes){unsigned v=(bits>>(2*s.slot))&3;if(!v)continue;for(int y=0;y<96;++y)for(int x=0;x<96;++x){int hits=0;for(int j=0;j<2;++j)for(int i=0;i<2;++i)hits+=Inside(s,(x+.25f+.5f*i)/1.5f,(y+.25f+.5f*j)/1.5f);if(hits){auto p=&out[(96*y+x)*4];p[0]=255;p[1]=v==2?44:174;p[2]=v==2?33:42;p[3]=uint8_t(255*hits/4);}}}return out;}
+
+// The locally generated cache contains no healthy-slot artwork. Each layer
+// retains the native paper doll coordinates and its own warning colour.
+inline std::vector<uint8_t> LoadArt(const std::filesystem::path& directory) {
+    if(directory.empty()) return {};
+    std::ifstream in(directory/L"duroicon-96-v1.bin", std::ios::binary);
+    char magic[8];
+    if (!in.read(magic,8) || std::memcmp(magic,"D2RWART1",8)) return {};
+    std::vector<uint8_t> art(14*96*96*4);
+    if (!in.read(reinterpret_cast<char*>(art.data()),art.size()) || in.peek()!=EOF) return {};
+    return art;
+}
+inline std::vector<uint8_t> Paint(uint32_t bits, const std::vector<uint8_t>& art) {
+    if (art.empty()) return PaintFallback(bits);
+    constexpr int locations[]{1,3,4,5,8,9,10};
+    constexpr size_t stride=96*96*4;
+    std::vector<uint8_t> pixels(stride);
+    for(int i=0;i<7;++i){
+        const unsigned level=(bits>>(2*locations[i]))&3;
+        if(level!=1 && level!=2) continue;
+        const auto* src=art.data()+((level-1)*7+i)*stride;
+        for(size_t j=0;j<stride;j+=4)
+            if(src[j+3] && src[j+3]>=pixels[j+3]) std::memcpy(pixels.data()+j,src+j,4);
+    }
+    return pixels;
+}
 }

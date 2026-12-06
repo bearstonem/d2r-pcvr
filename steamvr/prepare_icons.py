@@ -58,6 +58,24 @@ def item_key(code):
     return 'i' + format(int.from_bytes(code.encode('ascii').ljust(4, b' '), 'little'), '08x')
 
 
+def durability_art(sprite):
+    """Keep the shared paper-doll coordinates; never package this local cache."""
+    out = bytearray(b'D2RWART1')
+    for severity in (1, 2):
+        for slot in (1, 4, 8, 7, 2, 3, 0):  # head, torso, weapon, shield, belt, boots, gloves
+            w, h, rgba = sprite_frame(sprite, 11 * severity + slot)
+            layer = bytearray(96 * 96 * 4)
+            for y in range(96):
+                sy = ((2*y + 1) * h) // 192
+                for x in range(85):
+                    sx = ((2*x + 1) * w) // 170
+                    start = 4 * (sy*w + sx)
+                    dest = 4 * (96*y + 5 + x)
+                    layer[dest:dest+4] = rgba[start:start+4]
+            out.extend(layer)
+    return bytes(out)
+
+
 def prepare(game, destination=None, force=False, casclib=None):
     game = Path(game)
     destination = Path(destination) if destination else game / 'd2rloader/plugins/d2r_vr_icons'

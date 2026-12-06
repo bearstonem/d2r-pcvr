@@ -22,6 +22,11 @@ struct Sim {
 };
 int main(){
     {
+        Pose eye{}, panel{{0,-.2f,-.35f}};
+        Check(WearPresented(panel,eye),"raised wrist turned toward view reveals wear");
+        panel.p={0,-.72f,-.2f};Check(!WearPresented(panel,eye),"lowered wrist stays quiet");
+        panel.p={.45f,-.12f,-.12f};Check(!WearPresented(panel,eye),"peripheral wrist stays quiet");
+        panel.p={0,-.2f,-.35f};panel.q=math::Yaw(1.3f);Check(!WearPresented(panel,eye),"sideways face stays quiet");
         Pose face, head{}, grip{};
         Check(WearForearmPanel(grip,head,{0,0,.03f},{0,0,.28f},{1,0,0},face),"valid forearm");
         Check(distance(face.p,{.042f,0,.038f})<.0001f,"eight millimetres from wrist joint toward elbow");

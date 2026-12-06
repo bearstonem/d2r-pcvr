@@ -74,6 +74,16 @@ inline bool WearForearmPanel(Pose grip,Pose head,Vec wrist,Vec elbow,Vec palm,Po
     out=HandFacePanel(grip,head,math::Rotate(grip.q,palm),wrist+axis*.008f+palm*.042f);
     return Valid(out);
 }
+// Reveal when the player raises the map wrist into view and turns its inside toward the eyes.
+inline bool WearPresented(Pose face,Pose head) {
+    if(!Valid(face)||!Valid(head))return false;
+    const auto delta=face.p-head.p;
+    const float d2=math::Dot(delta,delta);
+    if(d2<.10f*.10f||d2>.70f*.70f||delta.y<-.50f)return false;
+    const auto view=math::Normalized(delta);
+    return math::Dot(view,math::Rotate(head.q,{0,0,-1}))>.75f &&
+        math::Dot(view,math::Rotate(face.q,{0,0,1}))<-.65f;
+}
 inline Pose WristPanel(Pose hand,Pose head) {return HandFacePanel(hand,head,WristNormal(hand),{-.055f,0,.06f});}
 inline Pose PalmPanel(Pose hand,Pose head) {return HandFacePanel(hand,head,PalmNormal(hand),{.055f,0,-.04f});}
 inline Pose VitalsPanel(Pose hand,Pose head,bool palm,float tiltDegrees=0) {

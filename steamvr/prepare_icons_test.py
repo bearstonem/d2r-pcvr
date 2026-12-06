@@ -20,6 +20,16 @@ def sprite(width, height, frame_width, frames, pixels):
 
 
 class NativeIconTests(unittest.TestCase):
+    def test_durability_frames_keep_slot_order_alpha_and_margins(self):
+        from prepare_icons import durability_art
+        data = sprite(33, 1, 1, 33, b''.join(bytes((i, 80, 90, 150)) for i in range(33)))
+        raw = durability_art(data)
+        self.assertEqual(raw[:8], b'D2RWART1')
+        self.assertEqual(len(raw), 8 + 14 * 96 * 96 * 4)
+        for layer, frame in enumerate((12,15,19,18,13,14,11,23,26,30,29,24,25,22)):
+            row = raw[8 + layer * 96 * 96 * 4:][:96 * 4]
+            self.assertEqual(row, bytes(5*4) + bytes((frame,80,90,150))*85 + bytes(6*4))
+
     def test_sheet_frame_gutters_and_row_pitch(self):
         # Red, gutter, blue, gutter. Frame reads must not bleed into neighbors.
         red, blue, gap = bytes([255, 0, 0, 255]), bytes([0, 0, 255, 100]), bytes(4)
