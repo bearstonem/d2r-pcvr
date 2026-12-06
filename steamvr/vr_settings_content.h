@@ -776,15 +776,25 @@ inline constexpr Override Overrides[]={
     {.id="loot.beams_grand_charms",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Grand charms",
      .help="Blue beams for magic jewels and charms. Filters start Off. Saved for this character.",.inFilter=true},
     {.id="loot.beams_base_brightness",.page=View::Labels,.section="Loot beams",.kind=RowKind::Filter,.label="Socketed bases",
-     .help="Gray beams for socketed non-magic bases, excluding runewords. Filters start Off. Saved for this character.",.format={.unit="%"}},
+     .help="Gray beams for socketed non-magic bases. Select item types AND tiers. Runewords excluded. Saved for this character.",.format={.unit="%"}},
     {.id="loot.beams_armor",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Body armor",
-     .help="Gray beams for socketed non-magic bases, excluding runewords. Filters start Off. Saved for this character.",.inFilter=true},
+     .help="Gray beams for socketed non-magic bases. Select item types AND tiers. Runewords excluded. Saved for this character.",.inFilter=true},
     {.id="loot.beams_weapons",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Weapons",
-     .help="Gray beams for socketed non-magic bases, excluding runewords. Filters start Off. Saved for this character.",.inFilter=true},
+     .help="Gray beams for socketed non-magic bases. Select item types AND tiers. Runewords excluded. Saved for this character.",.inFilter=true},
     {.id="loot.beams_helms",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Helms",
-     .help="Gray beams for socketed non-magic bases, excluding runewords. Filters start Off. Saved for this character.",.inFilter=true},
+     .help="Gray beams for socketed non-magic bases. Select item types AND tiers. Runewords excluded. Saved for this character.",.inFilter=true},
     {.id="loot.beams_shields",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Shields",
-     .help="Gray beams for socketed non-magic bases, excluding runewords. Filters start Off. Saved for this character.",.inFilter=true},
+     .help="Gray beams for socketed non-magic bases. Select item types AND tiers. Runewords excluded. Saved for this character.",.inFilter=true},
+    {.id="loot.beams_normal",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Normal",
+     .help="Socketed bases must match both a selected item type and a selected tier. Normal is a base tier, not item quality.",.inFilter=true},
+    {.id="loot.beams_exceptional",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Exceptional",
+     .help="Socketed bases must match both a selected item type and a selected tier.",.inFilter=true},
+    {.id="loot.beams_elite",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Elite",
+     .help="Socketed bases must match both a selected item type and a selected tier.",.inFilter=true},
+    {.id="loot.beams_popular",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Sought-after white bases",
+     .help="Gray beams for selected unsocketed runeword bases, including ethereal. Paladin shields need positive all resistance. Independent of socketed filters."},
+    {.id="loot.beams_class",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="My class gear",
+     .help="White/gray or blue class gear: wands/heads for Necromancer, pelts for Druid, etc. Gray or blue beams. Runewords excluded. Saved for this character.",.beside=true},
     // Outlines: Monster outline
     {.id="gameplay.target_outline_pct",.page=View::Outlines,.section="Monster outline",.kind=RowKind::Slider,.label="Monster outline",
      .help="Outlines the monster you aim at, as strongly as the percentage. A hand held out picks its monster; otherwise the one you look at.",
@@ -1508,7 +1518,7 @@ constexpr bool OrderOk(){
            Overrides[i-1].page!=r.page||!SameText(Overrides[i-1].section,r.section))return false;
     }
     // A filter switch is a toggle after its Filter row (or the switch before it) on that page and section;
-    // a Filter row has 1 to 6 of them (its card); neither is beside nor instead.
+    // a Filter row has 1 to 7 of them (its card); neither is beside nor instead.
     for(size_t i=0;i<std::size(Overrides);++i){
         const auto& r=Overrides[i];
         if(r.inFilter&&(!i||(r.kind!=RowKind::Toggle&&r.kind!=RowKind::Choice)||r.beside||r.instead||(Overrides[i-1].kind!=RowKind::Filter&&!Overrides[i-1].inFilter)||
@@ -1516,7 +1526,7 @@ constexpr bool OrderOk(){
         if(r.kind==RowKind::Filter){
             if(r.beside||r.inFilter||r.instead)return false;
             int n=0;while(i+1+size_t(n)<std::size(Overrides)&&Overrides[i+1+size_t(n)].inFilter)++n;
-            if(n<1||n>6)return false;
+            if(n<1||n>7)return false;
         }
     }
     // A row on a second page is a whole row, and its own page comes first: table order then draws it at

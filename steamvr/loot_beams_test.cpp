@@ -1,3 +1,4 @@
+#include <cassert>
 #include "loot_beams.h"
 #include <cassert>
 #include <cstdio>
@@ -13,6 +14,39 @@ constexpr uint32_t Code(const char* s) {
 }
 
 int main() {
+    {
+        std::array<std::array<uint32_t,3>,2> codes{{{1,2,3},{4,5,6}}};
+        auto word=[&](int f,int t,size_t o)->uint32_t {
+            if(o==0)return codes[f][t];
+            if(o==4||o==16)return codes[f][0]; // duplicated normal graphics code
+            if(o==8)return codes[f][1];if(o==12)return codes[f][2];return 0;
+        };
+        auto columns=framevr::lootbeams::FindEquipmentColumns(24,word,codes);
+        assert(columns.code==0&&columns.tiers[0]==4&&columns.tiers[1]==8&&columns.tiers[2]==12);
+        auto missing=framevr::lootbeams::FindEquipmentColumns(8,word,codes);
+        assert(missing.tiers[0]==-1);
+    }
+    {
+        using namespace framevr::lootbeams;
+        Wanted w;w.bases=15;Equipment item{Tier::Elite,true,false,2};
+        auto beam=[&](unsigned q,bool sockets=false,bool word=false,bool res=false){return EquipmentBeam(q,w,Kind::Weapon,sockets,word,item,res);};
+        assert(beam(2,true)==Beam::Base);
+        w.tiers=3;assert(beam(2,true)==Beam::None);w.tiers=4;
+        assert(beam(4,true)==Beam::None&&beam(2,true,true)==Beam::None);
+        assert(beam(2)==Beam::None);w.popular=true;assert(beam(2)==Beam::Base&&beam(3)==Beam::Base&&beam(1)==Beam::None);
+        item.popular=false;item.paladinShield=true;assert(beam(2)==Beam::None&&beam(2,false,false,true)==Beam::Base);
+        w.popular=false;w.classGear=true;w.heroClass=2;
+        assert(beam(2)==Beam::Base&&beam(4)==Beam::Magic&&beam(4,false,true)==Beam::None);
+        w.heroClass=5;assert(beam(2)==Beam::None&&beam(4)==Beam::None);
+        w.classGear=false;w.tiers=0;assert(beam(2,true)==Beam::None);
+        w.tiers=7;item.tier=Tier::Unknown;assert(beam(2,true)==Beam::None);
+        for(int selected=1;selected<=3;++selected)for(int tier=1;tier<=3;++tier){
+            w.tiers=1u<<(selected-1);item.tier=Tier(tier);
+            assert(beam(2,true)==(selected==tier?Beam::Base:Beam::None));
+        }
+        w.tiers=7;w.bases=0;assert(beam(2,true)==Beam::None);
+    }
+
     Wanted extra{};
     for(auto k:{Kind::Jewel,Kind::SmallCharm,Kind::LargeCharm,Kind::GrandCharm})assert(Classify(4,0,extra,k)==Beam::None);
     for(int i=0;i<4;++i){

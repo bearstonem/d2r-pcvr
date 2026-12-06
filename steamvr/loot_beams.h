@@ -94,12 +94,44 @@ inline std::array<Lying,MaxBeams> Select(const Lying* items,size_t n,int hx,int 
     }
     return out;
 }
-struct Wanted {bool rare=true,set=true,unique=true,runes=true;int highRune=DefaultHighRune;uint8_t magic=0,bases=0;};
+struct Wanted {bool rare=true,set=true,unique=true,runes=true;int highRune=DefaultHighRune;uint8_t magic=0,bases=0,tiers=7;bool popular=false,classGear=false;int heroClass=-1;};
 inline constexpr void RuneMode(Wanted& wanted,float mode,int minimum=DefaultHighRune){
     wanted.runes=mode==1||mode==2;
     wanted.highRune=mode==2?FirstRune:minimum<FirstRune?FirstRune:minimum>LastRune?LastRune:minimum;
 }
 enum class Kind:uint8_t {None,Jewel,SmallCharm,LargeCharm,GrandCharm,Armor,Weapon,Helm,Shield};
+struct EquipmentColumns {int code=-1;std::array<int,3> tiers{-1,-1,-1};};
+// Family columns are contiguous. A separate graphics-code column can duplicate
+// the normal code; matching that column alone would incorrectly reject normal tiers.
+template<class Word>
+EquipmentColumns FindEquipmentColumns(size_t bytes,Word word,const std::array<std::array<uint32_t,3>,2>& codes) {
+    EquipmentColumns out;int codeMatches=0,tierMatches=0;
+    for(size_t o=0;o+4<=bytes;++o){bool match=true;
+        for(int f=0;f<2;++f)for(int t=0;t<3;++t)match=match&&word(f,t,o)==codes[f][t];
+        if(match){out.code=int(o);++codeMatches;}
+        if(o+12>bytes)continue;
+        match=true;
+        for(int f=0;f<2;++f)for(int t=0;t<3;++t)for(int c=0;c<3;++c)match=match&&word(f,t,o+c*4)==codes[f][c];
+        if(match){out.tiers={int(o),int(o+4),int(o+8)};++tierMatches;}
+    }
+    if(codeMatches!=1)out.code=-1;
+    if(tierMatches!=1)out.tiers={-1,-1,-1};
+    return out;
+}
+enum class Tier:uint8_t {Unknown,Normal,Exceptional,Elite};
+struct Equipment {Tier tier=Tier::Unknown;bool popular=false,paladinShield=false;int classId=-1;};
+inline constexpr Beam EquipmentBeam(uint32_t quality,const Wanted& wanted,Kind kind,bool socketed,bool runeword,const Equipment& item,bool allResist) {
+    if(runeword)return Beam::None;
+    if(wanted.classGear&&wanted.heroClass>=0&&item.classId==wanted.heroClass) {
+        if(quality==QualityMagic)return Beam::Magic;
+        if(quality>=1&&quality<=3)return Beam::Base;
+    }
+    if(quality<1||quality>3)return Beam::None;
+    if(!socketed&&quality>=2&&wanted.popular&&(item.popular||(item.paladinShield&&allResist)))return Beam::Base;
+    if(socketed&&item.tier!=Tier::Unknown&&(wanted.tiers&(1u<<(unsigned(item.tier)-1)))&&kind>=Kind::Armor&&kind<=Kind::Shield&&
+       (wanted.bases&(1u<<(unsigned(kind)-unsigned(Kind::Armor)))))return Beam::Base;
+    return Beam::None;
+}
 // rune: RuneNumber of the item's code (0 when it is not a rune).
 inline constexpr Beam Classify(uint32_t quality,int rune,const Wanted& wanted,Kind kind=Kind::None,bool socketed=false,bool runeword=false) {
     if(rune) return wanted.runes&&rune>=wanted.highRune&&rune<=LastRune?Beam::Rune:Beam::None;

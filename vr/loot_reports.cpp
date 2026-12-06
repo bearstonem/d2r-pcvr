@@ -7,11 +7,11 @@
 #include <mutex>
 namespace lootreports { namespace {
 namespace nw=D2RL::Network;
-constexpr uint32_t Version=2,RequestBytes=19;
+constexpr uint32_t Version=3,RequestBytes=20;
 constexpr uint64_t Fresh=1000,Rate=250;
 constexpr size_t Max=framevr::lootbeams::MaxBeams;
 static_assert(20+Max*13<=nw::MaxPayloadSize);
-struct Request {uint32_t unit=0;uint64_t token=0;uint8_t flags=0,high=26,extra=0;};
+struct Request {uint32_t unit=0;uint64_t token=0;uint8_t flags=0,high=26,extra=0,gear=7;};
 struct Peer {nw::PeerHandle id=0;uint64_t at=0,ticket=0;Request request{};lootscan::Shown result{};};
 std::mutex mutex;
 const D2RL::PluginContext*ctx=nullptr;
@@ -46,15 +46,15 @@ void __cdecl Sample(const D2RL::PluginContext*,void*data)noexcept{
  // Opaque handle proves only a connected peer. The claimed player ID is
  // validated by the read-only sampler; this is never an authorization path.
  D2RL::PlayerHandle handle=0;lootscan::Shown result{};const auto&r=copy.request;
- const framevr::lootbeams::Wanted wanted{bool(r.flags&1),bool(r.flags&2),bool(r.flags&4),bool(r.flags&8),r.high,uint8_t(r.extra&15),uint8_t(r.extra>>4)};
+ const framevr::lootbeams::Wanted wanted{bool(r.flags&1),bool(r.flags&2),bool(r.flags&4),bool(r.flags&8),r.high,uint8_t(r.extra&15),uint8_t(r.extra>>4),uint8_t(r.gear&7),bool(r.gear&8),bool(r.gear&16)};
  const bool ok=net->getPeerPlayer(ctx,channel,copy.id,&handle)==nw::Result::Success&&handle&&sample(r.unit,wanted,result)&&Valid(result);
  {std::lock_guard lock(mutex);auto*p=Find(t);if(dead||!p)return;if(!ok){p->ticket=0;return;}p->result=result;}
  if(threads->runOnUiThread(ctx,Reply,data)!=D2RL::Threads::Result::Success){std::lock_guard lock(mutex);if(auto*p=Find(t))p->ticket=0;}
 }
 void __cdecl Host(const D2RL::PluginContext*,nw::ChannelHandle ch,nw::PeerHandle peer,uint16_t id,const void*data,uint32_t size,void*)noexcept{
  if(id!=1||!peer||!data||size!=RequestBytes)return;const auto*b=static_cast<const uint8_t*>(data);
- Request r{Read<uint32_t>(b,4),Read<uint64_t>(b,8),b[16],b[17],b[18]};
- if(Read<uint32_t>(b,0)!=Version||!r.unit||!r.token||(r.flags&~15)||r.high<1||r.high>33)return;
+ Request r{Read<uint32_t>(b,4),Read<uint64_t>(b,8),b[16],b[17],b[18],b[19]};
+ if(Read<uint32_t>(b,0)!=Version||!r.unit||!r.token||(r.flags&~15)||(r.gear&~31)||r.high<1||r.high>33)return;
  uint64_t ticket=0;const auto now=GetTickCount64();
  {std::lock_guard lock(mutex);if(dead||ch!=channel||!session)return;
   Peer*slot=nullptr;for(auto&p:peers)if(p.id==peer){slot=&p;break;}
@@ -86,7 +86,7 @@ void __cdecl Send(const D2RL::PluginContext*,void*data)noexcept{
   copy=request;uiTicket=0;connect=now>=nextConnect;if(connect)nextConnect=now+1000;
  }
  // Encode explicitly: C++ struct padding is not part of the protocol.
- uint8_t bytes[RequestBytes]{};Put(bytes,0,Version);Put(bytes,4,copy.unit);Put(bytes,8,copy.token);bytes[16]=copy.flags;bytes[17]=copy.high;bytes[18]=copy.extra;
+ uint8_t bytes[RequestBytes]{};Put(bytes,0,Version);Put(bytes,4,copy.unit);Put(bytes,8,copy.token);bytes[16]=copy.flags;bytes[17]=copy.high;bytes[18]=copy.extra;bytes[19]=copy.gear;
  if(connect)net->connectToHost(ctx,channel);
  net->sendToHost(ctx,channel,1,bytes,sizeof bytes);
 }
@@ -96,7 +96,7 @@ bool Init(const D2RL::PluginContext*c,SampleFn fn){
  if(c->QueryService(&n)!=D2RL::ServiceQueryResult::Success||!D2RL::HasNetworkServiceField(n,D2RL::NetworkServiceRequiredSize)||!n->registerChannel||!n->unregisterChannel||!n->connectToHost||!n->sendToHost||!n->sendToClient||!n->getPeerPlayer||
     c->QueryService(&t)!=D2RL::ServiceQueryResult::Success||!D2RL::HasThreadServiceField(t,D2RL::ThreadServiceRequiredSize)||!t->runOnGameThread||!t->runOnUiThread)return false;
  {std::lock_guard lock(mutex);ctx=c;net=n;threads=t;sample=fn;dead=false;session=0;unit=0;peers={};ClearClient();}
- nw::ChannelRegistration r{};r.structSize=sizeof r;r.localChannelId=0x4c42;r.compatibilityToken=0x4c4f4f5452500002ull;r.hostMessage=Host;r.clientMessage=Client;r.connectionState=Connection;
+ nw::ChannelRegistration r{};r.structSize=sizeof r;r.localChannelId=0x4c42;r.compatibilityToken=0x4c4f4f5452500003ull;r.hostMessage=Host;r.clientMessage=Client;r.connectionState=Connection;
  nw::ChannelHandle h=0;const auto result=n->registerChannel(c,&r,&h);
  {std::lock_guard lock(mutex);channel=h;dead=result!=nw::Result::Success;}return result==nw::Result::Success;
 }
@@ -108,7 +108,7 @@ void Tick(uint64_t s,uint32_t u,bool enabled,const framevr::lootbeams::Wanted&w)
   if(pending&&(now<pendingAt||now-pendingAt>Fresh))pending=uiTicket=0;
   if(pending||now<nextSend)return;
   nextSend=now+Rate;pending=Ticket();pendingAt=now;uiTicket=ticket=Ticket();
-  request={u,pending,uint8_t((w.rare?1:0)|(w.set?2:0)|(w.unique?4:0)|(w.runes?8:0)),uint8_t(w.highRune),uint8_t((w.magic&15)|((w.bases&15)<<4))};
+  request={u,pending,uint8_t((w.rare?1:0)|(w.set?2:0)|(w.unique?4:0)|(w.runes?8:0)),uint8_t(w.highRune),uint8_t((w.magic&15)|((w.bases&15)<<4)),uint8_t((w.tiers&7)|(w.popular?8:0)|(w.classGear?16:0))};
  }
  if(threads->runOnUiThread(ctx,Send,reinterpret_cast<void*>(uintptr_t(ticket)))!=D2RL::Threads::Result::Success){std::lock_guard lock(mutex);if(uiTicket==ticket)pending=uiTicket=0;}
 }

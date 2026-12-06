@@ -598,14 +598,16 @@ int main(){
 
     vrsettings::SelectLootCharacter("Barb",4,2);vrsettings::Poll(name);
     Check(vrsettings::Read().values[LootBeamJewels]==0&&vrsettings::Read().values[LootBeamArmor]==0,"new character filters default off");
-    model.Open(vrsettings::Read());model.Set(LootBeamJewels,1);model.Set(LootBeamSmallCharms,1);model.Set(LootBeamShields,1);
+    model.Open(vrsettings::Read());model.Set(LootBeamJewels,1);model.Set(LootBeamSmallCharms,1);model.Set(LootBeamShields,1);model.Set(LootBeamNormal,0);model.Set(LootBeamExceptional,0);model.Set(LootBeamPopular,1);model.Set(LootBeamClass,1);
     request=model.Click({Kind::Apply});Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"character filters save");
     const auto stale=request;
     vrsettings::SelectLootCharacter("Sorc",1,2);vrsettings::Poll(name);
     Check(!vrsettings::Submit(stale),"old character request cannot save into new character");
     Check(vrsettings::Read().values[LootBeamJewels]==0&&vrsettings::Read().values[LootBeamShields]==0,"second character isolated");
+    Check(vrsettings::Read().values[LootBeamPopular]==0&&vrsettings::Read().values[LootBeamClass]==0&&vrsettings::Read().values[LootBeamNormal]==1&&vrsettings::Read().values[LootBeamExceptional]==1&&vrsettings::Read().values[LootBeamElite]==1,"new filters off and all tiers on for another character");
     vrsettings::SelectLootCharacter("Barb",4,2);vrsettings::Poll(name);
     Check(vrsettings::Read().values[LootBeamJewels]==1&&vrsettings::Read().values[LootBeamSmallCharms]==1&&vrsettings::Read().values[LootBeamShields]==1,"first character restored");
+    Check(vrsettings::Read().values[LootBeamPopular]==1&&vrsettings::Read().values[LootBeamClass]==1&&vrsettings::Read().values[LootBeamNormal]==0&&vrsettings::Read().values[LootBeamExceptional]==0&&vrsettings::Read().values[LootBeamElite]==1,"new character filters restored");
     vrsettings::SelectLootCharacter("",-1,0);vrsettings::Poll(name);
     model.Open(vrsettings::Read());model.Click({Kind::Change,Motion,-1});request=model.Click({Kind::Apply});
     Check(DeleteFileW(name)&&vrsettings::Submit(request)&&!vrsettings::Poll(name),"missing file fails safely");
