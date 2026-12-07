@@ -137,6 +137,12 @@ int main(){
     Check(!panels::ClearPointerFocus(true,true,true)&&!panels::ClearPointerFocus(true,false,false),
         "a control under the laser keeps the focus it took; no focus, nothing to clear");
     Check(!panels::ClearPointerFocus(false,true,false),"the pad's focus stays native");
+    for(auto address:{uintptr_t(0x880dd8),uintptr_t(0x880ee9),uintptr_t(0x880f9c),uintptr_t(0x881033),uintptr_t(0x8810dd)}) {
+        Check(panels::TooltipWidthCaller(address),"every native item comparison layout uses VR width");
+        Check(!panels::TooltipWidthCaller(address-1)&&!panels::TooltipWidthCaller(address+1),"tooltip width routing requires exact return address");
+        Check(!panels::UiCanvasCaller(address),"tooltip bounds do not alter native font/layout scale");
+    }
+    Check(!panels::TooltipWidthCaller(0x846239)&&!panels::TooltipWidthCaller(0x14fb2a)&&!panels::TooltipWidthCaller(0),"unrelated consumers retain their own routing");
     Check(panels::CursorBoundsCaller(0x7f4b2)&&panels::CursorBoundsCaller(0x14fb2a),
         "native height and tail-called width clamp use full-source bounds");
     {

@@ -29,15 +29,28 @@ constexpr uint8_t CanvasSizeSig[]={
 using CanvasSize=uint64_t(*)();
 CanvasSize originalCanvasSize=nullptr;
 bool canvasSizeIn=false;
+std::atomic<bool> tooltipWidthReady{false};
 uintptr_t canvasImageBase=0;
 uint64_t OnCanvasSize(){
     const auto caller=reinterpret_cast<uintptr_t>(_ReturnAddress());
     const auto native=originalCanvasSize();
     if(framevr::panels::CursorBoundsCaller(caller-canvasImageBase)||
-       framevr::panels::MonsterClipCaller(caller-canvasImageBase))return framevr::resolution::CursorSize(native);
+       framevr::panels::MonsterClipCaller(caller-canvasImageBase)||
+       (tooltipWidthReady.load(std::memory_order_relaxed)&&framevr::panels::TooltipWidthCaller(caller-canvasImageBase)))return framevr::resolution::CursorSize(native);
     return framevr::panels::UiCanvasCaller(caller-canvasImageBase)?framevr::resolution::UiSize(native):native;
 }
 void InstallCanvasSize() {
+    // Optional correction: validate every tooltip call independently of laser
+    // input. Retry while the game has not unpacked the tooltip code yet.
+    if(!tooltipWidthReady.load(std::memory_order_relaxed)) {
+        bool verified=true;
+        for(auto address:framevr::panels::TooltipWidthReturns) {
+            uint8_t call[5]{0xe8};const int32_t delta=int32_t(0x7f510-address);
+            std::memcpy(call+1,&delta,sizeof delta);
+            if(!d2rsig::Check(address-5,call,sizeof call)){verified=false;break;}
+        }
+        if(verified)tooltipWidthReady.store(true,std::memory_order_relaxed);
+    }
     if(canvasSizeIn)return;
     if(!d2rsig::Check(CanvasSizeRva,CanvasSizeSig,sizeof CanvasSizeSig))return;
     // Validate the relative CALL at every allowed return site before hooking.

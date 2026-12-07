@@ -27,6 +27,15 @@ inline bool UiCanvasCaller(uintptr_t rva) {
     for(auto address:UiCanvasReturns)if(rva==address)return true;
     return false;
 }
+// TooltipsPanel::Draw obtains available width through GetWidth (7f510),
+// which tail-jumps to CanvasSize. The return address remains in Draw, not
+// the helper. Verified in the saved native draw disassembly: single, paired
+// and multi-item comparison paths must all use the VR source width.
+inline constexpr uintptr_t TooltipWidthReturns[]={0x880dd8,0x880ee9,0x880f9c,0x881033,0x8810dd};
+inline bool TooltipWidthCaller(uintptr_t rva) {
+    for(auto address:TooltipWidthReturns)if(rva==address)return true;
+    return false;
+}
 // SetCursorPosition (0x14fae0) clamps both axes after native pointer dispatch.
 // Height returns here from GetHeight; width tail-calls the size query from
 // GetWidth, so its return address is in SetCursorPosition itself.
