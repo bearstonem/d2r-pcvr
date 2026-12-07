@@ -36,6 +36,7 @@
 #include "../steamvr/spell_aim_assist.h"
 #include "../steamvr/holy_bolt.h"
 namespace gamestate {uint64_t LocalPlayer();bool MenuOpen();uint32_t HandsKey();uint32_t WeaponSet();uint32_t WeaponType();framevr::dualwield::Equipment MeleeEquipment();}
+namespace worldobj {bool MonsterPosition(uint32_t id,float out[3]);}
 namespace bowvr {
 namespace {
 using namespace framevr::bowflight;
@@ -250,14 +251,20 @@ bool MoveSpell(Arrow& a,Vec point) {
     if(!room||!spellvr::Position(a.game,a.server,room,x,y))return false;
     a.room=room;return true;
 }
-bool Body(uintptr_t unit,uint32_t classId,const Shot& shot,Vec& bottom,Vec& top,float& radius) {
+Vec Ground(uintptr_t unit,const Shot& shot,Vec serverGrid) {
+    uint32_t id=0;float rendered[3]{};
+    const bool known=Read(unit+8,id)&&worldobj::MonsterPosition(id,rendered);
+    return MonsterGround(shot,serverGrid,known,{rendered[0],rendered[1],rendered[2]});
+}
+bool Body(uintptr_t unit,uint32_t classId,const Shot& shot,Vec& bottom,Vec& top,float& radius,const Vec* ground=nullptr) {
     uint8_t bank=0,fields[16]{};Vec p{};
     if(!Position(unit,p)||!Read(unit+0x1bd,bank)||bank>3||classId>4095)return false;
     const auto row=reinterpret_cast<uintptr_t(*)(uint8_t,int)>(d2rsig::Addr(StatsRva))(bank,int(classId));
     if(!Read(row,fields)||fields[8]<1||fields[8]>8||fields[9]<1||fields[9]>8)return false;
     const float upm=shot.unitsPerMetre,height=std::clamp((fields[13]?fields[13]:72)*.1f/upm,.4f,4.f);
     radius=std::min(std::max(.12f,std::max(fields[8],fields[9])*.7f/upm),height*.45f)+.025f;
-    bottom=RenderGround(shot,p)+Vec{0,radius,0};top=bottom;top.y=shot.player.y+height-radius;
+    const Vec root=ground?*ground:Ground(unit,shot,p);
+    bottom=root+Vec{0,radius,0};top=root+Vec{0,height-radius,0};
     return true;
 }
 void Guide(Arrow& a,uintptr_t game,uintptr_t player) {
@@ -289,7 +296,7 @@ void Guide(Arrow& a,uintptr_t game,uintptr_t player) {
 // Only ids and positions are trusted from it; a unit is re-found by id before
 // any native call, and the hit itself re-reads the monster's mode.
 struct MonsterList {
-    struct Unit {uintptr_t unit=0;uint32_t classId=0,id=0;Vec position{};};
+    struct Unit {uintptr_t unit=0;uint32_t classId=0,id=0;Vec position{};mutable Vec rendered{};mutable bool resolved=false,known=false;};
     uintptr_t game=0;uint32_t tick=0;bool cached=false,ok=false;
     size_t count=0;
     std::array<Unit,4096> units{};
@@ -363,11 +370,7 @@ int Fly(uintptr_t game,uintptr_t unit) {
         if(reinterpret_cast<uint16_t(*)(uintptr_t,int,int,int,int)>(d2rsig::Addr(MaskRva))(room,x,z,1,0x804)==0)return false;
         NoteBarrier(room,x,z);return true;
     });
-    // Until terrain-height queries are available, use the launch floor. Walls
-    // extend vertically; this deliberately does not permit shooting over them.
-    const float floor=a.flight.shot.player.y+FloorClearance;
-    if(from.y<=floor)stop=0;
-    else if(to.y<=floor)stop=std::min(stop,(from.y-floor)/(from.y-to.y));
+    stop=std::min(stop,LaunchFloorEntry(a.flight.shot,from,to));
     impactvr::Flew(a.flight.shot,from,to,stop); // a spell pushes the props and bottles in its way
     struct Touch {float fraction;uintptr_t unit;uint32_t id;};
     std::array<Touch,64> touches{};size_t n=0;
@@ -386,16 +389,18 @@ int Fly(uintptr_t game,uintptr_t unit) {
     if(!monsters.ok)return End(slot,a,game,unit);
     for(size_t m=0;m<monsters.count;++m) {
         const auto& c=monsters.units[m];
-        if(a.flight.Seen(c.id))continue;
+        if(a.flight.Seen(c.id)||!PossibleMonster(a.flight.shot,c.position,from,to))continue;
         Vec bottom{},top{};float radius=0,fraction=0;
         // The largest capsule radius below is <2m. Reject distant units
         // before any monster-table lookup or detailed intersection work.
-        const auto ground=RenderGround(a.flight.shot,c.position);
+        // Resolve once per monster/server tick, shared by every arrow in a fan.
+        if(!c.resolved){float p[3]{};c.known=worldobj::MonsterPosition(c.id,p);c.rendered={p[0],p[1],p[2]};c.resolved=true;}
+        const auto ground=MonsterGround(a.flight.shot,c.position,c.known,c.rendered);
         const bool nearby=ground.x>=std::min(from.x,to.x)-2&&
             ground.x<=std::max(from.x,to.x)+2&&ground.z>=std::min(from.z,to.z)-2&&ground.z<=std::max(from.z,to.z)+2;
         // The tick's list is shared by every flight: re-find the unit by id
         // before reading its body or asking the game about it.
-        if(nearby&&melee::ServerUnit(game,1,c.id)==c.unit&&Body(c.unit,c.classId,a.flight.shot,bottom,top,radius)&&
+        if(nearby&&melee::ServerUnit(game,1,c.id)==c.unit&&Body(c.unit,c.classId,a.flight.shot,bottom,top,radius,&ground)&&
            CapsuleEntry(from,to,bottom,top,radius,fraction)&&fraction<stop&&canTouch(c.unit)) {
             const Touch touch{fraction,c.unit,c.id};
             if(n<touches.size())touches[n++]=touch;
