@@ -31,7 +31,14 @@ int main() {
         Wanted w;w.bases=15;w.runewordOnly=true;Equipment e{Tier::Elite};
         assert(EquipmentBeam(2,w,Kind::Shield,true,false,e,false,false)==Beam::None);
         assert(EquipmentBeam(2,w,Kind::Shield,true,false,e,false,true)==Beam::Base);
-        w.tiers=0;w.bases=0;assert(EquipmentBeam(2,w,Kind::Shield,true,false,e,false,true)==Beam::Base);
+        w.tiers=0;w.bases=0;assert(EquipmentBeam(2,w,Kind::Shield,true,false,e,false,true)==Beam::None);
+        for(int selected=1;selected<=3;++selected)for(int tier=1;tier<=3;++tier)
+            for(int type=0;type<4;++type)for(int actual=0;actual<4;++actual){
+                w.tiers=1u<<(selected-1);w.bases=1u<<type;e.tier=Tier(tier);
+                assert(EquipmentBeam(2,w,Kind(unsigned(Kind::Armor)+actual),true,false,e,false,true)==
+                    (selected==tier&&type==actual?Beam::Base:Beam::None));
+            }
+        w.tiers=0;w.bases=0;
         assert(EquipmentBeam(2,w,Kind::Shield,true,false,e,false,false)==Beam::None);
         w.runewordOnly=false;assert(EquipmentBeam(2,w,Kind::Shield,true,false,e,false,true)==Beam::None);
     }
@@ -57,6 +64,11 @@ int main() {
         assert(beam(4,true)==Beam::None&&beam(2,true,true)==Beam::None);
         assert(beam(2)==Beam::None);w.popular=true;assert(beam(2)==Beam::Base&&beam(3)==Beam::Base&&beam(1)==Beam::None);
         item.popular=false;item.paladinShield=true;assert(beam(2)==Beam::None&&beam(2,false,false,true)==Beam::Base);
+        for(int selected=0;selected<=7;++selected)for(int tier=1;tier<=3;++tier){
+            w.popularTiers=selected;item.tier=Tier(tier);
+            assert(beam(2,false,false,true)==((selected&(1u<<(tier-1)))?Beam::Base:Beam::None));
+        }
+        w.popularTiers=7;item.tier=Tier::Elite;
         w.popular=false;w.classGear=true;w.classes=(1u<<2)|(1u<<5);w.heroClass=0;
         assert(beam(2)==Beam::Base&&beam(4)==Beam::Magic&&beam(4,false,true)==Beam::None);
         item.classId=5;assert(beam(2)==Beam::Base&&beam(4)==Beam::Magic);

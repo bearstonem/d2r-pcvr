@@ -396,7 +396,7 @@ inline FilterSwitches FilterOf(Key head,const Tables& t=ContentTables()){
     FilterSwitches f;
     for(size_t i=0;i<t.rowCount;++i){
         if(t.rows[i].key!=head)continue;
-        if(t.rows[i].kind!=content::RowKind::Filter)return f;
+        if(t.rows[i].kind!=content::RowKind::Filter&&head!=LootBeamPopular)return f;
         for(size_t j=i+1;j<t.rowCount&&t.rows[j].inFilter&&f.count<int(f.rows.size());++j)f.rows[size_t(f.count++)]=&t.rows[j];
         return f;
     }
@@ -407,7 +407,7 @@ inline const content::ContentRow* FilterHead(Key key,const Tables& t=ContentTabl
     for(size_t i=0;i<t.rowCount;++i){
         if(t.rows[i].key!=key)continue;
         if(!t.rows[i].inFilter)return nullptr;
-        for(size_t j=i;j-->0;)if(t.rows[j].kind==content::RowKind::Filter)return &t.rows[j];else if(!t.rows[j].inFilter)return nullptr;
+        for(size_t j=i;j-->0;)if(t.rows[j].kind==content::RowKind::Filter||t.rows[j].key==LootBeamPopular)return &t.rows[j];else if(!t.rows[j].inFilter)return nullptr;
         return nullptr;
     }
     return nullptr;
@@ -423,10 +423,9 @@ inline std::string FilterSummary(Key head,const Values& values,const Tables& t=C
         return n?std::to_string(n)+" classes selected":"Choose classes in Filter";
     }
     if(head==LootBeamBaseBrightness){
-        if(values[LootBeamRunewordOnly]>.5f)return "Runewords only";
         int types=0,tiers=0;for(int i=0;i<4;++i)types+=values[LootBeamArmor+i]>.5f;
         for(int i=0;i<3;++i)tiers+=values[LootBeamNormal+i]>.5f;
-        return !types||!tiers?"Off: none":std::to_string(types)+" types / "+std::to_string(tiers)+" tiers";
+        return !types||!tiers?"Off: none":std::to_string(types)+" types / "+std::to_string(tiers)+" tiers"+(values[LootBeamRunewordOnly]>.5f?" / RW":"");
     }
     if(head==LootBeamMagicBrightness){
         int on=0;const char* only=nullptr;
@@ -442,7 +441,6 @@ inline std::string FilterSummary(Key head,const Values& values,const Tables& t=C
 inline bool Blocked(const Model& m){return !m.open||!m.ready||m.Busy();}
 // Why a shown row is locked now, or nullptr.
 inline const char* LockReason(const Model& m,Key key){
-    if(key>=LootBeamArmor&&key<=LootBeamElite&&m.Get()[LootBeamRunewordOnly]>.5f)return "Runewords only: manual filters inactive";
     if(hooks::BodyMeasurements(key)){
         if(!m.ready)return "Unavailable";
         if(m.Busy())return "Saving...";
@@ -453,7 +451,7 @@ inline const char* LockReason(const Model& m,Key key){
     return nullptr;
 }
 inline bool Editable(const Model& m,Key key){
-    return key>=0&&key<Count&&!Blocked(m)&&RowEnabled(m.Get(),key)&&!(key>=LootBeamArmor&&key<=LootBeamElite&&m.Get()[LootBeamRunewordOnly]>.5f);
+    return key>=0&&key<Count&&!Blocked(m)&&RowEnabled(m.Get(),key);
 }
 // Offline difficulty without the offline scaling adapter: main shows its
 // notice and leaves the row editable (the saved value applies once it loads).
@@ -1631,8 +1629,8 @@ struct Builder {
     // switch and the card stays open, so several can change; an outside press or Close
     // closes it (Press). Every line's help is the Filter row's own card.
     void PopularBasesPopover(){
-        constexpr int h=560;
-        // The full list is an informational modal, with its own Close button.
+        constexpr int h=600;
+        // Tier choices and full matching list share a modal with its own Close button.
         // Unlike filter controls it need not leave the originating row exposed.
         out.popoverRow={};
         const Rect card{ContentX,ViewTop+(FooterY-ViewTop-h)/2,ContentW,h};out.popover=card;
@@ -1641,12 +1639,21 @@ struct Builder {
         Add(Role::Popover,card,{Kind::Card},k,Enabled);
         Add(Role::PopoverTitle,{card.x+PopPad,card.y+PopPad,card.w-2*PopPad-120,44},{},k,0,"Sought-after white bases");
         Add(Role::PopoverOption,{card.x+card.w-PopPad-112,card.y+PopPad,112,64},{Kind::PopoverClose},k,Enabled,"Close");
-        std::string text="Included bases:\n";
+        const int tierW=(card.w-2*PopPad)/3;
+        for(int i=0;i<3;++i){
+            const Key tier=Key(LootBeamPopularNormal+i);const bool on=m.Get()[tier]>.5f;
+            const bool armed=in.nowMs>=m.popoverAt+Model::PopoverGuardMs&&Editable(m,tier);
+            auto& e=Add(Role::PopoverSwitch,{card.x+PopPad+i*tierW,card.y+88,tierW-12,64},
+                {Kind::Set,tier,0,on?0.f:1.f},k,uint16_t((armed?Enabled:0)|(on?Selected:0)),
+                std::string(i==0?"Normal":i==1?"Exceptional":"Elite")+(on?": On":": Off"));
+            e.key=tier;
+        }
+        std::string text="Included bases (matching selected tiers):\n";
         for(const auto& base:lootbeams::PopularBases){if(text.back()!='\n')text+=", ";text+=base.name;}
         text+=".\n\nAlso: every Paladin shield with positive resistance to ALL four elements."
               "\n\nZero sockets only. Normal or superior quality; ethereal also qualifies. No inferior, magic, rare, set, unique or runeword items."
               "\n\nIndependent of socketed-base type/tier filters. No skill-bonus or enhanced-defense/damage requirement.";
-        Add(Role::PopoverHint,{card.x+24,card.y+88,card.w-48,card.h-112},{},k,0,text);
+        Add(Role::PopoverHint,{card.x+24,card.y+168,card.w-48,card.h-192},{},k,0,text);
     }
     void FilterPopover(const content::ContentRow& r){
         const Key k=r.key;const FilterSwitches f=FilterOf(k,t);const int n=f.count;
@@ -1666,7 +1673,7 @@ struct Builder {
         if(titleH)Add(Role::PopoverTitle,{card.x+PopPad,card.y+PopPad,card.w-2*PopPad,titleH},{},k,0,LabelOf(r,c));
         const int colW=(card.w-2*PopPad)/columns;
         const int top=card.y+PopPad+titleH;const int drawnH=cellP-PopCellGap;
-        std::string hint=k==LootBeamBaseBrightness?"Choose manual types AND tiers, OR Runewords only.":"Choose each filter. Apply saves for this character.";
+        std::string hint=k==LootBeamBaseBrightness?"Choose types AND tiers; optionally require runeword compatibility.":"Choose each filter. Apply saves for this character.";
         for(int i=0;i<n;++i){
             const auto& s=*f.rows[size_t(i)];const Key key=s.key;const float v=m.Get()[key];
             const char* locked=LockReason(m,key);

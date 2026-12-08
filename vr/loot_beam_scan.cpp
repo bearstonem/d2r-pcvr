@@ -153,7 +153,8 @@ beams::Beam ClassifyItem(uintptr_t unit,uint32_t classId,uint32_t quality,const 
     return beams::EquipmentBeam(quality,want,info.kind,(flags&0x800)!=0,(flags&0x04000000)!=0,info.equipment,res,compatible);
 }
 void ExtraFilters(beams::Wanted& want,const framevr::settings::Values& values){
-    using namespace framevr::settings;want.magic=want.bases=want.tiers=want.classes=0;
+    using namespace framevr::settings;want.magic=want.bases=want.tiers=want.classes=want.popularTiers=0;
+    for(int i=0;i<3;++i)if(values[LootBeamPopularNormal+i]>.5f)want.popularTiers|=1u<<i;
     for(int i=0;i<3;++i)if(values[LootBeamNormal+i]>.5f)want.tiers|=1u<<i;
     want.runewordOnly=values[LootBeamRunewordOnly]>.5f;
     for(int i=0;i<8;++i)if(values[LootBeamClassAmazon+i]>.5f)want.classes|=1u<<i;

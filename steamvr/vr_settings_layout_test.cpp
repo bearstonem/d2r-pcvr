@@ -140,6 +140,9 @@ static const GoldenRow Golden[]={
     {"loot.beams_elite",View::LootBeams,0,content::RowKind::Toggle,"Elite",0,0},
     {"loot.beams_runeword_only",View::LootBeams,0,content::RowKind::Toggle,"Runewords only",0,0},
     {"loot.beams_popular",View::LootBeams,0,content::RowKind::Toggle,"Sought-after bases",0,0},
+    {"loot.beams_popular_normal",View::LootBeams,0,content::RowKind::Toggle,"Normal",0,0},
+    {"loot.beams_popular_exceptional",View::LootBeams,0,content::RowKind::Toggle,"Exceptional",0,0},
+    {"loot.beams_popular_elite",View::LootBeams,0,content::RowKind::Toggle,"Elite",0,0},
     {"loot.beams_class",View::LootBeams,0,content::RowKind::Filter,"Class gear",0,0},
     {"loot.beams_class_amazon",View::LootBeams,0,content::RowKind::Toggle,"Amazon",0,0},
     {"loot.beams_class_sorceress",View::LootBeams,0,content::RowKind::Toggle,"Sorceress",0,0},
@@ -297,7 +300,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==159,"existing settings plus expanded loot beam controls");
+        Check(tables.rowCount==162,"existing settings plus expanded loot beam controls");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};
@@ -344,19 +347,23 @@ int main(int argc,char** argv){
         const auto* body=FindRole(shown,L::Role::PopoverHint);Check(body!=nullptr,"base list body visible");
         if(body){for(const auto& base:framevr::lootbeams::PopularBases)Check(body->text.find(base.name)!=std::string::npos,std::string("help lists ")+base.name);
             for(const char* rule:{"ALL four elements","Zero sockets","ethereal","No inferior","Independent"})Check(body->text.find(rule)!=std::string::npos,rule);}
-        L::Press(m,{Kind::PopoverClose},1500);Check(m.popoverKey<0&&m.Get()==before,"help closes without changing any filters");
+        Check(L::FilterOf(LootBeamPopular).count==3,"sought-after has three independent tiers");
+        L::Press(m,{Kind::Set,LootBeamPopularNormal,0,0},1400);
+        Check(m.popoverKey==LootBeamPopular&&m.Get()[LootBeamPopularNormal]==0,"tier toggle keeps list open");
+        L::Press(m,{Kind::Set,LootBeamPopularNormal,0,1},1450);
+        L::Press(m,{Kind::PopoverClose},1500);Check(m.popoverKey<0&&m.Get()==before,"help closes with restored filters");
     }
     {
         Model m;m.Open(Ready());m.view=View::LootBeams;m.Set(LootBeamArmor,1);
         m.popoverKey=LootBeamBaseBrightness;m.popoverAt=0;
         L::Press(m,{Kind::Set,LootBeamRunewordOnly,0,1},1000);
-        Check(!L::Editable(m,LootBeamArmor)&&!L::Editable(m,LootBeamElite),"runeword mode disables manual choices");
+        Check(L::Editable(m,LootBeamArmor)&&L::Editable(m,LootBeamElite),"runeword compatibility keeps types and tiers editable");
         L::Press(m,{Kind::Set,LootBeamArmor,0,0},1100);
-        Check(m.Get()[LootBeamArmor]==1,"disabled manual choices are preserved");
-        Check(L::FilterSummary(LootBeamBaseBrightness,m.Get())=="Runewords only","summary shows the exclusive mode");
-        L::LayoutInput in;in.nowMs=1200;CheckLayout(L::Build(m,{},in),"exclusive runeword filter");
+        Check(m.Get()[LootBeamArmor]==0,"type changes apply with runeword compatibility enabled");
+        Check(L::FilterSummary(LootBeamBaseBrightness,m.Get())=="Off: none","no selected types means no socketed bases");
+        L::LayoutInput in;in.nowMs=1200;CheckLayout(L::Build(m,{},in),"combined runeword filter");
         L::Press(m,{Kind::Set,LootBeamRunewordOnly,0,0},1300);
-        Check(L::Editable(m,LootBeamArmor)&&m.Get()[LootBeamArmor]==1,"manual mode restores previous choices");
+        Check(L::Editable(m,LootBeamArmor)&&m.Get()[LootBeamArmor]==0,"turning compatibility off preserves selected types");
         m.popoverKey=LootBeamClass;m.popoverAt=0;
         Check(L::FilterOf(LootBeamClass).count==8,"all eight classes selectable");
         for(int i=0;i<8;++i){

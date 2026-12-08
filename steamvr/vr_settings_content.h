@@ -794,9 +794,15 @@ inline constexpr Override Overrides[]={
     {.id="loot.beams_elite",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Elite",
      .help="Socketed bases must match both a selected item type and a selected tier.",.inFilter=true},
     {.id="loot.beams_runeword_only",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Runewords only",
-     .help="Use recipe-compatible socketed bases instead of manual types and tiers. Turn Off to choose types and tiers. Completed runewords excluded.",.inFilter=true},
+     .help="Require a matching runeword recipe AND selected types and tiers. Completed runewords excluded.",.inFilter=true},
     {.id="loot.beams_popular",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Sought-after bases",
-     .help="Gray beams for selected zero-socket bases. Press ? for the full list and matching rules. Includes ethereal. Saved for this character."},
+     .help="Gray beams for selected zero-socket bases. Press ? to choose Normal/Exceptional/Elite tiers and see the full list. Includes ethereal. Saved for this character."},
+    {.id="loot.beams_popular_normal",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Normal",
+     .help="Sought-after zero-socket base tiers, independent of socketed bases. Ethereal included.",.inFilter=true},
+    {.id="loot.beams_popular_exceptional",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Exceptional",
+     .help="Sought-after zero-socket base tiers, independent of socketed bases. Ethereal included.",.inFilter=true},
+    {.id="loot.beams_popular_elite",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Elite",
+     .help="Sought-after zero-socket base tiers, independent of socketed bases. Ethereal included.",.inFilter=true},
     {.id="loot.beams_class",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Filter,.label="Class gear",
      .help="Choose classes in Filter, then turn On. White/gray or blue class gear, even for other characters. Runewords excluded. Saved per character."},
     {.id="loot.beams_class_amazon",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Amazon",
@@ -1542,7 +1548,7 @@ constexpr bool OrderOk(){
     // a Filter row has 1 to 8 of them (its card); neither is beside nor instead.
     for(size_t i=0;i<std::size(Overrides);++i){
         const auto& r=Overrides[i];
-        if(r.inFilter&&(!i||(r.kind!=RowKind::Toggle&&r.kind!=RowKind::Choice)||r.beside||r.instead||(Overrides[i-1].kind!=RowKind::Filter&&!Overrides[i-1].inFilter)||
+        if(r.inFilter&&(!i||(r.kind!=RowKind::Toggle&&r.kind!=RowKind::Choice)||r.beside||r.instead||(Overrides[i-1].kind!=RowKind::Filter&&!SameText(Overrides[i-1].id,"loot.beams_popular")&&!Overrides[i-1].inFilter)||
                         Overrides[i-1].page!=r.page||!SameText(Overrides[i-1].section,r.section)))return false;
         if(r.kind==RowKind::Filter){
             if(r.beside||r.inFilter||r.instead)return false;
