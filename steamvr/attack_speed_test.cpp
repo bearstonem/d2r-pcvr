@@ -86,6 +86,9 @@ int main(){
         Check(DualSequenceFrames(20,130,-30,0,false)==15,"Frenzy unramped: 15 frames, 600 ms (measured ~600)");
         Check(DualSequenceFrames(20,155,-30,0,false)==12,"Frenzy's charges (skill speed +25) bring it to 12 frames, 480 ms (measured 472-483)");
         Check(DualSequenceFrames(20,180,-30,0,true)==11,"Double Swing's bonus counted again never goes past the 175 % cap (a stale +50 read)");
+        // The Assassin's two-claw sequence (Dragon Claw, the claw charge-ups): 16 frames, not 20
+        Check(DualSequenceFrames(0,100,0,0,false,ClawSequence)==15&&DualSequenceFrames(0,100,0,0,false)==19,"no speed: 15 claw frames, 19 for the Barbarian's");
+        Check(DualSequenceFrames(20,130,-30,0,false,ClawSequence)==12,"the same speed as Frenzy's 15 frames: 12 for the claws");
         Check(DualBeatMs(0,440)==440&&DualBeatMs(480,0)==480&&DualBeatMs(0,0)==0,"an unknown arm leaves the other; both unknown, unknown");
     }
     // An off-hand blade keeps the same skill speed with its own WSM.

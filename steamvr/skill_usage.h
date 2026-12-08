@@ -83,8 +83,8 @@ inline const char* Line(int skill,int slot) {
             if(at.left)return "Cast On Strike with a second weapon or claw: a full-cycle swing of the left hand that lands casts it, as on the right trigger.";
             return "Cast On Strike: a full-cycle swing that lands casts it; its other hits then land by themselves. Swings while it runs stay basic attacks.";
         case Kind::Dual:
-            if(!at.trigger)return "Press to cast it, aimed by this hand. On a trigger with two weapons it is Cast On Strike: swing one blade, then the other.";
-            return "Cast On Strike with two weapons: a full-cycle swing that lands casts it with that blade; your other blade's next hit is its second swing.";
+            if(!at.trigger)return "Press to cast it, aimed by this hand. On a trigger with two weapons or claws it is Cast On Strike: swing one, then the other.";
+            return "Cast On Strike with two weapons or claws: a full-cycle swing that lands casts it with that one; your other hand's next hit is its second swing.";
         case Kind::Smite:
             return at.left?"Cast On Strike with a shield: bash or thrust the shield into a monster to cast it. Without a shield, press to cast.":
                            "Press to cast it at what this hand points at. On the left trigger with a shield, a shield bash casts it.";
@@ -196,12 +196,14 @@ inline std::string Details(int skill,int slot) {
             return text;
         }
         case Kind::Dual: {
-            if(!at.trigger)return "Press to cast it natively, aimed by this hand. On a trigger with a weapon in each hand it becomes Cast On Strike: one cast is one swing of each blade.";
-            std::string text="Cast On Strike with a weapon in each hand: one cast is one swing of each blade. A full-cycle swing that lands casts it "
-                             "on the monster you hit, with that blade's weapon: its mana once and its first swing. Your other blade's next hit, "
+            if(!at.trigger)return "Press to cast it natively, aimed by this hand. On a trigger with a weapon or claw in each hand it becomes Cast On Strike: one cast is one swing of each.";
+            std::string text="Cast On Strike with a weapon or claw in each hand: one cast is one swing of each. A full-cycle swing that lands casts it "
+                             "on the monster you hit, with that weapon: its mana once and its first swing. Your other hand's next hit, "
                              "before the cast's beat ends, is its second swing, with that weapon, on whatever it strikes. No second hit in time: "
-                             "it is lost. The beat while it is armed is the skill's own cast, timed on your right-hand weapon; Frenzy's charges "
-                             "speed it up. Quicker swings stay basic attacks, with less damage and no on-hit effects.";
+                             "it is lost. The beat while it is armed is the skill's own cast, timed on your right-hand weapon";
+            text+=skill==strikeskills::Frenzy?"; Frenzy's charges speed it up.":".";
+            if(strikeskills::ClawDual(skill))text+=" With one claw, each cast is one hit.";
+            text+=" Quicker swings stay basic attacks, with less damage and no on-hit effects.";
             text+=refused;
             if(at.right)text+=" Holding the trigger still casts it natively.";
             return text;

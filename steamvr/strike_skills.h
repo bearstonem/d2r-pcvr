@@ -13,6 +13,8 @@ namespace framevr::strikeskills {
 inline constexpr int FeralRage=232,Maul=233,Rabies=238,FireClaws=239,Hunger=242,Fury=248;
 inline constexpr int PowerStrike=14,Impale=19,ChargedStrike=24,LightningStrike=34,PoisonDagger=73,Sacrifice=96,Zeal=106,Vengeance=111,
                      Conversion=116,Bash=126,DoubleSwing=133,Stun=139,Concentrate=144,Frenzy=147,Berserk=152;
+inline constexpr int TigerStrike=254,FistsOfFire=259,DragonClaw=260,CobraStrike=265,ClawsOfThunder=269,DragonTail=270,BladesOfIce=274,
+                     PhoenixStrike=280;
 // The Skills.txt srvstfunc / srvdofunc each skill must still have in its
 // compiled row (D2R skills data; D2MOO for the logic). A row that differs (a
 // game patch, a mod) keeps the basic attack. The Druid's single-hit form skills:
@@ -33,13 +35,33 @@ inline constexpr int PowerStrike=14,Impale=19,ChargedStrike=24,LightningStrike=3
 // Zeal is Fury's start 37 and do 13 with a weapon: multi-hit (Sequence below).
 // Double Swing (start 68, do 70) and Frenzy (start 67, do 9) swing each of two
 // weapons once a cast: dual strike skills (DualCast below, Cal 2026-11-03).
+// The Assassin's martial arts (owner 2026-12-08, a player's request), D2MOO
+// SkillAss.cpp for the logic, D2R 3.4.95041's code for its own changes:
+//  - Charge-ups, start 23 (a target in melee range). Tiger Strike, Cobra Strike
+//    and Phoenix Strike (Skills.txt "Royal Strike") do 34: its own to-hit roll,
+//    the damage and, on a landed hit, one more charge (up to 3); one hit a cast
+//    with the primary claw (weapsel 0). Fists of Fire, Claws of Thunder and
+//    Blades of Ice do 35: picks the claw (in D2R from a count on the used skill,
+//    +0x24, not the attack frame), then do 34.
+//  - Finishers, which release the charges on the creature they hit: Dragon Claw
+//    start 25 (a target), do 46 (one claw's hit, its own to-hit roll), and Dragon
+//    Tail start 27 (the kick's to-hit roll and damage; a miss refuses the cast),
+//    do 50 (the charges, then the fire burst around the creature).
+// With a claw in each hand Fists of Fire, Claws of Thunder, Blades of Ice and
+// Dragon Claw run the Dragon Claw sequence (seqnum 16, weapsel 3): one cast
+// strikes once with each claw. Here they are dual strike skills (ClawDual, DualCast
+// below), as Double Swing; with one claw a cast is one hit, as natively.
+// Dragon Talon's kicks repeat within one cast (its count and the hero's kick
+// animation) and Dragon Flight travels first: not (yet) strike skills.
 // Jab, Fend and Whirlwind hit more than once a cast with functions of their
 // own, and Charge runs first: not (yet) strike skills.
 struct Row {int skill,start,action;};
 inline constexpr Row Supported[]={{Maul,56,120},{FeralRage,56,120},{Rabies,57,121},{FireClaws,58,2},{Hunger,0,122},{Fury,37,13},
     {Bash,32,2},{Stun,32,2},{Concentrate,32,2},{Berserk,39,2},{Sacrifice,29,64},{Vengeance,35,2},
     {PowerStrike,6,2},{Impale,7,2},{ChargedStrike,6,11},{LightningStrike,10,14},{PoisonDagger,16,32},{Zeal,37,13},{Conversion,32,79},
-    {DoubleSwing,68,70},{Frenzy,67,9}};
+    {DoubleSwing,68,70},{Frenzy,67,9},
+    {TigerStrike,23,34},{CobraStrike,23,34},{PhoenixStrike,23,34},{FistsOfFire,23,35},{ClawsOfThunder,23,35},{BladesOfIce,23,35},
+    {DragonClaw,25,46},{DragonTail,27,50}};
 inline bool Known(int skill) {
     for(const auto& r:Supported)if(r.skill==skill)return true;
     return false;
@@ -166,7 +188,13 @@ public:
 // by then: hit 2 is forfeited, so a cast never lands more than native. Each hit is
 // the blade that struck it (decision 2); the beat while one is armed is the skill's
 // own cast length (attack_speed.h DualSequenceFrames).
-inline bool DualStrike(int skill) {return skill==DoubleSwing||skill==Frenzy;}
+// The Assassin's (2026-12-08): the claw charge-ups and Dragon Claw, one hit with each claw
+// a cast (the Dragon Claw sequence, attack_speed.h ClawSequence). Each hit is the claw's
+// own do function on the creature that claw struck (melee.cpp DualHit).
+inline bool ClawDual(int skill) {
+    return skill==FistsOfFire||skill==ClawsOfThunder||skill==BladesOfIce||skill==DragonClaw;
+}
+inline bool DualStrike(int skill) {return skill==DoubleSwing||skill==Frenzy||ClawDual(skill);}
 class DualCast {
     uint64_t session=0,closesAt=0;int skill=-1,blade=-1,owner=0;bool open=false;
 public:

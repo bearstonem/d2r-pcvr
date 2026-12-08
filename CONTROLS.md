@@ -677,11 +677,22 @@ animation. So far:
   as its native sequence (below);
 - the Amazon's **Power Strike**, **Impale**, **Charged Strike** and
   **Lightning Strike**;
-- the Necromancer's **Poison Dagger**.
+- the Necromancer's **Poison Dagger**;
+- the Assassin's martial arts: the charge-ups **Tiger Strike**, **Cobra
+  Strike**, **Phoenix Strike**, **Fists of Fire**, **Claws of Thunder** and
+  **Blades of Ice** (each landed cast adds a charge, up to three), and the
+  finishers **Dragon Claw** and **Dragon Tail**, which release the charges on
+  the creature they hit. Dragon Tail is a kick, landed by a claw strike: its
+  damage and fire burst are the kick's, and a kick that misses casts nothing.
+  With a claw in each hand, Fists of Fire, Claws of Thunder, Blades of Ice and
+  Dragon Claw strike once with each claw a cast, as Double Swing does:
+  the claw that lands first casts it, and your other claw's next hit before
+  the cast's beat ends is its second hit, for no more mana. With one claw each
+  cast is one hit.
 
 A weapon's left-trigger skill rides the left weapon of a dual-wield pair.
 Skills that hit several times a cast with their own native sequence (Jab,
-Fend, Frenzy, Double Swing, Whirlwind) and Charge stay trigger buttons. Whirlwind follows the walk stick
+Fend, Whirlwind, Dragon Talon), Charge and Dragon Flight stay trigger buttons. Whirlwind follows the walk stick
 (**Whirlwind on**, above). The skill wheel's lower-left box, **Left claw strikes** (Druid
 only), picks the left claw's skill with one click: its own trigger's
 (default) or the right trigger's (a skill sits on one trigger only, so this
