@@ -7032,19 +7032,30 @@ void __cdecl Click(const D2RL::PluginContext*, void*) noexcept {
     if (!post || g_mapClick.load() != 1 || !OrigMapClick || !g_inWorld.load()) return;
     const auto kind = sw::Kind((post >> 40) & 0xFF);
     const bool held = ((post >> 32) & 1) != 0;
-    const int x = int((post >> 16) & 0xFFFF), y = int(post & 0xFFFF);
-    // A walk only under the held menu; a stop also just after it closed (let go as it shut).
-    if (kind == sw::Kind::Walk && (!gamestate::MenuOpen() || !framevr::LeatherMenuWorld())) return;
+    int x = int((post >> 16) & 0xFFFF), y = int(post & 0xFFFF);
+    // A queued walk must not arrive after release; a queued stop must not
+    // cancel a new push. Read current input on the dispatching thread.
+    BWPadMirror pad{};
+    const bool pushed=PadMirrorRead(&pad)&&
+        float(pad.thumb_lx)*pad.thumb_lx+float(pad.thumb_ly)*pad.thumb_ly>10349.f*10349.f;
+    if(!sw::Dispatch(kind,g_enabled.load()&&g_inWorld.load(),
+                    gamestate::MenuOpen()&&framevr::LeatherMenuWorld(),pushed))return;
     uintptr_t hero = 0;
     if (!combat::LocalPlayerUnit(hero) || !hero) return;
     const int idx = ((ClientIndexFn)d2rsig::Addr(RVA_CLIENT_INDEX))(reinterpret_cast<void*>(hero));
     if (idx < 0 || idx >= 8) return;
-    if (((HoverUnitFn)d2rsig::Addr(RVA_HOVER_UNIT))(idx)) {   // a unit there: no attack, no talk
+    if (kind == sw::Kind::Walk && ((HoverUnitFn)d2rsig::Addr(RVA_HOVER_UNIT))(idx)) {   // no attack, no talk; never suppress release
         if (g_refused.fetch_add(1) == 0)
             LogF("vrcam: walking with the tabbed menu on the leather: a unit is under the game's pointer - no %s click", kind == sw::Kind::Stop ? "stop" : "walk");
         return;
     }
-    OrigMapClick(reinterpret_cast<void*>(hero), held ? 1 : 0, x, y, 0x100);   // high byte: run
+    if(kind==sw::Kind::Stop) {
+        // Same command as native controller release, using the current position
+        // rather than the position when this UI callback was queued.
+        float px=0,py=0;
+        if(!SpellPlayerPosition(reinterpret_cast<void*>(hero),px,py)||!sw::StopCell(px,py,x,y))return;
+    }
+    OrigMapClick(reinterpret_cast<void*>(hero), sw::MapClickType(kind,held), x, y, 0x100);   // high byte: run
     float px = 0, py = 0;
     if (kind == sw::Kind::Walk && g_sent.fetch_add(1) == 0 && SpellPlayerPosition(reinterpret_cast<void*>(hero), px, py))
         LogF("vrcam: walking with the tabbed menu on the leather: walk click %d,%d (hero %.1f,%.1f)", x, y, px, py);
