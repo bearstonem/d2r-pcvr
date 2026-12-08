@@ -137,7 +137,9 @@ int main(){
     Check(!panels::ClearPointerFocus(true,true,true)&&!panels::ClearPointerFocus(true,false,false),
         "a control under the laser keeps the focus it took; no focus, nothing to clear");
     Check(!panels::ClearPointerFocus(false,true,false),"the pad's focus stays native");
-    for(auto address:{uintptr_t(0x880dd8),uintptr_t(0x880ee9),uintptr_t(0x880f9c),uintptr_t(0x881033),uintptr_t(0x8810dd)}) {
+    for(auto address:{uintptr_t(0x88008f),uintptr_t(0x88020e),uintptr_t(0x880275),uintptr_t(0x880372),uintptr_t(0x8803f2),
+                     uintptr_t(0x880dd8),uintptr_t(0x880ee9),uintptr_t(0x880f9c),uintptr_t(0x881033),uintptr_t(0x8810dd),
+                     uintptr_t(0x881792),uintptr_t(0x88188a),uintptr_t(0x881f2b),uintptr_t(0x881f8c)}) {
         Check(panels::TooltipWidthCaller(address),"every native item comparison layout uses VR width");
         Check(!panels::TooltipWidthCaller(address-1)&&!panels::TooltipWidthCaller(address+1),"tooltip width routing requires exact return address");
         Check(!panels::UiCanvasCaller(address),"tooltip bounds do not alter native font/layout scale");

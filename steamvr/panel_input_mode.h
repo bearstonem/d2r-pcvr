@@ -27,11 +27,16 @@ inline bool UiCanvasCaller(uintptr_t rva) {
     for(auto address:UiCanvasReturns)if(rva==address)return true;
     return false;
 }
-// TooltipsPanel::Draw obtains available width through GetWidth (7f510),
+// TooltipsPanel layout and its positioning helpers obtain width through GetWidth (7f510),
 // which tail-jumps to CanvasSize. The return address remains in Draw, not
-// the helper. Verified in the saved native draw disassembly: single, paired
-// and multi-item comparison paths must all use the VR source width.
-inline constexpr uintptr_t TooltipWidthReturns[]={0x880dd8,0x880ee9,0x880f9c,0x881033,0x8810dd};
+// the helper. Include the overflow calculation (8803c0), reposition/clamp
+// (8802d0), comparison placement (881750), and vertical layout helpers too.
+// Correcting only 880cf0 leaves the subsequent helpers using desktop bounds.
+// All calls verified in the saved 3.3.93787 native tooltip disassembly.
+inline constexpr uintptr_t TooltipWidthReturns[]={
+    0x88008f,0x88020e,0x880275,0x880372,0x8803f2,
+    0x880dd8,0x880ee9,0x880f9c,0x881033,0x8810dd,
+    0x881792,0x88188a,0x881f2b,0x881f8c};
 inline bool TooltipWidthCaller(uintptr_t rva) {
     for(auto address:TooltipWidthReturns)if(rva==address)return true;
     return false;

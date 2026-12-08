@@ -49,7 +49,10 @@ void InstallCanvasSize() {
             std::memcpy(call+1,&delta,sizeof delta);
             if(!d2rsig::Check(address-5,call,sizeof call)){verified=false;break;}
         }
-        if(verified)tooltipWidthReady.store(true,std::memory_order_relaxed);
+        if(verified) {
+            tooltipWidthReady.store(true,std::memory_order_relaxed);
+            framevr::logging::Write("Frame panels: all 14 tooltip layout/placement width calls verified for VR bounds");
+        }
     }
     if(canvasSizeIn)return;
     if(!d2rsig::Check(CanvasSizeRva,CanvasSizeSig,sizeof CanvasSizeSig))return;
