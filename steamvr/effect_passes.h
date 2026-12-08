@@ -3,9 +3,9 @@
 // unchanged, four kept a mask of the interface that nothing read. The effect now has three sizes, each a technique
 // per eye, and vrcam keeps on the smallest that draws everything wanted (vr/vrcam.cpp OnFinishEffects):
 //
-//   Lean  23 passes  the world's passes, and the frame stamp as a pass over its 48 pixels (PS_StampStrip)
-//   Mask  27 passes  + PS_HudCopy, PS_HudMask, PS_HudStore, PS_HudMaskStore: the interface found in the picture
-//   Full  31 passes  + PS_Hud, PS_GameHud, PS_Phantom, PS_TableKey, and PS_Stamp for the strip: the effect as it always ran
+//   Lean  24 passes  the world's passes, and the frame stamp as a pass over its 48 pixels (PS_StampStrip)
+//   Mask  28 passes  + PS_HudCopy, PS_HudMask, PS_HudStore, PS_HudMaskStore: the interface found in the picture
+//   Full  32 passes  + PS_Hud, PS_GameHud, PS_Phantom, PS_TableKey, and PS_Stamp for the strip: the effect as it always ran
 //
 // The frame stamp is on by default in AFR stereo. While it needed the Full size nothing smaller ever ran there
 // (headset log 2026-11-10: 31 passes an eye throughout), so the smaller sizes draw it themselves.
@@ -36,8 +36,8 @@ inline constexpr uint32_t FullUses = HudShift | GamePieces | DebugLines | TableK
 inline constexpr uint32_t MaskUses = Sky | ShaderCeiling;
 
 enum Size { Lean = 0, Mask = 1, Full = 2, SizeCount = 3 };
-inline constexpr int Passes[SizeCount] = {23, 27, 31};
-inline constexpr int PassesBefore = 31;   // an eye, before the sizes: every pass, always
+inline constexpr int Passes[SizeCount] = {24, 28, 32};
+inline constexpr int PassesBefore = 32;   // full equivalent, including the 1-pixel grip trace
 // [size][eye]: the left eye's (and mono), the right eye's. Full keeps the names an older plugin and ReShade's preset know.
 inline constexpr const char* Technique[SizeCount][2] = {
     {"D2R_DepthFog_Lean", "D2R_DepthFog_Lean_R"},

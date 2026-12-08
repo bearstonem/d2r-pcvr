@@ -68,13 +68,43 @@ class DevSyncTests(unittest.TestCase):
             self.assertEqual((game / 'd2rloader/pcvr-install.json').read_text(), before)
 
     def test_mark_current_records_the_generation_when_its_requirements_check_out(self):
-        with tempfile.TemporaryDirectory() as temporary:
+        # A generation this can check whole (as 1 is: loader and CFG), whatever the current one needs.
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch.object(dev_sync, 'VERIFIABLE', {setup_generation.CURRENT: ('loader', 'cfg')}):
             game, manifest = self.fixture(Path(temporary))
             code, out = self.run_sync(game, manifest, '--mark-current')
             self.assertEqual(code, 0, out)
             record = json.loads((game / 'd2rloader/pcvr-install.json').read_text())
             self.assertEqual(record['setup_generation'], setup_generation.CURRENT)
             self.assertEqual(record['snapshots'], [])   # the rest of the record kept
+
+    def test_a_generation_this_cannot_check_is_never_marked_and_apply_runs_install(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(dev_sync, 'VERIFIABLE', {}):
+            game, manifest = self.fixture(Path(temporary))
+            before = (game / 'd2rloader/pcvr-install.json').read_text()
+            code, out = self.run_sync(game, manifest, '--mark-current')
+            self.assertEqual(code, 1)
+            self.assertIn('needs steamvr/install.py', out)
+            self.assertEqual((game / 'd2rloader/pcvr-install.json').read_text(), before)
+            # The loader and CFG are fine, so only the generation sends --apply to install.py.
+            with patch.object(dev_sync.subprocess, 'run') as run:
+                self.run_sync(game, manifest, '--apply', '--yes')
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(run.call_args.args[0], dev_sync.install_command(game))
+
+    def test_apply_does_not_reinstall_for_a_generation_this_can_check(self):
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch.object(dev_sync, 'VERIFIABLE', {setup_generation.CURRENT: ('loader', 'cfg')}):
+            game, manifest = self.fixture(Path(temporary))
+            with patch.object(dev_sync.subprocess, 'run') as run:
+                code, out = self.run_sync(game, manifest, '--apply', '--yes')
+            run.assert_not_called()
+            self.assertEqual(code, 1)
+            self.assertIn('--mark-current records it', out)
+
+    def test_generation_1_is_checkable_here_and_2_is_not(self):
+        self.assertTrue(dev_sync.checkable(1))
+        self.assertFalse(dev_sync.checkable(2))   # the grip targeting shaders: install.py
 
     def test_mark_current_refuses_while_cfg_is_off_or_the_loader_is_old(self):
         with tempfile.TemporaryDirectory() as temporary:
