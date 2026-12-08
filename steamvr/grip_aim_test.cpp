@@ -1,3 +1,4 @@
+#include "grip_surface.h"
 #include "grip_aim.h"
 #include "telegraph.h"
 #include "vr_settings.h"
@@ -60,5 +61,12 @@ int main(){
  cx=NAN;assert(!gripaim::Cell(cx,cy));
  telegraph::Board b;b.Place(1,2,100,250,5,.65f,0,0,0,telegraph::GripRightMark);b.Place(3,4,100,250,5,.65f,0,0,0,telegraph::GripLeftMark);
  b.ClearSkill(telegraph::GripRightMark);assert(!telegraph::SkillOn(b.Get(),telegraph::GripRightMark,110));assert(telegraph::SkillOn(b.Get(),telegraph::GripLeftMark,110));
+ framevr::gripsurface::Ray ray{{10,20,30},{0,-1,0},123,1000,1};
+ auto old=ray;old.stamp=950;assert(framevr::gripsurface::Matches(ray,old));
+ old.stamp=899;assert(!framevr::gripsurface::Matches(ray,old));
+ old=ray;old.session=124;assert(!framevr::gripsurface::Matches(ray,old));
+ old=ray;old.hand=0;assert(!framevr::gripsurface::Matches(ray,old));
+ old=ray;old.direction={1,0,0};assert(!framevr::gripsurface::Matches(ray,old));
+ old=ray;old.origin.x+=2;assert(!framevr::gripsurface::Matches(ray,old));
  std::puts("Grip selection, stale input, landing range, defaults and independent markers passed");
 }

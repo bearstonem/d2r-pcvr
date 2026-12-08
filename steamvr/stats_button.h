@@ -16,18 +16,21 @@
 // A controller whose menu button reaches the game still works as before.
 namespace framevr::statsbutton {
 
-// Only the Character page, or its Advanced Stats page (to close it again).
+// Character and Mercenary pages, or their native Advanced Stats page (to close
+// it again). View is handled by the active page, so the mercenary opens his own
+// details rather than the player's. Both reuse the same scroll controls.
 // Never over a cube, merchant or other world panel.
 template<class Names> inline bool Shown(const Names& open) {
-    bool menu=false,character=false,advanced=false;
+    bool menu=false,character=false,mercenary=false,advanced=false;
     for(const auto& name:open) {
         const std::string_view n(name);
         if(leather::RoomPanel(n)||n.starts_with("HoradricCube"))return false;
         menu=menu||n==panels::TabbedMenu;
         character=character||n.starts_with("CharacterStats");
+        mercenary=mercenary||n.starts_with("HirelingInventory")||n.starts_with("MercenaryInventory");
         advanced=advanced||n.starts_with("AdvancedStats");
     }
-    return (menu&&character)||advanced;
+    return (menu&&(character||mercenary))||advanced;
 }
 
 // Where it sits on the surface showing the menu: centred under the art, in the

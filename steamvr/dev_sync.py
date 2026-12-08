@@ -33,8 +33,14 @@ import setup_generation  # noqa: E402
 TOOLS_SCRIPT = ROOT / 'steamvr/setup_windows_tools.ps1'
 MANIFEST = ROOT / 'vrmod-manifest.json'
 # What dev_sync.py itself can verify of each generation (anything else needs install.py): the reviewed loader
-# files and Control Flow Guard for D2RLoader.exe.
+# files and Control Flow Guard for D2RLoader.exe. List a generation here only when that covers everything it needs;
+# 2 (the grip targeting shaders) is not checked here, so a folder behind it gets install.py.
 VERIFIABLE = {1: ('loader', 'cfg')}
+
+
+def checkable(generation):
+    """True when dev_sync.py can verify every requirement of the generation itself (--mark-current may record it)."""
+    return set(VERIFIABLE.get(generation, ())) >= {'loader', 'cfg'}
 
 
 def tool_pins(text):
@@ -134,7 +140,7 @@ def report(state, game):
         what = 'no Setup record' if recorded < 0 else f'setup generation {recorded}'
         lines.append(f'The game folder has {what}; this checkout needs generation {current} ({setup_generation.NEEDS}). '
                      + ('When the lines above are fixed, Sync-Dev.cmd --mark-current records it.'
-                        if set(VERIFIABLE.get(current, ())) >= {'loader', 'cfg'} else 'Sync-Dev.cmd --apply runs steamvr/install.py.'))
+                        if checkable(current) else 'Sync-Dev.cmd --apply runs steamvr/install.py.'))
     return lines
 
 
@@ -187,7 +193,9 @@ def main(argv=None):
         subprocess.run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(TOOLS_SCRIPT)], check=True)
     if args.apply and game and state['cfg']:
         print('CFG for D2RLoader.exe: ' + ('turned on.' if turn_on_cfg() else 'not turned on - follow: ' + cfg_check.STEPS))
-    if args.apply and game and state['loader']:
+    recorded, current = state['generation']
+    # Setup again when the loader is not the release's, or the folder is behind a generation this cannot check.
+    if args.apply and game and (state['loader'] or (recorded < current and not checkable(current))):
         command = install_command(game)
         print('Runs: ' + ' '.join(command))
         if args.yes or input('Run it now (your calibration, settings and saves stay)? [y/N] ').strip().lower() == 'y':
@@ -195,7 +203,9 @@ def main(argv=None):
     state = check(game, deps)
     recorded, current = state['generation']
     if args.mark_current and game and recorded < current:
-        if not state['loader'] and not state['cfg'] and set(VERIFIABLE.get(current, ())) >= {'loader', 'cfg'}:
+        if not checkable(current):
+            print(f'Not recorded: generation {current} needs steamvr/install.py (Sync-Dev.cmd --apply runs it).')
+        elif not state['loader'] and not state['cfg']:
             record = read_record(game) or {}
             if record:
                 record[setup_generation.KEY] = current

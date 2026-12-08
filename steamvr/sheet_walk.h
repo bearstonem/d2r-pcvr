@@ -3,30 +3,12 @@
 #include <cmath>
 #include <cstdint>
 
-// Walking with the tabbed menu held in the left hand (Leather or Menu only). Under
-// its menu the game runs no walk of its own, so the left stick becomes what a held
-// left click on bare ground does: a walk toward a point a few cells ahead (vrcam's
-// leatherwalk sends the game's map click on the UI thread, never with a unit under
-// the game's pointer). Letting go must stop the hero there and then (a player's
-// report, 2026-11-08: "the movement does not end immediately but after delay", the
-// hero drifting on). The stop used to wait for the next 100 ms tick, went to the
-// hero's own cell, which the game may take as nothing to do (leaving him on his
-// way to the last point, up to 6 cells ahead), and was never sent at all when the
-// menu closed as the stick was let go. Now:
-//  - a let-go is seen on the next pass of vrcam's 1 ms timer, the menu open or not;
-//  - the stop goes to the next cell on his way, StopAhead along the walk, rounded:
-//    never his own cell, never one behind him (StopAhead > half a diagonal cell);
-//  - it is watched: still walking CheckMs after a stop, it goes again (at most
-//    MaxRepeats times), toward where he is actually going;
-//  - walk clicks lead by LeadMin-LeadMax cells (fuller push, further), one every
-//    ClickMs, so a stop the game ignored altogether leaves him at most that far on.
-// Grid cells and the game's grid x / y; the stick as the game's screen sees it
-// (x right, y up; vrcam's ViewStickToGame), any length past the dead zone.
+// Menu walking uses ground clicks; release uses the native controller stop (type 6),
+// at the current truncated grid position. Never issue another walk on release.
 namespace framevr::sheetwalk {
 constexpr uint64_t ClickMs=50,SampleMs=100,CheckMs=300,SettleMs=600;
-// Moving: cells in one SampleMs (4.5 cells/s; the hero walks 6 and runs 9 unhurried),
-// so a hero still slowly reaching the stop's cell is not taken for one walking on.
-constexpr float LeadMin=2.5f,LeadMax=4.5f,StopAhead=.75f,Moving=.45f;
+// Movement threshold for detecting a stop the game did not accept.
+constexpr float LeadMin=2.5f,LeadMax=4.5f,Moving=.45f;
 constexpr int MaxRepeats=2;
 
 struct Input {
@@ -38,7 +20,12 @@ struct Input {
     bool hero=false;float px=0,py=0;   // the hero's position, cells
 };
 enum class Kind:uint8_t{None,Walk,Stop};
-// A walk click is the held left button (type 1) after the first (type 0); a stop a fresh press.
+// Recheck at dispatch, not just when the timer queued the command. UI work can
+// run after a release or a fresh push; neither may replay the previous intent.
+inline bool Dispatch(Kind kind,bool world,bool menu,bool pushed) {
+    return world&&(kind==Kind::Walk?(menu&&pushed):kind==Kind::Stop&&!pushed);
+}
+// A walk click is the held left button (type 1) after the first (type 0); a stop uses controller release (type 6).
 struct Click{Kind kind=Kind::None;int x=0,y=0;bool held=false;};
 // A stop watched to its end: how far he went on after the let-go and when he stood
 // (moving: still walking when the watch gave up).
@@ -55,8 +42,11 @@ inline bool Cell(float x,float y,int& cx,int& cy) {
     if(!std::isfinite(x)||!std::isfinite(y)||x<.5f||y<.5f||x>=65534.5f||y>=65534.5f)return false;
     cx=int(std::lround(x));cy=int(std::lround(y));return true;
 }
-inline bool StopCell(float px,float py,float dx,float dy,int& cx,int& cy) {
-    return Cell(px+dx*StopAhead,py+dy*StopAhead,cx,cy);
+inline int MapClickType(Kind kind,bool held){return kind==Kind::Stop?6:held?1:0;}
+inline bool StopCell(float px,float py,int& cx,int& cy) {
+    // Native controller release uses the integer part of the current path coordinates.
+    if(!std::isfinite(px)||!std::isfinite(py)||px<0||py<0||px>=65536||py>=65536)return false;
+    cx=int(px);cy=int(py);return true;
 }
 
 class Walker {
@@ -85,7 +75,7 @@ public:
         }
         if(state==State::Walking) {   // let go, the menu gone or the hero lost: stop him now
             int x=0,y=0;
-            if(!in.world||!hero||!StopCell(in.px,in.py,dx,dy,x,y)){Reset();return out;}
+            if(!in.world||!hero||!StopCell(in.px,in.py,x,y)){Reset();return out;}
             out.click={Kind::Stop,x,y,false};
             // The stick still pushed (the menu closed under it): the game's own walk takes
             // him on from here, so the stop is not watched and never sent again.
@@ -105,7 +95,7 @@ public:
         sampleX=in.px;sampleY=in.py;sampleAt=in.now;
         if(moving&&repeats<MaxRepeats&&in.now-stopAt>=CheckMs) {
             int x=0,y=0;
-            if(StopCell(in.px,in.py,dx,dy,x,y)){out.click={Kind::Stop,x,y,false};out.repeated=true;}
+            if(StopCell(in.px,in.py,x,y)){out.click={Kind::Stop,x,y,false};out.repeated=true;}
             ++repeats;stopAt=in.now;
             return out;
         }
