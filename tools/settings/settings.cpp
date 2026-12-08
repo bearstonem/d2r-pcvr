@@ -196,8 +196,8 @@ std::vector<Item> g_items = {
     Only(kVr, Group(L"Status")),
     Status(L"d2rloader", L"D2RLoader"),
     // Download and install D2RLoader: shown while there is no D2RLoader.exe beside D2R.exe (D2RLoaderStatus).
-    Hide(Button(L"@run", L"d2rloader_get", L"Download and install D2RLoader 1.4.0",
-           L"Downloads D2RLoader 1.4.0-beta from d2rloader.net, checks it against the SHA-256 of the reviewed release and unpacks it "
+    Hide(Button(L"@run", L"d2rloader_get", L"Download and install D2RLoader 1.4.1",
+           L"Downloads D2RLoader 1.4.1-beta from its GitHub release, checks it against the SHA-256 of the reviewed release and unpacks it "
            L"into the game's folder, beside D2R.exe. The mod runs only under D2RLoader.")),
     Status(L"reshade", L"ReShade and the mod's effect"),
     // Install ReShade: shown while there is no ReShade64.dll beside D2R.exe (RefreshStatus).
@@ -2682,16 +2682,17 @@ void ShowUpdateRow(bool download, bool changelog) {
 // manual: the "Check for updates" button - asks even with [update] check=0.
 // ---------------------------------------------------------------------------
 // D2RLoader: its row on the Home page's Status, and the button that puts it in.
-// The mod runs under D2RLoader 1.4.0-beta (1.3.1-beta was taken down upstream on
-// 2026-12-02, issue #643). A player found its download refused by Edge and Chrome
-// (2026-10-08): the button fetches that very file from d2rloader.net (which sends
-// it on to the v1.4.0-beta GitHub release), checks it against the SHA-256 Setup
-// pins (steamvr/install.py LOADER_HASHES) and unpacks it beside D2R.exe - only
-// when the player clicks it.
-constexpr wchar_t kD2RLoaderHost[] = L"d2rloader.net";
-constexpr wchar_t kD2RLoaderPath[] = L"/downloads/D2RLoader-1.4.0-beta.zip";
-constexpr wchar_t kD2RLoaderZip[] = L"D2RLoader-1.4.0-beta.zip";
-constexpr char kD2RLoaderSha256[] = "a4f45cbf28b597874e802019162bb19b1a6d40336761a4c3bf6b0ce9d64c0c95";
+// The mod runs under D2RLoader 1.4.1-beta. A player found its download refused by
+// Edge and Chrome (2026-10-08): the button fetches that very file from its GitHub
+// release, checks it against the SHA-256 Setup pins (steamvr/install.py
+// LOADER_HASHES) and unpacks it beside D2R.exe - only when the player clicks it.
+// Not from d2rloader.net: its address for a version sends on to the newest
+// release, so each D2RLoader release failed the check (1.3.1 on 2026-12-02,
+// issue #643; 1.4.0 on 2026-12-07).
+constexpr wchar_t kD2RLoaderHost[] = L"github.com";
+constexpr wchar_t kD2RLoaderPath[] = L"/D2RLoader/D2RLoader/releases/download/v1.4.1-beta/D2RLoader-1.4.1-beta.zip";
+constexpr wchar_t kD2RLoaderZip[] = L"D2RLoader-1.4.1-beta.zip";
+constexpr char kD2RLoaderSha256[] = "7c7bae39ca2be7a24afe8e968bbf6166c0e6c9152c9d68d8718988d9e4a3b03b";
 constexpr UINT WM_APP_D2RL = WM_APP + 2;
 std::atomic<bool> g_d2rlBusy{false};
 std::wstring g_d2rlError;   // the last try's failure, kept on the row until D2RLoader is there (UI thread)
@@ -2820,19 +2821,19 @@ void D2RLoaderThread(HWND wnd, std::wstring game) {
                 const int pct = total ? (int)((uint64_t)data.size() * 100 / total) : -1;
                 if (pct >= 0 && pct / 5 != shown / 5) {
                     shown = pct;
-                    PostD2RL(wnd, kUnknown, L"Downloading D2RLoader 1.4.0 from d2rloader.net... " + std::to_wstring(pct) + L"%", false);
+                    PostD2RL(wnd, kUnknown, L"Downloading D2RLoader 1.4.1... " + std::to_wstring(pct) + L"%", false);
                 }
             }
         }
         if (request) WinHttpCloseHandle(request);
         if (connect) WinHttpCloseHandle(connect);
         if (session) WinHttpCloseHandle(session);
-        if (!sent) { fail(L"Could not download D2RLoader from d2rloader.net (HTTP " + std::to_wstring(status) + L") - try again, or get it from the site"); return; }
+        if (!sent) { fail(L"Could not download D2RLoader from GitHub (HTTP " + std::to_wstring(status) + L") - try again, or get it from d2rloader.net"); return; }
         if (data.empty()) { fail(L"The download of D2RLoader broke off - try again"); return; }
     }
     std::string hex;
     if (!Sha256Hex(data, &hex) || hex != kD2RLoaderSha256) {
-        fail(L"The downloaded D2RLoader is not the file d2rloader.net publishes (SHA-256 differs) - nothing was installed");
+        fail(L"The downloaded D2RLoader is not the reviewed 1.4.1-beta release (SHA-256 differs) - nothing was installed");
         return;
     }
     wchar_t tmp[MAX_PATH];
@@ -2875,8 +2876,8 @@ void D2RLoaderThread(HWND wnd, std::wstring game) {
         return;
     }
     EnableGlobalExtensions(game);
-    LogLine(L"d2rloader: 1.4.0-beta installed into " + game);
-    PostD2RL(wnd, kOk, L"D2RLoader 1.4.0 installed - start the game with D2RLoader.exe", true);
+    LogLine(L"d2rloader: 1.4.1-beta installed into " + game);
+    PostD2RL(wnd, kOk, L"D2RLoader 1.4.1 installed - start the game with D2RLoader.exe", true);
 }
 
 // ---- Install ReShade (Home > Status): reshade.me's current setup with add-on support,
@@ -3025,7 +3026,7 @@ void StartD2RLoaderInstall() {
     }
     if (g_d2rlBusy.exchange(true)) return;
     if (Item* b = FindItem(L"@run", L"d2rloader_get")) EnableWindow(b->ctl, FALSE);
-    SetStatus(L"d2rloader", kUnknown, L"Downloading D2RLoader 1.4.0 from d2rloader.net...");
+    SetStatus(L"d2rloader", kUnknown, L"Downloading D2RLoader 1.4.1...");
     try {
         std::thread(D2RLoaderThread, g_main, GameFolder()).detach();
     } catch (const std::exception&) {
