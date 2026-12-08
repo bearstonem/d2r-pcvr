@@ -478,6 +478,23 @@ constexpr DualSite DualSites[]={
     {FrenzyAfterRva,FrenzyAfterEntrySig,sizeof FrenzyAfterEntrySig},{FrenzyAfter2Rva,FrenzyAfter2EntrySig,sizeof FrenzyAfter2EntrySig},
     {FrenzyLandedRva,FrenzyLandedEntrySig,sizeof FrenzyLandedEntrySig},{FrenzyStateRva,FrenzyStateEntrySig,sizeof FrenzyStateEntrySig}};
 constexpr uintptr_t RowHitClassOffset=0x24d;
+// The Assassin's martial arts (strike_skills.h, 2026-12-08), found by their code in the D2R
+// 3.4.95041 image (build-frame\re), which keeps the RVAs above: do 34 570A70 (target 48FE20,
+// the to-hit roll 44B720, the damage 44B600 with the row's +0x24D or 0x80, a charge 56DAE0
+// on a landed hit, then 44B2B0); do 35 570650 (the claw from the used skill's +0x24 count,
+// unit flag 0x40 by 34E790, then do 34); do 46 56FB50 (Dragon Claw: its combat 572BD0, the
+// charges 56C3E0, 44B2B0); do 50 570000 (the charges, then fire mastery, stat 329, as area
+// fire around the target); start 27 571F40 (the kick's attack rate 434290, its to-hit roll
+// 44B720 and damage 44B600). Starts 23 and 25 are one function in D2R, 571F10: the used skill
+// (34BA40), its +0x24 claw count back to 0, no target or range check (read from the live table
+// in the owner's run of 2026-12-08, then found at that address in the image). Their table entries
+// are compared as the others' are.
+constexpr uint8_t St23Sig[EntrySig]={0x48,0x83,0xec,0x28,0x48,0x8b,0xca,0xe8,0x24,0x9b};
+constexpr uint8_t St27Sig[EntrySig]={0x40,0x55,0x53,0x56,0x57,0x41,0x55,0x41,0x56,0x48};
+constexpr uint8_t Do34Sig[EntrySig]={0x40,0x55,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56};
+constexpr uint8_t Do35Sig[EntrySig]={0x48,0x89,0x5c,0x24,0x20,0x41,0x54,0x41,0x56,0x41};
+constexpr uint8_t Do46Sig[EntrySig]={0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x6c,0x24,0x10};
+constexpr uint8_t Do50Sig[EntrySig]={0x40,0x55,0x53,0x56,0x57,0x41,0x54,0x41,0x55,0x41};
 struct StrikeNative {const char* name;int skill,start,action;uint64_t startRva,actionRva;const uint8_t* startSig;const uint8_t* actionSig;};
 constexpr StrikeNative StrikeNatives[]={
     {"Maul",framevr::strikeskills::Maul,56,120,0x5779e0,0x576160,St56Sig,Do120Sig},
@@ -501,6 +518,14 @@ constexpr StrikeNative StrikeNatives[]={
     {"Poison Dagger",framevr::strikeskills::PoisonDagger,16,32,0x5601a0,0x55cc50,St16Sig,Do32Sig},
     {"Double Swing",framevr::strikeskills::DoubleSwing,68,70,0x569b20,0x5678b0,St68Sig,Do70Sig},
     {"Frenzy",framevr::strikeskills::Frenzy,67,9,0x569c30,0x567e80,St67Sig,Do9Sig},
+    {"Tiger Strike",framevr::strikeskills::TigerStrike,23,34,0x571f10,0x570a70,St23Sig,Do34Sig},
+    {"Cobra Strike",framevr::strikeskills::CobraStrike,23,34,0x571f10,0x570a70,St23Sig,Do34Sig},
+    {"Phoenix Strike",framevr::strikeskills::PhoenixStrike,23,34,0x571f10,0x570a70,St23Sig,Do34Sig},
+    {"Fists of Fire",framevr::strikeskills::FistsOfFire,23,35,0x571f10,0x570650,St23Sig,Do35Sig},
+    {"Claws of Thunder",framevr::strikeskills::ClawsOfThunder,23,35,0x571f10,0x570650,St23Sig,Do35Sig},
+    {"Blades of Ice",framevr::strikeskills::BladesOfIce,23,35,0x571f10,0x570650,St23Sig,Do35Sig},
+    {"Dragon Claw",framevr::strikeskills::DragonClaw,25,46,0x571f10,0x56fb50,St23Sig,Do46Sig},
+    {"Dragon Tail",framevr::strikeskills::DragonTail,27,50,0x571f40,0x570000,St27Sig,Do50Sig},
 };
 std::atomic<bool> strikeReady{false};
 std::array<bool,std::size(StrikeNatives)> strikeVerified{};
@@ -672,6 +697,10 @@ bool StrikeSkillVerified(int skill) {
     for(size_t i=0;i<std::size(StrikeNatives);++i)if(StrikeNatives[i].skill==skill)return strikeVerified[i];
     return false;
 }
+const StrikeNative* Native(int skill) {
+    for(const auto& n:StrikeNatives)if(n.skill==skill)return &n;
+    return nullptr;
+}
 void InstallStrikes() {
     if(strikeReady.load())return;
     using namespace spellvr::native;
@@ -693,12 +722,12 @@ void InstallStrikes() {
             d2rsig::Check(n.actionRva,n.actionSig,EntrySig);
         if(n.action==13)strikeVerified[i]=strikeVerified[i]&&d2rsig::Check(Do13TargetRva,Do13TargetSig,sizeof Do13TargetSig)&&
             d2rsig::Check(Do13CountRva,Do13CountSig,sizeof Do13CountSig)&&d2rsig::Check(Do13PaceRva,Do13PaceSig,sizeof Do13PaceSig);
-        if(framevr::strikeskills::DualStrike(n.skill))
+        if(n.skill==framevr::strikeskills::DoubleSwing||n.skill==framevr::strikeskills::Frenzy)
             for(const auto& site:DualSites)strikeVerified[i]=strikeVerified[i]&&d2rsig::Check(site.rva,site.bytes,site.size);
         verified+=strikeVerified[i];
     }
     strikeReady=true;
-    char line[800];int used=snprintf(line,sizeof line,"Frame melee skills: native use check, server start and do dispatch verified; %u of %zu strike skills ready (",
+    char line[1200];int used=snprintf(line,sizeof line,"Frame melee skills: native use check, server start and do dispatch verified; %u of %zu strike skills ready (",
         verified,std::size(StrikeNatives));
     for(size_t i=0;i<std::size(StrikeNatives)&&used>0&&size_t(used)<sizeof line;++i)
         used+=snprintf(line+used,sizeof line-size_t(used),"%s%s %d",i?", ":"",StrikeNatives[i].name,int(strikeVerified[i]));
@@ -735,7 +764,14 @@ enum class StrikeOutcome {Basic,Cast,StartRefused};
 // One blade's hit of Double Swing or Frenzy on `target` (the creature it struck), with the
 // skill already the used skill and the blade's weapon scoped: what the do function runs after
 // its target choice (DualSites). Game thread, inside the stroke's contact scope.
+// The Assassin's claw skills (ClawDual): each hit is the skill's own do function (35 or 46),
+// which strikes GetTargetUnit - the creature this claw struck (Target, contact.skill) - with
+// the scoped claw; called directly, as the native sequence's second hit, so hit 2 pays nothing.
 void DualHit(uintptr_t game,uintptr_t player,int skill,int level,uintptr_t row,uintptr_t node,uintptr_t target) {
+    if(framevr::strikeskills::ClawDual(skill)) {
+        if(const auto* n=Native(skill))reinterpret_cast<int(*)(uintptr_t,uintptr_t,int,int)>(d2rsig::Addr(n->actionRva))(game,player,skill,level);
+        return;
+    }
     if(skill==framevr::strikeskills::DoubleSwing) {
         uint8_t hitClass=0;
         if(!Read(row+RowHitClassOffset,hitClass)||!hitClass)hitClass=0x80;
@@ -912,7 +948,8 @@ uint32_t ArmCycle(uintptr_t player,uintptr_t weapon,int body,uint64_t session,ui
     const int frames=framevr::attackspeed::DualFrames(classId,framevr::attackspeed::Weapon(weaponClass[body]),ias,attackRate,wsm[body],wsm[body^1]);
     const uint32_t cycle=framevr::attackspeed::Milliseconds(frames);
     if(cast)*cast=castSkill<0?0:framevr::attackspeed::Milliseconds(framevr::attackspeed::DualSequenceFrames(ias,attackRate,wsm[body],wsm[body^1],
-                                                                       castSkill==framevr::strikeskills::DoubleSwing));
+                                                                       castSkill==framevr::strikeskills::DoubleSwing,
+        framevr::strikeskills::ClawDual(castSkill)?framevr::attackspeed::ClawSequence:framevr::attackspeed::DualSequence));
     static int told[2][5]={{-1,-1,-1,-1,-1},{-1,-1,-1,-1,-1}};
     const int now[5]={ias,attackRate,wsm[body],wsm[body^1],frames};
     if(!std::equal(now,now+5,told[body])) {
@@ -971,7 +1008,7 @@ uint32_t DualCycle(uintptr_t player,const framevr::dualwield::Equipment& weapons
     if(beat&&(told[0]!=arm[0]||told[1]!=arm[1]||told[2]!=beat||told[3]!=castBeat)) {
         told[0]=arm[0];told[1]=arm[1];told[2]=beat;told[3]=castBeat;
         char line[260];snprintf(line,sizeof line,"Frame dual wield beat: right blade %u ms, left blade %u ms -> shared beat %u ms (their average, either blade); "
-            "%s cast %u ms",arm[0],arm[1],beat,castSkill==framevr::strikeskills::Frenzy?"Frenzy":castSkill==framevr::strikeskills::DoubleSwing?"Double Swing":"no dual skill",castBeat);
+            "%s cast %u ms",arm[0],arm[1],beat,castSkill>=0&&Native(castSkill)?Native(castSkill)->name:"no dual skill",castBeat);
         framevr::logging::Write(line);
     }
     return beat;
@@ -1128,7 +1165,7 @@ void ResolveContacts(const Request* batch,size_t n,const Server& local,uintptr_t
                             const int castSkill=framevr::strikeskills::DualStrike(r.sample.strikeSkill)?r.sample.strikeSkill:-1;
                             if(const uint32_t beat=DualCycle(player,r.sample.weapons,hand,r.session,r.sweep.stroke,castSkill,&castBeat))handCycle=beat;
                         }
-                        // Double Swing or Frenzy armed on this blade: the beat is the skill's cast (both weapons'
+                        // A dual strike skill (Double Swing, Frenzy, the Assassin's claw duals) armed on this blade: the beat is the skill's cast (both weapons'
                         // swings, timed on the right-arm weapon), not one basic swing; unread, the basic beat stands.
                         if(dual&&framevr::strikeskills::DualStrike(r.sample.strikeSkill)&&castBeat)handCycle=castBeat;
                         if(dualCast.Forfeit(r.session,r.at))++dualForfeited;   // the last cast's beat ended without hit 2
@@ -1240,7 +1277,9 @@ void ResolveContacts(const Request* batch,size_t n,const Server& local,uintptr_t
                             // Concentrate, Berserk; Skills.txt weapsel 0) swings the primary weapon - the
                             // rendered right one, composite slot 5 - whichever blade struck. The left blade's
                             // basic attack stays its own weapon's. No primary: the cast falls back to it.
-                            // Double Swing and Frenzy swing the blade that struck (Cal, 2026-11-03).
+                            // Double Swing and Frenzy swing the blade that struck (Cal, 2026-11-03), and the
+                            // Assassin's claw duals the claw that struck (2026-12-08); Tiger, Cobra and
+                            // Phoenix Strike (weapsel 0) the primary claw.
                             const bool dualSkill=framevr::strikeskills::DualStrike(strikeSkill);
                             const uintptr_t primary=dual&&!dualSkill?meleeweapon::Select(player,0,r.sample.weapons):weapon;
                             if(dual&&!dualSkill)++(primary?strikePrimary:strikePrimaryMissing);

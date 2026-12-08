@@ -1501,8 +1501,9 @@ Assassins with two claws also support independent left/right physical swings
 and thrusts; see
 [physical dual wield](../docs/BARBARIAN_DUAL_WIELD.md). Physical shield blocks
 and parries are below; other classes' off-hand weapon strikes remain future work.
-Dual-claw contacts are basic attacks, not automatic Dragon Claw or charge-up
-skill casts. Release both triggers for independent left/right physical contacts.
+Dual-claw contacts are basic attacks unless a trigger holds a martial art: the
+charge-ups and Dragon Claw or Dragon Tail cast on a landed claw strike (Melee
+skill strikes, below). Release both triggers for independent left/right physical contacts.
 
 Physical weapon contacts also break attackable pots, urns, baskets and barrels
 in either melee mode, including with either Barbarian weapon or Assassin claw.
@@ -1638,7 +1639,8 @@ and trigger/button melee were:
     throws and skill hits count whole. Checked at start (`Frame stroke share:`).
   - **Melee skill strikes** (CONTROLS.md): a hand armed with a strike skill
     (the Druid's Maul, Feral Rage, Rabies, Fire Claws, Hunger and Fury; Bash, Stun, Concentrate, Berserk, Sacrifice, Vengeance, Conversion, Zeal,
-    Power Strike, Impale, Charged Strike, Lightning Strike and Poison Dagger) casts it natively on a full-cycle stroke's first landed
+    Power Strike, Impale, Charged Strike, Lightning Strike and Poison Dagger; the Assassin's Tiger Strike, Cobra Strike, Phoenix Strike
+    and Dragon Tail) casts it natively on a full-cycle stroke's first landed
     contact, inside that contact's scaling and on-hit gate; every other contact
     stays a basic attack. Classic casts on every paced contact. Dual wielding
     (2026-10-30), the cast swings the primary weapon (the rendered right one)
@@ -1668,6 +1670,19 @@ and trigger/button melee were:
     so it never times a swing. `melee_trace` tags the
     hits `cast 1/2` and `cast 2/2`; developer builds log `Frame dual strikes:`
     (casts, hit 2 by the other blade, forfeited, not run).
+  - **The Assassin's claw duals** (2026-12-08; `strike_skills.h` `ClawDual`):
+    Fists of Fire, Claws of Thunder, Blades of Ice and Dragon Claw run the
+    two-claw Dragon Claw sequence natively (seqnum 16, a hit with each claw).
+    With two claws they are dual strike skills as above: hit 1 is the cast,
+    hit 2 the other claw's next landed contact in the beat, each the skill's
+    own do function (35 or 46) called on the creature that claw struck, with
+    that claw. The beat is the 16-frame claw sequence (`attack_speed.h`
+    `ClawSequence`, not measured natively yet). With one claw a cast is one
+    hit. The charge-ups add a charge on each landed hit (up to 3); Dragon Claw
+    and Dragon Tail release them. Starts 23 and 25 are one function in D2R
+    (the used skill's claw count back to 0, no target check), compared as the
+    other entries are. Owner's headset test 2026-12-08: charges build, Dragon
+    Claw hits with both claws.
   - **Fury and Zeal** (Cal, 2026-10-25; replaces the swing flurry; rev2
     without the native mode, which rooted the hero): the casting stroke runs
     the skill's start and one do 13 hit (count 1) on the struck creature.
