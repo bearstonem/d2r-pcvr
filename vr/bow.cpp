@@ -27,6 +27,7 @@
 #include "sigscan.h"
 #include "unit_stats.h"
 #include "memory.h"
+#include "monster_immunity.h"
 #include "logging.h"
 #include "../shared/d2r_vr_state.h"
 #include "../steamvr/transport.h"
@@ -36,7 +37,6 @@
 #include "../steamvr/spell_aim_assist.h"
 #include "../steamvr/holy_bolt.h"
 namespace gamestate {uint64_t LocalPlayer();bool MenuOpen();uint32_t HandsKey();uint32_t WeaponSet();uint32_t WeaponType();framevr::dualwield::Equipment MeleeEquipment();}
-namespace worldobj {bool MonsterPosition(uint32_t id,float out[3]);}
 namespace bowvr {
 namespace {
 using namespace framevr::bowflight;
@@ -253,7 +253,7 @@ bool MoveSpell(Arrow& a,Vec point) {
 }
 Vec Ground(uintptr_t unit,const Shot& shot,Vec serverGrid) {
     uint32_t id=0;float rendered[3]{};
-    const bool known=Read(unit+8,id)&&worldobj::MonsterPosition(id,rendered);
+    const bool known=Read(unit+8,id)&&monsterimmunity::ReadPosition(id,rendered);
     return MonsterGround(shot,serverGrid,known,{rendered[0],rendered[1],rendered[2]});
 }
 bool Body(uintptr_t unit,uint32_t classId,const Shot& shot,Vec& bottom,Vec& top,float& radius,const Vec* ground=nullptr) {
@@ -394,7 +394,7 @@ int Fly(uintptr_t game,uintptr_t unit) {
         // The largest capsule radius below is <2m. Reject distant units
         // before any monster-table lookup or detailed intersection work.
         // Resolve once per monster/server tick, shared by every arrow in a fan.
-        if(!c.resolved){float p[3]{};c.known=worldobj::MonsterPosition(c.id,p);c.rendered={p[0],p[1],p[2]};c.resolved=true;}
+        if(!c.resolved){float p[3]{};c.known=monsterimmunity::ReadPosition(c.id,p);c.rendered={p[0],p[1],p[2]};c.resolved=true;}
         const auto ground=MonsterGround(a.flight.shot,c.position,c.known,c.rendered);
         const bool nearby=ground.x>=std::min(from.x,to.x)-2&&
             ground.x<=std::max(from.x,to.x)+2&&ground.z>=std::min(from.z,to.z)-2&&ground.z<=std::max(from.z,to.z)+2;
