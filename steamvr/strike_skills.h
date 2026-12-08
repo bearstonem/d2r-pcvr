@@ -37,14 +37,15 @@ inline constexpr int TigerStrike=254,FistsOfFire=259,DragonClaw=260,CobraStrike=
 // weapons once a cast: dual strike skills (DualCast below, Cal 2026-11-03).
 // The Assassin's martial arts (owner 2026-12-08, a player's request), D2MOO
 // SkillAss.cpp for the logic, D2R 3.4.95041's code for its own changes:
-//  - Charge-ups, start 23 (a target in melee range). Tiger Strike, Cobra Strike
+//  - Charge-ups, start 23 (in D2R the used skill's claw count back to 0, no
+//    target check; the same function as start 25). Tiger Strike, Cobra Strike
 //    and Phoenix Strike (Skills.txt "Royal Strike") do 34: its own to-hit roll,
 //    the damage and, on a landed hit, one more charge (up to 3); one hit a cast
 //    with the primary claw (weapsel 0). Fists of Fire, Claws of Thunder and
 //    Blades of Ice do 35: picks the claw (in D2R from a count on the used skill,
 //    +0x24, not the attack frame), then do 34.
 //  - Finishers, which release the charges on the creature they hit: Dragon Claw
-//    start 25 (a target), do 46 (one claw's hit, its own to-hit roll), and Dragon
+//    start 25, do 46 (one claw's hit, its own to-hit roll), and Dragon
 //    Tail start 27 (the kick's to-hit roll and damage; a miss refuses the cast),
 //    do 50 (the charges, then the fire burst around the creature).
 // With a claw in each hand Fists of Fire, Claws of Thunder, Blades of Ice and

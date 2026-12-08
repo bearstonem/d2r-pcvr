@@ -1679,8 +1679,10 @@ and trigger/button melee were:
     that claw. The beat is the 16-frame claw sequence (`attack_speed.h`
     `ClawSequence`, not measured natively yet). With one claw a cast is one
     hit. The charge-ups add a charge on each landed hit (up to 3); Dragon Claw
-    and Dragon Tail release them. Starts 23 and 25 are read from the live
-    table and logged (`Frame melee skills: start 23 read live`) until pinned.
+    and Dragon Tail release them. Starts 23 and 25 are one function in D2R
+    (the used skill's claw count back to 0, no target check), compared as the
+    other entries are. Owner's headset test 2026-12-08: charges build, Dragon
+    Claw hits with both claws.
   - **Fury and Zeal** (Cal, 2026-10-25; replaces the swing flurry; rev2
     without the native mode, which rooted the hero): the casting stroke runs
     the skill's start and one do 13 hit (count 1) on the struck creature.

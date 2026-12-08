@@ -485,11 +485,11 @@ constexpr uintptr_t RowHitClassOffset=0x24d;
 // unit flag 0x40 by 34E790, then do 34); do 46 56FB50 (Dragon Claw: its combat 572BD0, the
 // charges 56C3E0, 44B2B0); do 50 570000 (the charges, then fire mastery, stat 329, as area
 // fire around the target); start 27 571F40 (the kick's attack rate 434290, its to-hit roll
-// 44B720 and damage 44B600). Their table entries are compared as the others' are.
-// Starts 23 (a target in melee range) and 25 (a target) were not found by their code: their
-// entries are taken from the live table when they point into the game's code (LiveStart),
-// and logged with their first bytes to be pinned.
-constexpr uint64_t LiveStart=~0ull;
+// 44B720 and damage 44B600). Starts 23 and 25 are one function in D2R, 571F10: the used skill
+// (34BA40), its +0x24 claw count back to 0, no target or range check (read from the live table
+// in the owner's run of 2026-12-08, then found at that address in the image). Their table entries
+// are compared as the others' are.
+constexpr uint8_t St23Sig[EntrySig]={0x48,0x83,0xec,0x28,0x48,0x8b,0xca,0xe8,0x24,0x9b};
 constexpr uint8_t St27Sig[EntrySig]={0x40,0x55,0x53,0x56,0x57,0x41,0x55,0x41,0x56,0x48};
 constexpr uint8_t Do34Sig[EntrySig]={0x40,0x55,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56};
 constexpr uint8_t Do35Sig[EntrySig]={0x48,0x89,0x5c,0x24,0x20,0x41,0x54,0x41,0x56,0x41};
@@ -518,13 +518,13 @@ constexpr StrikeNative StrikeNatives[]={
     {"Poison Dagger",framevr::strikeskills::PoisonDagger,16,32,0x5601a0,0x55cc50,St16Sig,Do32Sig},
     {"Double Swing",framevr::strikeskills::DoubleSwing,68,70,0x569b20,0x5678b0,St68Sig,Do70Sig},
     {"Frenzy",framevr::strikeskills::Frenzy,67,9,0x569c30,0x567e80,St67Sig,Do9Sig},
-    {"Tiger Strike",framevr::strikeskills::TigerStrike,23,34,LiveStart,0x570a70,nullptr,Do34Sig},
-    {"Cobra Strike",framevr::strikeskills::CobraStrike,23,34,LiveStart,0x570a70,nullptr,Do34Sig},
-    {"Phoenix Strike",framevr::strikeskills::PhoenixStrike,23,34,LiveStart,0x570a70,nullptr,Do34Sig},
-    {"Fists of Fire",framevr::strikeskills::FistsOfFire,23,35,LiveStart,0x570650,nullptr,Do35Sig},
-    {"Claws of Thunder",framevr::strikeskills::ClawsOfThunder,23,35,LiveStart,0x570650,nullptr,Do35Sig},
-    {"Blades of Ice",framevr::strikeskills::BladesOfIce,23,35,LiveStart,0x570650,nullptr,Do35Sig},
-    {"Dragon Claw",framevr::strikeskills::DragonClaw,25,46,LiveStart,0x56fb50,nullptr,Do46Sig},
+    {"Tiger Strike",framevr::strikeskills::TigerStrike,23,34,0x571f10,0x570a70,St23Sig,Do34Sig},
+    {"Cobra Strike",framevr::strikeskills::CobraStrike,23,34,0x571f10,0x570a70,St23Sig,Do34Sig},
+    {"Phoenix Strike",framevr::strikeskills::PhoenixStrike,23,34,0x571f10,0x570a70,St23Sig,Do34Sig},
+    {"Fists of Fire",framevr::strikeskills::FistsOfFire,23,35,0x571f10,0x570650,St23Sig,Do35Sig},
+    {"Claws of Thunder",framevr::strikeskills::ClawsOfThunder,23,35,0x571f10,0x570650,St23Sig,Do35Sig},
+    {"Blades of Ice",framevr::strikeskills::BladesOfIce,23,35,0x571f10,0x570650,St23Sig,Do35Sig},
+    {"Dragon Claw",framevr::strikeskills::DragonClaw,25,46,0x571f10,0x56fb50,St23Sig,Do46Sig},
     {"Dragon Tail",framevr::strikeskills::DragonTail,27,50,0x571f40,0x570000,St27Sig,Do50Sig},
 };
 std::atomic<bool> strikeReady{false};
@@ -701,22 +701,6 @@ const StrikeNative* Native(int skill) {
     for(const auto& n:StrikeNatives)if(n.skill==skill)return &n;
     return nullptr;
 }
-// A LiveStart table entry: inside the game's code (its first executable section, .text).
-uintptr_t gameBase=0,codeLow=0,codeHigh=0;
-bool InGameCode(uintptr_t p) {
-    if(!codeLow) {
-        const auto base=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-        IMAGE_DOS_HEADER dos{};IMAGE_NT_HEADERS64 nt{};
-        if(!base||!Read(base,dos)||dos.e_magic!=IMAGE_DOS_SIGNATURE||!Read(base+uintptr_t(dos.e_lfanew),nt)||nt.Signature!=IMAGE_NT_SIGNATURE)return false;
-        const uintptr_t sections=base+uintptr_t(dos.e_lfanew)+offsetof(IMAGE_NT_HEADERS64,OptionalHeader)+nt.FileHeader.SizeOfOptionalHeader;
-        for(unsigned k=0;k<nt.FileHeader.NumberOfSections&&!codeLow;++k) {
-            IMAGE_SECTION_HEADER s{};
-            if(Read(sections+k*sizeof s,s)&&(s.Characteristics&IMAGE_SCN_MEM_EXECUTE)&&s.Misc.VirtualSize)
-                {gameBase=base;codeLow=base+s.VirtualAddress;codeHigh=codeLow+s.Misc.VirtualSize;}
-        }
-    }
-    return codeLow&&p>=codeLow&&p<codeHigh;
-}
 void InstallStrikes() {
     if(strikeReady.load())return;
     using namespace spellvr::native;
@@ -730,14 +714,10 @@ void InstallStrikes() {
         return;
     }
     unsigned verified=0;
-    struct LiveSeen {int start=-1;uintptr_t at=0;} live[2];
     for(size_t i=0;i<std::size(StrikeNatives);++i) {
         const auto& n=StrikeNatives[i];uintptr_t start=0,action=0;
         const bool startOk=Read(d2rsig::Addr(StartFunctionsRva+uint64_t(n.start)*8),start)&&
-            (n.startRva==LiveStart?InGameCode(start):
-             n.startRva?start==d2rsig::Addr(n.startRva)&&d2rsig::Check(n.startRva,n.startSig,EntrySig):start==0);
-        if(n.startRva==LiveStart)
-            for(auto& seen:live)if(seen.start==n.start||seen.start<0){seen={n.start,start};break;}
+            (n.startRva?start==d2rsig::Addr(n.startRva)&&d2rsig::Check(n.startRva,n.startSig,EntrySig):start==0);
         strikeVerified[i]=startOk&&Read(d2rsig::Addr(DoFunctionsRva+uint64_t(n.action)*8),action)&&action==d2rsig::Addr(n.actionRva)&&
             d2rsig::Check(n.actionRva,n.actionSig,EntrySig);
         if(n.action==13)strikeVerified[i]=strikeVerified[i]&&d2rsig::Check(Do13TargetRva,Do13TargetSig,sizeof Do13TargetSig)&&
@@ -745,14 +725,6 @@ void InstallStrikes() {
         if(n.skill==framevr::strikeskills::DoubleSwing||n.skill==framevr::strikeskills::Frenzy)
             for(const auto& site:DualSites)strikeVerified[i]=strikeVerified[i]&&d2rsig::Check(site.rva,site.bytes,site.size);
         verified+=strikeVerified[i];
-    }
-    for(const auto& seen:live) {   // for pinning them later (LiveStart)
-        if(seen.start<0)continue;
-        uint8_t bytes[16]{};const bool code=InGameCode(seen.at)&&Read(seen.at,bytes);
-        char text[200];int at=snprintf(text,sizeof text,"Frame melee skills: start %d read live: %s RVA 0x%llx",seen.start,code?"in the game's code at":"NOT in the game's code,",
-            static_cast<unsigned long long>(seen.at-(code?gameBase:0)));
-        for(size_t b=0;code&&b<sizeof bytes&&at>0&&size_t(at)+4<sizeof text;++b)at+=snprintf(text+at,sizeof text-size_t(at),"%s%02x",b?" ":", bytes ",bytes[b]);
-        framevr::logging::Write(text);
     }
     strikeReady=true;
     char line[1200];int used=snprintf(line,sizeof line,"Frame melee skills: native use check, server start and do dispatch verified; %u of %zu strike skills ready (",

@@ -688,7 +688,10 @@ animation. So far:
   Dragon Claw strike once with each claw a cast, as Double Swing does:
   the claw that lands first casts it, and your other claw's next hit before
   the cast's beat ends is its second hit, for no more mana. With one claw each
-  cast is one hit.
+  cast is one hit. Your charges show as the game's own spinning stars around
+  you; **VR Settings > Effects > Armor > Assassin charges > Orbs** shows them
+  instead as small coloured orbs circling your forearms, one to three for each
+  charge-up.
 
 A weapon's left-trigger skill rides the left weapon of a dual-wield pair.
 Skills that hit several times a cast with their own native sequence (Jab,
