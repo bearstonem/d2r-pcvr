@@ -188,8 +188,15 @@ void InstallTooltips() {
 constexpr uint64_t ActivityRva=0x13b480;
 constexpr uint8_t ActivitySig[]={0x48,0x83,0xec,0x48,0xe8,0xf7,0xc8,0xf3,0xff,0x84,0xc0,0x0f,0x85,0xc2,0x01,0x00,0x00,
     0xe8,0x7a,0xc9,0xf3,0xff,0x84,0xc0,0x0f,0x84,0xb5,0x01,0x00,0x00};
+// Inside it, the KB/M request: xor ecx,ecx (method 0); call; then the pads' loop. Only checked, never patched. The
+// call's target is not compared: the game's is RequestRva (3F C0 70 00), and D2RLoader 1.4.1 points it at its own
+// relay in the game image (its touch fix keeps the controller UI). Then this check failed, the adapter never became
+// ready and each laser click switched the game to KB/M, closing the tabbed menu (owner 2026-12-08). OnActivity
+// returns before this call while the laser holds the controller layout, the loader's relay included.
 constexpr uint64_t ActivityRequestRva=0x13b5ea;
-constexpr uint8_t ActivityRequestSig[]={0x33,0xc9,0xe8,0x3f,0xc0,0x70,0x00,0x48,0x8d,0xbb,0x40,0x0e,0x00,0x00,0x0f,0xb6,0xf0};
+constexpr uint8_t ActivityRequestSig[]={0x33,0xc9,0xe8};
+constexpr uint64_t ActivityRequestAfterRva=ActivityRequestRva+7;
+constexpr uint8_t ActivityRequestAfterSig[]={0x48,0x8d,0xbb,0x40,0x0e,0x00,0x00,0x0f,0xb6,0xf0};
 // The shared mode request forwards (manager,method) to the native transition;
 // method=0 is KB/M, method=1 controller. Keep real controller requests intact.
 constexpr uint64_t RequestRva=0x847630;
@@ -417,7 +424,8 @@ void Install() {
     InstallCanvasSize();
     if(ready.load()){InstallTooltips();return;}
     if((!controllerIn&&!d2rsig::Check(ControllerRva,ControllerSig,sizeof ControllerSig))||
-       !d2rsig::Check(ActivityRequestRva,ActivityRequestSig,sizeof ActivityRequestSig))return;
+       !d2rsig::Check(ActivityRequestRva,ActivityRequestSig,sizeof ActivityRequestSig)||
+       !d2rsig::Check(ActivityRequestAfterRva,ActivityRequestAfterSig,sizeof ActivityRequestAfterSig))return;
     // Validate every entry point before changing any of them. Partial installs
     // pass through until all callbacks and the layout guard are ready.
     if((!activityIn&&!d2rsig::Check(ActivityRva,ActivitySig,sizeof ActivitySig))||
@@ -446,5 +454,15 @@ void Install() {
         complete&=pointerIn[i];
     }
     if(complete){ready.store(true,std::memory_order_release);framevr::logging::Write("Frame panels: controller layout retained; exact laser focus without controller cursor snapping and event consumption installed");InstallTooltips();}
+    else {   // every address checked out but a hook did not go in (a loader refusing a hook over its own): say which, once
+        static std::atomic<bool> told{false};
+        if(!told.exchange(true)) {
+            char line[200];
+            std::snprintf(line,sizeof line,"Frame panels: laser adapter NOT ready - hooks in: activity %d request %d controller %d dispatch %d (listener %d) focus %d snap %d pointers %d%d%d%d%d%d",
+                activityIn,requestIn,controllerIn,dispatchIn,int(dispatchByListener.load()),focusIn,cursorSnapIn,
+                pointerIn[0],pointerIn[1],pointerIn[2],pointerIn[3],pointerIn[4],pointerIn[5]);
+            framevr::logging::Write(line);
+        }
+    }
 }
 }
