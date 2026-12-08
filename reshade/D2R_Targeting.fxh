@@ -117,6 +117,8 @@ float FacingUp(float2 uv, int eye, float3 p, float stepPx)
     const float len = length(n);
     return (ok1 * ok2 > 0.0 && len > 1e-6) ? abs(n.y) / len : 1.0;
 }
+#include "D2R_GripSurface.fxh"
+
 // The landing circles' look: Jeff's tuned values from the DEV window, 2026-10-20.
 // Sizes are shares of the radius; strengths are 0..1. (Its height band,
 // RingFloorTol, comes from vrcam.)
@@ -167,12 +169,12 @@ float3 TeleportSigil(float3 c, float2 q, float r, float4 ring, float4 col, float
 }
 float3 RingTint(float3 c, float3 p, float4 ring, float fill, float4 col, float4 dir, float up)
 {
-    // Grip previews follow the visible floor at the target grid cell, including
-    // stairs/platforms above or below the hero. Other spell circles stay anchored.
+    // Grip previews are anchored to the depth ray hit, not a column through
+    // every surface sharing the same map cell.
     const bool terrainGrip = dir.w > 1.5;
-    if (ring.w <= 0.0 || (!terrainGrip && abs(p.y - ring.y) > RingFloorTol)) return c;
+    if (ring.w <= 0.0 || (abs(p.y - ring.y) > RingFloorTol)) return c;
     float2 q = p.xz - ring.xz;
-    if (terrainGrip) q -= (p.y - ring.y) * 1.22474487139; // coordinates::GroundShear, rendered height to grid
+    if (terrainGrip && up < .75) return c;
     if (dir.w > 0.5) return TeleportSigil(c, q, length(q) / max(col.w, 1e-3), ring, col, up);
     if (dir.z > 0.0) q -= dir.xy * clamp(dot(q, dir.xy), -dir.z, dir.z);
     const float r = length(q) / max(col.w, 1e-3);
@@ -468,13 +470,15 @@ float3 Outline(float2 uv, int eye)
     if (TeleOn) c = TelePillar(c, uv, eye, p, ok);
     if (ok <= 0.0) return c;
     if (RingOn) {
-        const float up = FacingUp(uv, eye, p, 3.0);   // two more depth taps, only while a circle shows
-        c = RingTint(c, p, RingPos0, RingFill0, RingCol0, RingDir0, up);
-        c = RingTint(c, p, RingPos1, RingFill1, RingCol1, RingDir1, up);
-        c = RingTint(c, p, RingPos2, RingFill2, RingCol2, RingDir2, up);
-        c = RingTint(c, p, RingPos3, RingFill3, RingCol3, RingDir3, up);
-        c = RingTint(c, p, RingPos4, RingFill4, RingCol4, RingDir4, up);
-        c = RingTint(c, p, RingPos5, RingFill5, RingCol5, RingDir5, up);
+        const float up = FacingUp(uv, eye, p, 3.0);
+        const bool grip = max(max(max(RingDir0.w,RingDir1.w),max(RingDir2.w,RingDir3.w)),max(RingDir4.w,RingDir5.w)) > 1.5;
+        const float gripUp = grip ? GripNormal(uv, eye, p).y : 0;   // two more depth taps, only while a circle shows
+        c = RingTint(c, p, RingPos0, RingFill0, RingCol0, RingDir0, RingDir0.w > 1.5 ? gripUp : up);
+        c = RingTint(c, p, RingPos1, RingFill1, RingCol1, RingDir1, RingDir1.w > 1.5 ? gripUp : up);
+        c = RingTint(c, p, RingPos2, RingFill2, RingCol2, RingDir2, RingDir2.w > 1.5 ? gripUp : up);
+        c = RingTint(c, p, RingPos3, RingFill3, RingCol3, RingDir3, RingDir3.w > 1.5 ? gripUp : up);
+        c = RingTint(c, p, RingPos4, RingFill4, RingCol4, RingDir4, RingDir4.w > 1.5 ? gripUp : up);
+        c = RingTint(c, p, RingPos5, RingFill5, RingCol5, RingDir5, RingDir5.w > 1.5 ? gripUp : up);
     }
     if (OutlineOn) c = OutlineTint(OutlineTint(c, uv, eye, p, OutlinePos, OutlineShape, OutlineColor), uv, eye, p, Outline2Pos, Outline2Shape, Outline2Color);
     return c;

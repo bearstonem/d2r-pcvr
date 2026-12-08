@@ -42,7 +42,7 @@ int main(){
     {
         using leather::BackCloses;
         Check(BackCloses(with({"UISwitcher","ControllerOverlay","PlayerInventoryExpansionLayout"})),"the inventory page: B may close the menu");
-        for(auto page:{"CharacterStatsPanel","AdvancedStatsPanel","SkillsTreePanel","QuestLogPanelExpansion"})
+        for(auto page:{"CharacterStatsPanel","AdvancedStatsPanel","SkillsTreePanel","QuestLogPanelExpansion","HirelingInventoryPanel","MercenaryInventoryLayout"})
             Check(BackCloses(with({"UISwitcher","ControllerOverlay",page})),"every page of the tabbed menu");
         Check(!BackCloses(hud)&&!BackCloses(with({"PlayerInventoryExpansionLayout"})),"no tabbed menu, nothing to close");
         for(auto own:{"HoradricCubeLayout","DropGoldModal","GoldTransferPanel","QuantityPanel","ConfirmationPanel","PauseLayout","SettingsPanel","SkillSelect","SomeNewPopup"})

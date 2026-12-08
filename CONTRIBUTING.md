@@ -146,6 +146,10 @@ main and copies the built DLL misses all of that. So:
     --preserve-settings`, so calibration, settings and saves stay. It asks first.
   - `Sync-Dev.cmd --mark-current` records the generation for a game folder brought
     up to date by hand, only when every requirement of that generation checks out.
+  - Sync-Dev checks a generation whole only when `steamvr/dev_sync.py` lists it
+    in `VERIFIABLE`. For any other generation `--mark-current` refuses and
+    `--apply` runs `install.py`. When you bump, list the new generation there
+    only if Sync-Dev can check everything it needs.
 - After pulling main, run `Sync-Dev.cmd` before testing in the headset.
 
 ## Files, licensing and player data
