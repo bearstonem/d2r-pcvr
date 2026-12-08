@@ -78,9 +78,12 @@ framevr::panels::ItemTooltipHover itemHover;
 framevr::panels::WorldInputMode worldInput;
 using Activity=bool(*)(void*);
 using Request=bool(*)(int);
+using Transition=bool(*)(void*,int);
 using Controller=bool(*)();
 Activity originalActivity=nullptr;
 Request originalRequest=nullptr;
+Transition originalTransition=nullptr;
+bool transitionIn=false;
 Controller isController=nullptr;
 Controller originalCursorSnap=nullptr;
 using Dispatch=void(*)(const void*);
@@ -201,6 +204,15 @@ constexpr uint8_t ActivityRequestAfterSig[]={0x48,0x8d,0xbb,0x40,0x0e,0x00,0x00,
 // method=0 is KB/M, method=1 controller. Keep real controller requests intact.
 constexpr uint64_t RequestRva=0x847630;
 constexpr uint8_t RequestSig[]={0x8b,0xd1,0x48,0x8b,0x0d,0x37,0x8b,0xbf,0x02,0x48,0x85,0xc9,0x0f,0x85,0xfe,0xdd,0x05,0x00,0x32,0xc0,0xc3};
+// That request is only: edx=method, rcx=the UI root (0x3440170); none: false; else the transition below. D2RLoader
+// 1.4.1 replaces it with its own code (its bytes all int3, its four callers sent to relays; owner 2026-12-08), which
+// still ends in this transition: nothing else in the game branches to it. Then the layout is held here and the
+// controller requested here, with the root read where the pointer callbacks read it (MoveSig's function, 0x83f3ae).
+constexpr uint64_t TransitionRva=0x8a5440;
+constexpr uint8_t TransitionSig[]={0x40,0x55,0x53,0x56,0x48,0x8d,0xac,0x24,0xe0,0xfd,0xff,0xff,0x48,0x81,0xec,0x20,0x03,0x00,0x00};
+constexpr uint64_t UiRootRva=0x3440170;
+constexpr uint64_t UiRootLoadRva=0x83f3ae;
+constexpr uint8_t UiRootLoadSig[]={0x48,0x8b,0x0d,0xbb,0x0d,0xc0,0x02};   // mov rcx,[rip+0x2c00dbb] = [0x3440170]
 constexpr uint64_t ControllerRva=0x77e10;
 constexpr uint8_t ControllerSig[]={0x48,0x83,0xec,0x28,0xe8,0xf7,0xe1,0xff,0xff,0x80,0xb8,0xc8,0x0d,0x00,0x00,0x00,
     0x75,0x10,0x80,0x3d,0x4b,0xb4,0x9a,0x02,0x00};
@@ -369,6 +381,17 @@ bool OnRequest(int method) {
     if(method==0&&Preserve()){Report();return false;}
     return originalRequest(method);
 }
+bool OnTransition(void* root,int method) {
+    if(method==0&&Preserve()){Report();return false;}
+    return originalTransition(root,method);
+}
+// The layout request: the game's own (RequestRva), or as it does it when D2RLoader replaced it (TransitionRva).
+bool RequestMode(int method) {
+    if(requestIn)return originalRequest(method);
+    if(!transitionIn)return false;
+    void* root=nullptr;std::memcpy(&root,reinterpret_cast<const void*>(d2rsig::Addr(UiRootRva)),sizeof root);
+    return root&&originalTransition(root,method);
+}
 }
 void OwnPointer(){pointerFocus=true;lease.Refresh(GetTickCount64());}
 void Typed(uintptr_t extra){
@@ -394,7 +417,7 @@ void MaintainWorldController(bool player,bool menu){
         static uint64_t reportAt=0;
         const auto now=GetTickCount64();
         if(now>=reportAt){framevr::logging::Write("Frame input: restoring native controller layout for VR world interactions");reportAt=now+2000;}
-        originalRequest(1);
+        RequestMode(1);
     }
 }
 bool BlocksWorld(){return Owns();}
@@ -415,7 +438,7 @@ bool ControllerAction(void (*action)(void*),void* data){
 bool ControllerReady(){
     if(!ready.load(std::memory_order_acquire))return false;
     if(isController())return true;
-    originalRequest(1); // native transition; its UI update commits/reloads layouts
+    RequestMode(1); // native transition; its UI update commits/reloads layouts
     return false;
 }
 void BeginUiMessage(const char* target,const char* command){BeginMessage(target,command);}
@@ -426,10 +449,20 @@ void Install() {
     if((!controllerIn&&!d2rsig::Check(ControllerRva,ControllerSig,sizeof ControllerSig))||
        !d2rsig::Check(ActivityRequestRva,ActivityRequestSig,sizeof ActivityRequestSig)||
        !d2rsig::Check(ActivityRequestAfterRva,ActivityRequestAfterSig,sizeof ActivityRequestAfterSig))return;
+    // The layout request, once known: the game's own, else the transition behind D2RLoader 1.4.1's replacement
+    // (checked once found, so the loader's log does not repeat the refusal every pass).
+    static int requestForm=-1;   // -1 not yet, 0 the game's request, 1 the transition
+    if(requestForm<0) {
+        if(d2rsig::Check(RequestRva,RequestSig,sizeof RequestSig))requestForm=0;
+        else if(d2rsig::Check(TransitionRva,TransitionSig,sizeof TransitionSig)&&d2rsig::Check(UiRootLoadRva,UiRootLoadSig,sizeof UiRootLoadSig)) {
+            requestForm=1;
+            framevr::logging::Write("Frame panels: the game's layout request is replaced (D2RLoader 1.4.1); the laser holds the controller layout at the transition behind it");
+        }
+        else return;
+    }
     // Validate every entry point before changing any of them. Partial installs
     // pass through until all callbacks and the layout guard are ready.
     if((!activityIn&&!d2rsig::Check(ActivityRva,ActivitySig,sizeof ActivitySig))||
-       (!requestIn&&!d2rsig::Check(RequestRva,RequestSig,sizeof RequestSig))||
        (!dispatchIn&&!d2rsig::Check(DispatchRva,DispatchSig,sizeof DispatchSig))||
        (!focusIn&&!d2rsig::Check(FocusRva,FocusSig,sizeof FocusSig))||
        (!cursorSnapIn&&!d2rsig::Check(CursorSnapRva,CursorSnapSig,sizeof CursorSnapSig))||
@@ -438,7 +471,8 @@ void Install() {
     for(int i=0;i<6;++i)if(!pointerIn[i]&&!d2rsig::Check(PointerRvas[i],i?ButtonSig:MoveSig,i?sizeof ButtonSig:sizeof MoveSig))return;
     if(!controllerIn)controllerIn=d2rsig::Hook(ControllerRva,ControllerSig,sizeof ControllerSig,reinterpret_cast<void*>(&ControllerMode),reinterpret_cast<void**>(&isController));
     if(!activityIn)activityIn=d2rsig::Hook(ActivityRva,ActivitySig,sizeof ActivitySig,reinterpret_cast<void*>(&OnActivity),reinterpret_cast<void**>(&originalActivity));
-    if(!requestIn)requestIn=d2rsig::Hook(RequestRva,RequestSig,sizeof RequestSig,reinterpret_cast<void*>(&OnRequest),reinterpret_cast<void**>(&originalRequest));
+    if(requestForm==0&&!requestIn)requestIn=d2rsig::Hook(RequestRva,RequestSig,sizeof RequestSig,reinterpret_cast<void*>(&OnRequest),reinterpret_cast<void**>(&originalRequest));
+    if(requestForm==1&&!transitionIn)transitionIn=d2rsig::Hook(TransitionRva,TransitionSig,sizeof TransitionSig,reinterpret_cast<void*>(&OnTransition),reinterpret_cast<void**>(&originalTransition));
     if(!dispatchIn&&!dispatchByListener.load())dispatchIn=d2rsig::Hook(DispatchRva,DispatchSig,sizeof DispatchSig,reinterpret_cast<void*>(&OnDispatch),reinterpret_cast<void**>(&originalDispatch));
     if(!dispatchIn&&!dispatchByListener.load()&&d2rsig::Check(DispatchRva,DispatchSig,sizeof DispatchSig)) {
         // The game's code is there behind D2RLoader's own jump, and the loader refuses a hook over it.
@@ -447,7 +481,7 @@ void Install() {
     }
     if(!focusIn)focusIn=d2rsig::Hook(FocusRva,FocusSig,sizeof FocusSig,reinterpret_cast<void*>(&OnFocus),reinterpret_cast<void**>(&originalFocus));
     if(!cursorSnapIn)cursorSnapIn=d2rsig::Hook(CursorSnapRva,CursorSnapSig,sizeof CursorSnapSig,reinterpret_cast<void*>(&CursorSnap),reinterpret_cast<void**>(&originalCursorSnap));
-    bool complete=activityIn&&requestIn&&controllerIn&&(dispatchIn||dispatchByListener.load())&&focusIn&&cursorSnapIn;
+    bool complete=activityIn&&(requestIn||transitionIn)&&controllerIn&&(dispatchIn||dispatchByListener.load())&&focusIn&&cursorSnapIn;
     for(int i=0;i<6;++i) {
         if(!pointerIn[i])pointerIn[i]=d2rsig::Hook(PointerRvas[i],i?ButtonSig:MoveSig,i?sizeof ButtonSig:sizeof MoveSig,
             reinterpret_cast<void*>(pointerHooks[i]),reinterpret_cast<void**>(&originalPointer[i]));
@@ -457,9 +491,9 @@ void Install() {
     else {   // every address checked out but a hook did not go in (a loader refusing a hook over its own): say which, once
         static std::atomic<bool> told{false};
         if(!told.exchange(true)) {
-            char line[200];
-            std::snprintf(line,sizeof line,"Frame panels: laser adapter NOT ready - hooks in: activity %d request %d controller %d dispatch %d (listener %d) focus %d snap %d pointers %d%d%d%d%d%d",
-                activityIn,requestIn,controllerIn,dispatchIn,int(dispatchByListener.load()),focusIn,cursorSnapIn,
+            char line[220];
+            std::snprintf(line,sizeof line,"Frame panels: laser adapter NOT ready - hooks in: activity %d request %d transition %d controller %d dispatch %d (listener %d) focus %d snap %d pointers %d%d%d%d%d%d",
+                activityIn,requestIn,transitionIn,controllerIn,dispatchIn,int(dispatchByListener.load()),focusIn,cursorSnapIn,
                 pointerIn[0],pointerIn[1],pointerIn[2],pointerIn[3],pointerIn[4],pointerIn[5]);
             framevr::logging::Write(line);
         }
