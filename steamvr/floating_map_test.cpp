@@ -105,6 +105,7 @@ int main() {
       in.head={.4f,1.45f,.2f};in.headQ=math::Yaw(.2f);auto b=a;
       for(int k=0;k<50;++k){in.time+=.01;b=e.Step(in,tune);}Check(Len(b.p-a.p)<.001f,"small glance stays inside deadzone");
       in.headQ=math::Yaw(1.f);for(int k=0;k<10;++k){in.time+=.01;b=e.Step(in,tune);}Check(Len(b.p-a.p)<.001f,"brief large glance stays put");
+      Check(Len(math::Rotate(b.q,{1,0,0})-math::Rotate(a.q,{1,0,0}))<.001f,"panel does not twist while waiting to follow");
       for(int k=0;k<160;++k){in.time+=.01;b=e.Step(in,tune);}Check(b.p.x<-1.f&&Near(b.p.y,a.p.y),"sustained head turn eases floor map around feet");
       in.feet.x=1;auto before=b;in.time+=.01;b=e.Step(in,tune);Check(Near(b.p.x-before.p.x,1.f),"walking carries the settled map");
       in.travelEpoch++;in.headQ=math::Yaw(0);in.time+=.01;b=e.Step(in,tune);Check(Near(b.p.x,in.feet.x)&&Near(b.p.z,in.feet.z-2.5f),"arrival immediately re-aligns placed map without manual recenter");
