@@ -14,6 +14,12 @@ int main(){
     // When it shows (panel names from Cal's 2026-10 logs).
     Check(!Shown(hud),"no menu, no button");
     Check(Shown(with({"UISwitcher","ControllerOverlay","CharacterStatsPanel"})),"Character page shows Advanced Stats");
+    for(auto page:{"HirelingInventoryPanel","MercenaryInventoryLayout"}) {
+        Check(Shown(with({"UISwitcher","ControllerOverlay",page})),"mercenary tab reuses the native details button");
+        Check(!Shown(with({page})),"standalone mercenary panel does not add a floating-menu button");
+        Check(Shown(with({"UISwitcher",page,"AdvancedStatsPanel"})),"mercenary details keep the close button");
+        Check(!Shown(with({"UISwitcher",page,"VendorPanelLayout"})),"merchant suppresses mercenary details button");
+    }
     for(auto page:{"PlayerInventoryExpansionLayout","SkillsTreePanel","QuestLogPanelExpansion","DropGoldModal"})
         Check(!Shown(with({"UISwitcher","ControllerOverlay",page})),"other tabs do not show Advanced Stats");
     Check(!Shown(with({"UISwitcher"}))&&!Shown(with({"CharacterStatsPanel"})),"needs the Character page in the tabbed menu");
