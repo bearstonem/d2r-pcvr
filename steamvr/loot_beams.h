@@ -101,35 +101,36 @@ inline constexpr void RuneMode(Wanted& wanted,float mode,int minimum=DefaultHigh
 }
 enum class Kind:uint8_t {None,Jewel,SmallCharm,LargeCharm,GrandCharm,Armor,Weapon,Helm,Shield};
 // One shortlist for scanning and the settings help; labels cannot drift from the filter.
-struct PopularBase {const char* code;const char* name;};
+enum class Tier:uint8_t {Unknown,Normal,Exceptional,Elite};
+struct PopularBase {const char* code;const char* name;Tier tier;};
 inline constexpr PopularBase PopularBases[]={
-    {"uit ","Monarch"},
-    {"7s8 ","Thresher"},
-    {"7wc ","Giant Thresher"},
-    {"amb ","Matriarchal Bow"},
-    {"amc ","Grand Matron Bow"},
-    {"7cr ","Phase Blade"},
-    {"7wa ","Berserker Axe"},
-    {"crs ","Crystal Sword"},
-    {"bsd ","Broad Sword"},
-    {"fla ","Flail"},
-    {"wsp ","War Scepter"},
-    {"9ws ","Divine Scepter"},
-    {"7ws ","Caduceus"},
-    {"7vo ","Colossus Voulge"},
-    {"7pa ","Cryptic Axe"},
-    {"7h7 ","Great Poleaxe"},
-    {"scy ","Scythe"},
-    {"9pa ","Partizan"},
-    {"7br ","Mancatcher"},
-    {"xtp ","Mage Plate"},
-    {"uui ","Dusk Shroud"},
-    {"urs ","Great Hauberk"},
-    {"uar ","Sacred Armor"},
-    {"utp ","Archon Plate"},
-    {"uh9 ","Bone Visage"},
-    {"usk ","Demonhead"},
-    {"ci3 ","Diadem"},
+    {"uit ","Monarch",Tier::Elite},
+    {"7s8 ","Thresher",Tier::Elite},
+    {"7wc ","Giant Thresher",Tier::Elite},
+    {"amb ","Matriarchal Bow",Tier::Elite},
+    {"amc ","Grand Matron Bow",Tier::Elite},
+    {"7cr ","Phase Blade",Tier::Elite},
+    {"7wa ","Berserker Axe",Tier::Elite},
+    {"crs ","Crystal Sword",Tier::Normal},
+    {"bsd ","Broad Sword",Tier::Normal},
+    {"fla ","Flail",Tier::Normal},
+    {"wsp ","War Scepter",Tier::Normal},
+    {"9ws ","Divine Scepter",Tier::Exceptional},
+    {"7ws ","Caduceus",Tier::Elite},
+    {"7vo ","Colossus Voulge",Tier::Elite},
+    {"7pa ","Cryptic Axe",Tier::Elite},
+    {"7h7 ","Great Poleaxe",Tier::Elite},
+    {"scy ","Scythe",Tier::Normal},
+    {"9pa ","Partizan",Tier::Exceptional},
+    {"7br ","Mancatcher",Tier::Elite},
+    {"xtp ","Mage Plate",Tier::Exceptional},
+    {"uui ","Dusk Shroud",Tier::Elite},
+    {"urs ","Great Hauberk",Tier::Elite},
+    {"uar ","Sacred Armor",Tier::Elite},
+    {"utp ","Archon Plate",Tier::Elite},
+    {"uh9 ","Bone Visage",Tier::Elite},
+    {"usk ","Demonhead",Tier::Elite},
+    {"ci3 ","Diadem",Tier::Elite},
 };
 struct EquipmentColumns {int code=-1;std::array<int,3> tiers{-1,-1,-1};};
 // Family columns are contiguous. A separate graphics-code column can duplicate
@@ -149,7 +150,6 @@ EquipmentColumns FindEquipmentColumns(size_t bytes,Word word,const std::array<st
     if(tierMatches!=1)out.tiers={-1,-1,-1};
     return out;
 }
-enum class Tier:uint8_t {Unknown,Normal,Exceptional,Elite};
 struct Equipment {Tier tier=Tier::Unknown;bool popular=false,paladinShield=false;int classId=-1;};
 inline constexpr Beam EquipmentBeam(uint32_t quality,const Wanted& wanted,Kind kind,bool socketed,bool runeword,const Equipment& item,bool allResist,bool runewordCompatible=false) {
     if(runeword)return Beam::None;

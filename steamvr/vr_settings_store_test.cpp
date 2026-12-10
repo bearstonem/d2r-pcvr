@@ -597,7 +597,7 @@ int main(){
           vrsettings::Read().values[LootBeamRuneMin]==30&&vrsettings::Read().values[LootBeamRunes]==2,"Ber cutoff and All mode persist independently");
 
     vrsettings::SelectLootCharacter("Barb",4,2);vrsettings::Poll(name);
-    Check(vrsettings::Read().values[LootBeamJewels]==0&&vrsettings::Read().values[LootBeamArmor]==0,"new character filters default off");
+    Check(vrsettings::Read().values[LootBeamJewels]==0&&vrsettings::Read().values[LootBeamArmor]==0&&vrsettings::Read().values[LootBeamPopular]==0&&vrsettings::Read().values[LootBeamClass]==0,"upgrade without saved character filters defaults off");
     model.Open(vrsettings::Read());model.Set(LootBeamJewels,1);model.Set(LootBeamSmallCharms,1);model.Set(LootBeamShields,1);model.Set(LootBeamNormal,0);model.Set(LootBeamExceptional,0);model.Set(LootBeamPopular,1);model.Set(LootBeamClass,1);model.Set(LootBeamClassNecromancer,1);model.Set(LootBeamClassDruid,1);model.Set(LootBeamRunewordOnly,1);model.Set(LootBeamPopularNormal,0);model.Set(LootBeamPopularExceptional,0);
     request=model.Click({Kind::Apply});Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"character filters save");
     const auto stale=request;

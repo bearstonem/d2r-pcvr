@@ -333,7 +333,7 @@ constexpr int MaxViewRows=8;
 // A view's rows in order: at most MaxViewRows slabs, each followed by the toggle
 // drawn beside it (ContentRow::beside, Smarter mercenary's Commands) when it has one.
 struct ViewRows {
-    std::array<Key,MaxViewRows*4> keys{};   // slabs, the toggles beside them and the switches in their Filter cards
+    std::array<Key,Count> keys{};   // slabs, the toggles beside them and the switches in their Filter cards
     int count=0;
 };
 // Whether a row shows now: its rule, its class, and an offer (Defer GPU wait)
@@ -836,8 +836,9 @@ struct Builder {
             const bool on=v>.5f&&!locked;
             left=right-ToggleW;
             if(k==LootBeamPopular){
-                left-=MinTarget+PairGap;
-                control(Role::Button,{left,cy,MinTarget,ctlH},{Kind::Popover,k},live?Enabled:0,"?");
+                const int width=std::max(MinTarget,int(std::ceil(W("Configure",draw::TextStyle::Value)))+48);
+                left-=width+PairGap;
+                control(Role::Button,{left,cy,width,ctlH},{Kind::Popover,k},live?Enabled:0,"Configure");
             }
             control(Role::Toggle,{right-ToggleW,cy,ToggleW,ctlH},{Kind::Set,k,0,on?0.f:1.f},uint16_t((live?Enabled:0)|(on?Selected:0)|(Same(v,d.defaultValue)?IsDefault:0)|(dirty?Changed:0)|(locked?Locked:0)),on?"On":"Off");
         }else if(chips){
@@ -1649,8 +1650,14 @@ struct Builder {
             e.key=tier;
         }
         std::string text="Included bases (matching selected tiers):\n";
-        for(const auto& base:lootbeams::PopularBases){if(text.back()!='\n')text+=", ";text+=base.name;}
-        text+=".\n\nAlso: every Paladin shield with positive resistance to ALL four elements."
+        bool any=false;
+        for(const auto& base:lootbeams::PopularBases){
+            if(m.Get()[LootBeamPopularNormal+int(base.tier)-1]<=.5f)continue;
+            if(any)text+=", ";text+=base.name;any=true;
+        }
+        if(!any)text+="None. Select at least one tier to include bases.";
+        if(any)text+=".\n\nAlso: Paladin shields in the selected tiers with positive resistance to ALL four elements.";
+        text+=
               "\n\nZero sockets only. Normal or superior quality; ethereal also qualifies. No inferior, magic, rare, set, unique or runeword items."
               "\n\nIndependent of socketed-base type/tier filters. No skill-bonus or enhanced-defense/damage requirement.";
         Add(Role::PopoverHint,{card.x+24,card.y+168,card.w-48,card.h-192},{},k,0,text);

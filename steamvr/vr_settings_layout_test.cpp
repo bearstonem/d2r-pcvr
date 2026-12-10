@@ -340,8 +340,10 @@ int main(int argc,char** argv){
     {
         Model m;m.Open(Ready());m.view=View::LootBeams;const auto before=m.Get();
         L::LayoutInput in;in.nowMs=1000;auto page=L::Build(m,{},in);
-        bool question=false;for(const auto& e:page.elements)if(e.text=="?"&&e.hit==Hit{Kind::Popover,LootBeamPopular})question=true;
-        Check(question,"sought-after bases has an explicit question-mark button");
+        for(const auto& e:page.elements)Check(e.text!="Overall vibration","unrelated vibration help excluded from loot page");
+        in.card=NoHelp;
+        bool question=false;for(const auto& e:page.elements)if(e.text=="Configure"&&e.hit==Hit{Kind::Popover,LootBeamPopular})question=true;
+        Check(question,"sought-after bases has an explicit Configure button");
         L::Press(m,{Kind::Popover,LootBeamPopular},1000);in.nowMs=1400;
         const auto shown=L::Build(m,{},in);CheckLayout(shown,"sought-after base list");
         const auto* body=FindRole(shown,L::Role::PopoverHint);Check(body!=nullptr,"base list body visible");
@@ -350,6 +352,9 @@ int main(int argc,char** argv){
         Check(L::FilterOf(LootBeamPopular).count==3,"sought-after has three independent tiers");
         L::Press(m,{Kind::Set,LootBeamPopularNormal,0,0},1400);
         Check(m.popoverKey==LootBeamPopular&&m.Get()[LootBeamPopularNormal]==0,"tier toggle keeps list open");
+        const auto filtered=L::Build(m,{},in);
+        const auto* filteredBody=FindRole(filtered,L::Role::PopoverHint);
+        Check(filteredBody&&filteredBody->text.find("Crystal Sword")==std::string::npos&&filteredBody->text.find("Monarch")!=std::string::npos,"list excludes deselected normal bases and retains elite bases");
         L::Press(m,{Kind::Set,LootBeamPopularNormal,0,1},1450);
         L::Press(m,{Kind::PopoverClose},1500);Check(m.popoverKey<0&&m.Get()==before,"help closes with restored filters");
     }

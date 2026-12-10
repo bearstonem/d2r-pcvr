@@ -796,7 +796,7 @@ inline constexpr Override Overrides[]={
     {.id="loot.beams_runeword_only",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Runewords only",
      .help="Require a matching runeword recipe AND selected types and tiers. Completed runewords excluded.",.inFilter=true},
     {.id="loot.beams_popular",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Sought-after bases",
-     .help="Gray beams for selected zero-socket bases. Press ? to choose Normal/Exceptional/Elite tiers and see the full list. Includes ethereal. Saved for this character."},
+     .help="Gray beams for sought-after zero-socket bases, including ethereal. Configure tiers and see matching items. Saved for this character."},
     {.id="loot.beams_popular_normal",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Normal",
      .help="Sought-after zero-socket base tiers, independent of socketed bases. Ethereal included.",.inFilter=true},
     {.id="loot.beams_popular_exceptional",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Exceptional",
