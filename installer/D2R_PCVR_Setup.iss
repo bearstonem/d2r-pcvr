@@ -3,7 +3,7 @@
   #error PayloadDir must point to a verified native Windows package with its private Python runtime.
 #endif
 #ifndef ModVersion
-  #define ModVersion "0.4.0"
+  #define ModVersion "0.4.1"
 #endif
 #ifndef InstallerOutput
   #define InstallerOutput "Output"
@@ -71,7 +71,7 @@ var
   EditionPage, HeadsetPage, ConnectionPage, AccountPage, ShortcutPage, ModePage: TInputOptionWizardPage;
   PathsPage, RuntimePage, BackupPage: TInputDirWizardPage;
   HDRPage: TOutputMsgWizardPage;
-  // D2RLoader 1.4.0 needs Control Flow Guard (steamvr/cfg_check.py): shown only when it is off for this PC.
+  // D2RLoader needs Control Flow Guard (steamvr/cfg_check.py): shown only when it is off for this PC.
   CfgPage: TWizardPage;
   CfgText, CfgStatus: TNewStaticText;
   CfgButton: TNewButton;
@@ -273,7 +273,7 @@ begin
   HDRPage := CreateOutputMsgPage(ModePage.ID, 'Check HDR before playing',
     'HDR can affect VR visuals', '');
   CfgPage := CreateCustomPage(HDRPage.ID, 'Turn on Control Flow Guard for D2RLoader',
-    'D2RLoader 1.4.0 needs it, or the game closes at once without a message');
+    'D2RLoader needs it, or the game does not start');
   CfgText := TNewStaticText.Create(CfgPage);
   CfgText.Parent := CfgPage.Surface;
   CfgText.WordWrap := True;

@@ -11,7 +11,6 @@
 
 namespace gamestate {uint64_t LocalPlayer();}
 namespace monsterimmunity {
-bool ReadPosition(uint32_t id,float out[3]); // owning game thread, implemented by vrcam
 namespace {
 const D2RL::PluginContext* context=nullptr;
 const D2RL::ThreadService* threads=nullptr;

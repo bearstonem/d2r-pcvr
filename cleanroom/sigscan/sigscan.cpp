@@ -524,8 +524,9 @@ void ReportMismatch(uint64_t rva, const void* expected, uint32_t size) {
 		for (size_t k = 0; k < n; ++k) { std::snprintf(t, sizeof t, "%02X ", b[k]); s += t; }
 		return s;
 	};
-	uint8_t live[24] {};
-	const size_t n = sizeof live;
+	// Every byte compared, up to 48 (D2RLoader 1.4.1 changed the last 4 of the 36-byte town check: 24 hid them).
+	uint8_t live[48] {};
+	const size_t n = size < sizeof live ? (size > 24 ? size : 24) : sizeof live;
 	const bool read = ReadLive(live, rva, n);
 	std::string where = "no jump";
 	uintptr_t target = 0;
@@ -546,7 +547,7 @@ void ReportMismatch(uint64_t rva, const void* expected, uint32_t size) {
 		where = line;
 	}
 	Logf(true, "game code: RVA 0x%llX refused; expected %s| live %s(%s)", static_cast<unsigned long long>(rva),
-	     hex(static_cast<const uint8_t*>(expected), size < 24 ? size : 24).c_str(), read ? hex(live, n).c_str() : "unreadable ", where.c_str());
+	     hex(static_cast<const uint8_t*>(expected), size < n ? size : n).c_str(), read ? hex(live, n).c_str() : "unreadable ", where.c_str());
 }
 }   // namespace
 

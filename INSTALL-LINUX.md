@@ -43,7 +43,7 @@ Windows/Quest verification is in [steamvr/QUEST_TESTING.md](steamvr/QUEST_TESTIN
      --plugin bin/d2rl-pcvr.dll --deps deps --download-deps
    ```
 
-   The installer downloads checksum-pinned D2RLoader 1.4.0-beta and ReShade
+   The installer downloads checksum-pinned D2RLoader 1.4.1-beta and ReShade
    6.8.0 with full add-on support from their official sites. On Linux it also
    downloads Microsoft's Windows SDK package (about 160 MB) and extracts its
    shader compiler, installed privately under the mod. This resolves ReShade

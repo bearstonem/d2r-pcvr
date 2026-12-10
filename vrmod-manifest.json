@@ -2,7 +2,7 @@
   "schema": "vrmod-manifest/1",
   "id": "d2r-pcvr",
   "name": "D2R VR Unleashed",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "publisher": "bearstonem",
   "homepage": "https://github.com/bearstonem/d2r-pcvr",
   "support": "https://discord.gg/DmbFfJAnnm",
@@ -35,33 +35,33 @@
   "requires": [
     {
       "id": "d2rloader",
-      "version": "1.4.0-beta",
+      "version": "1.4.1-beta",
       "provider": "launcher",
-      "note": "File hashes of the 1.4.0-beta files unpacked from the reviewed ZIP, as steamvr/evidence/2026-12-03-loader-1.4.0.json lists them. x-archive: the archive hash steamvr/install.py accepts. 1.3.1-beta was taken down upstream on 2026-12-02 (issue #643).",
+      "note": "File hashes of the 1.4.1-beta files unpacked from the reviewed ZIP, as steamvr/evidence/2026-12-08-loader-1.4.1.json lists them. x-archive: the archive hash steamvr/install.py accepts, at its GitHub release (d2rloader.net's address for a version sends on to the newest release). 1.3.1-beta was taken down upstream on 2026-12-02 (issue #643); 1.4.0-beta was replaced by 1.4.1-beta on 2026-12-06.",
       "files": [
         {
           "path": "{game}/D2RLoader.exe",
           "sha256_any_of": [
-            "ebca4731f2a9e0115b50efe397b0c4028c40d1f0da9f4d75905c0350ce2d12a5"
+            "d8d59687b0a10a477764362e76f14f417bbce6d837bdbbcf51d5488c2fb98330"
           ]
         },
         {
           "path": "{game}/D2RCore.dll",
           "sha256_any_of": [
-            "ee2ad5b74b4c2bd2bb76b7dbcf3a6c24e7bb5bad005987995655ccd8e4517d2a"
+            "2d6a9b406ebc3d10f8e7e07e248406274c2fce5a04a0118a0e97f4ed14fd3ec9"
           ]
         },
         {
           "path": "{game}/d2rloader.mpq",
           "sha256_any_of": [
-            "7051907880932fb9dd88a40ee094ed05902bb378fc472cfb785f6da59584b121"
+            "899d6cec1791a97d94997203b4c20afb7b94194a9dc0f2c4540914710668e882"
           ]
         }
       ],
       "x-archive": {
-        "url": "https://d2rloader.net/downloads/D2RLoader-1.4.0-beta.zip",
+        "url": "https://github.com/D2RLoader/D2RLoader/releases/download/v1.4.1-beta/D2RLoader-1.4.1-beta.zip",
         "sha256_any_of": [
-          "a4f45cbf28b597874e802019162bb19b1a6d40336761a4c3bf6b0ce9d64c0c95"
+          "7c7bae39ca2be7a24afe8e968bbf6166c0e6c9152c9d68d8718988d9e4a3b03b"
         ]
       }
     }
@@ -142,7 +142,7 @@
   "x-source": {
     "repo": "https://github.com/bearstonem/d2r-pcvr",
     "commit": "a0a4f5fade27c18b3e82e64f02832ba6888a05a6",
-    "release_tag": "v0.4.0-windows-preview",
+    "release_tag": "v0.4.1-windows-preview",
     "installer_app_id": "D2R-PCVR-Native-Windows",
     "read_with": "git show <commit>:<path> only, none of his code was run",
     "files": [
@@ -157,6 +157,7 @@
       "LICENSE",
       "steamvr/evidence/2026-10-13-loader-archive-repack.json",
       "steamvr/evidence/2026-12-03-loader-1.4.0.json",
+      "steamvr/evidence/2026-12-08-loader-1.4.1.json",
       "docs/MOD_COEXISTENCE.md",
       "docs/AGENT_WORKFLOW.md",
       "installer/README.md",
@@ -174,7 +175,7 @@
     "publisher": "bearstonem is the plugin's author (D2RPCVR_AUTHOR), his installer script says 'D2R PCVR contributors'. The license is his LICENSE: MPL-2.0. NOTICE keeps the MIT notice, with BodyWalkVR's copyright line, for the code released under it before.",
     "update": "tag pattern from his tags and installer/README.md. Whether GitHub marks his releases as pre-releases (this decides whether releases/latest finds them) is not in the repository.",
     "settings_app": "none, docs/MOD_COEXISTENCE.md says the legacy settings editor is not part of the native Windows package. Settings are mods\\D2R-PCVR\\d2rloader\\plugins\\d2r_pcvr.ini.",
-    "requires[0].files": "the three hashes are the 1.4.0-beta payloads in steamvr/evidence/2026-12-03-loader-1.4.0.json (payloads; they match the v1.4.0-beta GitHub release digests). install.py checks the archive hash. The 1.3.1-beta ones were in steamvr/evidence/2026-10-13-loader-archive-repack.json until upstream took 1.3.1-beta down (2026-12-02, issue #643).",
+    "requires[0].files": "the three hashes are the 1.4.1-beta payloads in steamvr/evidence/2026-12-08-loader-1.4.1.json (payloads; they match the v1.4.1-beta GitHub release digests). install.py checks the archive hash. The 1.4.0-beta ones are in steamvr/evidence/2026-12-03-loader-1.4.0.json; the 1.3.1-beta ones were in steamvr/evidence/2026-10-13-loader-archive-repack.json until upstream took 1.3.1-beta down (2026-12-02, issue #643).",
     "everything": "read at the commit in x-source. No game, installer, headset or code of his was run."
   }
 }

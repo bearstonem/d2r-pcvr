@@ -47,14 +47,15 @@ ROOT = Path(__file__).resolve().parent.parent
 STEAM = Path.home() / '.local/share/Steam'
 GAME = STEAM / 'steamapps/common/Diablo II Resurrected'
 SAVES = STEAM / 'steamapps/compatdata/2536520/pfx/drive_c/users/steamuser/Saved Games/Diablo II Resurrected'
-# The explicitly reviewed D2RLoader archive (https://d2rloader.net/download.html; steamvr/evidence/2026-12-03-loader-1.4.0.json).
-# Never accept a new digest automatically from the network. 1.3.1-beta is gone upstream: on 2026-12-02 its URL began
-# serving 1.4.0-beta and every older release was taken down, so Setup failed its checksum (issue #643).
-LOADER_VERSION = '1.4.0-beta'
+# The explicitly reviewed D2RLoader archive (https://d2rloader.net/download.html; steamvr/evidence/2026-12-08-loader-1.4.1.json).
+# Never accept a new digest automatically from the network. Fetched from the version's GitHub release, not from
+# d2rloader.net: there a version's address sends on to the newest release, so each D2RLoader release failed Setup's
+# checksum (1.3.1-beta on 2026-12-02, issue #643, when every older release was taken down; 1.4.0-beta on 2026-12-07).
+LOADER_VERSION = '1.4.1-beta'
 LOADER_ARCHIVE = f'D2RLoader-{LOADER_VERSION}.zip'
-LOADER_URL = f'https://d2rloader.net/downloads/{LOADER_ARCHIVE}'   # redirects to the v1.4.0-beta GitHub release
+LOADER_URL = f'https://github.com/D2RLoader/D2RLoader/releases/download/v{LOADER_VERSION}/{LOADER_ARCHIVE}'
 LOADER_HASHES = (
-    'a4f45cbf28b597874e802019162bb19b1a6d40336761a4c3bf6b0ce9d64c0c95',
+    '7c7bae39ca2be7a24afe8e968bbf6166c0e6c9152c9d68d8718988d9e4a3b03b',
 )
 RESHADE_HASH = 'afe4c8f13048306307983b8b3d41d5bf00a86820440b0e57dea10950e1176445'
 SDK_VERSION = '10.0.26100.9169'

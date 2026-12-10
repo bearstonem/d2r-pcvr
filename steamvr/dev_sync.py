@@ -134,7 +134,7 @@ def report(state, game):
         lines.append(f'D2RLoader in {game} is not the release Setup installs ({", ".join(state["loader"])}): '
                      'Sync-Dev.cmd --apply runs steamvr/install.py --download-deps --preserve-settings.')
     if state['cfg']:
-        lines.append('Control Flow Guard is off for D2RLoader.exe, so D2RLoader 1.4.0 closes at once: ' + cfg_check.STEPS)
+        lines.append('Control Flow Guard is off for D2RLoader.exe, so D2RLoader does not start: ' + cfg_check.STEPS)
     recorded, current = state['generation']
     if recorded < current:
         what = 'no Setup record' if recorded < 0 else f'setup generation {recorded}'
