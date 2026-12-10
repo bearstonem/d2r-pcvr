@@ -250,7 +250,7 @@ inline constexpr ContentPage PageTable[]={
     {View::Wrist,"Wrist",Group::Interface,Icon::Wrist,"What your left hand shows when you look at it.",true},
     {View::Menus,"Menus",Group::Interface,Icon::Interface,"How game menus open, and how soon item details show.",true},
     {View::Labels,"Labels",Group::Interface,Icon::Notes,"Names and health bars in the world.",true},
-    {View::LootBeams,"Loot beams",Group::Interface,Icon::Notes,"Choose which drops get a beam. Apply saves filters for this character.",true},
+    {View::LootBeams,"Loot beams",Group::Interface,Icon::LootBeam,"Choose which drops get a beam. Apply saves filters for this character.",true},
     {View::Outlines,"Outlines",Group::Interface,Icon::Targets,"Outline the monster you aim at. Turn it on to pick colors.",true},
     {View::Warnings,"Warnings",Group::Interface,Icon::Survival,"Warnings when your life or mana runs low.",true},
     {View::Performance,"Performance",Group::Graphics,Icon::Performance,"Image detail and how far you see, with the last second's frame times below.",true},
