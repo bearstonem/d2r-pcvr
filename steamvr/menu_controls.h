@@ -65,15 +65,22 @@ struct LaserClick {
 // A or X started from laser aim temporarily owns input, retaining the visible ray
 // and restoring laser control on release without requiring hand movement.
 class Navigation {
-    bool native=false,anchor=false,confirmHold=false;
+    bool native=false,anchor=false,confirmHold=false,preferred=false,initialAim=false;
     float u=0,v=0;
     ReleaseGate nativeGate;
 public:
-    void Reset(){native=anchor=confirmHold=false;nativeGate.Suspend();}
+    void Reset(){native=anchor=confirmHold=preferred=initialAim=false;nativeGate.Suspend();}
     bool Native() const{return native;}
     bool LaserVisible() const{return !native||confirmHold;}
-    Pad Step(bool active,Pad p,bool hit,float x,float y,bool dragging) {
+    Pad Step(bool active,Pad p,bool hit,float x,float y,bool dragging,bool preferController=false) {
         if(!active){Reset();return {};}
+        // NPC choices already highlight an initial controller selection. Do not
+        // replace it with a synthetic mouse hover before the first A press.
+        if(preferController&&!preferred) {
+            native=true;confirmHold=false;anchor=false;initialAim=true;nativeGate.Suspend();
+        }
+        preferred=preferController;
+        if(initialAim&&hit){anchor=true;u=x;v=y;initialAim=false;}
         const bool intent=(p.buttons&~(LeftBumper|RightBumper))||Tilted(p.lx,p.ly)||Tilted(p.rx,p.ry);
         const bool confirmOnly=(p.buttons&(A|X))&&!(p.buttons&~(A|X|LeftBumper|RightBumper))&&
             !Tilted(p.lx,p.ly)&&!Tilted(p.rx,p.ry);

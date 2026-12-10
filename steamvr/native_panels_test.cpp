@@ -427,6 +427,21 @@ int main(){
     Check(!menus::Allowed(uint32_t(menus::Mode::World),7,7,true,false),"stale world attack cannot leak into menu");
     Check(!menus::Tagged(0),"legacy BodyWalk reports retain their format");
 
+    {
+        menus::Navigation npc;menus::ReleaseGate entry;menus::Pad a;a.buttons=menus::A;
+        // Opening A is held from the world: require release, never auto-trade.
+        auto held=entry.Step(menus::Mode::Native,9,a);
+        Check(!npc.Step(true,held,true,.4f,.4f,false,true).buttons&&npc.Native(),"NPC starts with controller focus without consuming opening A");
+        npc.Step(true,entry.Step(menus::Mode::Native,9,{}),true,.401f,.4f,false,true);
+        Check(npc.Step(true,entry.Step(menus::Mode::Native,9,a),true,.401f,.4f,false,true).buttons==menus::A,"first fresh A selects NPC choice without stick navigation");
+        npc.Step(true,{},true,.402f,.4f,false,true);
+        Check(npc.Native(),"A release and aim jitter preserve NPC selection");
+        npc.Step(true,{},true,.6f,.4f,false,true);Check(!npc.Native(),"deliberate aim restores NPC laser selection");
+        npc.Step(true,{},true,.6f,.4f,false,true);Check(!npc.Native(),"NPC preference does not steal laser on every frame");
+        npc.Step(false,{},false,0,0,false,true);
+        npc.Step(true,{},false,0,0,false,true);Check(npc.Native(),"reopened NPC restores initial controller focus without a ray hit");
+        npc.Step(true,{},true,.7f,.5f,false,true);Check(npc.Native(),"first tracked ray anchors instead of stealing initial focus");
+    }
     menus::Navigation navigation;
     menus::Pad ui;
     Check(!menus::Busy(navigation.Step(true,{},true,.5f,.5f,false))&&!navigation.Native(),"laser starts without native pad events");

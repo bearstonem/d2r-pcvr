@@ -3641,7 +3641,7 @@ void MenuPointer(const menus::Pad& controls) {
     // At the stash the sticks are the tabs' and nothing else's, laser or no laser (owner
     // 2026-11-22: no stick walking the inventory's or the stash's items).
     if(stashControls)navigation.lx=navigation.ly=navigation.rx=navigation.ry=0;
-    nativeMenuPad=menuNavigation.Step(uiActive&&focused,navigation,pointerHit&&!onButton,hit.u,hit.v,mouseDown||rightMouseDown||statsDrag.Held());
+    nativeMenuPad=menuNavigation.Step(uiActive&&focused,navigation,pointerHit&&!onButton,hit.u,hit.v,mouseDown||rightMouseDown||statsDrag.Held(),gamestate::NpcChoicesOnly());
     nativeMenuPad.buttons|=stashPad;
     if(statsPress.Held())nativeMenuPad.buttons|=menus::Back;   // View: Advanced Stats (Start closes the menu)
     if(menuDrop.Down())nativeMenuPad.buttons|=menus::X;   // X: the controller menu's Drop for the item on the cursor
@@ -3653,6 +3653,7 @@ void MenuPointer(const menus::Pad& controls) {
     const bool laser=!menuNavigation.Native();
     if(!laser){
         panelinput::UseController();
+        if(gamestate::NpcChoicesOnly())panelinput::ControllerReady(); // establish layout before the first confirm
         // A/X native hold actions own input, but do not hide the aiming ray.
         // No mouse movement/click is dispatched until laser control resumes.
         if(!menuNavigation.LaserVisible())pointerVisible=pointerHit=keyboardPointer=false;
