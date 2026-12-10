@@ -85,6 +85,7 @@
 #include "campfire_audio.h"
 #include "wrist_compass.h"
 #include "panel_atlas.h"
+#include "equipment_wear.h"
 #include "atlas_dirty.h"
 #include "map_zoom.h"
 #include "floating_map.h"
@@ -566,6 +567,10 @@ std::atomic<bool> fireOn{false};std::atomic<float> fireAmbient{.5f},fireBurstGai
 // The interaction palette, the companions' card and the allies' bars: regions of the shared atlas
 // (panelatlas::Interaction, Companions, Allies), no swapchains of their own (2026-12-02).
 bool allyAtlasPending=false,allyPaintValid=false;
+bool wearPending=false; uint32_t wearImage=0;
+std::vector<uint8_t> wearArt;
+constexpr panelatlas::Region wearRegion{panelatlas::Allies.x,panelatlas::Allies.y+panelatlas::Allies.h+panelatlas::Gap,96,96};
+static_assert(panelatlas::Inside(wearRegion,panelatlas::SharedWidth,panelatlas::SharedHeight)&&panelatlas::Apart(wearRegion,panelatlas::Interaction)&&panelatlas::Apart(wearRegion,panelatlas::Companions));
 uint64_t allyPaintRequest=0,allyPaintAt=0;
 allyhealth::List allyPainted{},allyRequested{},allyCurrent{};
 struct AllyPainted {allyhealth::List source;std::vector<uint8_t> pixels;};
@@ -2834,6 +2839,13 @@ bool SetupStatic(DXGI_FORMAT eyeFormat) {
 bool Initialize(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
     if(rq->get_device()->get_api()!=reshade::api::device_api::d3d12) { Say("Frame OpenXR requires D3D12");return false; }
     if(!LoadFunctions()) return false;
+    HMODULE wearModule=nullptr;
+    wchar_t wearPath[32768]{};
+    if(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            reinterpret_cast<LPCWSTR>(&Initialize),&wearModule)) {
+        const auto n=GetModuleFileNameW(wearModule,wearPath,32768);
+        if(n && n<32768) wearArt=wear::LoadArt(std::filesystem::path(wearPath).parent_path()/L"d2r_vr_icons");
+    }
     device=reinterpret_cast<ID3D12Device*>(rq->get_device()->get_native());
     queue=reinterpret_cast<ID3D12CommandQueue*>(rq->get_native());
     // This MinGW SDK defines OPTIONS6 but omits its data structure. Match the
@@ -7875,6 +7887,8 @@ void Input() {
     }
     {
         const auto now=GetTickCount64();
+        const auto wearBits=wear::slots.load();
+        if(wearBits && vrsettings::Read().values[settings::EquipmentWear]>.5f && wearBits!=wearImage && !wearPending && atlasUploads.size()<2 && UploadShared(wearRegion,wear::Paint(wearBits,wearArt),&wearPending))wearImage=wearBits;
         const int mode=int(vrsettings::Read().values[settings::AllyHealthBars]);
         allyCurrent=mode?allyhealthstate::Current(interactionInput.session,now):allyhealth::List{};
         if(allyCurrent.Current(interactionInput.session,now)&&allyCurrent.count) {
@@ -10463,6 +10477,7 @@ void EndPair() {
     // The shared panels' pictures uploaded this frame, all in one copy (panelatlas).
     if(sharedDirty) {
         const bool flushed=FlushShared();
+        if(wearPending){wearPending=false;if(!flushed)wearImage=0;}
         for(auto* p:{&interactionAtlasPending,&companionAtlasPending,&allyAtlasPending})if(*p) {
             *p=false;
             if(!flushed){if(p==&interactionAtlasPending)interactionPaintValid=false;else if(p==&companionAtlasPending)companionPaintValid=false;else allyPaintValid=false;}
@@ -10535,6 +10550,15 @@ void EndPair() {
     XrCompositionLayerQuad navigationInfo{XR_TYPE_COMPOSITION_LAYER_QUAD};
     XrCompositionLayerQuad companionRow{XR_TYPE_COMPOSITION_LAYER_QUAD},allyWrist{XR_TYPE_COMPOSITION_LAYER_QUAD};
     std::array<XrCompositionLayerQuad,allyhealth::Capacity> allyOverhead{};
+    XrCompositionLayerQuad wearQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    if(interactionVisible && !interactionOutput.wheel && vrsettings::Read().values[settings::EquipmentWear]>.5f && wearImage && wearImage==wear::slots.load() && interactionInput.tracked[interactionInput.wristHand]){
+        const int h=interactionInput.wristHand;
+        float w[3],e[3],p[3]; interaction::Pose face;
+        if(skel::ForearmOnController(PhysicalHand(h),w,e,p) && interaction::WearForearmPanel(interactionInput.hand[h],interactionInput.head,
+                {w[0],w[1],w[2]},{e[0],e[1],e[2]},{p[0],p[1],p[2]},face) &&
+                interaction::WearPresented(face,interactionInput.head))
+            motionQuad(wearQuad,interactionPose(face),.058f,.058f,At(wearRegion,{{0,0},{96,96}}),sharedChain);
+    }
     const int allyMode=int(vrsettings::Read().values[settings::AllyHealthBars]);
     const bool alliesReady=sharedChain&&allyPaintValid&&allyCurrent.Current(interactionInput.session,GetTickCount64())&&allyCurrent.SameImage(allyPainted);
     if(interactionVisible) {
@@ -11937,6 +11961,7 @@ void Shutdown(bool preserveResolution) {
     slotImages.clear();slotClear.Reset();slotCommands.Reset();slotAllocator.Reset();slotFence=0;slotsFailed=false;slotUiRect={};slotHideRect={};slotUiChain=slotMapChain=XR_NULL_HANDLE;
     atlasUploads.clear();atlasStagingFree.clear();atlasChains.clear();interactionPaintKey=~0ull;interactionPrefetchSession=0;interactionPrefetchRevision=~0u;interactions.Reset();interactionstate::Cancel();
     interactionPaintRequest=0;interactionRequestedKey=~0ull;interactionPaintValid=false;interactionPaintContext={};interactionRequestedContext={};interactionPaintAt=0;
+    wearPending=false;wearImage=0;
     allyAtlasPending=allyPaintValid=false;allyPaintRequest=allyPaintAt=0;allyPainted={};allyRequested={};
     companionAtlasPending=companionPaintValid=false;companionPaintContext={};
     compassChain=XR_NULL_HANDLE;wristHeading.Reset();compassFrame=compassAtlasReady=false;   // staticChain, below

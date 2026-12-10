@@ -18,7 +18,8 @@ import tempfile
 import time
 import urllib.request
 import zipfile
-from prepare_icons import prepare as prepare_icons
+from game_assets import open_assets
+from prepare_icons import durability_art, prepare as prepare_icons
 from prepare_menu_badge import payload as menu_badge_payload, FILE as MENU_BADGE_FILE
 from prepare_potions import prepare as prepare_potions, CODES as POTION_CODES, FILES as POTION_FILES
 from bone_pieces import CODES as BONE_CODES
@@ -682,6 +683,12 @@ def main():
         payload.update(modal_layouts(game, args.casclib))
     except (OSError, ValueError, KeyError) as error:
         print(f'Menu backdrop overrides unavailable; using stock dialogs: {error}')
+    try:
+        with open_assets(game, args.casclib) as assets:
+            wear = durability_art(assets.read('data/hd/global/ui/panel/duroicon.sprite'))
+        payload[mod_identity.PLUGIN.parent / 'd2r_vr_icons/duroicon-96-v1.bin'] = wear
+    except (OSError, KeyError, ValueError) as error:
+        print(f'Native durability art unavailable; using wrist silhouettes: {error}')
     # Native artwork is read locally, never downloaded/bundled with the mod.
     # Prepare before mutating the install and journal it with all other files.
     with tempfile.TemporaryDirectory(prefix='d2r-vr-icons-') as temporary:
