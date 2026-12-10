@@ -71,6 +71,11 @@ bool NotInBuild(uint64_t) { return missing; }
 }
 
 int main(int argc, char** argv) {
+    static_assert(d2rcam::pools::DefaultRendererMb == 256);
+    static_assert(d2rcam::pools::RendererBudget(64) == 256);
+    static_assert(d2rcam::pools::RendererBudget(0) == 0);
+    static_assert(d2rcam::pools::RendererBudget(128) == 128);
+    static_assert(d2rcam::pools::RendererBudget(512) == 512);
     Check(argc == 2, "specify fixture case");
     const std::string mode = argv[1];
     Make();

@@ -1,3 +1,4 @@
+#include "../cleanroom/pools/pools.h"
 // vrcam - Diablo II: Resurrected in a headset, or as a first-person game.
 //
 // The camera itself is cleanroom/camera (d2rcam): it hands this layer the game's
@@ -282,7 +283,7 @@ struct Settings {
     std::atomic<float> leapGlideCm{60.0f};  // a Leap cast while running: how far ahead of the halted hero the view may glide (leapglide), cm; 0 off
     std::atomic<float> jumpFrom{0.3f};      // hip rise (model units) still taken for the stride's bob
     std::atomic<float> pitch{-60.0f};       // camera pitch relative to the game's own (deg); -60 = level, more negative = higher
-    std::atomic<int>   renderPoolMb{64};
+    std::atomic<int>   renderPoolMb{d2rcam::pools::DefaultRendererMb};
     std::atomic<int>   entityPoolMb{280};
     std::atomic<int>   rings{int(framevr::settings::Definitions[framevr::settings::DrawDistance].defaultValue)};
     std::atomic<float> modelRadius{framevr::settings::Definitions[framevr::settings::ObjectDistance].defaultValue};
@@ -1482,7 +1483,7 @@ void LoadSettings() {
     g_set.jumpFrom.store(std::clamp(IniF(L"camera", L"jump_from", 0.3f), 0.0f, 3.0f));
     g_set.leapGlideCm.store(std::clamp(IniF(L"camera", L"leap_glide_cm", 60.0f), 0.0f, 150.0f));
     g_set.pitch.store(std::clamp(IniF(L"camera", L"pitch", -60.0f), -150.0f, 60.0f));
-    g_set.renderPoolMb.store(std::clamp((int)IniF(L"render", L"render_pool_mb", 64.0f), 0, 4096));
+    g_set.renderPoolMb.store(d2rcam::pools::RendererBudget(unsigned(std::clamp((int)IniF(L"render", L"render_pool_mb", float(d2rcam::pools::DefaultRendererMb)), 0, 4096))));
     g_set.entityPoolMb.store(std::clamp((int)IniF(L"render", L"entity_pool_mb", 280.0f), 0, 4096));
     g_set.rings.store(std::clamp((int)IniF(L"render", L"rings", framevr::settings::Definitions[framevr::settings::DrawDistance].defaultValue), 1, 8));
     g_set.modelRadius.store(std::clamp(IniF(L"render", L"model_radius", framevr::settings::Definitions[framevr::settings::ObjectDistance].defaultValue), 10.0f, 10000.0f));

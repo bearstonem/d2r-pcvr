@@ -52,3 +52,16 @@ This verifies pool activation and basic Act III gameplay, not extended crash
 stability. If the allocation crash recurs, capture the new session logs. A future
 longer test should revisit Spider Forest and new jungle rooms at the previously
 failing distances for longer than the reported 30-minute sessions.
+
+## December 2026 recurrence
+
+A D2R 3.4.0 crash on December 10 again reported renderer allocation failure,
+then a null destination write at RVA E6C3B8. The session log confirmed successful
+renderer expansion from 48 to 64 MiB, so growth was active but insufficient.
+The default renderer budget is now 256 MiB. Existing configs containing the
+former shipped value 64 use 256 at load; zero and other custom values retain
+their meaning. The entity budget stays 280 MiB. Restart is required.
+
+This increases capacity, not frame rate. The report establishes pool exhaustion;
+it does not establish whether the workload peaked or allocations kept growing.
+Extended gameplay validation is still required.
