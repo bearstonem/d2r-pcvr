@@ -303,7 +303,7 @@ interaction::Input interactionInput;
 interaction::Output interactionOutput;
 // The panels' atlases store B, G, R, A (the eye format; set as a session starts, before any picture is asked for).
 bool Bgra(DXGI_FORMAT f){return f==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB||f==DXGI_FORMAT_B8G8R8A8_UNORM||f==DXGI_FORMAT_B8G8R8A8_TYPELESS;}
-std::atomic<bool> atlasBgra{false};
+std::atomic<bool> atlasBgra{false},atlasSrgb{false};
 // A painter's work finished for its atlas on the painter's own thread (atlas_dirty.h): the picture in the
 // channel order the atlas stores, and which of its tiles changed since the picture before. The draw thread
 // then copies rows as they are, and only the changed ones. The picture type carries `pixels` and `change`.
@@ -326,7 +326,9 @@ LatestWorker<BloodJob,BloodImage> bloodPainter(ForAtlas([](const BloodJob& job) 
         const auto strip=interaction::BloodArt(blood::StripWidth,blood::StripHeight);
         return blood::Prepare(strip.empty()?blood::FallbackStrip():strip);
     }();
-    return BloodImage{blood::Compose(patches,job.visible,job.age,job.opacity),job.visible};
+    auto pixels=blood::Compose(patches,job.visible,job.age,job.opacity);
+    blood::Premultiply(pixels,atlasSrgb.load(std::memory_order_relaxed));
+    return BloodImage{std::move(pixels),job.visible};
 },blood::Size,blood::Size));
 uint64_t bloodPaintKey=~0ull,bloodRequestedKey=~0ull,bloodPaintRequest=0;
 uint32_t bloodShown=0; // splats in the uploaded image
@@ -2950,6 +2952,7 @@ bool Initialize(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
     if(!fenceEvent) return false;
     if(!SetupStatic(eyeFormat))return false;
     atlasFormat=eyeFormat;atlasBgra.store(Bgra(eyeFormat));
+    atlasSrgb.store(eyeFormat==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB||eyeFormat==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB);
     if(!MakeShared())Say("Frame panels: the shared atlas unavailable; VR Settings, the quest card, blood, the strain light, arcane decay, glyph trails and the bow laser stay hidden");
     potionModels.Initialize(device.Get(),queue.Get(),eyeFormat,width,height,&Say);
     turnFormat=eyeFormat;
@@ -6271,6 +6274,8 @@ void Input() {
         blood::Input in;
         in.time=interactionInput.time;in.session=interactionInput.session;in.epoch=interactionInput.epoch;
         in.enabled=hudSettings.values[settings::BloodVisor]>.5f;
+        // The character-selection campfire also renders a world, but has no player.
+        in.world=inWorld&&inWorld()&&gamestate::LocalPlayer()&&!campfirePointer.load();
         in.wipe=hudSettings.values[settings::BloodWipe]>.5f;
         in.active=interactionInput.active&&!interactionOutput.wheel&&!interactionOutput.settings;
         in.fresh=interaction::Fresh(interactionInput.snapshot,interactionInput.session,interactionInput.at);
@@ -11013,14 +11018,14 @@ void EndPair() {
     // Blood is inserted before the wheel; both fit only the single D slot,
     // so submitting both made the open wheel disappear at low health.
     XrCompositionLayerQuad bloodQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    if(bloodImageReady&&bloodShown&&bloodOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
+    if(inWorld&&inWorld()&&gamestate::LocalPlayer()&&!campfirePointer.load()&&bloodImageReady&&bloodShown&&bloodOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
        !bodyCalibration.Active()&&headSpace&&count<contentLimit) {
         const auto extent=blood::VisorExtent(
             {views[0].fov.angleLeft,views[0].fov.angleRight,views[0].fov.angleDown,views[0].fov.angleUp},
             {views[1].fov.angleLeft,views[1].fov.angleRight,views[1].fov.angleDown,views[1].fov.angleUp});
         const float width=extent.width,height=extent.height;
         if(std::isfinite(width)&&std::isfinite(height)&&width>0&&height>0) {
-            bloodQuad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT|XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
+            bloodQuad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT; // already premultiplied by the painter
             bloodQuad.space=headSpace;bloodQuad.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
             bloodQuad.pose.orientation.w=1;bloodQuad.pose.position.z=-blood::VisorDistance;bloodQuad.size={width,height};
             bloodQuad.subImage.swapchain=sharedChain;bloodQuad.subImage.imageRect=Rect(panelatlas::Blood);
