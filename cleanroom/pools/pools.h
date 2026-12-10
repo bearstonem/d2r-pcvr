@@ -3,15 +3,16 @@
 // point is d2rcam::GrowPools; this is the internal half.
 
 #include <cstddef>
+#include <cstdint>
 
 namespace d2rcam::pools {
 
-// The former shipped 64 MiB budget exhausted in a captured 3.4 renderer crash.
-// Upgrade that legacy default too; retain explicit Off and other custom budgets.
-inline constexpr unsigned DefaultRendererMb = 256;
-inline constexpr unsigned RendererBudget(unsigned configured) {
-    return configured == 64 ? DefaultRendererMb : configured;
-}
+struct Usage {
+    uint64_t used=0, free=0, largestFree=0, allocations=0;
+};
+// Nonblocking, read-only snapshot of both renderer segments under its native lock.
+// False means unavailable/unsafe/busy; never report that as zero usage.
+bool RendererUsage(Usage& out);
 
 // See d2rcam::GrowPools.
 bool Grow(unsigned renderMb, unsigned entityMb, char* line, size_t lineSize);

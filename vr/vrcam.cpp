@@ -283,7 +283,7 @@ struct Settings {
     std::atomic<float> leapGlideCm{60.0f};  // a Leap cast while running: how far ahead of the halted hero the view may glide (leapglide), cm; 0 off
     std::atomic<float> jumpFrom{0.3f};      // hip rise (model units) still taken for the stride's bob
     std::atomic<float> pitch{-60.0f};       // camera pitch relative to the game's own (deg); -60 = level, more negative = higher
-    std::atomic<int>   renderPoolMb{d2rcam::pools::DefaultRendererMb};
+    std::atomic<int>   renderPoolMb{64};
     std::atomic<int>   entityPoolMb{280};
     std::atomic<int>   rings{int(framevr::settings::Definitions[framevr::settings::DrawDistance].defaultValue)};
     std::atomic<float> modelRadius{framevr::settings::Definitions[framevr::settings::ObjectDistance].defaultValue};
@@ -1483,7 +1483,7 @@ void LoadSettings() {
     g_set.jumpFrom.store(std::clamp(IniF(L"camera", L"jump_from", 0.3f), 0.0f, 3.0f));
     g_set.leapGlideCm.store(std::clamp(IniF(L"camera", L"leap_glide_cm", 60.0f), 0.0f, 150.0f));
     g_set.pitch.store(std::clamp(IniF(L"camera", L"pitch", -60.0f), -150.0f, 60.0f));
-    g_set.renderPoolMb.store(d2rcam::pools::RendererBudget(unsigned(std::clamp((int)IniF(L"render", L"render_pool_mb", float(d2rcam::pools::DefaultRendererMb)), 0, 4096))));
+    g_set.renderPoolMb.store(std::clamp((int)IniF(L"render", L"render_pool_mb", 64.0f), 0, 4096));
     g_set.entityPoolMb.store(std::clamp((int)IniF(L"render", L"entity_pool_mb", 280.0f), 0, 4096));
     g_set.rings.store(std::clamp((int)IniF(L"render", L"rings", framevr::settings::Definitions[framevr::settings::DrawDistance].defaultValue), 1, 8));
     g_set.modelRadius.store(std::clamp(IniF(L"render", L"model_radius", framevr::settings::Definitions[framevr::settings::ObjectDistance].defaultValue), 10.0f, 10000.0f));
@@ -8864,7 +8864,18 @@ void InstallLabelHooks() {
 void ApplyPools() {
     static bool done = false, toldWaiting = false;
     static ULONGLONG since = 0;
-    if (done) return;
+    if (done) {
+        static ULONGLONG sampled=0;
+        const auto now=GetTickCount64();
+        if(now-sampled>=10000) {
+            sampled=now;d2rcam::pools::Usage usage;
+            if(d2rcam::pools::RendererUsage(usage))
+                LogF("vrcam: renderer pool usage: used=%llu free=%llu largest_free=%llu allocations=%llu (bytes; original and added segments)",
+                    (unsigned long long)usage.used,(unsigned long long)usage.free,(unsigned long long)usage.largestFree,(unsigned long long)usage.allocations);
+            else Log("vrcam: renderer pool usage unavailable (busy or unverified layout)");
+        }
+        return;
+    }
     char line[400]{};
     done = d2rcam::GrowPools((unsigned)g_set.renderPoolMb.load(), (unsigned)g_set.entityPoolMb.load(), line, sizeof line);
     if (!since) since = GetTickCount64();
