@@ -104,6 +104,24 @@ int main(int argc, char** argv) {
     Check(!grown || std::strstr(line, "renderer 1 -> 2 MB"), "growth log");
     Check(d2rcam::pools::Grow(2, 0, line, sizeof(line)), "repeated startup must settle");
     Check(calls == (grown ? 1 : 0), "must not grow again or change a settled decision");
+    d2rcam::pools::Usage usage{};
+    if(grown||mode=="enough") {
+        const uint64_t original=MB-tlsf::Control-tlsf::PoolOverhead;
+        const uint64_t extra=grown?MB-tlsf::Payload-tlsf::SizeWord:0;
+        Check(d2rcam::pools::RendererUsage(usage),"usage snapshot available");
+        Check(usage.used==original+extra&&usage.free==0&&usage.allocations==(grown?2:1),"usage includes original and added pools");
+        auto* nativeLock=reinterpret_cast<SRWLOCK*>(&object[tlsfalloc::Lock/8]);
+        AcquireSRWLockExclusive(nativeLock);
+        Check(!d2rcam::pools::RendererUsage(usage),"busy pool sampling must not block");
+        ReleaseSRWLockExclusive(nativeLock);
+        // Model the game releasing its original allocation; the sample must fall.
+        *reinterpret_cast<uint64_t*>(buffer+tlsf::Control)=original|tlsf::FreeBit;
+        *reinterpret_cast<uint64_t*>(buffer+MB-tlsf::SizeWord)=tlsf::PrevFreeBit;
+        Check(d2rcam::pools::RendererUsage(usage),"released pool snapshot available");
+        Check(usage.used==extra&&usage.free==original&&usage.largestFree==original&&usage.allocations==(grown?1:0),"freeing lowers usage and restores reusable capacity");
+        *reinterpret_cast<uint64_t*>(buffer+tlsf::Control)=0x22;
+        Check(!d2rcam::pools::RendererUsage(usage),"malformed layout must not publish bogus usage");
+    } else Check(!d2rcam::pools::RendererUsage(usage),"unverified pools must not be sampled");
     std::puts(line);
     return 0;
 }

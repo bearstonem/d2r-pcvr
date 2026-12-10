@@ -42,7 +42,22 @@ of the draw thread, 4 ms a pair. The largest parts had one cause, guarded reads
   neighbouring fields together: about 40 reads a room instead of about 100
   (`room_stitch_test` counts them).
 
-## popcorn_sim_once and popcorn_update_once: the particle systems once a pair, December 3
+## Particle lifecycle rollback, December 10
+
+The December 3 whole-function skips below are retired. Both native functions
+now run in both eye passes; saved `popcorn_sim_once` / `popcorn_update_once`
+keys cannot restore the bypass. The simulation also schedules a render job,
+so identical frame state does not establish that its lifecycle work is redundant.
+
+Two supplied December 9 crashes report missing mapped particle index, vertex,
+and vertex-fetch buffers immediately before null writes (RVA 17497ED and
+12D3843). They establish invalid particle draw storage, not a proven TLSF leak.
+A separate December 10 crash reports renderer allocation failure. Restoring
+native lifecycle is a targeted rollback of the unverified optimization; these
+reports alone do not prove the crashes share a cause. No capacity increase is
+part of this change. Runtime stability and performance remain to be verified.
+
+## Retired: popcorn_sim_once and popcorn_update_once, December 3
 
 With the hitches gone (`upload_pool_ahead`, below), a 41-50 monster fight
 still cost about 7 ms of game update, 20 ms for the left eye's pass and 15 ms

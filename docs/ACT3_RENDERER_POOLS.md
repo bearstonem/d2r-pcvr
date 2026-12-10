@@ -52,3 +52,21 @@ This verifies pool activation and basic Act III gameplay, not extended crash
 stability. If the allocation crash recurs, capture the new session logs. A future
 longer test should revisit Spider Forest and new jungle rooms at the previously
 failing distances for longer than the reported 30-minute sessions.
+
+## December 2026 recurrence
+
+The December 10 D2R 3.4.0 crash again reported renderer allocation failure and
+null destination write at RVA E6C3B8. The log confirms expansion from 48 to
+64 MiB. This does not distinguish a peak, fragmentation, or leaked allocations.
+The proposed 256 MiB workaround was withdrawn; allocation lifetime must be
+investigated before changing the budget.
+
+The diagnostic build samples both original and mod-added renderer segments every
+10 seconds under a nonblocking native allocator lock. It logs live allocated
+bytes, free bytes, largest free block, and allocation count. Unavailable/busy
+samples are explicitly reported rather than published as zero. These counters
+measure retention and fragmentation, not allocation ownership or call stacks.
+A sustained rise that fails to recover after leaving the workload warrants
+allocation/free call-site tracing; a large free total with a small largest block
+indicates fragmentation. Neither conclusion can be drawn from the final crash
+report alone.

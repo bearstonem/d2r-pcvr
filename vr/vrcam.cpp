@@ -1,3 +1,4 @@
+#include "../cleanroom/pools/pools.h"
 // vrcam - Diablo II: Resurrected in a headset, or as a first-person game.
 //
 // The camera itself is cleanroom/camera (d2rcam): it hands this layer the game's
@@ -1651,8 +1652,6 @@ void LoadSettings() {
         patches.uploadPoolAhead = IniB(L"game_patches", L"upload_pool_ahead", true);   // ... and made ahead, one an advance
         patches.paletteOnce = IniB(L"game_patches", L"palette_once", true);   // the second eye takes the first's bone blocks (PERFORMANCE.md)
         patches.particleMeshGuard = IniB(L"game_patches", L"particle_mesh_guard", true);   // a crash guard (game_patches.h)
-        patches.popcornSimOnce = IniB(L"game_patches", L"popcorn_sim_once", true);         // the particle simulation once a pair
-        patches.popcornUpdateOnce = IniB(L"game_patches", L"popcorn_update_once", true);   // ... and its update from the entities
         gamepatches::Configure(patches);
     }
     g_set.gameHeightFog.store(IniB(L"render", L"game_height_fog", false));
@@ -8863,7 +8862,18 @@ void InstallLabelHooks() {
 void ApplyPools() {
     static bool done = false, toldWaiting = false;
     static ULONGLONG since = 0;
-    if (done) return;
+    if (done) {
+        static ULONGLONG sampled=0;
+        const auto now=GetTickCount64();
+        if(now-sampled>=10000) {
+            sampled=now;d2rcam::pools::Usage usage;
+            if(d2rcam::pools::RendererUsage(usage))
+                LogF("vrcam: renderer pool usage: used=%llu free=%llu largest_free=%llu allocations=%llu (bytes; original and added segments)",
+                    (unsigned long long)usage.used,(unsigned long long)usage.free,(unsigned long long)usage.largestFree,(unsigned long long)usage.allocations);
+            else Log("vrcam: renderer pool usage unavailable (busy or unverified layout)");
+        }
+        return;
+    }
     char line[400]{};
     done = d2rcam::GrowPools((unsigned)g_set.renderPoolMb.load(), (unsigned)g_set.entityPoolMb.load(), line, sizeof line);
     if (!since) since = GetTickCount64();

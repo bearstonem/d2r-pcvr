@@ -59,6 +59,8 @@ struct Pool {
 	uint64_t    after  = 0;
 	unsigned    wanted = 0;     // MB
 	char        why[96] = "";
+    uintptr_t object=0, buffer=0, extra=0;
+    uint64_t originalSize=0, extraSize=0;
 };
 
 Pool       g_pools[2] = { { "renderer", "render_pool_mb", RendererPool }, { "entity", "entity_pool_mb", EntityPool } };
@@ -96,26 +98,30 @@ bool Read(void* dst, uintptr_t src, size_t n) {
 // game's tlsf_walk_pool steps: true when they tile the pool exactly, every size
 // is a block size, every "previous free" flag says what the block before is,
 // and no two free blocks touch (TLSF always merges them). Under the pool's lock.
-bool WalkPool(uintptr_t buffer, uint64_t size) {
-	if (size < tlsf::Control + tlsf::PoolOverhead + tlsf::MinBlock) return false;
-	const uintptr_t first = buffer + tlsf::Control - tlsf::SizeWord;   // its prev_phys word is the control's last
-	const uintptr_t end   = buffer + tlsf::Control + ((size - tlsf::Control - tlsf::PoolOverhead) & ~7ull);
-	__try {
-		uintptr_t b        = first;
-		bool      prevFree = false;
-		for (;;) {
-			const uint64_t w    = *reinterpret_cast<const volatile uint64_t*>(b + tlsf::SizeWord);
-			const bool     free = (w & tlsf::FreeBit) != 0;
-			if (((w & tlsf::PrevFreeBit) != 0) != prevFree) return false;
-			const uint64_t len = w & ~(tlsf::FreeBit | tlsf::PrevFreeBit);
-			if (b == end) return len == 0 && !free;
-			if (len < tlsf::MinBlock || (len & 7) != 0 || len > end - b - tlsf::SizeWord || (free && prevFree)) return false;
-			prevFree = free;
-			b += tlsf::SizeWord + len;
-		}
-	} __except (EXCEPTION_EXECUTE_HANDLER) {
-		return false;
-	}
+bool WalkRange(uintptr_t first, uintptr_t end, Usage* usage) {
+    if(end < first) return false;
+    __try {
+        uintptr_t b=first;
+        bool prevFree=false;
+        for (;;) {
+            const uint64_t w=*reinterpret_cast<const volatile uint64_t*>(b+tlsf::SizeWord);
+            const bool free=(w&tlsf::FreeBit)!=0;
+            if(((w&tlsf::PrevFreeBit)!=0)!=prevFree) return false;
+            const uint64_t len=w&~(tlsf::FreeBit|tlsf::PrevFreeBit);
+            if(b==end) return len==0&&!free;
+            if(end-b<tlsf::SizeWord || len<tlsf::MinBlock || (len&7)!=0 || len>end-b-tlsf::SizeWord || (free&&prevFree)) return false;
+            if(usage) {
+                if(free) {usage->free+=len;usage->largestFree=std::max(usage->largestFree,len);}
+                else {usage->used+=len;++usage->allocations;}
+            }
+            prevFree=free;b+=tlsf::SizeWord+len;
+        }
+    } __except(EXCEPTION_EXECUTE_HANDLER) {return false;}
+}
+bool WalkPool(uintptr_t buffer, uint64_t size, Usage* usage=nullptr) {
+    if(size<tlsf::Control+tlsf::PoolOverhead+tlsf::MinBlock) return false;
+    return WalkRange(buffer+tlsf::Control-tlsf::SizeWord,
+        buffer+tlsf::Control+((size-tlsf::Control-tlsf::PoolOverhead)&~7ull),usage);
 }
 
 bool CallFree(TlsfFreeFn fn, void* heap, void* p) {
@@ -179,6 +185,7 @@ void Try(Pool& p, unsigned wantMb) {
 	if (!FreeIsTlsfFree(at[1], at[2], at[3])) return Leave(p, "not the allocator this mod knows (another Free)");
 	if (heap != buf || size < kMB || size >= tlsf::MaxBlock) return Leave(p, "not the allocator this mod knows (laid out otherwise)");
 	p.before = p.after = size;
+    p.object=obj;p.buffer=buf;p.originalSize=size;
 	if (static_cast<uint64_t>(wantMb) * kMB <= size) {
 		p.st = St::Enough;
 		return;
@@ -215,7 +222,8 @@ void Try(Pool& p, unsigned wantMb) {
 		if (!laid) VirtualFree(mem, 0, MEM_RELEASE);   // never handed over
 		return Leave(p, !same ? "it changed while it was looked at" : !laid ? "its blocks are not laid out as this mod knows" : "the game's tlsf_free failed");
 	}
-	p.after = size + bytes;
+	p.extra=r;p.extraSize=bytes;
+    p.after = size + bytes;
 	p.st    = St::Grown;
 	wchar_t v[32];
 	swprintf_s(v, L"%llu", static_cast<unsigned long long>(p.after));
@@ -241,6 +249,24 @@ void Describe(const Pool& p, char* out, size_t n) {
 }
 
 }   // namespace
+
+bool RendererUsage(Usage& out) {
+    std::unique_lock<std::mutex> guard(g_lock,std::try_to_lock);
+    if(!guard.owns_lock()) return false;
+    const Pool& p=g_pools[0];
+    if(p.st!=St::Grown&&p.st!=St::Enough) return false;
+    if(!Readable(p.object,6*sizeof(uint64_t))) return false;
+    auto* lock=reinterpret_cast<SRWLOCK*>(p.object+tlsfalloc::Lock);
+    if(!TryAcquireSRWLockExclusive(lock)) return false;
+    uint64_t fields[6]{};Usage sample{};
+    bool ok=Read(fields,p.object,sizeof(fields))&&fields[tlsfalloc::Buffer/8]==p.buffer&&
+        fields[tlsfalloc::Tlsf/8]==p.buffer&&fields[tlsfalloc::Size/8]==p.originalSize;
+    if(ok) ok=WalkPool(p.buffer,p.originalSize,&sample);
+    if(ok&&p.extra) ok=WalkRange(p.extra,p.extra+p.extraSize-tlsf::Payload,&sample);
+    ReleaseSRWLockExclusive(lock);
+    if(ok) out=sample;
+    return ok;
+}
 
 bool Grow(unsigned renderMb, unsigned entityMb, char* line, size_t lineSize) {
 	std::unique_lock<std::mutex> lock(g_lock, std::try_to_lock);
