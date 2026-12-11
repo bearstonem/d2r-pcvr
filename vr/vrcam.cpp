@@ -56,6 +56,7 @@
 #include "../steamvr/leather_menu.h"
 #include "../steamvr/head_shadow.h"
 #include "../steamvr/head_skip.h"
+#include "../steamvr/gpu_crash_report.h"   // [debug] gpu_crash_report: D3D12 DRED, what the GPU was doing when it was lost
 #include "../steamvr/whirl_steer.h"   // Whirlwind aimed along the walk stick; walkdir::OnGround for the walk too
 #include <tlhelp32.h>
 #include <intrin.h>
@@ -12363,6 +12364,9 @@ void Take(reshade::api::effect_runtime* rt) {
 
 void OnReshadePresent(reshade::api::effect_runtime* rt) {
     shot::Take(rt);
+#ifdef D2RVR_NATIVE_OPENXR
+    framevr::gpucrash::Watch(reinterpret_cast<ID3D12Device*>(rt->get_device()->get_native()));   // once a device
+#endif
     const double t = pairtime::UsNow();
     pairtime::g_presentAt.store(t);
     // Any mode (mono, stereo, menus): the presents a second and the game's busiest
@@ -14132,6 +14136,10 @@ D2RL_PLUGIN_EXPORT bool D2RLoaderLoadPlugin(const PluginContext* ctx) noexcept {
     roofmaterials::Install(&Log, +[]() { return g_set.platform.load() == 1; });
 #endif
 
+#ifdef D2RVR_NATIVE_OPENXR
+    // Before ReShade and the game make the D3D12 device: DRED is read when a device is made.
+    framevr::gpucrash::Enable(GetPrivateProfileIntW(L"debug", L"gpu_crash_report", 1, g_iniPath) != 0, g_self, &Log);
+#endif
     LoadReShade();
 #ifdef D2RVR_NATIVE_OPENXR
     // Observe the engine's initial compute pipeline creation. Waiting for the

@@ -1,0 +1,24 @@
+#pragma once
+// GPU crash report: D3D12's Device Removed Extended Data (DRED), for the crashes where the GPU stops answering,
+// Windows resets the driver (TDR) and the game's device is lost. Without it the log shows only the result (a
+// whole-process freeze of 2-4 s, then a crash on a null mapping); with it the report names the GPU work that was
+// running when it stopped (the last finished operation of every command list that did not finish, and the game's own
+// event names around it) and, when the GPU read or wrote freed memory, the address and the kinds of the objects there.
+//
+// [debug] gpu_crash_report (d2r_pcvr.ini; 1 by default, 0 off). Read once at start: DRED has to be on before the
+// game makes its device. Its cost is the D3D12 runtime's own bookkeeping, small on the GPU and on resource creation.
+//
+// The report goes to the frame log and, written at once from this module's own thread, to d2r-gpu-crash.log in the
+// same folder: the frame log's writer can lose its last quarter second when the game crashes right after.
+#include <windows.h>
+
+struct ID3D12Device;
+
+namespace framevr::gpucrash {
+using LogFn = void (*)(const char*);
+// Before the game's D3D12 device exists (the plugin's load, before ReShade). plugin is this DLL, for the logs folder.
+void Enable(bool on, HMODULE plugin, LogFn log);
+// Every present, with the game's native device: cheap after the first call for a device. Arms a fence that D3D12
+// completes when the device is removed, and a thread that waits for it and writes the report once.
+void Watch(ID3D12Device* device);
+}
