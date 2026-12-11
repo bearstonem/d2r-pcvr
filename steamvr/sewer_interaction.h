@@ -7,16 +7,25 @@
 namespace framevr::sewerinteraction {
 // D2R 3.3.93787: room lists use Unit+0x160, NOT the hash-list link +0x158.
 // Default preserves the Kurast sewer fallback. allEntrances admits native warp
-// tiles and the red permanent portal (object 60) only; other objects, monsters
-// and blue town portals are never candidates.
-// Objects.txt row 60 ("Permanent town portal": Act IV to Harrogath, Worldstone
-// Chamber to Harrogath, Cow Level) differs from the blue town portal (59) only
-// in its footprint: SizeX/SizeY 1 instead of 4. The native controller pick and
-// the native grid reach need the hero beside that one cell, so in VR it took an
-// exact spot and angle. Like native, it is only selectable when open (mode 2).
-constexpr uint32_t RedPortalClass=60,ObjectModeOpen=2;
+// tiles and the red portals below only; other objects, monsters and blue town
+// portals are never candidates.
+// Objects.txt row 60 ("Permanent town portal": Act IV to Harrogath, Cow Level)
+// differs from the blue town portal (59) only in its footprint: SizeX/SizeY 1
+// instead of 4. The portals Tyrael opens after Baal (565 last cinematic, 566
+// Harrogath) have no footprint at all. Baal's Throne portals (563/569) already
+// work in the headset and stay native. The native controller pick and grid
+// reach need the hero beside that cell, so in VR they took an exact spot and
+// angle. Each is offered only in the modes Objects.txt makes it selectable.
+constexpr uint32_t RedPortalClasses[]={60,565,566};
+inline bool RedPortalClass(uint32_t type,uint32_t classId) {
+    if(type!=2)return false;
+    for(uint32_t c:RedPortalClasses)if(c==classId)return true;
+    return false;
+}
 inline bool RedPortal(uint32_t type,uint32_t classId,uint32_t mode) {
-    return type==2&&classId==RedPortalClass&&mode==ObjectModeOpen;
+    if(!RedPortalClass(type,classId))return false;
+    // Selectable2 only for 60; Selectable1 and Selectable2 for Tyrael's.
+    return classId==60?mode==2:(mode==1||mode==2);
 }
 struct Result {
     uintptr_t unit=0;
@@ -54,7 +63,7 @@ Result Find(uintptr_t player,int level,float forwardX,float forwardY,Read read,A
             if(!read(unit+0x160,next)||!read(unit,h))break;
             if(h[0]==5){++result.tiles;if(result.firstTileClass==UINT32_MAX)result.firstTileClass=h[1];}
             uint32_t mode=UINT32_MAX;
-            const bool portal=allEntrances&&h[0]==2&&h[1]==RedPortalClass&&read(unit+0x0c,mode)&&RedPortal(h[0],h[1],mode);
+            const bool portal=allEntrances&&RedPortalClass(h[0],h[1])&&read(unit+0x0c,mode)&&RedPortal(h[0],h[1],mode);
             if(portal)++result.portals;
             if((h[0]==5&&(allEntrances||h[1]==57))||portal) {
                 uintptr_t staticPath=0,ownerRoom=0;uint32_t position[2]{};

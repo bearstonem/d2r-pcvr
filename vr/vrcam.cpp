@@ -6525,8 +6525,8 @@ bool SewerInteractionLayoutReady() {
     return found;
 }
 bool GameDrawNow(uint32_t* serial);
-// Extra native grid reach for the one-cell red portal (Objects.txt 60): the
-// difference between its footprint and the blue town portal's 4x4 (59).
+// Extra native grid reach for the one-cell (or empty) red portal footprints
+// (Objects.txt 60, 565, 566) against the blue town portal's 4x4 (59).
 constexpr int RedPortalExtraReach=3;
 uintptr_t NearbyEntranceInteraction() {
     if(!g_enabled.load()||!g_inWorld.load()||!g_eyeOk.load()||!FullBody()||gamestate::MenuOpen())return 0;
@@ -6554,13 +6554,14 @@ uintptr_t NearbyEntranceInteraction() {
         [](uintptr_t local,uintptr_t tile){
             // Existing native reach AND collision line test. Do not select
             // stairs through walls, enlarge interaction reach or issue travel.
-            // A red portal (object 60) is one cell wide, so the native grid
+            // A red portal (object 60, Tyrael's 565/566 after Baal) has a
+            // one-cell or empty footprint, so the native grid
             // reach with no extra range needs the hero right beside it: give
             // it the extra reach a 4x4 blue portal's footprint has. Walls
             // still refuse it and the game walks the hero in as for any portal.
             uint32_t h[2]{};
-            const int extra=SafeRead(h,reinterpret_cast<const void*>(tile),sizeof h)&&h[0]==2&&
-                h[1]==framevr::sewerinteraction::RedPortalClass?RedPortalExtraReach:0;
+            const int extra=SafeRead(h,reinterpret_cast<const void*>(tile),sizeof h)&&
+                framevr::sewerinteraction::RedPortalClass(h[0],h[1])?RedPortalExtraReach:0;
             return reinterpret_cast<int(*)(uintptr_t,uintptr_t,int,void*)>(d2rsig::Addr(0x348650))(local,tile,extra,nullptr)!=0;
         },true);
     static thread_local ULONGLONG reported=0;
