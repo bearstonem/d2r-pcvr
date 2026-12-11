@@ -141,6 +141,13 @@ bool Open(std::string& note) {
     return open;
 }
 
+bool IsOpen() {
+    AcquireSRWLockShared(&g_lock);
+    const bool open = g_file != INVALID_HANDLE_VALUE;
+    ReleaseSRWLockShared(&g_lock);
+    return open;
+}
+
 bool Write(const char* line) {
     AcquireSRWLockExclusive(&g_lock);
     bool ok = g_file != INVALID_HANDLE_VALUE;

@@ -920,7 +920,7 @@ inline constexpr Override Overrides[]={
      .help="For crashes after a short freeze: logs what the graphics card was drawing to d2r-gpu-crash.log. Costs a few % of GPU. Takes effect after a restart.",
      .warn="Restart the game to apply"},
     {.id="debug.log_slow_frames",.page=View::Diagnostics,.section="Graphics card",.kind=RowKind::Toggle,.label="Log slow frames",
-     .help="For freezes and crashes: writes a line to the mod's log for each frame that takes 50 ms or more, with where the time went. At most one line a second."},
+     .help="For freezes and crashes: writes a line to d2r-slow-frames.log for each frame of 50 ms or more, with where the time went. At most one a second."},
     {.id="debug.advanced_stats",.page=View::Diagnostics,.section="Graphics card",.kind=RowKind::Toggle,.label="Show advanced stats",
      .help="Shows graphics memory, the game's renderer and entity pools and its upload pages below, once a second. Menu only."},
     // Settings with an ini key but no row: set by Calibrate body, legacy, the

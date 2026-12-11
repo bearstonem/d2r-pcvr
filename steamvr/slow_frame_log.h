@@ -15,4 +15,6 @@ bool Open(std::string& note);
 // One line, with the local time in front as the frame log has it. False when the file is not open: the caller logs
 // the line in the frame log instead. Kept in the system's file cache, not flushed: a game crash does not lose it.
 bool Write(const char* line);
+// Whether d2r-slow-frames.log is open (Open succeeded this session): for Diagnostics' state line.
+bool IsOpen();
 }

@@ -15,6 +15,8 @@ namespace framevr::gpucrash {
 namespace {
 LogFn g_log = nullptr;
 bool g_on = false;
+bool g_requested = false;
+std::atomic<bool> g_nextStart{false};
 std::wstring g_reportPath;
 // The armed fence (it holds its device): written by the present thread (Watch), read by the watcher. The lock is
 // never held for longer than a pointer swap, and the watcher only takes it once the event is set.
@@ -348,6 +350,8 @@ void Enable(bool on, HMODULE plugin, LogFn log) {
         if (g_log) g_log("GPU crash report: off ([debug] gpu_crash_report=0)");
         return;
     }
+    g_requested = true;
+    g_nextStart.store(true);
     // The logs folder logging::Start uses: beside the plugin's folder.
     wchar_t path[MAX_PATH];
     const DWORD len = plugin ? GetModuleFileNameW(plugin, path, MAX_PATH) : 0;
@@ -436,6 +440,9 @@ void Watch(ID3D12Device* device) {
 }
 
 bool Active() { return g_on; }
+bool Requested() { return g_requested; }
+void NoteSetting(bool on) { g_nextStart.store(on); }
+bool NextStart() { return g_nextStart.load(); }
 
 std::vector<std::string> StatsLines() {
     std::vector<std::string> lines;

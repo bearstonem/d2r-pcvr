@@ -315,12 +315,28 @@ int main(int argc,char** argv){
         Check(L::FilterOf(LootBeamBrightness).count==4,"Loot beams with its 4 filter switches");
         int readouts=0;for(int v=0;v<int(View::Count);++v)if(L::HasReadout(View(v)))++readouts;
         Check(readouts==2&&L::HasReadout(View::Performance)&&L::HasReadout(View::Frames),"the frame times on Performance and Frames, nowhere else");
-        {   // Diagnostics: never the frame times (Log slow frames writes to the log); the stats box only with Show advanced stats, menu only
+        {   // Diagnostics: never the frame times (Log slow frames writes to its log); always the logs' state box, menu only
             Values v=Defaults();
-            Check(!L::HasReadout(View::Diagnostics,v)&&!L::ShowsStats(View::Diagnostics,v),"Diagnostics shows no numbers by default");
+            Check(!L::HasReadout(View::Diagnostics,v)&&L::ShowsStats(View::Diagnostics,v),"Diagnostics shows the logs' state by default, no frame times");
             Check(v[GpuCrashReport]==0&&v[LogSlowFrames]==0&&v[AdvancedStats]==0,"the three diagnostics are off by default");
+            {   // the state lines alone, as the plugin gives them with nothing ticked
+                Model d;d.Open(Ready(v));L::Press(d,{Kind::Open,int(View::Diagnostics),-1},0);
+                L::LayoutInput in;in.diagnostics={"GPU crash report: not logging","Log slow frames: not logging"};
+                const auto built=L::Build(d,{},in);CheckLayout(built,"Diagnostics with the logs' state");
+                int boxes=0,lines=0;for(const auto& e:built.elements){if(e.role==L::Role::ReadoutBox)++boxes;if(e.role==L::Role::Readout)++lines;}
+                Check(boxes==1&&lines==2,"the logs' state: one box, a line for each log");
+            }
             v[LogSlowFrames]=1;v[AdvancedStats]=1;
             Check(!L::HasReadout(View::Diagnostics,v)&&L::ShowsStats(View::Diagnostics,v)&&!L::ShowsStats(View::Performance,v),"ticked: the stats on Diagnostics alone, and no frame times");
+            {   // the most the plugin gives: 2 state lines, 3 graphics memory lines, 2 pools, the upload pages
+                Model d;d.Open(Ready(v));L::Press(d,{Kind::Open,int(View::Diagnostics),-1},0);
+                L::LayoutInput in;in.diagnostics={"GPU crash report: not logging until the game restarts","Log slow frames: logging to d2r-slow-frames.log",
+                    "Graphics memory: 7.9 of 15.1 GB","Shared memory: 1.2 GB","Game process: 6.3 GB","Renderer pool: 18.2 of 48 MB used",
+                    "Entity pool: 2.1 of 8 MB used","Upload pages: 12 in use, the most 40 in the last 10 s"};
+                const auto built=L::Build(d,{},in);CheckLayout(built,"Diagnostics with every line");
+                int lines=0;for(const auto& e:built.elements)if(e.role==L::Role::Readout)++lines;
+                Check(lines==8&&L::MaxStatsLines==8,"every state and stats line drawn");
+            }
             Model d;d.Open(Ready(v));L::Press(d,{Kind::Open,int(View::Diagnostics),-1},0);
             L::LayoutInput in;in.diagnostics={"Graphics memory: 7.9 of 15.1 GB","Renderer pool: 18.2 of 48 MB used"};
             const auto built=L::Build(d,{},in);CheckLayout(built,"Diagnostics with the stats");

@@ -345,11 +345,12 @@ inline bool RowVisible(const content::ContentRow& r,const Values& values,const C
 }
 // The pages with the frame times under their rows.
 inline bool HasReadout(View v){return v==View::Performance||v==View::Frames;}
-// Diagnostics: no frame times (Log slow frames writes to the log instead); the advanced stats box while Show
-// advanced stats is ticked (the draft's values: a tick shows at once, before Apply; never drawn in the game).
+// Diagnostics: no frame times (Log slow frames writes to its log instead); always a box with whether the GPU crash
+// report and Log slow frames are logging now (2 lines), and under them the advanced stats while Show advanced stats is
+// ticked (up to 6 more lines; the draft's value: a tick shows at once, before Apply; never drawn in the game).
 inline bool HasReadout(View v,const Values&){return HasReadout(v);}
-inline bool ShowsStats(View v,const Values& values){return v==View::Diagnostics&&values[AdvancedStats]>=.5f;}
-constexpr int MaxStatsLines=7,StatsPitch=28;
+inline bool ShowsStats(View v,const Values&){return v==View::Diagnostics;}
+constexpr int MaxStatsLines=8,StatsPitch=28;
 // Every row (slab) the view would show, uncapped (the tests check it stays <= 8);
 // a toggle drawn beside the row before it, or a switch in its Filter card, adds none.
 inline int CountRows(View view,const Values& values,const Context& context,const Tables& t=ContentTables()){

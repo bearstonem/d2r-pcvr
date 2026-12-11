@@ -1653,16 +1653,24 @@ bool Hr(HRESULT r,const char* name) {
 // keeps the name with the list's breadcrumbs, so a hang in one of ours is named, not "(unnamed)". Once, at creation.
 // Always true: it sits in the creation chains.
 bool Named(ID3D12Object* object,const wchar_t* name){if(object)object->SetName(name);return true;}
-// Graphics > Diagnostics > Show advanced stats: what the graphics card's memory, the game's pools and its upload
-// pages are doing. Read only, once a second, and only while the page shows them (the settings update below).
-std::vector<std::string> DiagnosticsLines(bool crashReportTicked){
-    std::vector<std::string> lines=gpucrash::StatsLines();
+// Graphics > Diagnostics: first whether the two logs are being written now, from what the plugin is doing, not from the
+// menu's ticks (a tick not yet applied, or a GPU crash report waiting for a restart, reads "not logging"); then, with
+// Show advanced stats, what the graphics card's memory, the game's pools and its upload pages are doing. Read once a
+// second while the page shows (the settings update below). crashTicked, slowTicked: the menu's ticks, for the hint.
+std::vector<std::string> DiagnosticsLines(bool crashTicked,bool slowTicked,bool advanced){
+    std::vector<std::string> lines;
+    const bool active=gpucrash::Active(),next=gpucrash::NextStart();
+    lines.emplace_back(active?(next?"GPU crash report: logging":"GPU crash report: logging until the game restarts"):
+                       gpucrash::Requested()?"GPU crash report: not logging, not available on this PC":
+                       next?"GPU crash report: not logging until the game restarts":
+                       crashTicked?"GPU crash report: not logging, press Apply and restart":"GPU crash report: not logging");
+    lines.emplace_back(slowFrameLog.load()?(slowframes::IsOpen()?"Log slow frames: logging to d2r-slow-frames.log":"Log slow frames: logging to d2r-vr-frame.log"):
+                       slowTicked?"Log slow frames: not logging, press Apply":"Log slow frames: not logging");
+    if(!advanced)return lines;
+    for(auto& s:gpucrash::StatsLines())lines.push_back(std::move(s));
     char line[200];
     for(int pool=0;pool<2;++pool)if(::d2rcam::pools::Usage(pool,line,sizeof line))lines.emplace_back(line);
     lines.push_back(gamepatches::UploadPoolsLine());
-    const bool on=gpucrash::Active();
-    lines.emplace_back(on&&crashReportTicked?"GPU crash report: on":on?"GPU crash report: on until the game restarts":
-                       crashReportTicked?"GPU crash report: on after the game restarts":"GPU crash report: off");
     return lines;
 }
 bool PrepareGpuProfile() {
@@ -4852,11 +4860,13 @@ void SettingsPointer(bool grip) {
     // the painted state names what it shows, and the next request catches up.
     // The readout pages repaint with each second's numbers; the others never for them.
     const bool readoutView=settings::layout::HasReadout(settingsModel.view,settingsModel.Get());
-    // Diagnostics > Show advanced stats: read once a second while the page shows them, never otherwise.
+    // Diagnostics: the logs' state, and the advanced stats when ticked; read once a second while the page shows, never otherwise.
     const bool statsView=settings::layout::ShowsStats(settingsModel.view,settingsModel.Get());
     static std::vector<std::string> diagnosticsLines;static ULONGLONG diagnosticsAt=0;static uint64_t diagnosticsSerial=0;
     if(statsView&&(!diagnosticsSerial||now-diagnosticsAt>=1000)){
-        diagnosticsLines=DiagnosticsLines(settingsModel.Get()[settings::GpuCrashReport]>=.5f);diagnosticsAt=now;++diagnosticsSerial;
+        const auto& ticks=settingsModel.Get();
+        diagnosticsLines=DiagnosticsLines(ticks[settings::GpuCrashReport]>=.5f,ticks[settings::LogSlowFrames]>=.5f,ticks[settings::AdvancedStats]>=.5f);
+        diagnosticsAt=now;++diagnosticsSerial;
     }
     const bool fresh=performance.valid&&now-performanceAt<=2000;
     SettingsPicture wanted;

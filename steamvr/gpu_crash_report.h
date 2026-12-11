@@ -27,6 +27,12 @@ void Enable(bool on, HMODULE plugin, LogFn log);
 void Watch(ID3D12Device* device);
 // Whether DRED was switched on at this start (the setting takes effect at the next start).
 bool Active();
+// Whether this start asked for it ([debug] gpu_crash_report=1 when the plugin loaded), whether or not D3D12 allowed it.
+bool Requested();
+// What the next start will read: [debug] gpu_crash_report as the plugin reads it at load, noted each time the ini is
+// read (LoadSettings). For Diagnostics' state line: logging now, or only after a restart.
+void NoteSetting(bool on);
+bool NextStart();
 // A marker in a command list, kept with its breadcrumbs (the report shows it by the operation it precedes): only while
 // the report is on, so a list carries nothing extra otherwise. text: a literal (D3D12 copies it).
 void Marker(ID3D12GraphicsCommandList* list, const wchar_t* text);
