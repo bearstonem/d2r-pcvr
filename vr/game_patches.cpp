@@ -807,6 +807,9 @@ uintptr_t PoolMakeSpare(uintptr_t pool) {
 }
 PoolSeen poolsSeen[8];
 uint64_t poolSaidAt = 0;
+// VR Settings > Diagnostics: the last 10 s in one line (SayPools, the draw thread; UploadPoolsLine, the menu's).
+SRWLOCK poolLineLock = SRWLOCK_INIT;
+std::string poolLine;
 
 uint32_t PoolListLength(uintptr_t head) noexcept {
     uint32_t n = 0;
@@ -818,6 +821,24 @@ uint32_t PoolListLength(uintptr_t head) noexcept {
 void SayPools(uint64_t now) {
     if (now - poolSaidAt < 10000) return;
     poolSaidAt = now;
+    {
+        uint32_t pools = 0, above = 0, keptMost = 0, native = 0, made = 0, ahead = 0;
+        for (const PoolSeen& s : poolsSeen) {
+            if (!s.pool) continue;
+            ++pools;
+            if (s.keptMost > s.native) ++above;
+            if (s.keptMost > keptMost) { keptMost = s.keptMost; native = s.native; }
+            made += s.made;
+            ahead += s.ahead;
+        }
+        char summary[200];
+        if (above) snprintf(summary, sizeof summary, "Upload pools, last 10 s: %u, %u above the game's size; most spare %u (game %u); made %u, ahead %u",
+                            pools, above, keptMost, native, made, ahead);
+        else snprintf(summary, sizeof summary, "Upload pools, last 10 s: %u, all at the game's own size; %u pages made", pools, made);
+        AcquireSRWLockExclusive(&poolLineLock);
+        poolLine = summary;
+        ReleaseSRWLockExclusive(&poolLineLock);
+    }
     std::string line;
     for (PoolSeen& s : poolsSeen) {
         if (!s.pool || (s.keptMost <= s.native && !s.made && !s.ahead)) {
@@ -1354,6 +1375,13 @@ void BetweenFrames() {
         Say("first frame: " + Summary());
     }
     if (waiting) dirty.store(true);
+}
+
+std::string UploadPoolsLine() {
+    AcquireSRWLockShared(&poolLineLock);
+    std::string line = poolLine;
+    ReleaseSRWLockShared(&poolLineLock);
+    return line.empty() ? std::string("Upload pools: no 10 s report yet (upload_pool_keep is off, or not in this game build)") : line;
 }
 
 }  // namespace gamepatches

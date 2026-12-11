@@ -160,7 +160,6 @@ static const GoldenRow Golden[]={
     {"render.frame_generation_preset",View::Frames,0,content::RowKind::Choice,"NVIDIA flow quality",3,0},
     {"render.frame_generation_scale",View::Frames,0,content::RowKind::Choice,"NVIDIA flow scale",3,0},
     {"render.defer_gpu_wait",View::Frames,0,content::RowKind::Offer,"Defer GPU wait",0,0},
-    {"debug.gpu_crash_report",View::Frames,1,content::RowKind::Toggle,"GPU crash report",0,0},   // gpu_crash_report.h
     {"sky.enabled",View::Environment,0,content::RowKind::Toggle,"Outdoor sky",0,0},
     {"fog.enabled",View::Environment,0,content::RowKind::Toggle,"Distance fog",0,0},
     {"fog.end",View::Environment,0,content::RowKind::Slider,"Fog distance",0,0},   // main's #366, drawn inside Distance fog's row
@@ -179,6 +178,9 @@ static const GoldenRow Golden[]={
     {"render.summon_aura_visual",View::Effects,1,content::RowKind::Toggle,"Friendly auras",0,0},
     {"render.player_shout_visual",View::Effects,2,content::RowKind::Choice,"Your shout buffs",2,0},
     {"render.summon_shout_visual",View::Effects,2,content::RowKind::Choice,"Friendly shout buffs",2,0},
+    {"debug.gpu_crash_report",View::Diagnostics,0,content::RowKind::Toggle,"GPU crash report",0,0},   // gpu_crash_report.h
+    {"debug.measure_fps",View::Diagnostics,0,content::RowKind::Toggle,"Measure FPS",0,0},
+    {"debug.advanced_stats",View::Diagnostics,0,content::RowKind::Toggle,"Show advanced stats",0,0},
 };
 
 static bool PopoverLayer(L::Role r){return r==L::Role::PopoverDim||r==L::Role::Popover||r==L::Role::PopoverTitle||r==L::Role::PopoverOption||r==L::Role::PopoverHint||r==L::Role::ColorDot||r==L::Role::PopoverLabel||r==L::Role::PopoverSwitch;}
@@ -292,7 +294,7 @@ int main(int argc,char** argv){
             {content::Group::Comfort,"Comfort",{"Moving","Body"}},
             {content::Group::Controls,"Controls",{"Hands","Vibration"}},
             {content::Group::Interface,"Interface",{"Wrist","Menus","Labels","Outlines","Warnings"}},
-            {content::Group::Graphics,"Graphics",{"Performance","Frames","Environment","Effects"}}};
+            {content::Group::Graphics,"Graphics",{"Performance","Frames","Environment","Effects","Diagnostics"}}};
         Check(std::size(content::GroupTable)==rail.size(),"five groups");
         for(size_t g=0;g<rail.size()&&g<std::size(content::GroupTable);++g){
             Check(content::GroupTable[g].id==rail[g].group&&std::string(content::GroupTable[g].name)==rail[g].name,std::string("group in order: ")+rail[g].name);
@@ -313,6 +315,18 @@ int main(int argc,char** argv){
         Check(L::FilterOf(LootBeamBrightness).count==4,"Loot beams with its 4 filter switches");
         int readouts=0;for(int v=0;v<int(View::Count);++v)if(L::HasReadout(View(v)))++readouts;
         Check(readouts==2&&L::HasReadout(View::Performance)&&L::HasReadout(View::Frames),"the frame times on Performance and Frames, nowhere else");
+        {   // Diagnostics: the frame times only while Measure FPS is ticked, the stats box only with Show advanced stats; both menu only
+            Values v=Defaults();
+            Check(!L::HasReadout(View::Diagnostics,v)&&!L::ShowsStats(View::Diagnostics,v),"Diagnostics shows no numbers by default");
+            Check(v[GpuCrashReport]==0&&v[MeasureFps]==0&&v[AdvancedStats]==0,"the three diagnostics are off by default");
+            v[MeasureFps]=1;v[AdvancedStats]=1;
+            Check(L::HasReadout(View::Diagnostics,v)&&L::ShowsStats(View::Diagnostics,v)&&!L::ShowsStats(View::Performance,v),"ticked: the readout and the stats on Diagnostics alone");
+            Model d;d.Open(Ready(v));L::Press(d,{Kind::Open,int(View::Diagnostics),-1},0);
+            L::LayoutInput in;in.diagnostics={"Graphics memory: 7.9 of 15.1 GB","Renderer pool: 18.2 of 48 MB used"};
+            const auto built=L::Build(d,{},in);CheckLayout(built,"Diagnostics with the frame times and the stats");
+            int boxes=0;for(const auto& e:built.elements)if(e.role==L::Role::ReadoutBox)++boxes;
+            Check(boxes==2&&!FindRole(built,L::Role::Button,DeferGpuWait),"two boxes, and no Defer GPU wait button there");
+        }
     }
     for(Key head:{LootBeamMagicBrightness,LootBeamBaseBrightness}){
         Check(L::FilterOf(head).count==4,"four independent switches per new filter");
@@ -881,7 +895,7 @@ int main(int argc,char** argv){
             Check(RowShown(FrameGeneration,v,{}),"Frame generation never hides");
             Check(RowShown(FrameGenPreset,v,{})==(mode==2.f)&&RowShown(FrameGenScale,v,{})==(mode==2.f),"NVIDIA's rows only with the NVIDIA mode");
             for(Key k:{FrameGeneration,FrameGenPreset,FrameGenScale})Check(RowEnabled(v,k)==(stereo==0.f),"gray by turns, live with Both eyes");
-            Check(L::CountRows(View::Frames,v,{})==(mode==2.f?4:2)+(defer==0.f?1:0)+1,"the control, its rows, the offer's row and the GPU crash report");
+            Check(L::CountRows(View::Frames,v,{})==(mode==2.f?4:2)+(defer==0.f?1:0),"the control, its rows and the offer's row");
             Model x;x.Open(Ready(v));L::Press(x,{Kind::Open,int(View::Frames),-1},0);
             for(int card:{-1,int(FrameGeneration),int(StereoRendering)}){
                 L::LayoutInput in;in.card=card;in.frameGen={framevr::framegen::State::Active,1,1,2,1,1,0,0,0};

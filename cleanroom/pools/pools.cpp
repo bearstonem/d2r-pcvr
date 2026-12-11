@@ -59,6 +59,9 @@ struct Pool {
 	uint64_t    after  = 0;
 	unsigned    wanted = 0;     // MB
 	char        why[96] = "";
+	// Once checked (Try): the allocator object and its buffer, and the block this mod added (Grown), for Usage.
+	uintptr_t   obj = 0, buf = 0, extra = 0, extraEnd = 0;
+	uint64_t    size = 0;
 };
 
 Pool       g_pools[2] = { { "renderer", "render_pool_mb", RendererPool }, { "entity", "entity_pool_mb", EntityPool } };
@@ -179,6 +182,9 @@ void Try(Pool& p, unsigned wantMb) {
 	if (!FreeIsTlsfFree(at[1], at[2], at[3])) return Leave(p, "not the allocator this mod knows (another Free)");
 	if (heap != buf || size < kMB || size >= tlsf::MaxBlock) return Leave(p, "not the allocator this mod knows (laid out otherwise)");
 	p.before = p.after = size;
+	p.obj = obj;
+	p.buf = buf;
+	p.size = size;
 	if (static_cast<uint64_t>(wantMb) * kMB <= size) {
 		p.st = St::Enough;
 		return;
@@ -217,6 +223,8 @@ void Try(Pool& p, unsigned wantMb) {
 	}
 	p.after = size + bytes;
 	p.st    = St::Grown;
+	p.extra    = r;                                // its first block's header
+	p.extraEnd = r + tlsf::Payload + len - tlsf::SizeWord;   // the end marker's
 	wchar_t v[32];
 	swprintf_s(v, L"%llu", static_cast<unsigned long long>(p.after));
 	SetEnvironmentVariableW(marker, v);
@@ -240,7 +248,72 @@ void Describe(const Pool& p, char* out, size_t n) {
 	}
 }
 
+struct Use {
+	uint64_t used = 0, largestFree = 0;
+};
+
+// One pool region's blocks from first to its end marker, stepped as WalkPool steps them, counted: false when they
+// do not tile as it expects. Under the pool's lock; reads only.
+bool CountPool(uintptr_t first, uintptr_t end, Use& u) {
+	__try {
+		uintptr_t b        = first;
+		bool      prevFree = false;
+		for (uint32_t n = 0; n < (1u << 24); ++n) {
+			const uint64_t w    = *reinterpret_cast<const volatile uint64_t*>(b + tlsf::SizeWord);
+			const bool     free = (w & tlsf::FreeBit) != 0;
+			if (((w & tlsf::PrevFreeBit) != 0) != prevFree) return false;
+			const uint64_t len = w & ~(tlsf::FreeBit | tlsf::PrevFreeBit);
+			if (b == end) return len == 0 && !free;
+			if (len < tlsf::MinBlock || (len & 7) != 0 || len > end - b - tlsf::SizeWord || (free && prevFree)) return false;
+			if (free) u.largestFree = len > u.largestFree ? len : u.largestFree;
+			else u.used += len;
+			prevFree = free;
+			b += tlsf::SizeWord + len;
+		}
+		return false;
+	} __except (EXCEPTION_EXECUTE_HANDLER) {
+		return false;
+	}
+}
+
+// The pool's blocks counted, the buffer this mod checked and the block it added, under the pool's lock (shared: the
+// game's allocations wait for the walk, a fraction of a millisecond, once a second while the stats are shown).
+bool PoolUse(const Pool& p, Use& u) {
+	if ((p.st != St::Grown && p.st != St::Enough && p.st != St::GrownBefore) || p.obj == 0) return false;
+	uint64_t f[6] {};
+	if (!Read(f, p.obj, sizeof(f)) || f[tlsfalloc::Buffer / 8] != p.buf || f[tlsfalloc::Size / 8] != p.size) return false;
+	auto* lock = reinterpret_cast<SRWLOCK*>(p.obj + tlsfalloc::Lock);
+	const uintptr_t first = p.buf + tlsf::Control - tlsf::SizeWord;
+	const uintptr_t end   = p.buf + tlsf::Control + ((p.size - tlsf::Control - tlsf::PoolOverhead) & ~7ull);
+	AcquireSRWLockShared(lock);
+	bool ok = CountPool(first, end, u);
+	if (ok && p.extra != 0) ok = CountPool(p.extra, p.extraEnd, u);
+	ReleaseSRWLockShared(lock);
+	return ok;
+}
+
 }   // namespace
+
+bool Usage(int pool, char* line, size_t lineSize) {
+	if (pool < 0 || pool > 1 || line == nullptr || lineSize == 0) return false;
+	std::unique_lock<std::mutex> lock(g_lock, std::try_to_lock);
+	if (!lock.owns_lock()) return false;
+	const Pool& p    = g_pools[pool];
+	const char* name = pool == 0 ? "Renderer pool" : "Entity pool";
+	Use         u;
+	char        a[24], b[24];
+	if (PoolUse(p, u)) {
+		const uint64_t total = p.st == St::GrownBefore ? p.before : p.after;   // a block added before a reload is not walked
+		snprintf(line, lineSize, "%s: %.1f of %s MB in use (%.0f%%), largest free block %s MB%s", name, static_cast<double>(u.used) / kMB,
+		         Mb(total, a, sizeof(a)), total ? 100.0 * static_cast<double>(u.used) / static_cast<double>(total) : 0.0, Mb(u.largestFree, b, sizeof(b)),
+		         p.st == St::GrownBefore ? " (its first buffer only)" : "");
+		return true;
+	}
+	char state[160];
+	Describe(p, state, sizeof(state));
+	snprintf(line, lineSize, "%s: %s", name, state);
+	return true;
+}
 
 bool Grow(unsigned renderMb, unsigned entityMb, char* line, size_t lineSize) {
 	std::unique_lock<std::mutex> lock(g_lock, std::try_to_lock);

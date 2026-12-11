@@ -185,6 +185,9 @@
 #include "aim_reach.h"
 #include "weapon_heft.h"
 #include "hit_reactions.h"
+#include "gpu_crash_report.h"            // Diagnostics: graphics memory and the GPU crash report's state
+#include "../cleanroom/pools/pools.h"    // Diagnostics: the game's renderer and entity pools in use
+namespace gamepatches { std::string UploadPoolsLine(); }   // vr/game_patches.cpp: the upload pools' last 10 s
 
 namespace gamestate {bool CinemaPlaying();}
 namespace gamestate {bool FrontOptionsOpen();bool CloseFrontOptions();bool StoneMenuOpen();bool FrontSettingsOpen();bool FrontOverlayOpen();bool CloseFrontSettings();bool FrontMultiplayerOpen();bool CloseFrontMultiplayer();}
@@ -758,6 +761,7 @@ struct SettingsPicture {
     bool confirmArmed=false,undoArmed=false;int undoDrain=-1;
     bool popoverArmed=false;   // an open popover's options take presses (Model::PopoverGuardMs after it opened)
     uint64_t performance=0;settings::GameVideo gameVideo{};framegen::Readout frameGen{};   // the readout pages'
+    uint64_t diagnostics=0;   // Diagnostics' advanced stats: their serial, a new one a second while shown
     bool operator==(const SettingsPicture&)const=default;
 };
 settings::layout::Layout settingsLayout;   // the layout of the picture shown
@@ -1646,6 +1650,18 @@ bool Hr(HRESULT r,const char* name) {
 // keeps the name with the list's breadcrumbs, so a hang in one of ours is named, not "(unnamed)". Once, at creation.
 // Always true: it sits in the creation chains.
 bool Named(ID3D12Object* object,const wchar_t* name){if(object)object->SetName(name);return true;}
+// Graphics > Diagnostics > Show advanced stats: what the graphics card's memory, the game's pools and its upload
+// pages are doing. Read only, once a second, and only while the page shows them (the settings update below).
+std::vector<std::string> DiagnosticsLines(bool crashReportTicked){
+    std::vector<std::string> lines=gpucrash::StatsLines();
+    char line[200];
+    for(int pool=0;pool<2;++pool)if(::d2rcam::pools::Usage(pool,line,sizeof line))lines.emplace_back(line);
+    lines.push_back(gamepatches::UploadPoolsLine());
+    const bool on=gpucrash::Active();
+    lines.emplace_back(on&&crashReportTicked?"GPU crash report: on":on?"GPU crash report: on until the game restarts":
+                       crashReportTicked?"GPU crash report: on after the game restarts":"GPU crash report: off");
+    return lines;
+}
 bool PrepareGpuProfile() {
     if(gpuProfile.failed)return false;
     if(gpuProfile.heap)return true;
@@ -4832,7 +4848,13 @@ void SettingsPointer(bool grip) {
     // Each picture is shown when done, even if the pointer moved on meanwhile:
     // the painted state names what it shows, and the next request catches up.
     // The readout pages repaint with each second's numbers; the others never for them.
-    const bool readoutView=settings::layout::HasReadout(settingsModel.view);
+    const bool readoutView=settings::layout::HasReadout(settingsModel.view,settingsModel.Get());
+    // Diagnostics > Show advanced stats: read once a second while the page shows them, never otherwise.
+    const bool statsView=settings::layout::ShowsStats(settingsModel.view,settingsModel.Get());
+    static std::vector<std::string> diagnosticsLines;static ULONGLONG diagnosticsAt=0;static uint64_t diagnosticsSerial=0;
+    if(statsView&&(!diagnosticsSerial||now-diagnosticsAt>=1000)){
+        diagnosticsLines=DiagnosticsLines(settingsModel.Get()[settings::GpuCrashReport]>=.5f);diagnosticsAt=now;++diagnosticsSerial;
+    }
     const bool fresh=performance.valid&&now-performanceAt<=2000;
     SettingsPicture wanted;
     wanted.revision=settingsModel.revision;wanted.hover=settingsHover;wanted.pressed=settingsPressed;
@@ -4846,12 +4868,14 @@ void SettingsPointer(bool grip) {
     wanted.performance=readoutView&&fresh?performanceSerial:0;
     wanted.gameVideo=readoutView?game:settings::GameVideo{};
     wanted.frameGen=readoutView?FrameGenNow(now):framegen::Readout{};   // what OFXR Bridge is doing, under the frame times
+    wanted.diagnostics=statsView?diagnosticsSerial:0;
     if(!(wanted==settingsPainted)&&now>=settingsPaintAt&&!settingsPaintRequest&&settingsPaintGuard.CanRequest()){
         char resolutionStatus[160];resolution::Describe(resolutionStatus,sizeof resolutionStatus,{width,height});
         SettingsPaintJob job;job.model=settingsModel;
         auto& in=job.input;
         in.hover=settingsHover;in.pressed=settingsPressed;in.card=wanted.card;in.cardArmed=wanted.cardArmed;in.nowMs=ms;
         in.monoAudio=monoAudio;in.game=game;in.performance=fresh?performance:settings::PerformanceReadout{};in.frameGen=wanted.frameGen;
+        if(statsView)in.diagnostics=diagnosticsLines;
         in.runtimeStatus=readoutView?resolutionStatus:descriptions[status];in.detected=detectedControllers;
         settingsPaintRequest=settingsPainter.Submit(std::move(job));
         settingsRequested=wanted;settingsPaintAt=now+100;

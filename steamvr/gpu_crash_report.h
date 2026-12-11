@@ -5,13 +5,15 @@
 // running when it stopped (the last finished operation of every command list that did not finish, and the game's own
 // event names around it) and, when the GPU read or wrote freed memory, the address and the kinds of the objects there.
 //
-// [debug] gpu_crash_report (d2r_pcvr.ini; VR Settings > Graphics > Frames > GPU crash report): 0 by default, 1 on.
+// [debug] gpu_crash_report (d2r_pcvr.ini; VR Settings > Graphics > Diagnostics > GPU crash report): 0 by default, 1 on.
 // Read once at start: DRED has to be on before the game makes its device. Its cost is the D3D12 runtime's own
 // bookkeeping: a few percent of the GPU (Microsoft's figure, 2-5% in large engines), a little on resource creation.
 //
 // The report goes to the frame log and, written at once from this module's own thread, to d2r-gpu-crash.log in the
 // same folder: the frame log's writer can lose its last quarter second when the game crashes right after.
 #include <windows.h>
+#include <string>
+#include <vector>
 
 struct ID3D12Device;
 
@@ -22,4 +24,9 @@ void Enable(bool on, HMODULE plugin, LogFn log);
 // Every present, with the game's native device: cheap after the first call for a device. Arms a fence that D3D12
 // completes when the device is removed, and a thread that waits for it and writes the report once.
 void Watch(ID3D12Device* device);
+// Whether DRED was switched on at this start (the setting takes effect at the next start).
+bool Active();
+// VR Settings > Diagnostics > Show advanced stats: graphics memory (the game's card, DXGI's budget), the shared
+// memory the card uses and the game process's own, a line each. Read only; the card is known after the first frame.
+std::vector<std::string> StatsLines();
 }

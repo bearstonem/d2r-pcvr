@@ -1,5 +1,7 @@
 #include "gpu_crash_report.h"
 #include <d3d12.h>
+#include <dxgi1_4.h>
+#include <psapi.h>
 #include <atomic>
 #include <cstdarg>
 #include <cstdio>
@@ -19,6 +21,12 @@ ID3D12Fence* g_fence = nullptr;
 std::atomic<ID3D12Device*> g_seen{nullptr};
 HANDLE g_removed = nullptr;
 std::atomic<bool> g_threadStarted{false};
+// The game's card, for the stats: its LUID from the first device Watch sees, its DXGI adapter once asked for.
+SRWLOCK g_statsLock = SRWLOCK_INIT;
+LUID g_luid{};
+bool g_haveLuid = false;
+IDXGIAdapter3* g_adapter = nullptr;
+std::string g_adapterName;
 
 void Line(std::string& out, const char* text) {
     if (g_log) g_log(text);
@@ -279,8 +287,19 @@ void Enable(bool on, HMODULE plugin, LogFn log) {
 }
 
 void Watch(ID3D12Device* device) {
-    if (!g_on || !device || g_seen.load(std::memory_order_relaxed) == device) return;
+    if (!device || g_seen.load(std::memory_order_relaxed) == device) return;
     g_seen.store(device, std::memory_order_relaxed);
+#if defined(_MSC_VER)
+    const LUID luid = device->GetAdapterLuid();
+#else
+    LUID luid{};
+    device->GetAdapterLuid(&luid);   // the DirectX headers' form for other compilers (a struct returned through a pointer)
+#endif
+    AcquireSRWLockExclusive(&g_statsLock);
+    g_luid = luid;
+    g_haveLuid = true;
+    ReleaseSRWLockExclusive(&g_statsLock);
+    if (!g_on) return;
     if (!g_removed) g_removed = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     if (!g_removed) return;
     ID3D12Fence* fence = nullptr;
@@ -302,5 +321,52 @@ void Watch(ID3D12Device* device) {
         else g_threadStarted.store(false);
     }
     if (g_log) g_log("GPU crash report: watching the game's D3D12 device");
+}
+
+bool Active() { return g_on; }
+
+std::vector<std::string> StatsLines() {
+    std::vector<std::string> lines;
+    char line[200];
+    AcquireSRWLockExclusive(&g_statsLock);
+    if (!g_adapter && g_haveLuid) {
+        // dxgi.dll is loaded by the game; the factory only finds the card by the device's LUID.
+        const HMODULE dxgi = LoadLibraryExW(L"dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        using CreateFactoryFn = HRESULT(WINAPI*)(REFIID, void**);
+        const auto create = dxgi ? (CreateFactoryFn)GetProcAddress(dxgi, "CreateDXGIFactory1") : nullptr;
+        IDXGIFactory4* factory = nullptr;
+        if (create && SUCCEEDED(create(IID_PPV_ARGS(&factory))) && factory) {
+            IDXGIAdapter3* adapter = nullptr;
+            if (SUCCEEDED(factory->EnumAdapterByLuid(g_luid, IID_PPV_ARGS(&adapter))) && adapter) {
+                DXGI_ADAPTER_DESC1 desc{};
+                if (SUCCEEDED(adapter->GetDesc1(&desc))) g_adapterName = Narrow(desc.Description);
+                g_adapter = adapter;
+            }
+            factory->Release();
+        }
+    }
+    DXGI_QUERY_VIDEO_MEMORY_INFO local{}, shared{};
+    const bool card = g_adapter && SUCCEEDED(g_adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local));
+    const bool system = g_adapter && SUCCEEDED(g_adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &shared));
+    const std::string name = g_adapterName.size() > 40 ? g_adapterName.substr(0, 40) : g_adapterName;
+    ReleaseSRWLockExclusive(&g_statsLock);
+    constexpr double GB = 1024.0 * 1024.0 * 1024.0;
+    if (card) {
+        std::snprintf(line, sizeof line, "Graphics memory: %.2f of %.2f GB budget in use (%s)", local.CurrentUsage / GB, local.Budget / GB,
+                      name.empty() ? "the game's card" : name.c_str());
+        lines.emplace_back(line);
+    } else lines.emplace_back("Graphics memory: not read yet (after the first frame)");
+    if (system) {
+        std::snprintf(line, sizeof line, "Shared memory for the card: %.2f of %.2f GB budget in use", shared.CurrentUsage / GB, shared.Budget / GB);
+        lines.emplace_back(line);
+    }
+    PROCESS_MEMORY_COUNTERS_EX process{};
+    process.cb = sizeof process;
+    if (K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&process), sizeof process)) {
+        std::snprintf(line, sizeof line, "Game process: %.2f GB committed, %.2f GB in RAM (at most %.2f GB)", process.PrivateUsage / GB,
+                      process.WorkingSetSize / GB, process.PeakWorkingSetSize / GB);
+        lines.emplace_back(line);
+    }
+    return lines;
 }
 }
