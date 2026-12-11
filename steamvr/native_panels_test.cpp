@@ -442,6 +442,17 @@ int main(){
         npc.Step(true,{},false,0,0,false,true);Check(npc.Native(),"reopened NPC restores initial controller focus without a ray hit");
         npc.Step(true,{},true,.7f,.5f,false,true);Check(npc.Native(),"first tracked ray anchors instead of stealing initial focus");
     }
+    {
+        menus::ConfirmClick a;
+        Check(!a.Step(true,true),"an A held into NPC choices is not a laser click");
+        Check(!a.Step(true,false)&&!a.Step(false,true),"A with the controller leading stays the game's own");
+        a.Step(true,false);
+        Check(a.Step(true,true)&&a.Held(),"fresh A with the laser on NPC choices clicks");
+        Check(a.Step(false,true),"the click lasts while A is held, wherever the laser goes");
+        Check(!a.Step(true,false),"A released ends the click");
+        a.Step(true,true);a.Reset();
+        Check(!a.Step(true,true),"a reset requires A released again");
+    }
     menus::Navigation navigation;
     menus::Pad ui;
     Check(!menus::Busy(navigation.Step(true,{},true,.5f,.5f,false))&&!navigation.Native(),"laser starts without native pad events");

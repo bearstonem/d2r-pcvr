@@ -1419,6 +1419,7 @@ menus::ReleaseGate menuControls;
 menus::Navigation menuNavigation;
 menus::Pad nativeMenuPad;
 menus::LaserClick laserClick;
+menus::ConfirmClick npcConfirm;   // NPC choices: A with the laser leading is the laser's click
 statsscroll::Drag statsDrag;
 panels::ScrollGate panelScroll;
 bool rightMouseDown=false,controlDown=false,shiftDown=false;
@@ -1756,7 +1757,7 @@ void ClearInput() {
     wristHeading.Reset();compassFrame=false;mapZoom.Reset();wristMapLooked=wristMapLookedOnly=false;floatMapWant=floatMapPointed=false;floatMapFrame=0;
     panelinput::WorldInput(false);
     gamestate::MenuMap(false);
-    menuControls.Suspend();menuNavigation.Reset();nativeMenuPad={};laserClick={};statsDrag.Reset();panelinput::UseController();
+    menuControls.Suspend();menuNavigation.Reset();nativeMenuPad={};laserClick={};npcConfirm.Reset();statsDrag.Reset();panelinput::UseController();
     stashInput.Reset();stashShown=false;stashPad=0;
     statsPress.Reset();statsShown=statsLit=false;statsPagesShown=statsPageCapture=false;menuDrop.Reset();
     handControls.Suspend();
@@ -3641,6 +3642,15 @@ void MenuPointer(const menus::Pad& controls) {
     // At the stash the sticks are the tabs' and nothing else's, laser or no laser (owner
     // 2026-11-22: no stick walking the inventory's or the stash's items).
     if(stashControls)navigation.lx=navigation.ly=navigation.rx=navigation.ry=0;
+    // NPC choices (owner 2026-12-11: "A confirms current selection, laser pointer still works"):
+    // with the laser leading and on the dialog, A is the laser's own click on the choice it
+    // points at - the game's controller focus there is stale (cleared by the laser's hover), so a
+    // native A did nothing until up / down picked a choice again. A is kept from navigation, so
+    // the laser stays in charge. With the controller leading (the dialog's opening focus, or after
+    // up / down) A stays the game's own and confirms its highlighted choice.
+    const bool npcLaserA=npcConfirm.Step(gamestate::NpcChoicesOnly()&&uiActive&&focused&&aimTracked&&!wasNative&&
+        pointerHit&&!onButton&&!(mouseDown||rightMouseDown),(controls.buttons&menus::A)!=0);
+    if(npcConfirm.Held())navigation.buttons&=uint16_t(~menus::A);
     nativeMenuPad=menuNavigation.Step(uiActive&&focused,navigation,pointerHit&&!onButton,hit.u,hit.v,mouseDown||rightMouseDown||statsDrag.Held(),gamestate::NpcChoicesOnly());
     nativeMenuPad.buttons|=stashPad;
     if(statsPress.Held())nativeMenuPad.buttons|=menus::Back;   // View: Advanced Stats (Start closes the menu)
@@ -3948,7 +3958,8 @@ void MenuPointer(const menus::Pad& controls) {
     const bool modifiers=active&&(gamePointer||mouseDown||rightMouseDown);
     PanelModifier(VK_CONTROL,modifiers&&controls.lt>140,controlDown);
     PanelModifier(VK_SHIFT,modifiers&&!grabbing&&!(statsGrip&&(insideStats||statsDrag.Held()))&&(controls.buttons&menus::RightBumper),shiftDown);
-    laserClick.Step(pressed&&!grabbing&&!parkJump,(controls.buttons&menus::LeftBumper)!=0);   // a Jump's click the frame after
+    // NPC choices: A held from the laser clicks as the trigger does (always a left click).
+    laserClick.Step((pressed||npcLaserA)&&!grabbing&&!parkJump,(controls.buttons&menus::LeftBumper)!=0&&pressed);   // a Jump's click the frame after
     const auto scroll=statsDrag.Step(active&&statsContent&&!grabbing&&!onButton&&!mouseDown&&!rightMouseDown,
         insideStats||(statsDrag.Held()&&gamePointer),laserClick.Left()||statsGrip,float(fieldY),statsscroll::DragStep(statsArea.h));
     if(scroll.wheel){INPUT wheel{};wheel.type=INPUT_MOUSE;wheel.mi.dwFlags=MOUSEEVENTF_WHEEL;
@@ -5845,7 +5856,7 @@ void Input() {
         }
     } else leatherStow.Reset();
     if(!settingsOwned&&!settingsChord)MenuPointer(laserPad(controls));
-    else {stashInput.Reset();stashShown=false;stashPad=0;menuDrop.Reset();statsDrag.Reset();nativeMenuPad={};menuNavigation.Reset();panelinput::UseController();pointerVisible=pointerHit=false;triggerWasDown=UiFloat(trigger,0)>.2f;cancelWasDown=Bool(secondary,0);}
+    else {stashInput.Reset();stashShown=false;stashPad=0;menuDrop.Reset();statsDrag.Reset();nativeMenuPad={};menuNavigation.Reset();npcConfirm.Reset();panelinput::UseController();pointerVisible=pointerHit=false;triggerWasDown=UiFloat(trigger,0)>.2f;cancelWasDown=Bool(secondary,0);}
     // The native Back went to the game above; one it leaves unanswered closes the menu (leather::Back).
     if(leatherBack.Step(leatherMode&&!settingsOwned&&!settingsChord,(controls.buttons&menus::B)!=0,mouseDown||rightMouseDown,
                         gamestate::PanelChanges(),GetTickCount64())&&gamestate::CloseLeatherMenu())

@@ -59,6 +59,23 @@ struct LaserClick {
     bool Right() const{return held&&context;}
 };
 
+// NPC choices: an A pressed while the laser leads (and points at the dialog) is
+// the laser's own click on the choice under it, held for as long as A is held.
+// Navigation stays with the laser, so A confirms and the ray keeps working. An A
+// already held when this starts (or carried over a reset) must be released first.
+class ConfirmClick {
+    bool held=false,was=true;
+public:
+    void Reset(){held=false;was=true;}
+    bool Held() const{return held;}
+    bool Step(bool laserOnChoices,bool a) {
+        if(!a)held=false;
+        else if(!was&&laserOnChoices)held=true;
+        was=a;
+        return held;
+    }
+};
+
 // Sticks/face buttons select native navigation. A deliberate change in aim
 // returns to the laser after native controls are released. Tracking jitter
 // cannot steal focus; a drag keeps its pointer even outside the canvas.
