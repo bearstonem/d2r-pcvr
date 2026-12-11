@@ -6576,6 +6576,16 @@ void UpdateSewerPrompt(uintptr_t target) {
     }
     framevr::PublishSewerPrompt(prompt);
 }
+// The NPC A is offered (unit type 1, which as an interact target is an NPC; TalkHoldA): its path
+// position, for the menu of the conversation it opens (npc_menu_clearance.h). Another target, or
+// none, leaves the last NPC in place: the conversation opens after A lands on it.
+void UpdateNpcTarget(uintptr_t target) {
+    uint32_t h[3]{};uintptr_t path=0;uint16_t p[4]{};
+    if(!target||!SafeRead(h,reinterpret_cast<const void*>(target),sizeof h)||h[0]!=1)return;
+    if(!SafeRead(&path,reinterpret_cast<const void*>(target+0x38),sizeof path)||path<0x10000||path>UINTPTR_MAX-sizeof p||
+       !SafeRead(p,reinterpret_cast<const void*>(path),sizeof p))return;
+    framevr::PublishNpcTarget({gamestate::LocalPlayer(),GetTickCount64(),h[2],p[1]+p[0]/65536.f,p[3]+p[2]/65536.f});
+}
 #endif
 
 uintptr_t HookInteractTarget(uintptr_t mgr, uint32_t player) {
@@ -6609,6 +6619,7 @@ uintptr_t HookInteractTarget(uintptr_t mgr, uint32_t player) {
     g_interactTargetAt.store(GetTickCount64());
 #ifdef D2RVR_NATIVE_OPENXR
     UpdateSewerPrompt(t);
+    UpdateNpcTarget(t);
 #endif
 #if defined(D2RVR_DEV_TOOLS) && defined(D2RVR_NATIVE_OPENXR)
     // Read-only trace while inspecting an entrance in isolated DEV mode.
