@@ -177,6 +177,22 @@ uint64_t OpensAt(const AttackSeen& a) {   // attackMutex held
 template<class T> bool Read(uintptr_t p,T& out) {
     return p>0x10000&&framevr::ReadMemory(&out,reinterpret_cast<const void*>(p),sizeof out);
 }
+// A native lookup on the game pointer cached in `server`. That game can be
+// freed under the cache: leaving or recreating a game frees it before
+// gamestate's next poll moves LocalPlayer() on, so the session check alone
+// still passes. A user's crash (2026-12-08, loader "game recreation") was the
+// native lookup (LookupRva) reading a freed game at +0x2238 for player 1,
+// called from this plugin. The lookup's first read is the game's unit table
+// slot: game+0x2230, 0x400 a unit type, (id&0x7f)*8 (HashObjectsSig: objects
+// at +0x2a30; the lookup's own type 5 at +0x3630). That slot is read safely
+// first; a game whose memory is gone gives 0, as no game does. A game freed
+// but still mapped is not caught here.
+uintptr_t CachedLookup(uintptr_t game,int type,uint32_t id) {
+    if(!originalLookup||!game)return 0;
+    uint64_t slot=0;
+    if(type>=0&&type<=5&&!Read(game+0x2230+uintptr_t(type)*0x400+uintptr_t(id&0x7f)*8,slot))return 0;
+    return originalLookup(game,type,id);
+}
 // [gameplay] player_flinch (0, the default; Unleashed only, Classic always
 // flinches natively; applied live): in Unleashed the local hero never enters
 // the game's hit recovery (GetHit, player mode 4)
@@ -1379,7 +1395,7 @@ bool ApplyRemoteContact(uint64_t peer,const framevr::melee::dispatch::Contact& v
     if(!ready.load()||!originalLookup)return false;
     Server host;{std::lock_guard lock(serverMutex);host=server;}
     if(!host.game||host.session!=gamestate::LocalPlayer())return false;
-    const uintptr_t player=originalLookup(host.game,0,value.hero);
+    const uintptr_t player=CachedLookup(host.game,0,value.hero);
     uint32_t header[3]{};uintptr_t back=0;
     if(!player||!Read(player,header)||header[0]!=0||header[2]!=value.hero||!Read(player+0xd8,back)||back!=host.game)return false;
     RemoteState* state=nullptr;
@@ -1415,7 +1431,7 @@ void __cdecl Apply(const D2RL::PluginContext*,void* token) noexcept {
     Server local;{std::lock_guard lock(serverMutex);local=server;}
     uint32_t id=0;
     if(!combat::LocalPlayerId(id)||!local.game||local.session!=batch[0].session||local.player!=id) {++noServer;return;}
-    const auto player=originalLookup(local.game,0,id);
+    const auto player=CachedLookup(local.game,0,id);
     ResolveContacts(batch.data(),n,local,player,localCombat);
 }
 }
@@ -1579,7 +1595,7 @@ bool LocalServer(uintptr_t& game,uintptr_t& player) {
     uint32_t id=0;
     if(!ready.load()||!combat::LocalPlayerId(id)||!local.game||local.player!=id||
        local.session!=gamestate::LocalPlayer())return false;
-    player=originalLookup(local.game,0,id);game=local.game;
+    player=CachedLookup(local.game,0,id);game=local.game;
     uint32_t header[3]{};uintptr_t back=0;
     return player&&Read(player,header)&&header[0]==0&&header[2]==id&&Read(player+0xd8,back)&&back==game;
 }
@@ -1784,7 +1800,7 @@ void __cdecl SequenceHit(const D2RL::PluginContext*,void*) noexcept {
     uint32_t id=0,mode=0;
     if(remoteInput)local={remoteInput->game,session,remoteInput->value.hero};
     const uintptr_t player=remoteInput?remoteInput->player:
-        (combat::LocalPlayerId(id)&&local.game&&local.session==session&&local.player==id?originalLookup(local.game,0,id):0);
+        (combat::LocalPlayerId(id)&&local.game&&local.session==session&&local.player==id?CachedLookup(local.game,0,id):0);
     if(!player||!Read(player+0xc,mode)||mode==0||mode==17){sequence.End();++sequenceLapsed;finish();return;}   // gone or dead
     float nearest=-1;
     const uint32_t target=SequenceTarget(local.game,player,sequence.Last(),nearest);
@@ -1901,9 +1917,9 @@ bool ReadOnlyPlayer(uint32_t playerId,uintptr_t& game,uintptr_t& player) {
     uint32_t own=0,header[4]{};uintptr_t back=0;
     if(!local.game||!local.session||local.session!=gamestate::LocalPlayer()||
        !combat::LocalPlayerId(own)||own!=local.player)return false;
-    const auto self=originalLookup(local.game,0,own);
+    const auto self=CachedLookup(local.game,0,own);
     if(!self||!Read(self,header)||header[0]!=0||header[2]!=own||!Read(self+0xd8,back)||back!=local.game)return false;
-    const auto requested=originalLookup(local.game,0,playerId);
+    const auto requested=CachedLookup(local.game,0,playerId);
     if(!requested||!Read(requested,header)||header[0]!=0||header[2]!=playerId||header[3]==0||header[3]==17||
        !Read(requested+0xd8,back)||back!=local.game)return false;
     game=local.game;player=requested;return true;
@@ -1915,7 +1931,7 @@ bool PlayerTargets(uint32_t playerId,targetlock::Snapshot& out) {
     uint32_t own=0;uintptr_t back=0;uint32_t header[3]{};
     if(!local.game||!local.session||local.session!=gamestate::LocalPlayer()||
        !combat::LocalPlayerId(own)||own!=local.player)return false;
-    const auto self=originalLookup(local.game,0,own);
+    const auto self=CachedLookup(local.game,0,own);
     if(!self||!Read(self,header)||header[0]!=0||header[2]!=own||!Read(self+0xd8,back)||back!=local.game)return false;
     out.count=framevr::servertarget::Scan(local.game,playerId,out.targets,framevr::targetcone::MaxTargets,
         framevr::aimreach::CornerCells+4,out.heroX,out.heroY,
@@ -1929,7 +1945,7 @@ bool PlayerTargets(uint32_t playerId,targetlock::Snapshot& out) {
     // This does not gate, submit or change any physical attack.
     if(d2rsig::Check(StatsRva,StatsSig,sizeof StatsSig))for(int i=0;i<out.count;++i){
         auto& target=out.targets[i];
-        framevr::servertarget::ReadBody(originalLookup(local.game,1,target.id),target,
+        framevr::servertarget::ReadBody(CachedLookup(local.game,1,target.id),target,
             [](uintptr_t a,void* b,size_t n){return framevr::ReadMemory(b,reinterpret_cast<const void*>(a),n);},
             [](uint8_t bank,int cls){return reinterpret_cast<uintptr_t(*)(uint8_t,int)>(d2rsig::Addr(StatsRva))(bank,cls);});
     }
@@ -2124,7 +2140,7 @@ void __cdecl RemoteSequenceTick(const D2RL::PluginContext*,void*) noexcept {
            !meleedispatch::Alive(state.peer,state.input.value.session)){state={};continue;}
         if(!state.input.due||GetTickCount64()+framevr::strikeskills::SequenceEarlyMs<state.input.due)continue;
         // Re-resolve the authoritative unit each tick; never reuse a pointer after travel.
-        state.input.player=originalLookup(host.game,0,state.input.value.hero);state.input.game=host.game;
+        state.input.player=CachedLookup(host.game,0,state.input.value.hero);state.input.game=host.game;
         uintptr_t back=0;
         if(!state.input.player||!Read(state.input.player+0xd8,back)||back!=host.game){state={};continue;}
         RemoteScope scope(state);SequenceHit(context,nullptr);
