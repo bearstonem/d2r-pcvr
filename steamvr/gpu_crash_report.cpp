@@ -8,6 +8,8 @@
 #include <cstring>
 #include <string>
 #include <type_traits>
+#include <algorithm>
+#include <vector>
 
 namespace framevr::gpucrash {
 namespace {
@@ -271,6 +273,75 @@ DWORD WINAPI Watcher(void*) {
 }
 }
 
+namespace {
+// d2r-gpu-crash.log's retention (this file's own; the frame log keeps its rule, logging.cpp): at a start, the
+// report a crash appended last session becomes its own dated file, d2r-gpu-crash.2026-12-11_21-04-37.log (the time
+// it was written), and the dated reports beside it go when older than a week, or the oldest while they pass 4 MB
+// together. The newest is always kept. A report is ~30 KB, written only when the GPU is lost.
+constexpr int CrashKeepDays = 7;
+constexpr uint64_t CrashKeepBytes = 4ull << 20;
+uint64_t Ticks(const FILETIME& t) { return (uint64_t(t.dwHighDateTime) << 32) | t.dwLowDateTime; }
+std::string KeepReports(const std::wstring& folder) {
+    const std::wstring current = folder + L"\\d2r-gpu-crash.log";
+    std::string note;
+    WIN32_FILE_ATTRIBUTE_DATA info{};
+    if (GetFileAttributesExW(current.c_str(), GetFileExInfoStandard, &info) && !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+        (info.nFileSizeHigh || info.nFileSizeLow)) {
+        FILETIME local{};
+        SYSTEMTIME t{};
+        FileTimeToLocalFileTime(&info.ftLastWriteTime, &local);
+        FileTimeToSystemTime(&local, &t);
+        bool moved = false;
+        wchar_t name[96];
+        for (int n = 1; n <= 9 && !moved; ++n) {
+            std::swprintf(name, 96, n > 1 ? L"d2r-gpu-crash.%04u-%02u-%02u_%02u-%02u-%02u-%d.log" : L"d2r-gpu-crash.%04u-%02u-%02u_%02u-%02u-%02u.log",
+                          t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, n);
+            if (MoveFileExW(current.c_str(), (folder + L"\\" + name).c_str(), 0)) moved = true;
+            else if (GetLastError() != ERROR_ALREADY_EXISTS && GetLastError() != ERROR_FILE_EXISTS) break;
+        }
+        if (moved) {
+            note = "GPU crash report: the last report is kept as ";
+            for (const wchar_t* c = name; *c; ++c) note += char(*c);
+        } else note = "GPU crash report: the last report could not be put aside; a new one is added to d2r-gpu-crash.log";
+    }
+    struct Found { std::wstring path; uint64_t size, written; };
+    std::vector<Found> found;
+    WIN32_FIND_DATAW d{};
+    const HANDLE find = FindFirstFileW((folder + L"\\d2r-gpu-crash.*.log").c_str(), &d);
+    if (find != INVALID_HANDLE_VALUE) {
+        do {
+            const std::wstring n = d.cFileName;
+            // Checked by hand too: Windows also matches the pattern against 8.3 short names.
+            if ((d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || n.size() <= 18 || _wcsnicmp(n.c_str(), L"d2r-gpu-crash.", 14) != 0 ||
+                _wcsicmp(n.c_str() + n.size() - 4, L".log") != 0)
+                continue;
+            found.push_back({folder + L"\\" + n, (uint64_t(d.nFileSizeHigh) << 32) | d.nFileSizeLow, Ticks(d.ftLastWriteTime)});
+        } while (FindNextFileW(find, &d));
+        FindClose(find);
+    }
+    std::sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return a.written > b.written; });
+    FILETIME nowFt{};
+    GetSystemTimeAsFileTime(&nowFt);
+    const uint64_t now = Ticks(nowFt), week = uint64_t(CrashKeepDays) * 24 * 60 * 60 * 10000000ull;
+    uint64_t total = 0;
+    int removed = 0;
+    for (size_t i = 0; i < found.size(); ++i) {
+        const auto& f = found[i];
+        if (i == 0) { total = f.size; continue; }   // the newest stays
+        const bool old = now > f.written && now - f.written > week;
+        if (old || f.size > CrashKeepBytes || total > CrashKeepBytes - f.size) { if (DeleteFileW(f.path.c_str())) ++removed; continue; }
+        total += f.size;
+    }
+    if (removed) {
+        char line[160];
+        std::snprintf(line, sizeof line, "%s%d older report%s removed (kept: %d days, 4 MB together)", note.empty() ? "GPU crash report: " : "; ",
+                      removed, removed == 1 ? "" : "s", CrashKeepDays);
+        note += line;
+    }
+    return note;
+}
+}
+
 void Enable(bool on, HMODULE plugin, LogFn log) {
     g_log = log;
     if (!on) {
@@ -291,6 +362,8 @@ void Enable(bool on, HMODULE plugin, LogFn log) {
                 p += L"logs";
                 CreateDirectoryW(p.c_str(), nullptr);
                 g_reportPath = p + L"\\d2r-gpu-crash.log";
+                const std::string kept = KeepReports(p);
+                if (g_log && !kept.empty()) g_log(kept.c_str());
             }
         }
     }
