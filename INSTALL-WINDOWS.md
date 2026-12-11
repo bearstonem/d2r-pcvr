@@ -457,6 +457,21 @@ a wheel wedge edits that slot's skill.
 
 ## If something goes wrong
 
+**For stutter or rendering problems**, reproduce the problem with an offline
+character, then open **VR Settings > Guide > Support report**. Wait for
+**ZIP on Desktop**. Open the newest `D2R-PCVR-Support-*.zip` on your Windows
+Desktop and review it before attaching it to an issue. The mod never uploads it.
+If you see **Retry export**, check that your Desktop is writable and has space,
+then press the button again.
+
+The ZIP contains a hardware and settings summary, the latest available frame
+timings, and selected entries from the start and end of the current and previous
+frame logs. The excerpts include the game build and OpenXR runtime when logged.
+They omit lines with personal paths and exclude saves, voice recordings, dumps
+and raw configuration files. If the game crashed, export on the next launch
+before restarting a second time. If you cannot open VR Settings, follow the
+manual log instructions in the [bug report form](.github/ISSUE_TEMPLATE/bug_report.yml).
+
 Setup checks Windows HDR on active desktop displays. When it is on, the wizard
 shows an advisory before installation; the portable setup and logs show it too.
 Players have reported VR visual problems that improve with HDR off. Open

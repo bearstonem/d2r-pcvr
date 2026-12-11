@@ -57,7 +57,12 @@ body:
     attributes:
       value: |
         ### Logs
-        Reproduce the problem, close the game, then attach these files, zipped (the frame log can be large).
+        For performance problems on builds with **VR Settings > Guide > Support report**, press it after
+        reproducing the problem. Review the newest `D2R-PCVR-Support-*.zip` on your Desktop and attach it below.
+        It includes selected timing excerpts. The mod does not upload it.
+
+        For other problems, or if you cannot export, close the game after reproducing the problem and
+        attach these files, zipped (the frame log can be large).
         Collect them **before starting the game again**: `d2r-vr-frame.log` holds only the latest session. If you already
         restarted once, the session with the problem is in `d2r-vr-frame.previous.log`, so send both; after a second
         restart it is gone and the problem has to be reproduced again. The paths are for Steam's default library:

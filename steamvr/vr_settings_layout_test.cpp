@@ -449,7 +449,15 @@ int main(int argc,char** argv){
         Check(m.view==View::Guide&&m.lastPage==View::Combat,"the panel opens on the Controller guide");
         auto guide=L::Build(m,{},{});CheckLayout(guide,"guide");
         Check(CountRole(guide,L::Role::GuideLine)>=16,"the guide lists both hands");
-        Check(!FindRole(guide,L::Role::FooterResetPage)&&!FindRole(guide,L::Role::FooterApply)&&FindRole(guide,L::Role::FooterClose),"the guide's footer: Close only");
+        Check(!FindRole(guide,L::Role::FooterResetPage)&&!FindRole(guide,L::Role::FooterApply)&&FindRole(guide,L::Role::FooterClose),"the guide has Close and no Apply or Reset");
+        const auto* report=FindRole(guide,L::Role::Button);
+        Check(report&&report->help==HelpSupport&&report->hit.kind==Kind::SupportReport&&report->Has(L::Enabled),"Guide offers support export");
+        m.report=Model::Report::Writing;
+        auto busy=L::Build(m,{},{});
+        Check(!FindRole(busy,L::Role::Button)->Has(L::Enabled),"no second export while writing");
+        m.report=Model::Report::Saved;
+        auto done=L::Build(m,{},{});
+        Check(FindRole(done,L::Role::Button)->text=="ZIP on Desktop"&&!m.Dirty(),"local destination and no draft change");
         L::Press(m,{Kind::Open,int(View::Shield),-1},0);Check(m.view==View::Shield&&m.lastPage==View::Shield,"a tab opens its page");
         L::Press(m,{Kind::Open,int(View::Guide),-1},0);L::Press(m,{Kind::Open,int(View::Guide),-1},0);
         Check(m.view==View::Shield,"the Guide link again returns to the page");
@@ -1029,7 +1037,7 @@ int main(int argc,char** argv){
         Check(warned>=3,"the overrides carry warn lines");
         Values v=Defaults();v[StereoRendering]=0;   // Both eyes: Frame generation is not locked
         Model m;m.Open(Ready(v));m.SetContext({heroclass::Sorceress});
-        auto sub=[&](View view,Key k){L::Press(m,{Kind::Open,int(view),-1},0);const auto* e=FindRole(L::Build(m,m.context,{}),L::Role::Label,k);return e?std::make_pair(e->sub,e->Has(L::Warn)):std::make_pair(std::string(),false);};
+        auto sub=[&](View view,Key k){L::Press(m,{Kind::Open,int(view),-1},0);const auto layout=L::Build(m,m.context,{});const auto* e=FindRole(layout,L::Role::Label,k);return e?std::make_pair(e->sub,e->Has(L::Warn)):std::make_pair(std::string(),false);};
         for(auto [view,k]:{std::pair{View::Combat,Motion},std::pair{View::Frames,FrameGeneration}}){
             const auto [text,warn]=sub(view,k);
             Check(text==tables.Row(k)->warn&&warn,std::string("its warn line draws, amber: ")+tables.Row(k)->label);

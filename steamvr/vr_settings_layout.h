@@ -1517,6 +1517,12 @@ struct Builder {
                 auto& r=Add(Role::FooterResetPage,FooterLeft,{Kind::ResetPage},HelpResetPage,uint16_t(resettable&&!blocked?Enabled:0),"Reset page");r.icon=draw::Icon::Reset;
             }
         }
+        if(m.view==View::Guide){
+            const bool writing=m.report==Model::Report::Writing;
+            const char* label=writing?"Saving ZIP...":m.report==Model::Report::Saved?"ZIP on Desktop":
+                              m.report==Model::Report::Failed?"Retry export":"Support report";
+            Add(Role::Button,FooterLeft,{Kind::SupportReport},HelpSupport,uint16_t(m.ready&&!writing&&!blocked?Enabled:0),label);
+        }
         auto& close=Add(Role::FooterClose,FooterMid,{Kind::Close},HelpClose,Enabled,"Close");close.icon=draw::Icon::Close;
         if(page||m.view==View::Presets||dirty){
             // "Apply 3 changes"; a count too wide for the plate (bold, beside the check) drops the word.

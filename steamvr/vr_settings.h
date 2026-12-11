@@ -655,7 +655,7 @@ inline float LockStep(float value,int delta,const Context& c){
 //                first when fresh); the group of the page shown: nothing
 enum class Kind { None, Change, Apply, Close, Recenter, Calibrate, TestHaptics, NotesPage,
                   Open, Set, Undo, Default, Preset, ResetPage, UndoReset, ConfirmClose, KeepEditing, ApplyClose, Card,
-                  Popover, PopoverClose, OpenGroup, VoiceEdit, VoiceSave };
+                  Popover, PopoverClose, OpenGroup, VoiceEdit, VoiceSave, SupportReport };
 // What's new pages its release lines (2026-10-23: a long list since the last
 // release): NotesPerPage a page, at most NotesMaxLines (release_notes.py
 // MAX_LINES). Previous / Next and the page number sit under the lines, shown
@@ -667,6 +667,8 @@ class Model {
     Values base=Defaults(),draft=base;
     uint64_t serial=0,pending=0;
 public:
+    enum class Report { Idle, Writing, Saved, Failed };
+    Report report=Report::Idle;
     voice::Editor voice;
     bool open=false,ready=false,offlineDifficultyAvailable=false;
     int notesPage=0,notesPages=1;   // What's new's page, of SetNotesPages
