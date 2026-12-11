@@ -6,6 +6,7 @@
 #include "native_lock.h"
 #include "generation_cache.h"
 #include "resource_descriptions.h"
+#include "gpu_crash_report.h"   // markers by the rate image's binding, for the GPU crash report
 #include <reshade.hpp>
 #include <wrl/client.h>
 #include <atomic>
@@ -120,6 +121,7 @@ ID3D12Resource* GetGazeMask(const State& state) {
     if(!Hr(nativeDevice->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&u,D3D12_RESOURCE_STATE_GENERIC_READ,nullptr,IID_PPV_ARGS(&b.upload)),"create gaze bank upload"))return nullptr;
     if(!Hr(nativeDevice->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&b.allocator)),"create gaze bank allocator")||
        !Hr(nativeDevice->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,b.allocator.Get(),nullptr,IID_PPV_ARGS(&b.commands)),"create gaze bank list"))return nullptr;
+    b.commands->SetName(L"d2rvr foveation gaze bank list");   // named in the GPU crash report
     uint8_t* data=nullptr;D3D12_RANGE range{};
     if(!Hr(b.upload->Map(0,&range,reinterpret_cast<void**>(&data)),"map gaze bank"))return nullptr;
     std::memset(data,0,size_t(u.Width));heap.Type=D3D12_HEAP_TYPE_DEFAULT;
@@ -169,6 +171,7 @@ ID3D12Resource* GetMask(const State& state) {
     m.upload->Unmap(0,nullptr);
     if(!Hr(nativeDevice->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&m.allocator)),"create rate allocator")||
        !Hr(nativeDevice->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,m.allocator.Get(),nullptr,IID_PPV_ARGS(&m.commands)),"create rate list"))return nullptr;
+    m.commands->SetName(L"d2rvr foveation rate list");
     D3D12_TEXTURE_COPY_LOCATION src{},dst{};src.pResource=m.upload.Get();src.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;src.PlacedFootprint=fp;
     dst.pResource=m.texture.Get();dst.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;m.commands->CopyTextureRegion(&dst,0,0,0,&src,nullptr);
     D3D12_RESOURCE_BARRIER barrier{};barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -196,6 +199,10 @@ void Apply(command_list* cl,State& s) {
     s.hasMask=image!=nullptr;
     if(s.applied==image)return;
     const vrs::Combiner combines[]={vrs::Combiner::passthrough,image?vrs::Combiner::overrideRate:vrs::Combiner::passthrough};
+    // GPU crash report on: a marker in the game's list where the rate image comes and goes, so a draw that stops the
+    // GPU shows whether foveated shading was on for it, and for which eye.
+    static const wchar_t* const shaded[2]={L"d2rvr foveation on, eye 0",L"d2rvr foveation on, eye 1"};
+    gpucrash::Marker(s.native.Get(),image?shaded[eye.load()&1]:L"d2rvr foveation off");
     s.native->RSSetShadingRateImage(image);s.native->RSSetShadingRate(vrs::Rate::full,combines);s.applied=image;
 }
 void PipelineCreated(device*,pipeline_layout,uint32_t count,const pipeline_subobject* parts,pipeline pipe) {

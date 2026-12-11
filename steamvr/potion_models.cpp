@@ -226,6 +226,7 @@ float4 PS(Out v):SV_Target {
         ComPtr<ID3D12CommandAllocator> allocator;ComPtr<ID3D12GraphicsCommandList> list;
         Check(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&allocator)),"potion upload allocator failed");
         Check(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,allocator.Get(),nullptr,IID_PPV_ARGS(&list)),"potion upload list failed");
+        list->SetName(L"d2rvr potion models upload list");   // named in the GPU crash report
         std::vector<ComPtr<ID3D12Resource>> uploads;
         for(unsigned i=0;i<p->meshCount;++i) {
             const auto& a=assets[i];auto& m=p->meshes[i];m.code=codes[i];m.count=unsigned(a.indices.size());

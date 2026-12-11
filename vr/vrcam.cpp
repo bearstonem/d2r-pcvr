@@ -12068,6 +12068,9 @@ bool ApplySkyPictures(reshade::api::effect_runtime* rt) {
 // From here it takes effect on the next frame, with everything in place.
 void OnFinishEffects(reshade::api::effect_runtime* rt, reshade::api::command_list* cl, reshade::api::resource_view, reshade::api::resource_view) {
     FRAME_PROFILE(EffectsFinish);
+#ifdef D2RVR_NATIVE_OPENXR
+    framevr::gpucrash::Marker(reinterpret_cast<ID3D12GraphicsCommandList*>(cl->get_native()), L"d2rvr ReShade effects end");   // GPU crash report on only
+#endif
     framevr::gripsurface::readback.End(rt,cl);
     if (const double b = pairtime::g_effBegin.exchange(0.0); b > 0.0) pairtime::g_effSum.store(pairtime::g_effSum.load() + pairtime::UsNow() - b);
     if (ApplySkyPictures(rt)) return;   // the effect reloads with the new pictures
@@ -12417,6 +12420,10 @@ void OnReshadePresent(reshade::api::effect_runtime* rt) {
 
 void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list* cl, reshade::api::resource_view, reshade::api::resource_view) {
     FRAME_PROFILE(EffectsSetup);
+#ifdef D2RVR_NATIVE_OPENXR
+    // GPU crash report on: the eye's world is drawn; ReShade's effects (fog, sky) follow in the same list.
+    framevr::gpucrash::Marker(reinterpret_cast<ID3D12GraphicsCommandList*>(cl->get_native()), L"d2rvr ReShade effects begin");
+#endif
     pairtime::g_effBegin.store(pairtime::UsNow());
     g_usesDrawn = 0;
     CheckUniforms(rt);

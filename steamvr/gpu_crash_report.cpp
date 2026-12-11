@@ -27,6 +27,7 @@ LUID g_luid{};
 bool g_haveLuid = false;
 IDXGIAdapter3* g_adapter = nullptr;
 std::string g_adapterName;
+std::string g_cardLine;   // the card and its driver, logged once and put at the top of the report
 
 void Line(std::string& out, const char* text) {
     if (g_log) g_log(text);
@@ -150,6 +151,9 @@ void Breadcrumbs(std::string& out, const Node* head, bool contexts) {
     }
     LineF(out, "GPU crash report: %d command lists in the history: %d stopped part way%s, %d not started%s", total, stopped,
           stopped > 8 ? " (the first 8 shown)" : "", waiting, waiting > 8 ? " (the first 8 shown)" : "");
+    if (stopped == 0)
+        Line(out, "GPU crash report: NO list of this game was part way through: the GPU stopped on work outside this process "
+                  "(another program on the card, such as the VR compositor) or in the driver itself, or between lists");
 }
 
 template <class Node>
@@ -167,6 +171,10 @@ void Report(ID3D12Device* device, HRESULT reason) {
     GetLocalTime(&t);
     LineF(out, "GPU crash report: %04u-%02u-%02u %02u:%02u:%02u.%03u the game's D3D12 device was removed: 0x%08lX %s",
           t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, (unsigned long)reason, ReasonName(reason));
+    AcquireSRWLockShared(&g_statsLock);
+    const std::string card = g_cardLine;
+    ReleaseSRWLockShared(&g_statsLock);
+    if (!card.empty()) LineF(out, "GPU crash report: %s", card.c_str());
     ID3D12DeviceRemovedExtendedData1* dred1 = nullptr;
     ID3D12DeviceRemovedExtendedData* dred = nullptr;
     if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&dred1)))) {
@@ -213,6 +221,34 @@ void Report(ID3D12Device* device, HRESULT reason) {
             CloseHandle(file);
         }
     }
+}
+
+// The game's card by the device's LUID (dxgi.dll is the game's), its name and its driver's version. Under g_statsLock.
+void FindCardLocked() {
+    if (g_adapter || !g_haveLuid) return;
+    const HMODULE dxgi = LoadLibraryExW(L"dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    using CreateFactoryFn = HRESULT(WINAPI*)(REFIID, void**);
+    const auto create = dxgi ? (CreateFactoryFn)GetProcAddress(dxgi, "CreateDXGIFactory1") : nullptr;
+    IDXGIFactory4* factory = nullptr;
+    if (!create || FAILED(create(IID_PPV_ARGS(&factory))) || !factory) return;
+    IDXGIAdapter3* adapter = nullptr;
+    if (SUCCEEDED(factory->EnumAdapterByLuid(g_luid, IID_PPV_ARGS(&adapter))) && adapter) {
+        DXGI_ADAPTER_DESC1 desc{};
+        if (SUCCEEDED(adapter->GetDesc1(&desc))) g_adapterName = Narrow(desc.Description);
+        // The user-mode driver's version (AMD's 31.0.x, NVIDIA's 32.0.x): what a driver bug is known by.
+        LARGE_INTEGER umd{};
+        char driver[48] = "unknown";
+        if (SUCCEEDED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &umd)))
+            std::snprintf(driver, sizeof driver, "%u.%u.%u.%u", unsigned(HIWORD(umd.HighPart)), unsigned(LOWORD(umd.HighPart)),
+                          unsigned(HIWORD(umd.LowPart)), unsigned(LOWORD(umd.LowPart)));
+        char line[240];
+        std::snprintf(line, sizeof line, "graphics card %s (vendor %04X, device %04X), driver %s, %.1f GB of its own memory",
+                      g_adapterName.empty() ? "?" : g_adapterName.c_str(), unsigned(desc.VendorId), unsigned(desc.DeviceId), driver,
+                      desc.DedicatedVideoMemory / (1024.0 * 1024.0 * 1024.0));
+        g_cardLine = line;
+        g_adapter = adapter;
+    }
+    factory->Release();
 }
 
 DWORD WINAPI Watcher(void*) {
@@ -298,7 +334,10 @@ void Watch(ID3D12Device* device) {
     AcquireSRWLockExclusive(&g_statsLock);
     g_luid = luid;
     g_haveLuid = true;
+    FindCardLocked();
+    const std::string card = g_cardLine;
     ReleaseSRWLockExclusive(&g_statsLock);
+    if (g_log && !card.empty()) g_log(("GPU: " + card).c_str());   // every log, the report on or off
     if (!g_on) return;
     if (!g_removed) g_removed = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     if (!g_removed) return;
@@ -329,22 +368,7 @@ std::vector<std::string> StatsLines() {
     std::vector<std::string> lines;
     char line[200];
     AcquireSRWLockExclusive(&g_statsLock);
-    if (!g_adapter && g_haveLuid) {
-        // dxgi.dll is loaded by the game; the factory only finds the card by the device's LUID.
-        const HMODULE dxgi = LoadLibraryExW(L"dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-        using CreateFactoryFn = HRESULT(WINAPI*)(REFIID, void**);
-        const auto create = dxgi ? (CreateFactoryFn)GetProcAddress(dxgi, "CreateDXGIFactory1") : nullptr;
-        IDXGIFactory4* factory = nullptr;
-        if (create && SUCCEEDED(create(IID_PPV_ARGS(&factory))) && factory) {
-            IDXGIAdapter3* adapter = nullptr;
-            if (SUCCEEDED(factory->EnumAdapterByLuid(g_luid, IID_PPV_ARGS(&adapter))) && adapter) {
-                DXGI_ADAPTER_DESC1 desc{};
-                if (SUCCEEDED(adapter->GetDesc1(&desc))) g_adapterName = Narrow(desc.Description);
-                g_adapter = adapter;
-            }
-            factory->Release();
-        }
-    }
+    FindCardLocked();
     DXGI_QUERY_VIDEO_MEMORY_INFO local{}, shared{};
     const bool card = g_adapter && SUCCEEDED(g_adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local));
     const bool system = g_adapter && SUCCEEDED(g_adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &shared));
@@ -368,5 +392,10 @@ std::vector<std::string> StatsLines() {
         lines.emplace_back(line);
     }
     return lines;
+}
+
+void Marker(ID3D12GraphicsCommandList* list, const wchar_t* text) {
+    if (!g_on || !list || !text) return;
+    list->SetMarker(0, text, UINT((wcslen(text) + 1) * sizeof(wchar_t)));   // 0: a wide string (PIX's unicode form)
 }
 }

@@ -16,6 +16,7 @@
 #include <vector>
 
 struct ID3D12Device;
+struct ID3D12GraphicsCommandList;
 
 namespace framevr::gpucrash {
 using LogFn = void (*)(const char*);
@@ -26,6 +27,9 @@ void Enable(bool on, HMODULE plugin, LogFn log);
 void Watch(ID3D12Device* device);
 // Whether DRED was switched on at this start (the setting takes effect at the next start).
 bool Active();
+// A marker in a command list, kept with its breadcrumbs (the report shows it by the operation it precedes): only while
+// the report is on, so a list carries nothing extra otherwise. text: a literal (D3D12 copies it).
+void Marker(ID3D12GraphicsCommandList* list, const wchar_t* text);
 // VR Settings > Diagnostics > Show advanced stats: graphics memory (the game's card, DXGI's budget), the shared
 // memory the card uses and the game process's own, a line each. Read only; the card is known after the first frame.
 std::vector<std::string> StatsLines();
