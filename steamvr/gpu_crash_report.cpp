@@ -73,6 +73,10 @@ const char* ReasonName(HRESULT hr) {
     }
 }
 
+// D3D12 keeps the last 65536 operations of a list in a ring: operation i is at i % 65536 (DRED spec).
+constexpr UINT HistorySize = 65536;
+UINT Oldest(UINT count) { return count > HistorySize ? count - HistorySize : 0; }
+
 // The context strings D3D12 kept for a node (the game's BeginEvent/SetMarker names), by breadcrumb index.
 const wchar_t* ContextAt(const D3D12_AUTO_BREADCRUMB_NODE1& node, UINT index) {
     for (UINT i = 0; i < node.BreadcrumbContextsCount; ++i)
@@ -83,8 +87,9 @@ const wchar_t* ContextAt(const D3D12_AUTO_BREADCRUMB_NODE1& node, UINT index) {
 std::string OpenEvent(const D3D12_AUTO_BREADCRUMB_NODE1& node, UINT index, bool contexts) {
     if (!contexts || !node.pCommandHistory) return {};
     int depth = 0;
-    for (UINT i = index + 1; i-- > 0;) {
-        const D3D12_AUTO_BREADCRUMB_OP op = node.pCommandHistory[i];
+    const UINT oldest = Oldest(node.BreadcrumbCount);
+    for (UINT i = index + 1; i-- > oldest;) {
+        const D3D12_AUTO_BREADCRUMB_OP op = node.pCommandHistory[i % HistorySize];
         if (op == D3D12_AUTO_BREADCRUMB_OP_ENDEVENT) ++depth;
         else if (op == D3D12_AUTO_BREADCRUMB_OP_BEGINEVENT) {
             if (depth == 0) {
@@ -122,10 +127,11 @@ void Breadcrumbs(std::string& out, const Node* head, bool contexts) {
             const std::string pass = OpenEvent(*node, done, contexts);
             if (!pass.empty()) LineF(out, "GPU crash report:   in the pass \"%s\"", pass.c_str());
         }
-        const UINT from = done > 8 ? done - 8 : 0;
+        const UINT oldest = Oldest(count);
+        const UINT from = done > oldest + 8 ? done - 8 : oldest;
         const UINT to = done + 4 < count ? done + 4 : count;
         for (UINT i = from; i < to; ++i) {
-            const UINT op = UINT(node->pCommandHistory[i]);
+            const UINT op = UINT(node->pCommandHistory[i % HistorySize]);
             std::string context;
             if constexpr (std::is_same_v<Node, D3D12_AUTO_BREADCRUMB_NODE1>) {
                 if (contexts) if (const wchar_t* c = ContextAt(*node, i)) context = " \"" + Narrow(c) + "\"";
