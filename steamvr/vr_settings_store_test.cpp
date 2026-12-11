@@ -606,6 +606,10 @@ int main(){
     Check(vrsettings::Read().values[LootBeamJewels]==0&&vrsettings::Read().values[LootBeamShields]==0,"second character isolated");
     vrsettings::SelectLootCharacter("Barb",4,2);vrsettings::Poll(name);
     Check(vrsettings::Read().values[LootBeamJewels]==1&&vrsettings::Read().values[LootBeamSmallCharms]==1&&vrsettings::Read().values[LootBeamShields]==1,"first character restored");
+    model.Open(vrsettings::Read());model.Set(GpuCrashReport,1);model.Set(LogSlowFrames,1);model.Set(AdvancedStats,1);
+    request=model.Click({Kind::Apply});Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"diagnostics save with a character selected");
+    Check(Int(path,L"debug",L"gpu_crash_report")==1&&Int(path,L"debug",L"log_slow_frames")==1&&Int(path,L"debug",L"advanced_stats")==1,"diagnostics save to [debug], where the plugin reads them");
+    Check(Int(path,L"loot.character.2.4.42617262",L"log_slow_frames")==-999&&Int(path,L"loot.character.2.4.42617262",L"beams_jewels")==1,"diagnostics not saved per character; character filters stay per character");
     vrsettings::SelectLootCharacter("",-1,0);vrsettings::Poll(name);
     model.Open(vrsettings::Read());model.Click({Kind::Change,Motion,-1});request=model.Click({Kind::Apply});
     Check(DeleteFileW(name)&&vrsettings::Submit(request)&&!vrsettings::Poll(name),"missing file fails safely");

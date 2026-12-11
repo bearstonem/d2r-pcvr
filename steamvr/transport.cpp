@@ -186,6 +186,7 @@
 #include "weapon_heft.h"
 #include "hit_reactions.h"
 #include "gpu_crash_report.h"            // Diagnostics: graphics memory and the GPU crash report's state
+#include "slow_frame_log.h"              // Log slow frames: d2r-slow-frames.log, its own file
 #include "../cleanroom/pools/pools.h"    // Diagnostics: the game's renderer and entity pools in use
 namespace gamepatches { std::string UploadPoolsLine(); }   // vr/game_patches.cpp: the upload pools' last 10 s
 
@@ -10213,7 +10214,13 @@ void ConfigureDeferredWait(bool on) {
     if(deferredWait.exchange(on)!=on)Say(on?"Frame OpenXR: GPU wait deferred until copy allocator reuse":"Frame OpenXR: conservative GPU wait before image release");
 }
 void ConfigureSlowFrameLog(bool on) {
-    if(slowFrameLog.exchange(on)!=on)Say(on?"Frame diagnostics: logging frames of 50 ms or more (Log slow frames)":"Frame diagnostics: slow frames no longer logged");
+    if(slowFrameLog.load()==on)return;
+    // The file first, so the first slow frame already goes to it (LoadSettings: never the XR thread).
+    std::string note;const bool file=on&&slowframes::Open(note);
+    if(!note.empty())Say(note.c_str());
+    if(slowFrameLog.exchange(on)!=on)Say(on?(file?"Frame diagnostics: logging frames of 50 ms or more to d2r-slow-frames.log (Log slow frames)"
+                                                 :"Frame diagnostics: logging frames of 50 ms or more (Log slow frames)")
+                                           :"Frame diagnostics: slow frames no longer logged");
 }
 void ConfigureSymmetricProjection(bool on) {symmetricProjection.store(on);}
 void QueuePlayerNotice(const char* text){std::lock_guard lock(pendingNoticeMutex);pendingNotice=text?text:"";}
@@ -11280,7 +11287,8 @@ void NoteFrame(double gameMs,double waitMs,double drawMs,double vrMs,double peri
                     "Frame slow: %.0f ms (runtime wait %.1f, game update %.1f, game draw %.1f, mod %.1f of which GPU fence wait %.1f; %s; headset frame %.1f)",
                     total,waitMs,gameMs,drawMs,vrMs,lastTiming.waitGpuMs,byTurns?"one eye by turns":"both eyes",budgetMs);
                 if(skipped&&n>0&&n<int(sizeof line))std::snprintf(line+n,sizeof line-size_t(n),"; %d more since the last line, the longest %.0f ms",skipped,worst);
-                Say(line);nextAt=now+1000;skipped=0;worst=0;
+                if(!slowframes::Write(line))Say(line);   // d2r-slow-frames.log; the frame log when it is not open
+                nextAt=now+1000;skipped=0;worst=0;
             }
         }
     }
