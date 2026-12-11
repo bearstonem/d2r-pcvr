@@ -222,6 +222,7 @@ namespace gamestate {bool RunOnUi(D2RL::Threads::Callback callback);}
 #include "../steamvr/cinema_screen.h"
 #include "../steamvr/memory.h"
 namespace gamestate {uint32_t TalkOpens();}   // NPC conversations opened (talk_stop.h)
+namespace gamestate {bool NpcChoicesOnly();}   // the NPC's Talk / Trade menu is up (npc_menu_clearance.h)
 
 #pragma intrinsic(_ReturnAddress)
 
@@ -6579,9 +6580,11 @@ void UpdateSewerPrompt(uintptr_t target) {
 // The NPC A is offered (unit type 1, which as an interact target is an NPC; TalkHoldA): its path
 // position, for the menu of the conversation it opens (npc_menu_clearance.h). Another target, or
 // none, leaves the last NPC in place: the conversation opens after A lands on it.
+std::atomic<uintptr_t> g_npcUnit{0};   // the last NPC offered, for SetTalkAnchor (compared only, never read)
 void UpdateNpcTarget(uintptr_t target) {
     uint32_t h[3]{};uintptr_t path=0;uint16_t p[4]{};
     if(!target||!SafeRead(h,reinterpret_cast<const void*>(target),sizeof h)||h[0]!=1)return;
+    g_npcUnit.store(target);
     if(!SafeRead(&path,reinterpret_cast<const void*>(target+0x38),sizeof path)||path<0x10000||path>UINTPTR_MAX-sizeof p||
        !SafeRead(p,reinterpret_cast<const void*>(path),sizeof p))return;
     framevr::PublishNpcTarget({gamestate::LocalPlayer(),GetTickCount64(),h[2],p[1]+p[0]/65536.f,p[3]+p[2]/65536.f});
@@ -10155,6 +10158,9 @@ void PushArms() {
 #endif
         ;
 #ifdef D2RVR_NATIVE_OPENXR
+    // The NPC's Talk / Trade box kept whole on the menu's canvas (npc_menu_clearance.h): while its
+    // conversation is open, that NPC's screen anchor stays inside the view.
+    d2rcam::SetTalkAnchor(gamestate::NpcChoicesOnly() ? reinterpret_cast<void*>(g_npcUnit.load()) : nullptr);
     // Bodies that give way: in first person with physical melee, the hook
     // posts the monsters and townsfolk within reach of the hero.
     skel::SetLimbs(own && heroPlaced && framevr::BodyPhysics(), hero, std::max(1.f, ScaleHeight()) / UserEyeHeightM(), g_set.bodyRadius.load());

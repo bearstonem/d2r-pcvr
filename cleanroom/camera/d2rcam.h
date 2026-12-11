@@ -48,6 +48,10 @@ void SetCallbacks(ViewFn view, ProjFn proj);
 // Native stereo labels: project the game's original unit anchors with the
 // current scene matrices, bypassing inline reconstruction of a flat frustum.
 void SetStereoLabels(bool on);
+// The NPC whose conversation menu is open (nullptr: none): its screen anchor is kept inside the
+// viewport so the game's Talk / Trade box stays whole on the canvas (npc_menu_clearance.h). The
+// address is only compared, never read. Any thread.
+void SetTalkAnchor(void* unit);
 // VR Settings > Interface > Labels > Monster names in native VR
 // (monsterbars::Names: 0 All, 1 Bosses and elites, 2 None). Logs each change.
 void SetMonsterNames(int names);

@@ -40,6 +40,7 @@
 #ifdef D2RVR_NATIVE_OPENXR
 #include "../../steamvr/logging.h"
 #include "../../steamvr/memory.h"
+#include "../../steamvr/npc_menu_clearance.h"
 #endif
 #include <intrin.h>
 
@@ -77,6 +78,7 @@ ReleaseCameraFn o_releaseCamera = nullptr;
 WorldToScreenFn o_worldToScreen = nullptr;
 UnitToScreenFn o_unitToScreen = nullptr;
 std::atomic<bool> g_stereoLabels{false};
+std::atomic<void*> g_talkUnit{nullptr};   // SetTalkAnchor
 // VR Settings > Interface > Labels > Monster names (monsterbars::Names); -1 until the ini is first read.
 std::atomic<int> g_monsterNames{-1};
 // Ten seconds of it (TakeMonsterPlates): overhead anchors and panel paints the
@@ -658,6 +660,7 @@ bool InstallMonsterDrawOrder() {
 #endif
 
 bool UnitAnchor(void* context,void* unit,float* out,uint8_t above,uintptr_t caller);
+bool UnitAnchorTalk(void* context,void* unit,float* out,uint8_t above,uintptr_t caller);
 bool __fastcall HookUnitToScreen(void* context,void* unit,float* out,uint8_t above) {
 #ifdef D2RVR_NATIVE_OPENXR
     // The overhead anchor: the game's target routine asks for it for each unit
@@ -680,12 +683,34 @@ bool __fastcall HookUnitToScreen(void* context,void* unit,float* out,uint8_t abo
             if(out){out[0]=-1000000.f;out[1]=-1000000.f;}
             return false;
         }
-        const bool shown=UnitAnchor(context,unit,out,above,reinterpret_cast<uintptr_t>(_ReturnAddress()));
+        const bool shown=UnitAnchorTalk(context,unit,out,above,reinterpret_cast<uintptr_t>(_ReturnAddress()));
         t_panelGate.Anchor(seen.kind,false,shown);
         return shown;
     }
 #endif
-    return UnitAnchor(context,unit,out,above,reinterpret_cast<uintptr_t>(_ReturnAddress()));
+    return UnitAnchorTalk(context,unit,out,above,reinterpret_cast<uintptr_t>(_ReturnAddress()));
+}
+// The anchor, and for the NPC being talked to, kept inside the viewport (SetTalkAnchor).
+bool UnitAnchorTalk(void* context,void* unit,float* out,uint8_t above,uintptr_t caller) {
+    const bool shown=UnitAnchor(context,unit,out,above,caller);
+#ifdef D2RVR_NATIVE_OPENXR
+    if(shown&&out&&unit&&unit==g_talkUnit.load(std::memory_order_relaxed)) {
+        const Frame& f=Current();
+        if(f.cam) {
+            const float before[2]={out[0],out[1]};
+            if(framevr::npcmenu::KeepAnchorInside(out[0],out[1],At<float>(f.cam,camf::ViewportW),At<float>(f.cam,camf::ViewportH))) {
+                static std::atomic<uint32_t> reports{0};
+                if(reports.fetch_add(1)<12) {
+                    char line[220];std::snprintf(line,sizeof line,"Frame NPC menu: talk anchor %.0f,%.0f kept inside the %.0fx%.0f view at %.0f,%.0f (caller %llx, above %u)",
+                        before[0],before[1],At<float>(f.cam,camf::ViewportW),At<float>(f.cam,camf::ViewportH),out[0],out[1],
+                        (unsigned long long)(caller-g_base),unsigned(above));
+                    framevr::logging::Write(line);
+                }
+            }
+        }
+    }
+#endif
+    return shown;
 }
 // The game's own anchor, projected with this eye's matrices.
 bool UnitAnchor(void* context,void* unit,float* out,uint8_t above,uintptr_t caller) {
@@ -845,6 +870,7 @@ bool Install(const D2RL::PluginContext* ctx) {
 
 void SetEnabled(bool on) { g_enabled.store(on); }
 void SetStereoLabels(bool on){g_stereoLabels.store(on);}
+void SetTalkAnchor(void* unit){g_talkUnit.store(unit,std::memory_order_relaxed);}
 void SetMonsterNames(int names){
     names=names<0?int(monsterbars::DefaultNames):names>2?2:names;
     if(g_monsterNames.exchange(names)==names)return;
