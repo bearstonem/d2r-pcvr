@@ -253,7 +253,7 @@ inline constexpr ContentPage PageTable[]={
     {View::Outlines,"Outlines",Group::Interface,Icon::Targets,"Outline the monster you aim at. Turn it on to pick colors.",true},
     {View::Warnings,"Warnings",Group::Interface,Icon::Survival,"Warnings when your life or mana runs low.",true},
     {View::Performance,"Performance",Group::Graphics,Icon::Performance,"Image detail and how far you see, with the last second's frame times below.",true},
-    {View::Frames,"Frames",Group::Graphics,Icon::Fast,"How each frame is made: the eyes drawn, generated frames and the GPU wait.",true},
+    {View::Frames,"Frames",Group::Graphics,Icon::Fast,"How each frame is made: the eyes drawn, generated frames and the GPU wait. Diagnostics: a GPU crash report.",true},
     {View::Environment,"Environment",Group::Graphics,Icon::World,"Extra sights and sound the mod adds to the game world. Far objects: Graphics > Performance.",true},
     {View::Effects,"Effects",Group::Graphics,Icon::Effects,"Visual effects only: buffs and damage absorption remain active.",true},
     {View::Guide,"Guide",Group::Header,Icon::Controls,"Each stick opens its hand's wheel. Point the other hand's laser at a wedge to assign a skill.",false},
@@ -306,7 +306,7 @@ inline constexpr ContentSection SectionTable[]={
     {View::Outlines,"Monster outline"},
     {View::Warnings,"Low life"},{View::Warnings,"Low mana"},
     {View::Performance,"Image"},{View::Performance,"Draw distance"},
-    {View::Frames,"Frame generation"},
+    {View::Frames,"Frame generation"},{View::Frames,"Diagnostics"},
     {View::Environment,"Sky and dungeons"},{View::Environment,"Glow"},
     {View::Effects,"Armor"},{View::Effects,"Auras"},{View::Effects,"Shouts"},
 };
@@ -866,6 +866,11 @@ inline constexpr Override Overrides[]={
     {.id="render.defer_gpu_wait",.page=View::Frames,.section="Frame generation",.kind=RowKind::Offer,.label="Defer GPU wait",
      .help="Starts the next frame while the graphics card finishes the last; without it, about half the frame rate. Once on, the menu cannot turn it off.",
      .warn=DeferWarning,.recommended=1},
+    // Frames: Diagnostics. [debug] gpu_crash_report (gpu_crash_report.h): for players whose game crashes after a
+    // freeze; off by default, since D3D12's breadcrumbs cost a few percent of the GPU.
+    {.id="debug.gpu_crash_report",.page=View::Frames,.section="Diagnostics",.kind=RowKind::Toggle,.label="GPU crash report",
+     .help="For crashes after a short freeze: logs what the graphics card was drawing to d2r-gpu-crash.log. Costs a few % of GPU. Takes effect after a restart.",
+     .warn="Restart the game to apply"},
     // Environment: Sky and dungeons
     {.id="sky.enabled",.page=View::Environment,.section="Sky and dungeons",.kind=RowKind::Toggle,.label="Outdoor sky",
      .help="Adds a sky above outdoor areas. It does not show more of the map."},

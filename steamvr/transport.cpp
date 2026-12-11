@@ -1642,6 +1642,10 @@ bool Hr(HRESULT r,const char* name) {
     if(SUCCEEDED(r)) return true;
     char b[160];std::snprintf(b,sizeof b,"Frame D3D12: %s failed (0x%08lx)",name,(unsigned long)r);Say(b);return false;
 }
+// The mod's command lists by name, for the GPU crash report ([debug] gpu_crash_report, gpu_crash_report.h): D3D12
+// keeps the name with the list's breadcrumbs, so a hang in one of ours is named, not "(unnamed)". Once, at creation.
+// Always true: it sits in the creation chains.
+bool Named(ID3D12Object* object,const wchar_t* name){if(object)object->SetName(name);return true;}
 bool PrepareGpuProfile() {
     if(gpuProfile.failed)return false;
     if(gpuProfile.heap)return true;
@@ -1653,7 +1657,7 @@ bool PrepareGpuProfile() {
     bool ok=SUCCEEDED(queue->GetTimestampFrequency(&p.frequency))&&p.frequency&&
         SUCCEEDED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&r,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&p.readback)));
     for(int e=0;ok&&e<2;++e)ok=SUCCEEDED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&p.allocator[e])))&&
-        SUCCEEDED(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,p.allocator[e].Get(),nullptr,IID_PPV_ARGS(&p.commands[e])))&&SUCCEEDED(p.commands[e]->Close());
+        SUCCEEDED(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,p.allocator[e].Get(),nullptr,IID_PPV_ARGS(&p.commands[e])))&&Named(p.commands[e].Get(),L"d2rvr GPU profile list")&&SUCCEEDED(p.commands[e]->Close());
     if(ok)ok=SUCCEEDED(device->CreateQueryHeap(&q,IID_PPV_ARGS(&p.heap)));
     if(!ok){p.failed=true;Say("Frame profile: GPU timestamps unavailable; CPU diagnostics remain enabled");}
     return ok;
@@ -2230,7 +2234,7 @@ bool StageUpload(ID3D12Resource* dest,int x,int y,const uint8_t* pixels,int stri
         staging.bytes=bytes;
         if(!Hr(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&staging.allocator)),"create static atlas allocator")||
            !Hr(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,staging.allocator.Get(),nullptr,IID_PPV_ARGS(&staging.commands)),"create static atlas list")||
-           !Hr(staging.commands->Close(),"close new static atlas list"))return false;
+           !Named(staging.commands.Get(),L"d2rvr static atlas upload list")||!Hr(staging.commands->Close(),"close new static atlas list"))return false;
         ++atlasTiming.made;
     }
     stage(atlasTiming.buffers);
@@ -2303,7 +2307,7 @@ bool MakeShared() {
     if(FAILED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&sharedMaster)))||
        FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&sharedAllocator)))||
        FAILED(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,sharedAllocator.Get(),nullptr,IID_PPV_ARGS(&sharedCommands)))||
-       FAILED(sharedCommands->Close()))return fail("Frame panels: the shared atlas's master unavailable");
+       !Named(sharedCommands.Get(),L"d2rvr shared atlas copy list")||FAILED(sharedCommands->Close()))return fail("Frame panels: the shared atlas's master unavailable");
     sharedFence=0;sharedDirty=false;
     sharedLag=atlasdirty::Lag(sharedImages.size(),panelatlas::SharedWidth,panelatlas::SharedHeight);sharedSeen={};
     char line[200];std::snprintf(line,sizeof line,"Frame panels: one %dx%d image shared by VR Settings, the quest card, the blood visor, the strain light, the bow laser, the chat and the wrist's pictures",
@@ -2464,7 +2468,7 @@ bool MakeSlots() {
     if(FAILED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_COPY_SOURCE,nullptr,IID_PPV_ARGS(&slotClear)))||
        FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&slotAllocator)))||
        FAILED(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,slotAllocator.Get(),nullptr,IID_PPV_ARGS(&slotCommands)))||
-       FAILED(slotCommands->Close()))return fail("Frame layers: the steady places' copy resources unavailable; places as before");
+       !Named(slotCommands.Get(),L"d2rvr layer places copy list")||FAILED(slotCommands->Close()))return fail("Frame layers: the steady places' copy resources unavailable; places as before");
     slotFence=0;slotUiRect={};
     if(!CopySlots(nullptr,0))return fail("Frame layers: the steady places' first image could not be handed back; places as before");
     char line[200];std::snprintf(line,sizeof line,"Frame layers: %d steady places (layer_slots.h); the atlases' pictures copied into one %dx%d image",
@@ -2912,6 +2916,7 @@ bool Initialize(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
         if(&e==&eyes[0])FrameGenCheckPanelImages(e.chain,e.images);
         if(!Hr(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&e.allocator)),"create eye copy allocator")||
            !Hr(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,e.allocator.Get(),nullptr,IID_PPV_ARGS(&e.commands)),"create eye copy list")||
+           !Named(e.commands.Get(),&e==&eyes[0]?L"d2rvr eye 0 copy and turn warp list":L"d2rvr eye 1 copy and turn warp list")||
            !Hr(e.commands->Close(),"close initial eye copy list"))return false;
     }
     if(!Hr(device->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&fence)),"create fence")) return false;
@@ -8869,7 +8874,7 @@ void CaptureTurn(int turned) {
     }
     if(!c.list&&(!Hr(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&c.allocator)),"create turn capture allocator")||
                  !Hr(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,c.allocator.Get(),nullptr,IID_PPV_ARGS(&c.list)),"create turn capture list")||
-                 !Hr(c.list->Close(),"close new turn capture list"))){c.list.Reset();skip("no command list");return;}
+                 !Named(c.list.Get(),L"d2rvr turn capture list")||!Hr(c.list->Close(),"close new turn capture list"))){c.list.Reset();skip("no command list");return;}
     if(!Hr(c.allocator->Reset(),"reset turn capture allocator")||!Hr(c.list->Reset(c.allocator.Get(),nullptr),"reset turn capture list")){skip("no command list");return;}
     std::vector<D3D12_RESOURCE_BARRIER> b(n);
     for(size_t k=0;k<n;++k){b[k].Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;b[k].Transition={sources[k].resource,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,sources[k].state,D3D12_RESOURCE_STATE_COPY_SOURCE};}
@@ -9076,6 +9081,7 @@ bool CopyMap(reshade::api::command_queue* rq) {
         if(const XrResult got=list(e.chain,n,&n,reinterpret_cast<XrSwapchainImageBaseHeader*>(e.images.data()));XR_FAILED(got))return failed("listing its images",long(got));
         if(const HRESULT hr=device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&e.allocator));FAILED(hr))return failed("its command allocator",long(hr));
         if(const HRESULT hr=device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,e.allocator.Get(),nullptr,IID_PPV_ARGS(&e.commands));FAILED(hr))return failed("its command list",long(hr));
+        Named(e.commands.Get(),L"d2rvr map copy list");
         if(const HRESULT hr=e.commands->Close();FAILED(hr))return failed("closing its command list",long(hr));
         Say(mapFailures?"Frame menu map: 512x512 GPU surface ready after a failed try; native explored map shared by both eyes":
                         "Frame menu map: 512x512 GPU surface ready; native explored map shared by both eyes");
@@ -9827,7 +9833,8 @@ bool CopyUi(reshade::api::command_queue* rq) {
         uint32_t n=0;EnumeratePanelImages(e.chain,0,&n,nullptr);e.images.resize(n,{XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR});
         if(XR_FAILED(EnumeratePanelImages(e.chain,n,&n,reinterpret_cast<XrSwapchainImageBaseHeader*>(e.images.data()))))return false;
         if(FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&e.allocator)))||
-           FAILED(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,e.allocator.Get(),nullptr,IID_PPV_ARGS(&e.commands)))||FAILED(e.commands->Close()))return false;
+           FAILED(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,e.allocator.Get(),nullptr,IID_PPV_ARGS(&e.commands)))||
+           !Named(e.commands.Get(),L"d2rvr UI copy list")||FAILED(e.commands->Close()))return false;
         uiWidth=w;uiHeight=h;
         char message[160];std::snprintf(message,sizeof message,"Frame panels: native UI surface %ux%u ready; one shared image for both eyes",w,h);Say(message);
     }

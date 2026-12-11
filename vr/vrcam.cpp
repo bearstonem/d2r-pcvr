@@ -14138,7 +14138,7 @@ D2RL_PLUGIN_EXPORT bool D2RLoaderLoadPlugin(const PluginContext* ctx) noexcept {
 
 #ifdef D2RVR_NATIVE_OPENXR
     // Before ReShade and the game make the D3D12 device: DRED is read when a device is made.
-    framevr::gpucrash::Enable(GetPrivateProfileIntW(L"debug", L"gpu_crash_report", 1, g_iniPath) != 0, g_self, &Log);
+    framevr::gpucrash::Enable(GetPrivateProfileIntW(L"debug", L"gpu_crash_report", 0, g_iniPath) != 0, g_self, &Log);
 #endif
     LoadReShade();
 #ifdef D2RVR_NATIVE_OPENXR

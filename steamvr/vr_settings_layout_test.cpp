@@ -160,6 +160,7 @@ static const GoldenRow Golden[]={
     {"render.frame_generation_preset",View::Frames,0,content::RowKind::Choice,"NVIDIA flow quality",3,0},
     {"render.frame_generation_scale",View::Frames,0,content::RowKind::Choice,"NVIDIA flow scale",3,0},
     {"render.defer_gpu_wait",View::Frames,0,content::RowKind::Offer,"Defer GPU wait",0,0},
+    {"debug.gpu_crash_report",View::Frames,1,content::RowKind::Toggle,"GPU crash report",0,0},   // gpu_crash_report.h
     {"sky.enabled",View::Environment,0,content::RowKind::Toggle,"Outdoor sky",0,0},
     {"fog.enabled",View::Environment,0,content::RowKind::Toggle,"Distance fog",0,0},
     {"fog.end",View::Environment,0,content::RowKind::Slider,"Fog distance",0,0},   // main's #366, drawn inside Distance fog's row
@@ -880,7 +881,7 @@ int main(int argc,char** argv){
             Check(RowShown(FrameGeneration,v,{}),"Frame generation never hides");
             Check(RowShown(FrameGenPreset,v,{})==(mode==2.f)&&RowShown(FrameGenScale,v,{})==(mode==2.f),"NVIDIA's rows only with the NVIDIA mode");
             for(Key k:{FrameGeneration,FrameGenPreset,FrameGenScale})Check(RowEnabled(v,k)==(stereo==0.f),"gray by turns, live with Both eyes");
-            Check(L::CountRows(View::Frames,v,{})==(mode==2.f?4:2)+(defer==0.f?1:0),"the control, its rows and the offer's row");
+            Check(L::CountRows(View::Frames,v,{})==(mode==2.f?4:2)+(defer==0.f?1:0)+1,"the control, its rows, the offer's row and the GPU crash report");
             Model x;x.Open(Ready(v));L::Press(x,{Kind::Open,int(View::Frames),-1},0);
             for(int card:{-1,int(FrameGeneration),int(StereoRendering)}){
                 L::LayoutInput in;in.card=card;in.frameGen={framevr::framegen::State::Active,1,1,2,1,1,0,0,0};

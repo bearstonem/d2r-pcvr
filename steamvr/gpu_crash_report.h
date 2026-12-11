@@ -5,8 +5,9 @@
 // running when it stopped (the last finished operation of every command list that did not finish, and the game's own
 // event names around it) and, when the GPU read or wrote freed memory, the address and the kinds of the objects there.
 //
-// [debug] gpu_crash_report (d2r_pcvr.ini; 1 by default, 0 off). Read once at start: DRED has to be on before the
-// game makes its device. Its cost is the D3D12 runtime's own bookkeeping, small on the GPU and on resource creation.
+// [debug] gpu_crash_report (d2r_pcvr.ini; VR Settings > Graphics > Frames > GPU crash report): 0 by default, 1 on.
+// Read once at start: DRED has to be on before the game makes its device. Its cost is the D3D12 runtime's own
+// bookkeeping: a few percent of the GPU (Microsoft's figure, 2-5% in large engines), a little on resource creation.
 //
 // The report goes to the frame log and, written at once from this module's own thread, to d2r-gpu-crash.log in the
 // same folder: the frame log's writer can lose its last quarter second when the game crashes right after.
