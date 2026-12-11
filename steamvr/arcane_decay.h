@@ -166,6 +166,50 @@ public:
     }
 };
 
+// Per-pixel geometry of the overlay, built once: everything in Compose that
+// depends only on the pixel, never on time, intensity or depletion. Pixels in
+// the clear centre (r <= 0.32) are left out. The time-dependent angles are
+// split with the sum formulas (sin(a+b) = sin a cos b + cos a sin b), so a
+// repaint needs no sqrt, atan2, sin, cos or pow per pixel: the same picture,
+// at the same size and rate, for a fraction of the CPU.
+struct Geometry {
+    // One array per field: the repaint loop streams them and vectorizes.
+    std::vector<uint32_t> index;                 // y * Size + x
+    std::vector<float> vigCurve, mistBand, filBand;
+    std::vector<float> s3, c3;    // sin/cos(3 theta)
+    std::vector<float> s5, c5;    // sin/cos(5 theta + 3 r)
+    std::vector<float> s6, c6;    // sin/cos(6 theta)
+    std::vector<float> s10, c10;  // sin/cos(10 theta + 4 r)
+    Geometry() {
+        for (int y = 0; y < Size; ++y) {
+            const float v = ((y + 0.5f) / static_cast<float>(Size) * 2.0f - 1.0f);
+            for (int x = 0; x < Size; ++x) {
+                const float u = ((x + 0.5f) / static_cast<float>(Size) * 2.0f - 1.0f);
+                // Elliptical radius matching the visor aspect ratio: keeps the central viewing area unobstructed
+                const float r = std::sqrt(u * u * 0.85f + v * v);
+                if (r <= 0.32f) continue; // Clear central viewing area (crosshair / character target)
+                const float theta = std::atan2(v, u * 0.92f);
+                index.push_back(static_cast<uint32_t>(y * Size + x));
+                // Layer 1: starts at r = 0.32, reaches full at r = 0.72
+                const float vigT = std::clamp((r - 0.32f) / 0.40f, 0.0f, 1.0f);
+                vigCurve.push_back(vigT * vigT * (3.0f - 2.0f * vigT));
+                // Layer 2: starts at r = 0.36, reaches full at r = 0.72
+                mistBand.push_back(std::clamp((r - 0.36f) / 0.36f, 0.0f, 1.0f));
+                // Layer 3: starts at r = 0.42, reaches full at r = 0.72
+                filBand.push_back(std::clamp((r - 0.42f) / 0.32f, 0.0f, 1.0f));
+                s3.push_back(std::sin(theta * 3.0f));   c3.push_back(std::cos(theta * 3.0f));
+                s5.push_back(std::sin(theta * 5.0f + r * 3.0f));   c5.push_back(std::cos(theta * 5.0f + r * 3.0f));
+                s6.push_back(std::sin(theta * 6.0f));   c6.push_back(std::cos(theta * 6.0f));
+                s10.push_back(std::sin(theta * 10.0f + r * 4.0f)); c10.push_back(std::cos(theta * 10.0f + r * 4.0f));
+            }
+        }
+    }
+    static const Geometry& Get() {
+        static const Geometry geometry; // built on first use (the painter's thread), thread-safe
+        return geometry;
+    }
+};
+
 // Generates 512x512 straight-RGBA overlay image containing the 4 visual layers:
 // 1. Spectral Vignette (deep midnight sapphire blue)
 // 2. Arcane Mist (translucent blue/cyan drift)
@@ -188,61 +232,57 @@ inline std::vector<uint8_t> Compose(float intensity, float depletion, double tim
     // Wrap time to avoid floating point precision degradation over long uptime
     const float t = static_cast<float>(std::fmod(time, 3600.0));
 
-    for (int y = 0; y < Size; ++y) {
-        const float v = ((y + 0.5f) / static_cast<float>(Size) * 2.0f - 1.0f);
-        for (int x = 0; x < Size; ++x) {
-            const float u = ((x + 0.5f) / static_cast<float>(Size) * 2.0f - 1.0f);
+    // The time terms of the four drifting angles, once per repaint.
+    const float a = t * 0.40f, b = t * 0.25f, c = t * 0.20f, e = t * 0.15f;
+    const float sa = std::sin(a), ca = std::cos(a);
+    const float sb = std::sin(b), cb = std::cos(b);
+    const float sc = std::sin(c), cc = std::cos(c);
+    const float se = std::sin(e), ce = std::cos(e);
 
-            // Elliptical radius matching the visor aspect ratio: keeps the central viewing area unobstructed
-            const float r = std::sqrt(u * u * 0.85f + v * v);
-            if (r <= 0.32f) {
-                continue; // Clear central viewing area (crosshair / character target)
-            }
+    const float a1 = 0.70f * intensity;
+    const float a2 = 0.55f * intensity * pulseMod;
+    const float a3 = 0.50f * intensity * (1.0f + 0.30f * depletion * pulseCycle);
 
-            const float theta = std::atan2(v, u * 0.92f);
+    const auto& g = Geometry::Get();
+    const size_t count = g.index.size();
+    for (size_t i = 0; i < count; ++i) {
+        // Layer 1: Spectral Vignette (deep midnight sapphire blue)
+        const float alpha1 = a1 * g.vigCurve[i];
 
-            // Layer 1: Spectral Vignette (deep midnight sapphire blue)
-            // Starts at r = 0.32, reaches full at r = 0.72
-            const float vigT = std::clamp((r - 0.32f) / 0.40f, 0.0f, 1.0f);
-            const float vigCurve = vigT * vigT * (3.0f - 2.0f * vigT);
-            const float alpha1 = 0.70f * vigCurve * intensity;
+        // Layer 2: Arcane Mist (translucent blue/cyan drift around peripheral rim)
+        const float drift1 = g.s3[i] * ca + g.c3[i] * sa;  // sin(3 theta + 0.40 t)
+        const float drift2 = g.c5[i] * cb + g.s5[i] * sb;  // cos(5 theta - 0.25 t + 3 r)
+        const float mistNoise = 0.5f + 0.28f * drift1 + 0.22f * drift2;
+        const float alpha2 = a2 * g.mistBand[i] * mistNoise;
 
-            // Layer 2: Arcane Mist (translucent blue/cyan drift around peripheral rim)
-            // Starts at r = 0.36, reaches full at r = 0.72
-            const float mistBand = std::clamp((r - 0.36f) / 0.36f, 0.0f, 1.0f);
-            const float drift1 = std::sin(theta * 3.0f + t * 0.40f);
-            const float drift2 = std::cos(theta * 5.0f - t * 0.25f + r * 3.0f);
-            const float mistNoise = 0.5f + 0.28f * drift1 + 0.22f * drift2;
-            const float alpha2 = 0.55f * mistBand * mistNoise * intensity * pulseMod;
+        // Layer 3: Spectral Filaments (occasional glowing strands within mist)
+        const float strandOsc = (g.s6[i] * cc + g.c6[i] * sc) *   // sin(6 theta + 0.20 t)
+                                (g.c10[i] * ce + g.s10[i] * se);  // cos(10 theta - 0.15 t + 4 r)
+        float strand = strandOsc > 0.0f ? strandOsc : 0.0f;
+        strand *= strand;
+        const float alpha3 = a3 * g.filBand[i] * (strand * strand); // pow(strand, 4)
 
-            // Layer 3: Spectral Filaments (occasional glowing strands within mist)
-            // Starts at r = 0.42, reaches full at r = 0.72
-            const float filBand = std::clamp((r - 0.42f) / 0.32f, 0.0f, 1.0f);
-            const float strandOsc = std::sin(theta * 6.0f + t * 0.20f) * std::cos(theta * 10.0f - t * 0.15f + r * 4.0f);
-            const float strandSharp = std::pow(std::max(0.0f, strandOsc), 4.0f);
-            const float alpha3 = 0.50f * filBand * strandSharp * intensity * (1.0f + 0.30f * depletion * pulseCycle);
+        // Layer 4: Combine layers into straight RGBA with Gothic Diablo I/II tones
+        const float sum = alpha1 + alpha2 + alpha3;
+        const float totalAlpha = std::min(std::max(sum, 0.0f), 0.92f);
+        const bool shown = totalAlpha > 0.004f;
 
-            // Layer 4: Combine layers into straight RGBA with Gothic Diablo I/II tones
-            const float totalAlpha = std::clamp(alpha1 + alpha2 + alpha3, 0.0f, 0.92f);
-            if (totalAlpha <= 0.004f) {
-                continue;
-            }
+        // Weighted color blend between:
+        // Vignette: deep spectral sapphire (16, 48, 105)
+        // Mist:     arcane cyan drift (35, 130, 205)
+        // Filament: bright spectral filament (95, 200, 255)
+        // Every term is non-negative and at most 255, so +0.5 and truncation
+        // round exactly as std::lround did.
+        const float inv = 1.0f / std::max(0.001f, sum);
+        const float cr = (16.0f * alpha1 + 35.0f * alpha2 + 95.0f * alpha3) * inv;
+        const float cg = (48.0f * alpha1 + 130.0f * alpha2 + 200.0f * alpha3) * inv;
+        const float cbl = (105.0f * alpha1 + 205.0f * alpha2 + 255.0f * alpha3) * inv;
 
-            // Weighted color blend between:
-            // Vignette: deep spectral sapphire (16, 48, 105)
-            // Mist:     arcane cyan drift (35, 130, 205)
-            // Filament: bright spectral filament (95, 200, 255)
-            const float sum = std::max(0.001f, alpha1 + alpha2 + alpha3);
-            const float cr = (16.0f * alpha1 + 35.0f * alpha2 + 95.0f * alpha3) / sum;
-            const float cg = (48.0f * alpha1 + 130.0f * alpha2 + 200.0f * alpha3) / sum;
-            const float cb = (105.0f * alpha1 + 205.0f * alpha2 + 255.0f * alpha3) / sum;
-
-            auto* p = &rgba[(static_cast<size_t>(y) * Size + x) * 4];
-            p[0] = static_cast<uint8_t>(std::clamp(std::lround(cr), 0L, 255L));
-            p[1] = static_cast<uint8_t>(std::clamp(std::lround(cg), 0L, 255L));
-            p[2] = static_cast<uint8_t>(std::clamp(std::lround(cb), 0L, 255L));
-            p[3] = static_cast<uint8_t>(std::clamp(std::lround(255.0f * totalAlpha), 0L, 255L));
-        }
+        auto* p = &rgba[static_cast<size_t>(g.index[i]) * 4];
+        p[0] = shown ? static_cast<uint8_t>(std::min(cr + 0.5f, 255.0f)) : 0;
+        p[1] = shown ? static_cast<uint8_t>(std::min(cg + 0.5f, 255.0f)) : 0;
+        p[2] = shown ? static_cast<uint8_t>(std::min(cbl + 0.5f, 255.0f)) : 0;
+        p[3] = shown ? static_cast<uint8_t>(std::min(255.0f * totalAlpha + 0.5f, 255.0f)) : 0;
     }
     return rgba;
 }

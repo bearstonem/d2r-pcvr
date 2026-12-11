@@ -396,6 +396,57 @@ int main() {
         Expect(PaintKey(0.0f, 0.0f, 1.0) == 0, "PaintKey is 0 when invisible");
     }
 
+    // 11b. The precomputed-geometry Compose paints the same picture as the
+    // original per-pixel formula (sqrt/atan2/sin/cos/pow on every pixel).
+    {
+        auto reference = [](int x, int y, float intensity, float depletion, double time, uint8_t out[4]) {
+            out[0] = out[1] = out[2] = out[3] = 0;
+            const float pulseCycle = static_cast<float>(0.5 + 0.5 * std::sin(time * (2.0 * 3.14159265358979323846 * 0.60)));
+            const float pulseMod = 1.0f + 0.25f * depletion * pulseCycle;
+            const float t = static_cast<float>(std::fmod(time, 3600.0));
+            const float v = ((y + 0.5f) / static_cast<float>(Size) * 2.0f - 1.0f);
+            const float u = ((x + 0.5f) / static_cast<float>(Size) * 2.0f - 1.0f);
+            const float r = std::sqrt(u * u * 0.85f + v * v);
+            if (r <= 0.32f) return;
+            const float theta = std::atan2(v, u * 0.92f);
+            const float vigT = std::clamp((r - 0.32f) / 0.40f, 0.0f, 1.0f);
+            const float alpha1 = 0.70f * vigT * vigT * (3.0f - 2.0f * vigT) * intensity;
+            const float mistBand = std::clamp((r - 0.36f) / 0.36f, 0.0f, 1.0f);
+            const float mistNoise = 0.5f + 0.28f * std::sin(theta * 3.0f + t * 0.40f) +
+                                    0.22f * std::cos(theta * 5.0f - t * 0.25f + r * 3.0f);
+            const float alpha2 = 0.55f * mistBand * mistNoise * intensity * pulseMod;
+            const float filBand = std::clamp((r - 0.42f) / 0.32f, 0.0f, 1.0f);
+            const float strandOsc = std::sin(theta * 6.0f + t * 0.20f) * std::cos(theta * 10.0f - t * 0.15f + r * 4.0f);
+            const float alpha3 = 0.50f * filBand * std::pow(std::max(0.0f, strandOsc), 4.0f) * intensity *
+                                 (1.0f + 0.30f * depletion * pulseCycle);
+            const float totalAlpha = std::clamp(alpha1 + alpha2 + alpha3, 0.0f, 0.92f);
+            if (totalAlpha <= 0.004f) return;
+            const float sum = std::max(0.001f, alpha1 + alpha2 + alpha3);
+            out[0] = static_cast<uint8_t>(std::lround((16.0f * alpha1 + 35.0f * alpha2 + 95.0f * alpha3) / sum));
+            out[1] = static_cast<uint8_t>(std::lround((48.0f * alpha1 + 130.0f * alpha2 + 200.0f * alpha3) / sum));
+            out[2] = static_cast<uint8_t>(std::lround((105.0f * alpha1 + 205.0f * alpha2 + 255.0f * alpha3) / sum));
+            out[3] = static_cast<uint8_t>(std::lround(255.0f * totalAlpha));
+        };
+        bool same = true;
+        const float intensities[] = {0.1f, 0.5f, 1.0f};
+        const float depletions[] = {0.0f, 0.6f, 1.0f};
+        const double times[] = {0.0, 2.5, 777.77, 3599.96};
+        for (float i : intensities) for (float d : depletions) for (double t : times) {
+            const auto pixels = Compose(i, d, t);
+            for (int y = 0; y < Size && same; y += 7) for (int x = 0; x < Size; x += 5) {
+                uint8_t want[4];
+                reference(x, y, i, d, t, want);
+                const uint8_t* got = &pixels[(static_cast<size_t>(y) * Size + x) * 4];
+                // Float rounding may move a channel by one step; a barely
+                // visible pixel (alpha <= 1 of 255) may flip on or off.
+                const bool faint = want[3] <= 1 && got[3] <= 1;
+                for (int c = 0; c < 4 && !faint; ++c)
+                    if (std::abs(int(got[c]) - int(want[c])) > 1) { same = false; break; }
+            }
+        }
+        Expect(same, "Precomputed Compose matches the per-pixel reference within one step");
+    }
+
     // 12. Painter worker tests
     {
         Painter painter;
