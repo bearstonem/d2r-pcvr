@@ -3652,13 +3652,15 @@ void MenuPointer(const menus::Pad& controls) {
     static bool npcAWas=true;
     const bool npcA=(controls.buttons&menus::A)!=0;
     const bool npcOnChoice=pointerHit&&!onButton&&panelinput::PointerOnControl();
-    const bool npcLaserA=npcConfirm.Step(gamestate::NpcChoicesOnly()&&uiActive&&focused&&aimTracked&&!wasNative&&
+    // The same in a prompt over a merchant's trade, repair or gamble window (gamestate::VendorPromptOpen).
+    const bool confirmMenu=gamestate::LaserConfirmMenu();
+    const bool npcLaserA=npcConfirm.Step(confirmMenu&&uiActive&&focused&&aimTracked&&!wasNative&&
         npcOnChoice&&!(mouseDown||rightMouseDown),npcA);
     if(npcConfirm.Held())navigation.buttons&=uint16_t(~menus::A);
-    if(gamestate::NpcChoicesOnly()&&uiActive&&focused&&npcA&&!npcAWas)   // [dev] which A it was, once a press
-        Say(npcLaserA?"Frame NPC choices: A - the laser's click on the choice it points at":
-            wasNative?"Frame NPC choices: A - the game's own, on its highlighted choice (controller leading)":
-            "Frame NPC choices: A - the game's own, on its highlighted choice (the laser on no choice)");
+    if(confirmMenu&&uiActive&&focused&&npcA&&!npcAWas)   // [dev] which A it was, once a press
+        Say(npcLaserA?"Frame NPC choices / vendor prompt: A - the laser's click on the choice it points at":
+            wasNative?"Frame NPC choices / vendor prompt: A - the game's own, on its highlighted choice (controller leading)":
+            "Frame NPC choices / vendor prompt: A - the game's own, on its highlighted choice (the laser on no choice)");
     npcAWas=npcA;
     nativeMenuPad=menuNavigation.Step(uiActive&&focused,navigation,pointerHit&&!onButton,hit.u,hit.v,mouseDown||rightMouseDown||statsDrag.Held(),gamestate::NpcChoicesOnly());
     nativeMenuPad.buttons|=stashPad;

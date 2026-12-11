@@ -366,6 +366,7 @@ std::atomic<uint32_t> g_keyboardEpoch{0},g_fieldEpoch{0};
 std::atomic<int> g_field{-1}; std::atomic<bool> g_scanPending{false};
 std::atomic<uint32_t> g_panelChanges{0};   // every panel opened or closed (leather::Back)
 std::atomic<bool> g_npcChoices{false};
+std::atomic<bool> g_vendorPrompt{false};   // a prompt over a merchant's window (VendorPromptOpen)
 std::mutex g_tabAlertsMutex;
 framevr::menualerts::View g_tabAlertView;
 std::mutex g_statsRectMutex;
@@ -1238,6 +1239,20 @@ SharedEvents::UiMessageAction __cdecl OnUiMessage(const PluginContext* ctx, cons
         g_journalOnly=menus==1&&quest;
         const bool npc=menus==1&&g_panels.count("NpcDialogPanel")!=0;
         if(g_npcChoices.exchange(npc)!=npc){std::lock_guard lock(npcChoicesMutex);npcChoicesAt=0;}
+        {   // A prompt over a merchant's window (owner 2026-12-11: A after a laser move did nothing at a repair
+            // there): the confirmation, quantity and other dialogs the trade, repair and gamble windows open.
+            bool vendor=false,prompt=false;
+            for(const auto& name:g_panels) {
+                if(name.find("Vendor")!=std::string::npos||name.find("Trade")!=std::string::npos||name.find("Gamble")!=std::string::npos)vendor=true;
+                if(name!="NpcDialogPanel"&&(name.find("Confirmation")!=std::string::npos||name.find("Quantity")!=std::string::npos||
+                   name.find("Modal")!=std::string::npos||name.find("Dialog")!=std::string::npos||name.find("Prompt")!=std::string::npos||
+                   name.find("Popup")!=std::string::npos))prompt=true;
+            }
+            if(g_vendorPrompt.exchange(vendor&&prompt)!=(vendor&&prompt)) {
+                std::string open;for(const auto& name:g_panels){if(!open.empty())open+=", ";open+=name;}
+                char b[400];snprintf(b,sizeof b,"Frame vendor prompt: %s (%s %s; open: %.300s)",vendor&&prompt?"up":"gone",command,text,open.c_str());Log(b);
+            }
+        }
         if(!strcmp(text,"NpcDialogPanel")||!strcmp(text,"ScrollSpeechPanel")) {
             if(!strcmp(command,"OpenPanel")||!strcmp(command,"OpenExclusivePanel"))g_talkOpens.fetch_add(1);
             char b[200];snprintf(b,sizeof b,"Frame NPC transition: %s %s; choices=%d speech=%d choice_surface=%d modal_roots=%d",
@@ -1592,6 +1607,8 @@ bool FrontOverlayOpen(){return g_frontOver.load();}
 bool FrontMultiplayerOpen(){return g_frontMultiplayer.load();}
 uint32_t KeyboardEpoch(){return g_keyboardEpoch.load();}
 bool NpcChoicesOnly(){return g_npcChoices.load();}
+bool VendorPromptOpen(){return g_vendorPrompt.load();}
+bool LaserConfirmMenu(){return g_npcChoices.load()||g_vendorPrompt.load();}
 void ReadNpcChoicesRect() {
     if(!g_npcChoices.load()||!g_widgets||!g_widgets->getWidgetRect||!g_widgets->findPanel)return;
     Widgets::WidgetHandle panel=0,border=0;Widgets::Rect root{},box{},child{};

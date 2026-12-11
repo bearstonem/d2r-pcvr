@@ -310,9 +310,10 @@ void ClearStaleFocus(void* self) {
     if(hovered){auto table=*reinterpret_cast<void***>(hovered);takes=reinterpret_cast<bool(*)(uintptr_t)>(table[0xb0/8])(hovered);}
     const bool pointer=framevr::panels::FocusUsesPointer(Owns(),pointerFocus.load());
     if(pointer)pointerOnControl.store(hovered&&takes);
-    // NPC choices: the laser off every choice leaves the highlighted choice its focus, so the pad's A
-    // confirms what shows highlighted (owner 2026-12-11: a small laser move made A dismiss the menu).
-    if(gamestate::NpcChoicesOnly())return;
+    // NPC choices and a merchant window's prompts: the laser off every choice leaves the highlighted
+    // choice its focus, so the pad's A confirms what shows highlighted (owner 2026-12-11: a small laser
+    // move made A dismiss the menu, and do nothing at a repair).
+    if(gamestate::LaserConfirmMenu())return;
     if(!framevr::panels::ClearPointerFocus(pointer,focused!=0,takes))return;
     uintptr_t previous=0;std::memcpy(&previous,manager+0x188,8);
     const uintptr_t none=0;
