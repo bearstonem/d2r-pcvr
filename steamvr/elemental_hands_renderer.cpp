@@ -300,6 +300,7 @@ void UploadSprites(ID3D12Device* device,ID3D12CommandQueue* queue,const std::vec
     ComPtr<ID3D12CommandAllocator> allocator;ComPtr<ID3D12GraphicsCommandList> list;
     Check(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&allocator)),"sprite upload allocator failed");
     Check(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,allocator.Get(),nullptr,IID_PPV_ARGS(&list)),"sprite upload list failed");
+    list->SetName(L"d2rvr elemental hands upload list");   // named in the GPU crash report
     std::vector<ComPtr<ID3D12Resource>> uploads;
     D3D12_HEAP_PROPERTIES gpu{};gpu.Type=D3D12_HEAP_TYPE_DEFAULT;
     for(unsigned i=0;i<sprites::Count;++i) {

@@ -263,6 +263,7 @@ struct LayoutInput {
     controllers::Labels detected{}; // "Detected: ..." under Button names; guide button names
     CalibrationView calibration{};
     NotesView notes{};
+    std::vector<std::string> diagnostics;   // Show advanced stats: the lines (the caller reads them once a second)
     bool operator==(const LayoutInput&)const=default;
 };
 
@@ -344,6 +345,12 @@ inline bool RowVisible(const content::ContentRow& r,const Values& values,const C
 }
 // The pages with the frame times under their rows.
 inline bool HasReadout(View v){return v==View::Performance||v==View::Frames;}
+// Diagnostics: no frame times (Log slow frames writes to its log instead); always a box with whether the GPU crash
+// report and Log slow frames are logging now (2 lines), and under them the advanced stats while Show advanced stats is
+// ticked (up to 6 more lines; the draft's value: a tick shows at once, before Apply; never drawn in the game).
+inline bool HasReadout(View v,const Values&){return HasReadout(v);}
+inline bool ShowsStats(View v,const Values&){return v==View::Diagnostics;}
+constexpr int MaxStatsLines=8,StatsPitch=28;
 // Every row (slab) the view would show, uncapped (the tests check it stays <= 8);
 // a toggle drawn beside the row before it, or a switch in its Filter card, adds none.
 inline int CountRows(View view,const Values& values,const Context& context,const Tables& t=ContentTables()){
@@ -963,6 +970,15 @@ struct Builder {
         Add(Role::Readout,{x,y+68,ContentRight-16-x,22},{},HelpPerformance,in.performance.valid?Selected:0,now);
         if(!verdict.empty())Add(Role::Readout,{x,y+90,ContentRight-16-x,22},{},HelpPerformance,in.performance.CpuMs()>in.performance.budgetMs?Warn:0,verdict);
     }
+    int StatsHeight()const{return 12+StatsPitch*std::clamp(int(in.diagnostics.size()),1,MaxStatsLines);}
+    void Stats(int y){
+        const int help=HelpTabFirst+int(View::Diagnostics);
+        Add(Role::ReadoutBox,{ContentX,y,ContentW,StatsHeight()},{},help);
+        const int x=ContentX+16;
+        if(in.diagnostics.empty()){Add(Role::Readout,{x,y+6,ContentRight-16-x,StatsPitch},{},help,0,"Reading the stats...");return;}
+        for(int i=0;i<int(in.diagnostics.size())&&i<MaxStatsLines;++i)
+            Add(Role::Readout,{x,y+6+StatsPitch*i,ContentRight-16-x,StatsPitch},{},help,0,in.diagnostics[size_t(i)]);
+    }
     int Page(){
         const auto& page=content::PageOf(m.view);
         std::vector<Planned> rows;const content::ContentRow* offer=nullptr;
@@ -975,9 +991,10 @@ struct Builder {
             rows.push_back({r,r->page==m.view?r->section:-1});   // a row from another page (alsoOn): no section, above the page's own
         }
         int sections=0;for(size_t i=0;i<rows.size();++i)if(i==0||rows[i].section!=rows[i-1].section)if(t.Section(m.view,rows[i].section))++sections;
-        const bool readout=HasReadout(m.view);
-        // The Defer GPU wait button shows on every readout, whichever page holds its row.
-        if(readout)for(size_t i=0;i<t.rowCount&&!offer;++i)if(t.rows[i].kind==content::RowKind::Offer&&RowVisible(t.rows[i],m.Get(),c))offer=&t.rows[i];
+        const bool readout=HasReadout(m.view,m.Get()),stats=ShowsStats(m.view,m.Get());
+        const int statsH=stats?StatsHeight()+2:0;
+        // The Defer GPU wait button shows on every readout, whichever page holds its row (not Diagnostics': its numbers only).
+        if(readout&&m.view!=View::Diagnostics)for(size_t i=0;i<t.rowCount&&!offer;++i)if(t.rows[i].kind==content::RowKind::Offer&&RowVisible(t.rows[i],m.Get(),c))offer=&t.rows[i];
         const char* reason=hooks::PageReason(m.view,m.Get());
         const int reasonH=reason?IntroH:0;
         const int topGap=!rows.empty()&&rows[0].section<0?SectionCompactH:0;   // a first row with no heading stays clear of the band's links
@@ -986,8 +1003,8 @@ struct Builder {
         int cardRoom=CardMin;   // the card space rows give way to: enough for the page's longest help
         for(const auto& p:rows){cardRoom=std::max(cardRoom,RowCardNeed(*p.row));if(p.beside)cardRoom=std::max(cardRoom,RowCardNeed(*p.beside));}
         // Rows close up to PitchMin first; a page still short of card room draws its section headings compact.
-        const int sectionH=region-sections*SectionH-(readout?ReadoutHeight(offer)+2:0)-reasonH-topGap-n*PitchMin>=cardRoom?SectionH:SectionCompactH;
-        const int fixed=sections*sectionH+(readout?ReadoutHeight(offer):0)+reasonH+topGap;
+        const int sectionH=region-sections*SectionH-(readout?ReadoutHeight(offer)+2:0)-statsH-reasonH-topGap-n*PitchMin>=cardRoom?SectionH:SectionCompactH;
+        const int fixed=sections*sectionH+(readout?ReadoutHeight(offer):0)+statsH+reasonH+topGap;
         const int pitch=std::clamp(n?(region-cardRoom-fixed)/n:PitchRoomy,PitchMin,PitchRoomy);
         int y=ViewTop;
         if(!reason&&n<=6&&region-fixed-n*pitch-IntroH>=200+CardMin/2){Add(Role::Intro,{ContentX,y,ContentW,IntroH},{},NoHelp,0,page.intro);y+=IntroH;}
@@ -1000,6 +1017,7 @@ struct Builder {
             Row(*rows[i].row,y,pitch,vw,rows[i].beside);y+=pitch;
         }
         if(readout){y+=2;Readout(y,offer);y+=ReadoutHeight(offer);}
+        if(stats){y+=2;Stats(y);y+=StatsHeight();}
         if(morePages>1)y=Pager(y,std::clamp(m.morePage,0,morePages-1),morePages,HelpTabFirst+int(View::More));
         return y;
     }

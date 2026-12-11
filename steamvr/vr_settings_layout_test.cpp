@@ -178,6 +178,9 @@ static const GoldenRow Golden[]={
     {"render.summon_aura_visual",View::Effects,1,content::RowKind::Toggle,"Friendly auras",0,0},
     {"render.player_shout_visual",View::Effects,2,content::RowKind::Choice,"Your shout buffs",2,0},
     {"render.summon_shout_visual",View::Effects,2,content::RowKind::Choice,"Friendly shout buffs",2,0},
+    {"debug.gpu_crash_report",View::Diagnostics,0,content::RowKind::Toggle,"GPU crash report",0,0},   // gpu_crash_report.h
+    {"debug.log_slow_frames",View::Diagnostics,0,content::RowKind::Toggle,"Log slow frames",0,0},
+    {"debug.advanced_stats",View::Diagnostics,0,content::RowKind::Toggle,"Show advanced stats",0,0},
 };
 
 static bool PopoverLayer(L::Role r){return r==L::Role::PopoverDim||r==L::Role::Popover||r==L::Role::PopoverTitle||r==L::Role::PopoverOption||r==L::Role::PopoverHint||r==L::Role::ColorDot||r==L::Role::PopoverLabel||r==L::Role::PopoverSwitch;}
@@ -282,7 +285,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==145,"existing settings plus ten optional loot beam controls");
+        Check(tables.rowCount==148,"existing settings, ten optional loot beam controls and the three Diagnostics switches");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};
@@ -291,7 +294,7 @@ int main(int argc,char** argv){
             {content::Group::Comfort,"Comfort",{"Moving","Body"}},
             {content::Group::Controls,"Controls",{"Hands","Vibration"}},
             {content::Group::Interface,"Interface",{"Wrist","Menus","Labels","Outlines","Warnings"}},
-            {content::Group::Graphics,"Graphics",{"Performance","Frames","Environment","Effects"}}};
+            {content::Group::Graphics,"Graphics",{"Performance","Frames","Environment","Effects","Diagnostics"}}};
         Check(std::size(content::GroupTable)==rail.size(),"five groups");
         for(size_t g=0;g<rail.size()&&g<std::size(content::GroupTable);++g){
             Check(content::GroupTable[g].id==rail[g].group&&std::string(content::GroupTable[g].name)==rail[g].name,std::string("group in order: ")+rail[g].name);
@@ -312,6 +315,34 @@ int main(int argc,char** argv){
         Check(L::FilterOf(LootBeamBrightness).count==4,"Loot beams with its 4 filter switches");
         int readouts=0;for(int v=0;v<int(View::Count);++v)if(L::HasReadout(View(v)))++readouts;
         Check(readouts==2&&L::HasReadout(View::Performance)&&L::HasReadout(View::Frames),"the frame times on Performance and Frames, nowhere else");
+        {   // Diagnostics: never the frame times (Log slow frames writes to its log); always the logs' state box, menu only
+            Values v=Defaults();
+            Check(!L::HasReadout(View::Diagnostics,v)&&L::ShowsStats(View::Diagnostics,v),"Diagnostics shows the logs' state by default, no frame times");
+            Check(v[GpuCrashReport]==0&&v[LogSlowFrames]==0&&v[AdvancedStats]==0,"the three diagnostics are off by default");
+            {   // the state lines alone, as the plugin gives them with nothing ticked
+                Model d;d.Open(Ready(v));L::Press(d,{Kind::Open,int(View::Diagnostics),-1},0);
+                L::LayoutInput in;in.diagnostics={"GPU crash report: not logging","Log slow frames: not logging"};
+                const auto built=L::Build(d,{},in);CheckLayout(built,"Diagnostics with the logs' state");
+                int boxes=0,lines=0;for(const auto& e:built.elements){if(e.role==L::Role::ReadoutBox)++boxes;if(e.role==L::Role::Readout)++lines;}
+                Check(boxes==1&&lines==2,"the logs' state: one box, a line for each log");
+            }
+            v[LogSlowFrames]=1;v[AdvancedStats]=1;
+            Check(!L::HasReadout(View::Diagnostics,v)&&L::ShowsStats(View::Diagnostics,v)&&!L::ShowsStats(View::Performance,v),"ticked: the stats on Diagnostics alone, and no frame times");
+            {   // the most the plugin gives: 2 state lines, 3 graphics memory lines, 2 pools, the upload pages
+                Model d;d.Open(Ready(v));L::Press(d,{Kind::Open,int(View::Diagnostics),-1},0);
+                L::LayoutInput in;in.diagnostics={"GPU crash report: not logging until the game restarts","Log slow frames: logging to d2r-slow-frames.log",
+                    "Graphics memory: 7.9 of 15.1 GB","Shared memory: 1.2 GB","Game process: 6.3 GB","Renderer pool: 18.2 of 48 MB used",
+                    "Entity pool: 2.1 of 8 MB used","Upload pages: 12 in use, the most 40 in the last 10 s"};
+                const auto built=L::Build(d,{},in);CheckLayout(built,"Diagnostics with every line");
+                int lines=0;for(const auto& e:built.elements)if(e.role==L::Role::Readout)++lines;
+                Check(lines==8&&L::MaxStatsLines==8,"every state and stats line drawn");
+            }
+            Model d;d.Open(Ready(v));L::Press(d,{Kind::Open,int(View::Diagnostics),-1},0);
+            L::LayoutInput in;in.diagnostics={"Graphics memory: 7.9 of 15.1 GB","Renderer pool: 18.2 of 48 MB used"};
+            const auto built=L::Build(d,{},in);CheckLayout(built,"Diagnostics with the stats");
+            int boxes=0;for(const auto& e:built.elements)if(e.role==L::Role::ReadoutBox)++boxes;
+            Check(boxes==1&&!FindRole(built,L::Role::Button,DeferGpuWait),"the stats box alone, and no Defer GPU wait button there");
+        }
     }
     for(Key head:{LootBeamMagicBrightness,LootBeamBaseBrightness}){
         Check(L::FilterOf(head).count==4,"four independent switches per new filter");

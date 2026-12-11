@@ -56,6 +56,7 @@
 #include "../steamvr/leather_menu.h"
 #include "../steamvr/head_shadow.h"
 #include "../steamvr/head_skip.h"
+#include "../steamvr/gpu_crash_report.h"   // [debug] gpu_crash_report: D3D12 DRED, what the GPU was doing when it was lost
 #include "../steamvr/whirl_steer.h"   // Whirlwind aimed along the walk stick; walkdir::OnGround for the walk too
 #include <tlhelp32.h>
 #include <intrin.h>
@@ -1210,6 +1211,9 @@ void LoadSettings() {
     framevr::profile::ConfigureGpu(IniB(L"debug",L"profile_gpu",true));
     framevr::profile::ConfigureHooks(IniB(L"debug",L"profile_hooks",true));
     framevr::ConfigureDeferredWait(IniB(L"render",L"defer_gpu_wait",false));
+    framevr::ConfigureSlowFrameLog(IniB(L"debug",L"log_slow_frames",false));   // VR Settings > Graphics > Diagnostics
+    // What the next start reads (as gpucrash::Enable reads it below), for Diagnostics' "logging after a restart".
+    framevr::gpucrash::NoteSetting(GetPrivateProfileIntW(L"debug",L"gpu_crash_report",0,g_iniPath)!=0);
     framevr::ConfigureSymmetricProjection(IniB(L"render",L"symmetric_projection",true));
     framevr::ConfigureSteadyPlaces(IniB(L"render",L"steady_places",true));
     framevr::ConfigureFrameGeneration(IniF(L"render",L"frame_generation",0),IniF(L"render",L"frame_generation_preset",1),IniF(L"render",L"frame_generation_scale",2));
@@ -12067,6 +12071,9 @@ bool ApplySkyPictures(reshade::api::effect_runtime* rt) {
 // From here it takes effect on the next frame, with everything in place.
 void OnFinishEffects(reshade::api::effect_runtime* rt, reshade::api::command_list* cl, reshade::api::resource_view, reshade::api::resource_view) {
     FRAME_PROFILE(EffectsFinish);
+#ifdef D2RVR_NATIVE_OPENXR
+    framevr::gpucrash::Marker(reinterpret_cast<ID3D12GraphicsCommandList*>(cl->get_native()), L"d2rvr ReShade effects end");   // GPU crash report on only
+#endif
     framevr::gripsurface::readback.End(rt,cl);
     if (const double b = pairtime::g_effBegin.exchange(0.0); b > 0.0) pairtime::g_effSum.store(pairtime::g_effSum.load() + pairtime::UsNow() - b);
     if (ApplySkyPictures(rt)) return;   // the effect reloads with the new pictures
@@ -12363,6 +12370,9 @@ void Take(reshade::api::effect_runtime* rt) {
 
 void OnReshadePresent(reshade::api::effect_runtime* rt) {
     shot::Take(rt);
+#ifdef D2RVR_NATIVE_OPENXR
+    framevr::gpucrash::Watch(reinterpret_cast<ID3D12Device*>(rt->get_device()->get_native()));   // once a device
+#endif
     const double t = pairtime::UsNow();
     pairtime::g_presentAt.store(t);
     // Any mode (mono, stereo, menus): the presents a second and the game's busiest
@@ -12413,6 +12423,10 @@ void OnReshadePresent(reshade::api::effect_runtime* rt) {
 
 void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list* cl, reshade::api::resource_view, reshade::api::resource_view) {
     FRAME_PROFILE(EffectsSetup);
+#ifdef D2RVR_NATIVE_OPENXR
+    // GPU crash report on: the eye's world is drawn; ReShade's effects (fog, sky) follow in the same list.
+    framevr::gpucrash::Marker(reinterpret_cast<ID3D12GraphicsCommandList*>(cl->get_native()), L"d2rvr ReShade effects begin");
+#endif
     pairtime::g_effBegin.store(pairtime::UsNow());
     g_usesDrawn = 0;
     CheckUniforms(rt);
@@ -14132,6 +14146,10 @@ D2RL_PLUGIN_EXPORT bool D2RLoaderLoadPlugin(const PluginContext* ctx) noexcept {
     roofmaterials::Install(&Log, +[]() { return g_set.platform.load() == 1; });
 #endif
 
+#ifdef D2RVR_NATIVE_OPENXR
+    // Before ReShade and the game make the D3D12 device: DRED is read when a device is made.
+    framevr::gpucrash::Enable(GetPrivateProfileIntW(L"debug", L"gpu_crash_report", 0, g_iniPath) != 0, g_self, &Log);
+#endif
     LoadReShade();
 #ifdef D2RVR_NATIVE_OPENXR
     // Observe the engine's initial compute pipeline creation. Waiting for the
