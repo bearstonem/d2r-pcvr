@@ -257,7 +257,7 @@ inline constexpr ContentPage PageTable[]={
     {View::Environment,"Environment",Group::Graphics,Icon::World,"Extra sights and sound the mod adds to the game world. Far objects: Graphics > Performance.",true},
     {View::Effects,"Effects",Group::Graphics,Icon::Effects,"Visual effects only: buffs and damage absorption remain active.",true},
     // The rail's last page. Not a group of its own: Presets, the groups and Gameplay's 6 pages already fill the rail's 12 rows.
-    {View::Diagnostics,"Diagnostics",Group::Graphics,Icon::Info,"For finding crashes and slowdowns: what the graphics card and the game's memory are doing. Not needed to play.",true},
+    {View::Diagnostics,"Diagnostics",Group::Graphics,Icon::Info,"Logs and numbers for finding crashes and slowdowns. Not needed to play.",true},
     {View::Guide,"Guide",Group::Header,Icon::Controls,"Each stick opens its hand's wheel. Point the other hand's laser at a wedge to assign a skill.",false},
     {View::WhatsNew,"What's new",Group::Header,Icon::Notes,"Changes in this version of the mod.",false},
     // A safety net: settings no override placed whose owner page is full or unknown
