@@ -919,8 +919,8 @@ inline constexpr Override Overrides[]={
     {.id="debug.gpu_crash_report",.page=View::Diagnostics,.section="Graphics card",.kind=RowKind::Toggle,.label="GPU crash report",
      .help="For crashes after a short freeze: logs what the graphics card was drawing to d2r-gpu-crash.log. Costs a few % of GPU. Takes effect after a restart.",
      .warn="Restart the game to apply"},
-    {.id="debug.measure_fps",.page=View::Diagnostics,.section="Graphics card",.kind=RowKind::Toggle,.label="Measure FPS",
-     .help="Shows the frame rate and frame times below, while this menu is open. Nothing is shown in the game."},
+    {.id="debug.log_slow_frames",.page=View::Diagnostics,.section="Graphics card",.kind=RowKind::Toggle,.label="Log slow frames",
+     .help="For freezes and crashes: writes a line to the mod's log for each frame that takes 50 ms or more, with where the time went. At most one line a second."},
     {.id="debug.advanced_stats",.page=View::Diagnostics,.section="Graphics card",.kind=RowKind::Toggle,.label="Show advanced stats",
      .help="Shows graphics memory, the game's renderer and entity pools and its upload pages below, once a second. Menu only."},
     // Settings with an ini key but no row: set by Calibrate body, legacy, the

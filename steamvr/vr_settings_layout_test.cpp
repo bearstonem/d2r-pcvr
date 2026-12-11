@@ -179,7 +179,7 @@ static const GoldenRow Golden[]={
     {"render.player_shout_visual",View::Effects,2,content::RowKind::Choice,"Your shout buffs",2,0},
     {"render.summon_shout_visual",View::Effects,2,content::RowKind::Choice,"Friendly shout buffs",2,0},
     {"debug.gpu_crash_report",View::Diagnostics,0,content::RowKind::Toggle,"GPU crash report",0,0},   // gpu_crash_report.h
-    {"debug.measure_fps",View::Diagnostics,0,content::RowKind::Toggle,"Measure FPS",0,0},
+    {"debug.log_slow_frames",View::Diagnostics,0,content::RowKind::Toggle,"Log slow frames",0,0},
     {"debug.advanced_stats",View::Diagnostics,0,content::RowKind::Toggle,"Show advanced stats",0,0},
 };
 
@@ -285,7 +285,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==145,"existing settings plus ten optional loot beam controls");
+        Check(tables.rowCount==148,"existing settings, ten optional loot beam controls and the three Diagnostics switches");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};
@@ -315,17 +315,17 @@ int main(int argc,char** argv){
         Check(L::FilterOf(LootBeamBrightness).count==4,"Loot beams with its 4 filter switches");
         int readouts=0;for(int v=0;v<int(View::Count);++v)if(L::HasReadout(View(v)))++readouts;
         Check(readouts==2&&L::HasReadout(View::Performance)&&L::HasReadout(View::Frames),"the frame times on Performance and Frames, nowhere else");
-        {   // Diagnostics: the frame times only while Measure FPS is ticked, the stats box only with Show advanced stats; both menu only
+        {   // Diagnostics: never the frame times (Log slow frames writes to the log); the stats box only with Show advanced stats, menu only
             Values v=Defaults();
             Check(!L::HasReadout(View::Diagnostics,v)&&!L::ShowsStats(View::Diagnostics,v),"Diagnostics shows no numbers by default");
-            Check(v[GpuCrashReport]==0&&v[MeasureFps]==0&&v[AdvancedStats]==0,"the three diagnostics are off by default");
-            v[MeasureFps]=1;v[AdvancedStats]=1;
-            Check(L::HasReadout(View::Diagnostics,v)&&L::ShowsStats(View::Diagnostics,v)&&!L::ShowsStats(View::Performance,v),"ticked: the readout and the stats on Diagnostics alone");
+            Check(v[GpuCrashReport]==0&&v[LogSlowFrames]==0&&v[AdvancedStats]==0,"the three diagnostics are off by default");
+            v[LogSlowFrames]=1;v[AdvancedStats]=1;
+            Check(!L::HasReadout(View::Diagnostics,v)&&L::ShowsStats(View::Diagnostics,v)&&!L::ShowsStats(View::Performance,v),"ticked: the stats on Diagnostics alone, and no frame times");
             Model d;d.Open(Ready(v));L::Press(d,{Kind::Open,int(View::Diagnostics),-1},0);
             L::LayoutInput in;in.diagnostics={"Graphics memory: 7.9 of 15.1 GB","Renderer pool: 18.2 of 48 MB used"};
-            const auto built=L::Build(d,{},in);CheckLayout(built,"Diagnostics with the frame times and the stats");
+            const auto built=L::Build(d,{},in);CheckLayout(built,"Diagnostics with the stats");
             int boxes=0;for(const auto& e:built.elements)if(e.role==L::Role::ReadoutBox)++boxes;
-            Check(boxes==2&&!FindRole(built,L::Role::Button,DeferGpuWait),"two boxes, and no Defer GPU wait button there");
+            Check(boxes==1&&!FindRole(built,L::Role::Button,DeferGpuWait),"the stats box alone, and no Defer GPU wait button there");
         }
     }
     for(Key head:{LootBeamMagicBrightness,LootBeamBaseBrightness}){

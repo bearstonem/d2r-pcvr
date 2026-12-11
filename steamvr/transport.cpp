@@ -266,6 +266,8 @@ FrameTiming timing,lastTiming;
 std::atomic<uint32_t> pipelineCreates{0};
 std::atomic<double> maxPipelineMs{0};
 std::atomic<bool> deferredWait{false};
+std::atomic<bool> slowFrameLog{false};   // [debug] log_slow_frames: ConfigureSlowFrameLog, NoteFrame
+constexpr double SlowFrameMs=50;         // over four 90 Hz frames: a freeze the player feels
 // [render] frame_generation_late_wait (late_wait.h): the frame's xrWaitFrame after the first eye's draw.
 std::atomic<bool> lateWaitWanted{false};
 std::atomic<bool> symmetricProjection{true};
@@ -10210,6 +10212,9 @@ void PublishSewerPrompt(const sewerprompt::Target& target) {
 void ConfigureDeferredWait(bool on) {
     if(deferredWait.exchange(on)!=on)Say(on?"Frame OpenXR: GPU wait deferred until copy allocator reuse":"Frame OpenXR: conservative GPU wait before image release");
 }
+void ConfigureSlowFrameLog(bool on) {
+    if(slowFrameLog.exchange(on)!=on)Say(on?"Frame diagnostics: logging frames of 50 ms or more (Log slow frames)":"Frame diagnostics: slow frames no longer logged");
+}
 void ConfigureSymmetricProjection(bool on) {symmetricProjection.store(on);}
 void QueuePlayerNotice(const char* text){std::lock_guard lock(pendingNoticeMutex);pendingNotice=text?text:"";}
 std::atomic<bool> steadyPlaces{true};
@@ -11262,6 +11267,23 @@ void NoteFrame(double gameMs,double waitMs,double drawMs,double vrMs,double peri
     w.last=now;
     if(budgetMs>0){performanceBudget=budgetMs;w.budget+=budgetMs;++w.budgets;}
     w.wait+=waitMs;w.draw+=drawMs;w.vr+=vrMs;++w.frames;w.turns+=byTurns?1:0;
+    if(slowFrameLog.load(std::memory_order_relaxed)) {
+        // A frame's own time: the runtime's wait, the game's drawing and the mod's work (its GPU fence waits in it),
+        // or the time since the last frame ended when that is longer (the game's update, a stall between frames).
+        // Not after a gap of 250 ms or more (menus, loading: periodMs is 0 then).
+        static ULONGLONG nextAt=0;static int skipped=0;static double worst=0;
+        const double total=std::max(waitMs+drawMs+vrMs,periodMs);
+        if(total>=SlowFrameMs) {
+            if(now<nextAt){++skipped;worst=std::max(worst,total);}
+            else {
+                char line[400];int n=std::snprintf(line,sizeof line,
+                    "Frame slow: %.0f ms (runtime wait %.1f, game update %.1f, game draw %.1f, mod %.1f of which GPU fence wait %.1f; %s; headset frame %.1f)",
+                    total,waitMs,gameMs,drawMs,vrMs,lastTiming.waitGpuMs,byTurns?"one eye by turns":"both eyes",budgetMs);
+                if(skipped&&n>0&&n<int(sizeof line))std::snprintf(line+n,sizeof line-size_t(n),"; %d more since the last line, the longest %.0f ms",skipped,worst);
+                Say(line);nextAt=now+1000;skipped=0;worst=0;
+            }
+        }
+    }
     if(periodMs>0){w.game+=gameMs;w.period+=periodMs;++w.periods;}
     if(now-w.since<1000)return;
     const double k=1.0/w.frames;
