@@ -23,13 +23,13 @@ namespace framevr::settings {
 // vr_settings_content.h). Presets heads the rail; Guide and WhatsNew open from
 // the page band, not the rail; More (rows no override placed yet, the menu data
 // rules) too, and only while it has rows.
-enum class View : uint8_t { Presets, Combat, Targeting, Shield, Monsters, Physics, Voice, Moving, Body, Hands, Vibration, Wrist, Menus, Labels, Outlines, Warnings, Performance, Frames, Environment, Effects, Guide, WhatsNew, More, Count };
+enum class View : uint8_t { Presets, Combat, Targeting, Shield, Monsters, Physics, Voice, Moving, Body, Hands, Vibration, Wrist, Menus, Labels, LootBeams, Outlines, Warnings, Performance, Frames, Environment, Effects, Guide, WhatsNew, More, Count };
 // The rail's groups (content::Group, content::GroupTable) number below this, so the model
 // can remember a page per group and the help card has an id per group.
 constexpr int MaxRailGroups=8;
 enum Key { Motion, Seated, Dominant, Snap, TurnSpeed, Waist, BeltForward,
            Foveation, Sky, Fog, Ceiling, DrawDistance, ObjectDistance,
-           EyeHeight, ArmSpan, BodyCalibration, SkillGestures, WristMap, WristCompass, ControllerLabels, WeaponSkillIndicators, PlanarSpellAim, VitalsLocation, CriticalAlerts, RenderResolution, NavigationLocation, SmoothTurn, OrdinaryMobBars, MenuDistance, TooltipTiming, ProjectileAimAssist, MeleeHitSpeed, VitalsTilt, HapticStrength, HapticMelee, HapticBowDraw, HapticBowRelease, HapticSpell, HapticInteraction, HapticAlert, HapticShortMelee, BloodVisor, BloodWipe, MeleeThrustSpeed, LootLabelSize, CompanionCounts, StrainVignette, OfflinePlayers, ShieldBashSpeed, DesktopOneEye, MapTopDown, MapRotate, FoveationStrength, StereoRendering, DeferGpuWait, TargetHighlight, HeartbeatStart, SpellLock, StaffPoint, LandingCircles, GroundAim, AimHighlights, HighlightRight, HighlightLeft, EnemySight, BowLaser, ThrowLift, BottlePhysics, PropPhysics, CompanionAi, ShieldGrip, ShieldOut, ShieldUp, ShieldFollow, ShieldRoll, AimFollowsView, CompanionTactical, LeftHandStrikes, TorchFlame, FrameGeneration, FrameGenPreset, FrameGenScale, RunSpeed, RunWalkToggle, BodyPhysics, BigObjectDistance, FogDistance, LeatherMenu, LootBeamUnique, LootBeamSet, LootBeamRare, LootBeamRunes, LootBeamBrightness, CeilingTorches, ArcaneDecay, ArcaneFade, ManaThreshold, ArcaneIntensity, GlyphDraw, GlyphCircle, GlyphTriangle, GlyphSquare, GlyphLightning, GlyphSpiral, GlyphV, GlyphStar, GlyphWave, LootPick, MotionsOff, MotionsPaladinOff, MotionsDruidOff, MotionsAmazonOff, MotionsNecromancerOff, MotionsBarbarianOff, MotionsAssassinOff, MotionsWarlockOff, GlyphDrawSecond, GlyphLeftCircle, GlyphLeftTriangle, GlyphLeftSquare, GlyphLeftLightning, GlyphLeftSpiral, GlyphLeftV, GlyphLeftStar, GlyphLeftWave, SpellHandLight, MeleeReach, WalkDirection, RoomSteps, LightRadiusBoost, WeaponHeft, BowBash, AimWithEyes, MercPotionAssist, ClickToDrink, SkillCooldowns, SummonRangeMultiplier, TCrossCalibrate, LookAtYou, ReverbEcho, HitStagger, HitKnockback, HapticSurfaces, HapticHeartbeat, LeftHanded, HeldCollisions, HeldWorldCollisions, LeftHandedSticks, PropHeft, FloatingMapBackground, MapGrabHint, PlayerAuraVisual, SummonAuraVisual, IceArmorVisual, CycloneArmorVisual, BoneArmorVisual, PlayerShoutVisual, SummonShoutVisual, SubscriptionRings, PsychicWardVisual, AssassinChargesVisual, ControllerMenuSize, AllyHealthBars, DetachedMapPlacement, GroundMapSize, GroundMapDistance, TeleportSkillAiming, LootBeamRuneMin, LootBeamMagicBrightness, LootBeamJewels, LootBeamSmallCharms, LootBeamLargeCharms, LootBeamGrandCharms, LootBeamBaseBrightness, LootBeamArmor, LootBeamWeapons, LootBeamHelms, LootBeamShields, Count };
+           EyeHeight, ArmSpan, BodyCalibration, SkillGestures, WristMap, WristCompass, ControllerLabels, WeaponSkillIndicators, PlanarSpellAim, VitalsLocation, CriticalAlerts, RenderResolution, NavigationLocation, SmoothTurn, OrdinaryMobBars, MenuDistance, TooltipTiming, ProjectileAimAssist, MeleeHitSpeed, VitalsTilt, HapticStrength, HapticMelee, HapticBowDraw, HapticBowRelease, HapticSpell, HapticInteraction, HapticAlert, HapticShortMelee, BloodVisor, BloodWipe, MeleeThrustSpeed, LootLabelSize, CompanionCounts, StrainVignette, OfflinePlayers, ShieldBashSpeed, DesktopOneEye, MapTopDown, MapRotate, FoveationStrength, StereoRendering, DeferGpuWait, TargetHighlight, HeartbeatStart, SpellLock, StaffPoint, LandingCircles, GroundAim, AimHighlights, HighlightRight, HighlightLeft, EnemySight, BowLaser, ThrowLift, BottlePhysics, PropPhysics, CompanionAi, ShieldGrip, ShieldOut, ShieldUp, ShieldFollow, ShieldRoll, AimFollowsView, CompanionTactical, LeftHandStrikes, TorchFlame, FrameGeneration, FrameGenPreset, FrameGenScale, RunSpeed, RunWalkToggle, BodyPhysics, BigObjectDistance, FogDistance, LeatherMenu, LootBeamUnique, LootBeamSet, LootBeamRare, LootBeamRunes, LootBeamBrightness, CeilingTorches, ArcaneDecay, ArcaneFade, ManaThreshold, ArcaneIntensity, GlyphDraw, GlyphCircle, GlyphTriangle, GlyphSquare, GlyphLightning, GlyphSpiral, GlyphV, GlyphStar, GlyphWave, LootPick, MotionsOff, MotionsPaladinOff, MotionsDruidOff, MotionsAmazonOff, MotionsNecromancerOff, MotionsBarbarianOff, MotionsAssassinOff, MotionsWarlockOff, GlyphDrawSecond, GlyphLeftCircle, GlyphLeftTriangle, GlyphLeftSquare, GlyphLeftLightning, GlyphLeftSpiral, GlyphLeftV, GlyphLeftStar, GlyphLeftWave, SpellHandLight, MeleeReach, WalkDirection, RoomSteps, LightRadiusBoost, WeaponHeft, BowBash, AimWithEyes, MercPotionAssist, ClickToDrink, SkillCooldowns, SummonRangeMultiplier, TCrossCalibrate, LookAtYou, ReverbEcho, HitStagger, HitKnockback, HapticSurfaces, HapticHeartbeat, LeftHanded, HeldCollisions, HeldWorldCollisions, LeftHandedSticks, PropHeft, FloatingMapBackground, MapGrabHint, PlayerAuraVisual, SummonAuraVisual, IceArmorVisual, CycloneArmorVisual, BoneArmorVisual, PlayerShoutVisual, SummonShoutVisual, SubscriptionRings, PsychicWardVisual, AssassinChargesVisual, ControllerMenuSize, AllyHealthBars, DetachedMapPlacement, GroundMapSize, GroundMapDistance, TeleportSkillAiming, LootBeamRuneMin, LootBeamMagicBrightness, LootBeamJewels, LootBeamSmallCharms, LootBeamLargeCharms, LootBeamGrandCharms, LootBeamBaseBrightness, LootBeamArmor, LootBeamWeapons, LootBeamHelms, LootBeamShields, LootBeamNormal, LootBeamExceptional, LootBeamElite, LootBeamPopular, LootBeamClass, LootBeamRunewordOnly, LootBeamClassAmazon, LootBeamClassSorceress, LootBeamClassNecromancer, LootBeamClassPaladin, LootBeamClassBarbarian, LootBeamClassDruid, LootBeamClassAssassin, LootBeamClassWarlock, LootBeamPopularNormal, LootBeamPopularExceptional, LootBeamPopularElite, Count };
 // One bit per setting, 256 wide: four words, since MSVC has no wider integer.
 // (128 until 2026-11-08, when 126 were in use and more rows were coming.)
 
@@ -184,7 +184,7 @@ inline constexpr std::array<Definition,Count> Definitions{{
     {"Hold menu", "The tabbed menu held in your left hand, on a hide (Leather) or alone (Menu only); Off: in front of you", L"interactions",L"leather_menu",1,0,2,1},
     // Loot beams (vr/loot_beam_scan.cpp): which rarities get a beam on the floor; all Off, none
     // (owner 2026-10-31: "a VR setting that acts as a filter for what rarities to show, or can
-    // be turned off altogether"). VR Settings > Interface > Labels > Loot beams: its brightness slider, and
+    // be turned off altogether"). VR Settings > Interface > Loot beams: its brightness slider, and
     // its Filter card of the four (owner 2026-11-01: a slider "so players can decrease the
     // current vibrancy of the beam", 10% to 100%; 100% the beam as first tuned).
     {"Unique beams", "A gold beam over unique items lying near you", L"loot",L"beams_unique",1,0,1,1},
@@ -339,6 +339,24 @@ inline constexpr std::array<Definition,Count> Definitions{{
     {"Weapons", "Saved separately for each character",L"loot",L"beams_weapons",0,0,1,1},
     {"Helms", "Saved separately for each character",L"loot",L"beams_helms",0,0,1,1},
     {"Shields", "Saved separately for each character",L"loot",L"beams_shields",0,0,1,1},
+    {"Normal bases", "Socketed base tiers",L"loot",L"beams_normal",1,0,1,1},
+    {"Exceptional bases", "Socketed base tiers",L"loot",L"beams_exceptional",1,0,1,1},
+    {"Elite bases", "Socketed base tiers",L"loot",L"beams_elite",1,0,1,1},
+    {"Sought-after white bases", "Unsocketed runeword bases; ethereal included",L"loot",L"beams_popular",0,0,1,1},
+    {"Class gear", "White and magic equipment for selected classes",L"loot",L"beams_class",0,0,1,1},
+    {"Runewords only", "Socketed bases matching a runeword recipe",L"loot",L"beams_runeword_only",0,0,1,1},
+    {"Amazon", "Highlight equipment for this class",L"loot",L"beams_class_amazon",0,0,1,1},
+    {"Sorceress", "Highlight equipment for this class",L"loot",L"beams_class_sorceress",0,0,1,1},
+    {"Necromancer", "Highlight equipment for this class",L"loot",L"beams_class_necromancer",0,0,1,1},
+    {"Paladin", "Highlight equipment for this class",L"loot",L"beams_class_paladin",0,0,1,1},
+    {"Barbarian", "Highlight equipment for this class",L"loot",L"beams_class_barbarian",0,0,1,1},
+    {"Druid", "Highlight equipment for this class",L"loot",L"beams_class_druid",0,0,1,1},
+    {"Assassin", "Highlight equipment for this class",L"loot",L"beams_class_assassin",0,0,1,1},
+    {"Warlock", "Highlight equipment for this class",L"loot",L"beams_class_warlock",0,0,1,1},
+    {"Normal white bases", "Sought-after base tiers",L"loot",L"beams_popular_normal",1,0,1,1},
+    {"Exceptional white bases", "Sought-after base tiers",L"loot",L"beams_popular_exceptional",1,0,1,1},
+    {"Elite white bases", "Sought-after base tiers",L"loot",L"beams_popular_elite",1,0,1,1},
+
 }};
 using Values=std::array<float,Count>;
 // The setting holding the skill on glyph shape i (glyph_recognizer.h order): the right hand's (0), or the left's (1).

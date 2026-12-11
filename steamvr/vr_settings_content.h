@@ -249,7 +249,8 @@ inline constexpr ContentPage PageTable[]={
     {View::Vibration,"Vibration",Group::Controls,Icon::Haptics,"Controller vibration. Feel it uses the strength shown here, before you apply.",true},
     {View::Wrist,"Wrist",Group::Interface,Icon::Wrist,"What your left hand shows when you look at it.",true},
     {View::Menus,"Menus",Group::Interface,Icon::Interface,"How game menus open, and how soon item details show.",true},
-    {View::Labels,"Labels",Group::Interface,Icon::Notes,"Names, health bars and loot beams in the world.",true},
+    {View::Labels,"Labels",Group::Interface,Icon::Notes,"Names and health bars in the world.",true},
+    {View::LootBeams,"Loot beams",Group::Interface,Icon::LootBeam,"Choose which drops get a beam. Apply saves filters for this character.",true},
     {View::Outlines,"Outlines",Group::Interface,Icon::Targets,"Outline the monster you aim at. Turn it on to pick colors.",true},
     {View::Warnings,"Warnings",Group::Interface,Icon::Survival,"Warnings when your life or mana runs low.",true},
     {View::Performance,"Performance",Group::Graphics,Icon::Performance,"Image detail and how far you see, with the last second's frame times below.",true},
@@ -302,7 +303,8 @@ inline constexpr ContentSection SectionTable[]={
     {View::Vibration,"Strength"},
     {View::Wrist,"Life and mana"},{View::Wrist,"Map"},{View::Wrist,"Allies"},
     {View::Menus,"Game menus"},{View::Menus,"Controller menus"},
-    {View::Labels,"Names and bars"},{View::Labels,"Loot beams"},
+    {View::Labels,"Names and bars"},
+    {View::LootBeams,"Loot beams"},
     {View::Outlines,"Monster outline"},
     {View::Warnings,"Low life"},{View::Warnings,"Low mana"},
     {View::Performance,"Image"},{View::Performance,"Draw distance"},
@@ -747,44 +749,79 @@ inline constexpr Override Overrides[]={
     {.id="interactions.ally_health_bars",.page=View::Labels,.section="Names and bars",.kind=RowKind::Choice,.label="Ally health bars",
      .help="Party and owned mercenary health. Stale data is hidden. Wrist follows the map gesture; overhead needs a current position.",
      FRAMEVR_OPTIONS(AllyHealthOptions)},
-    // Labels: Loot beams
+    // Loot beams page
     // Loot beams (vr/loot_beam_scan.cpp): one row - its brightness slider, then a Filter button
     // opening a card of four switches (owner 2026-10-31: "one line item that says loot beams and
     // then the button says filter", a sub-menu "selecting on or off for each type of beam";
     // 2026-11-01: a slider on that row "so players can decrease the current vibrancy").
-    {.id="loot.beams_brightness",.page=View::Labels,.section="Loot beams",.kind=RowKind::Filter,.label="Loot beams",
+    {.id="loot.beams_brightness",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Filter,.label="Loot beams",
      .help="Pillars over unique, set and rare items and runes. Filter selects High or All runes; the slider sets brightness.",
      .format={.unit="%"}},
-    {.id="loot.beams_unique",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Unique",
+    {.id="loot.beams_unique",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Unique",
      .help="A gold beam over unique items lying near you, until you pick them up.",.inFilter=true},
-    {.id="loot.beams_set",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Set",
+    {.id="loot.beams_set",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Set",
      .help="A green beam over set items lying near you, until you pick them up.",.inFilter=true},
-    {.id="loot.beams_rare",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Rare",
+    {.id="loot.beams_rare",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Rare",
      .help="A yellow beam over rare items lying near you. Rares drop often: Off lights only the rarer finds.",.inFilter=true},
-    {.id="loot.beams_runes",.page=View::Labels,.section="Loot beams",.kind=RowKind::Choice,.label="Runes",
+    {.id="loot.beams_runes",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Choice,.label="Runes",
      .help="Choose Off, High (your chosen rune through Zod), or All runes (El through Zod).",FRAMEVR_OPTIONS(RuneBeamOptions),.inFilter=true},
-    {.id="loot.rune_min",.page=View::Labels,.section="Loot beams",.kind=RowKind::Stepper,.label="High runes start at",
+    {.id="loot.rune_min",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Stepper,.label="High runes start at",
      .help="Choose the lowest rune for High beams. Includes that rune through Zod. Default: Vex. All runes ignores this cutoff.",FRAMEVR_NAMES(RuneNames)},
-    {.id="loot.beams_magic_brightness",.page=View::Labels,.section="Loot beams",.kind=RowKind::Filter,.label="Magic finds",
+    {.id="loot.beams_magic_brightness",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Filter,.label="Magic finds",
      .help="Blue beams for magic jewels and charms. Filters start Off. Saved for this character.",.format={.unit="%"}},
-    {.id="loot.beams_jewels",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Blue jewels",
+    {.id="loot.beams_jewels",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Blue jewels",
      .help="Blue beams for magic jewels and charms. Filters start Off. Saved for this character.",.inFilter=true},
-    {.id="loot.beams_small_charms",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Small charms",
+    {.id="loot.beams_small_charms",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Small charms",
      .help="Blue beams for magic jewels and charms. Filters start Off. Saved for this character.",.inFilter=true},
-    {.id="loot.beams_large_charms",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Large charms",
+    {.id="loot.beams_large_charms",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Large charms",
      .help="Blue beams for magic jewels and charms. Filters start Off. Saved for this character.",.inFilter=true},
-    {.id="loot.beams_grand_charms",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Grand charms",
+    {.id="loot.beams_grand_charms",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Grand charms",
      .help="Blue beams for magic jewels and charms. Filters start Off. Saved for this character.",.inFilter=true},
-    {.id="loot.beams_base_brightness",.page=View::Labels,.section="Loot beams",.kind=RowKind::Filter,.label="Socketed bases",
-     .help="Gray beams for socketed non-magic bases, excluding runewords. Filters start Off. Saved for this character.",.format={.unit="%"}},
-    {.id="loot.beams_armor",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Body armor",
-     .help="Gray beams for socketed non-magic bases, excluding runewords. Filters start Off. Saved for this character.",.inFilter=true},
-    {.id="loot.beams_weapons",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Weapons",
-     .help="Gray beams for socketed non-magic bases, excluding runewords. Filters start Off. Saved for this character.",.inFilter=true},
-    {.id="loot.beams_helms",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Helms",
-     .help="Gray beams for socketed non-magic bases, excluding runewords. Filters start Off. Saved for this character.",.inFilter=true},
-    {.id="loot.beams_shields",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Shields",
-     .help="Gray beams for socketed non-magic bases, excluding runewords. Filters start Off. Saved for this character.",.inFilter=true},
+    {.id="loot.beams_base_brightness",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Filter,.label="Socketed bases",
+     .help="Gray beams for socketed non-magic bases. Select item types AND tiers. Runewords excluded. Saved for this character.",.format={.unit="%"}},
+    {.id="loot.beams_armor",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Body armor",
+     .help="Gray beams for socketed non-magic bases. Select item types AND tiers. Runewords excluded. Saved for this character.",.inFilter=true},
+    {.id="loot.beams_weapons",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Weapons",
+     .help="Gray beams for socketed non-magic bases. Select item types AND tiers. Runewords excluded. Saved for this character.",.inFilter=true},
+    {.id="loot.beams_helms",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Helms",
+     .help="Gray beams for socketed non-magic bases. Select item types AND tiers. Runewords excluded. Saved for this character.",.inFilter=true},
+    {.id="loot.beams_shields",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Shields",
+     .help="Gray beams for socketed non-magic bases. Select item types AND tiers. Runewords excluded. Saved for this character.",.inFilter=true},
+    {.id="loot.beams_normal",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Normal",
+     .help="Socketed bases must match both a selected item type and a selected tier. Normal is a base tier, not item quality.",.inFilter=true},
+    {.id="loot.beams_exceptional",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Exceptional",
+     .help="Socketed bases must match both a selected item type and a selected tier.",.inFilter=true},
+    {.id="loot.beams_elite",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Elite",
+     .help="Socketed bases must match both a selected item type and a selected tier.",.inFilter=true},
+    {.id="loot.beams_runeword_only",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Runewords only",
+     .help="Require a matching runeword recipe AND selected types and tiers. Completed runewords excluded.",.inFilter=true},
+    {.id="loot.beams_popular",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Sought-after bases",
+     .help="Gray beams for sought-after zero-socket bases, including ethereal. Configure tiers and see matching items. Saved for this character."},
+    {.id="loot.beams_popular_normal",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Normal",
+     .help="Sought-after zero-socket base tiers, independent of socketed bases. Ethereal included.",.inFilter=true},
+    {.id="loot.beams_popular_exceptional",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Exceptional",
+     .help="Sought-after zero-socket base tiers, independent of socketed bases. Ethereal included.",.inFilter=true},
+    {.id="loot.beams_popular_elite",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Elite",
+     .help="Sought-after zero-socket base tiers, independent of socketed bases. Ethereal included.",.inFilter=true},
+    {.id="loot.beams_class",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Filter,.label="Class gear",
+     .help="Choose classes in Filter, then turn On. White/gray or blue class gear, even for other characters. Runewords excluded. Saved per character."},
+    {.id="loot.beams_class_amazon",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Amazon",
+     .help="Amazon bows, spears and javelins. White/gray or blue quality. Works while playing any class.",.inFilter=true},
+    {.id="loot.beams_class_sorceress",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Sorceress",
+     .help="Orbs and staves. White/gray or blue quality. Works while playing any class.",.inFilter=true},
+    {.id="loot.beams_class_necromancer",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Necromancer",
+     .help="Wands and heads. White/gray or blue quality. Works while playing any class.",.inFilter=true},
+    {.id="loot.beams_class_paladin",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Paladin",
+     .help="Scepters and Paladin shields. White/gray or blue quality. Works while playing any class.",.inFilter=true},
+    {.id="loot.beams_class_barbarian",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Barbarian",
+     .help="Barbarian helms. White/gray or blue quality. Works while playing any class.",.inFilter=true},
+    {.id="loot.beams_class_druid",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Druid",
+     .help="Pelts. White/gray or blue quality. Works while playing any class.",.inFilter=true},
+    {.id="loot.beams_class_assassin",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Assassin",
+     .help="Claws. White/gray or blue quality. Works while playing any class.",.inFilter=true},
+    {.id="loot.beams_class_warlock",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Warlock",
+     .help="Grimoires. White/gray or blue quality. Works while playing any class.",.inFilter=true},
+
     // Outlines: Monster outline
     {.id="gameplay.target_outline_pct",.page=View::Outlines,.section="Monster outline",.kind=RowKind::Slider,.label="Monster outline",
      .help="Outlines the monster you aim at, as strongly as the percentage. A hand held out picks its monster; otherwise the one you look at.",
@@ -1508,15 +1545,15 @@ constexpr bool OrderOk(){
            Overrides[i-1].page!=r.page||!SameText(Overrides[i-1].section,r.section))return false;
     }
     // A filter switch is a toggle after its Filter row (or the switch before it) on that page and section;
-    // a Filter row has 1 to 6 of them (its card); neither is beside nor instead.
+    // a Filter row has 1 to 8 of them (its card); neither is beside nor instead.
     for(size_t i=0;i<std::size(Overrides);++i){
         const auto& r=Overrides[i];
-        if(r.inFilter&&(!i||(r.kind!=RowKind::Toggle&&r.kind!=RowKind::Choice)||r.beside||r.instead||(Overrides[i-1].kind!=RowKind::Filter&&!Overrides[i-1].inFilter)||
+        if(r.inFilter&&(!i||(r.kind!=RowKind::Toggle&&r.kind!=RowKind::Choice)||r.beside||r.instead||(Overrides[i-1].kind!=RowKind::Filter&&!SameText(Overrides[i-1].id,"loot.beams_popular")&&!Overrides[i-1].inFilter)||
                         Overrides[i-1].page!=r.page||!SameText(Overrides[i-1].section,r.section)))return false;
         if(r.kind==RowKind::Filter){
             if(r.beside||r.inFilter||r.instead)return false;
             int n=0;while(i+1+size_t(n)<std::size(Overrides)&&Overrides[i+1+size_t(n)].inFilter)++n;
-            if(n<1||n>6)return false;
+            if(n<1||n>8)return false;
         }
     }
     // A row on a second page is a whole row, and its own page comes first: table order then draws it at
