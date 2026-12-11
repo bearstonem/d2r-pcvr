@@ -114,6 +114,7 @@ std::atomic<bool> ready{false},reported{false};
 // message as it begins (BeginUiMessage), and the mark counts only while the laser owns the pointer.
 std::atomic<bool> dispatchByListener{false},listenerSawPointer{false};
 std::atomic<bool> pointerFocus{false};
+std::atomic<bool> pointerOnControl{false};   // the laser's last pointer update hovered a control that takes the focus
 thread_local bool pointerContext=false;
 thread_local bool bindingContext=false;
 
@@ -307,7 +308,12 @@ void ClearStaleFocus(void* self) {
     uintptr_t hovered=0,focused=0;std::memcpy(&hovered,manager+0x178,8);std::memcpy(&focused,manager+0x190,8);
     bool takes=false;
     if(hovered){auto table=*reinterpret_cast<void***>(hovered);takes=reinterpret_cast<bool(*)(uintptr_t)>(table[0xb0/8])(hovered);}
-    if(!framevr::panels::ClearPointerFocus(framevr::panels::FocusUsesPointer(Owns(),pointerFocus.load()),focused!=0,takes))return;
+    const bool pointer=framevr::panels::FocusUsesPointer(Owns(),pointerFocus.load());
+    if(pointer)pointerOnControl.store(hovered&&takes);
+    // NPC choices: the laser off every choice leaves the highlighted choice its focus, so the pad's A
+    // confirms what shows highlighted (owner 2026-12-11: a small laser move made A dismiss the menu).
+    if(gamestate::NpcChoicesOnly())return;
+    if(!framevr::panels::ClearPointerFocus(pointer,focused!=0,takes))return;
     uintptr_t previous=0;std::memcpy(&previous,manager+0x188,8);
     const uintptr_t none=0;
     if(manager[0x180]) {
@@ -415,7 +421,7 @@ void Typed(uintptr_t extra){
     if(typed.Key(GetTickCount64(),extra)&&lease.Active(GetTickCount64())&&!told.exchange(true))
         framevr::logging::Write("Frame panels: a key typed - the game may take its keyboard layout for text boxes");
 }
-void UseController(){pointerFocus=false;ItemHover(false);}
+void UseController(){pointerFocus=false;pointerOnControl=false;ItemHover(false);}
 void ItemHover(bool active,bool hit,bool dragging){
     if(!active||!hit||dragging)++hoverGeneration;
     tooltipTiming=int(vrsettings::Read().values[framevr::settings::TooltipTiming]);
@@ -457,6 +463,7 @@ bool ControllerReady(){
     RequestMode(1); // native transition; its UI update commits/reloads layouts
     return false;
 }
+bool PointerOnControl(){return Owns()&&pointerFocus.load()&&pointerOnControl.load();}
 void BeginUiMessage(const char* target,const char* command){BeginMessage(target,command);}
 void Install() {
     InstallImeWatch();

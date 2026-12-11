@@ -3643,14 +3643,23 @@ void MenuPointer(const menus::Pad& controls) {
     // 2026-11-22: no stick walking the inventory's or the stash's items).
     if(stashControls)navigation.lx=navigation.ly=navigation.rx=navigation.ry=0;
     // NPC choices (owner 2026-12-11: "A confirms current selection, laser pointer still works"):
-    // with the laser leading and on the dialog, A is the laser's own click on the choice it
-    // points at - the game's controller focus there is stale (cleared by the laser's hover), so a
-    // native A did nothing until up / down picked a choice again. A is kept from navigation, so
-    // the laser stays in charge. With the controller leading (the dialog's opening focus, or after
-    // up / down) A stays the game's own and confirms its highlighted choice.
+    // with the laser leading and on a choice, A is the laser's own click on that choice - a
+    // native A did nothing there until up / down picked a choice again. A is kept from
+    // navigation, so the laser stays in charge. Anywhere else (the laser off every choice: a
+    // click there lands on the dialog's full-screen catcher and dismisses it), and with the
+    // controller leading (the dialog's opening focus, or after up / down), A stays the game's own
+    // and confirms the choice it shows highlighted (panelinput keeps that focus in NPC choices).
+    static bool npcAWas=true;
+    const bool npcA=(controls.buttons&menus::A)!=0;
+    const bool npcOnChoice=pointerHit&&!onButton&&panelinput::PointerOnControl();
     const bool npcLaserA=npcConfirm.Step(gamestate::NpcChoicesOnly()&&uiActive&&focused&&aimTracked&&!wasNative&&
-        pointerHit&&!onButton&&!(mouseDown||rightMouseDown),(controls.buttons&menus::A)!=0);
+        npcOnChoice&&!(mouseDown||rightMouseDown),npcA);
     if(npcConfirm.Held())navigation.buttons&=uint16_t(~menus::A);
+    if(gamestate::NpcChoicesOnly()&&uiActive&&focused&&npcA&&!npcAWas)   // [dev] which A it was, once a press
+        Say(npcLaserA?"Frame NPC choices: A - the laser's click on the choice it points at":
+            wasNative?"Frame NPC choices: A - the game's own, on its highlighted choice (controller leading)":
+            "Frame NPC choices: A - the game's own, on its highlighted choice (the laser on no choice)");
+    npcAWas=npcA;
     nativeMenuPad=menuNavigation.Step(uiActive&&focused,navigation,pointerHit&&!onButton,hit.u,hit.v,mouseDown||rightMouseDown||statsDrag.Held(),gamestate::NpcChoicesOnly());
     nativeMenuPad.buttons|=stashPad;
     if(statsPress.Held())nativeMenuPad.buttons|=menus::Back;   // View: Advanced Stats (Start closes the menu)
