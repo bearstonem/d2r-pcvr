@@ -92,6 +92,7 @@
 #include "wrist_full_map.h"
 #include "interaction_paint.h"
 #include "latest_worker.h"
+#include "support_report.h"
 #include "haptic_pulse.h"
 #include "haptic_actions.h"
 #include "haptic_frequency.h"
@@ -603,6 +604,8 @@ ComPtr<ID3D12GraphicsCommandList> slotCommands;
 uint64_t slotFence=0;bool slotsFailed=false;
 XrRect2Di slotUiRect{};
 settings::Model settingsModel;
+LatestWorker<support::Snapshot,bool> reportWriter(support::Save);
+uint64_t reportRequest=0;
 calibration::Flow bodyCalibration;
 calibration::ReleaseGate calibrationRelease;
 calibration::TCrossGesture tCross;   // the T cross opens the prompt with no menu
@@ -4711,6 +4714,16 @@ bool MonoAudioOn(ULONGLONG now) {
 // (Feel it, Calibrate body, Set eye height), the rest go to layout::Press.
 // how: forwarded to CloseSettings for its log line only ("B").
 void SettingsPress(const settings::Hit& hit,uint64_t ms,const char* how=nullptr) {
+    if(hit.kind==settings::Kind::SupportReport) {
+        if(reportRequest||!settingsModel.ready||settingsModel.view!=settings::View::Guide||!device)return;
+        const auto now=GetTickCount64();
+        const auto id=device->GetAdapterLuid();
+        if(reportWriter.Start())reportRequest=reportWriter.Submit({settingsModel.Applied(),GameVideoOptions(now),
+            now-performanceAt<=2000?performance:settings::PerformanceReadout{},id.LowPart,id.HighPart});
+        settingsModel.report=reportRequest?settings::Model::Report::Writing:settings::Model::Report::Failed;
+        ++settingsModel.revision;
+        return;
+    }
     if(hit.kind==settings::Kind::VoiceEdit){if(settingsModel.voice.Edit(hit.index,hit.delta))++settingsModel.revision;return;}
     if(hit.kind==settings::Kind::VoiceSave){voiceBridge.Open(true,GetCurrentProcessId());voiceRuntime.Save(settingsModel.voice,unsigned(hit.delta));++settingsModel.revision;return;}
     if(hit.kind==settings::Kind::Recenter){ResetHeight();MotionPulse(UiRole(1),haptics::Category::Interaction,.4f,35000000);return;}
@@ -4821,6 +4834,12 @@ void SettingsPointer(bool grip) {
         "Foveated shading available. Gaze inactive or waiting for tracked samples.",
         "Foveated shading available. Eye-tracking samples are active."};
     const auto now=GetTickCount64();
+    bool saved=false;
+    if(reportRequest&&reportWriter.Take(reportRequest,saved)) {
+        reportRequest=0;
+        settingsModel.report=saved?settings::Model::Report::Saved:settings::Model::Report::Failed;
+        ++settingsModel.revision;
+    }
     const auto game=GameVideoOptions(now);
     const int warnings=game.Code()|(monoAudio?4:0);
     // One request at a time, at most every 100 ms as when it was painted here.
@@ -11918,7 +11937,7 @@ void Shutdown(bool preserveResolution) {
     if(!preserveResolution)resolution::Restore();
     windowFocus.Cancel();
 
-    EndPair();ClearInput();allyPainter.Stop();interactionPainter.Stop();bloodPainter.Stop();arcanePainter.Stop();glyphPainter.Stop();strainPainter.Stop();noticePainter.Stop();settingsPainter.Stop();turnCompiler.Stop();bodyStepper.Stop();bodyNow={};interaction::icons::Shutdown();
+    EndPair();ClearInput();allyPainter.Stop();interactionPainter.Stop();bloodPainter.Stop();arcanePainter.Stop();glyphPainter.Stop();strainPainter.Stop();noticePainter.Stop();reportWriter.Stop();reportRequest=0;settingsModel.report=settings::Model::Report::Idle;settingsPainter.Stop();turnCompiler.Stop();bodyStepper.Stop();bodyNow={};interaction::icons::Shutdown();
 
     // Completion is mandatory before destroying our commands/resources, even
     // when ordinary frame submission uses queue ordering without a CPU wait.

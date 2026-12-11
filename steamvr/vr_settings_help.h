@@ -13,7 +13,7 @@ constexpr int NoHelp=-1,HelpApply=Count,HelpClose=Count+1,HelpRecenter=Count+2,H
 // HelpGroupFirst + content::Group (their words come from the content tables).
 constexpr int HelpResetPage=HelpPerformance+1,HelpUndoReset=HelpPerformance+2,HelpGuide=HelpPerformance+3,HelpWhatsNew=HelpPerformance+4,
               HelpPresets=HelpPerformance+5,HelpDiscard=HelpPerformance+6,HelpKeepEditing=HelpPerformance+7,HelpApplyClose=HelpPerformance+8,
-              HelpPending=HelpPerformance+9,HelpTabFirst=HelpPerformance+10,HelpPresetFirst=HelpTabFirst+int(View::Count),
+              HelpPending=HelpPerformance+9,HelpSupport=HelpPerformance+10,HelpTabFirst=HelpPerformance+11,HelpPresetFirst=HelpTabFirst+int(View::Count),
               MaxPresets=8,HelpGroupFirst=HelpPresetFirst+MaxPresets,HelpLast=HelpGroupFirst+MaxRailGroups-1;
 // Close asks before it drops a draft (main's Close discarded it).
 inline constexpr const char* CloseAsksHelp="Back to the game. If some changes are not applied, Close asks first. Right B does the same as Close.";
@@ -26,6 +26,7 @@ inline const char* WrittenHelpTitle(int id) {
     switch(id){case HelpApply:return "Apply";case HelpClose:return "Close";
         case HelpRecenter:return "Set eye height";case HelpCalibrate:return "Calibrate body";
         case HelpMonoAudio:return "Windows Mono audio";
+        case HelpSupport:return "Support report";
         case HelpPerformance:return "Frame times now";
         case HelpResetPage:return "Reset page";case HelpUndoReset:return "Undo reset";case HelpGuide:return "Controller guide";
         case HelpWhatsNew:return "What's new";case HelpPresets:return "Presets";case HelpDiscard:return "Discard changes";
@@ -163,6 +164,7 @@ inline const char* WrittenHelpText(int id) {
         case HelpDiscard:return "Closes the menu and puts every changed row back to its applied value.";
         case HelpKeepEditing:return "Back to the menu. Your changes stay a draft until you press Apply.";
         case HelpApplyClose:return "Saves your changes, then closes the menu once they are saved.";
+        case HelpSupport:return "Save a ZIP on your Desktop with hardware, applied settings and timing excerpts from this and the previous session. Review before sharing. No upload.";
         case HelpPending:return "Changes waiting for Apply. Press one to go to it.";
         case HelpMonoAudio:return "Windows is set to Mono audio, which mixes every sound to the center before it reaches the headset, so sounds cannot follow your head and stick turns. Turn it off in Windows Settings > Accessibility > Audio > Mono audio; the change applies at once.";
         default:break;
