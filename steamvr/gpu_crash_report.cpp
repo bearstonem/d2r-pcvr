@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstdarg>
 #include <cstdio>
+#include <climits>
 #include <cstring>
 #include <string>
 #include <type_traits>
@@ -32,6 +33,28 @@ bool g_haveLuid = false;
 IDXGIAdapter3* g_adapter = nullptr;
 std::string g_adapterName;
 std::string g_cardLine;   // the card and its driver, logged once and put at the top of the report
+// The mod's own failed D3D12 calls (NoteModError), for the verdict: the first few and the latest few, with the time.
+struct ModError { SYSTEMTIME at; ULONGLONG tick; long hr; char what[96]; };
+constexpr int KeptErrors = 4;
+// A failed call counts for the verdict when it came this close before the loss: a bad list submitted loses the device
+// at once, while a failure the mod got over long before (a list it then did not submit) says nothing of this one.
+constexpr ULONGLONG VerdictWindowMs = 10000;
+SRWLOCK g_errorLock = SRWLOCK_INIT;
+ModError g_firstErrors[KeptErrors]{};
+ModError g_lastErrors[KeptErrors]{};   // a ring, by g_errorCount
+int g_errorCount = 0;
+// A failure that only follows the device's loss (every call on a removed device returns one of these): not a cause.
+bool AfterRemoval(long hr) {
+    return hr == long(DXGI_ERROR_DEVICE_REMOVED) || hr == long(DXGI_ERROR_DEVICE_HUNG) || hr == long(DXGI_ERROR_DEVICE_RESET);
+}
+// What the history says about the list the GPU stopped in, for the verdict.
+struct Stop {
+    int stopped = 0;          // lists part way through
+    std::string list, pass;   // the first of them
+    bool mod = false;         // a list of the mod's own (its names start "d2rvr")
+    std::string marker;       // in a game list: the mod's last marker at or before the stop ("" none)
+    bool markers = false;     // whether D3D12 kept marker names (DRED 1.2), so "" means none
+};
 
 void Line(std::string& out, const char* text) {
     if (g_log) g_log(text);
@@ -115,8 +138,20 @@ std::string OpenEvent(const D3D12_AUTO_BREADCRUMB_NODE1& node, UINT index, bool 
     return {};
 }
 
+// The mod's last marker (SetMarker "d2rvr ...") in a node at or before index: what of the mod's was in effect there.
+std::string LastModMarker(const D3D12_AUTO_BREADCRUMB_NODE1& node, UINT index) {
+    UINT best = 0;
+    const wchar_t* found = nullptr;
+    for (UINT i = 0; i < node.BreadcrumbContextsCount; ++i) {
+        const auto& c = node.pBreadcrumbContexts[i];
+        if (c.BreadcrumbIndex > index || !c.pContextString || wcsncmp(c.pContextString, L"d2rvr ", 6) != 0) continue;
+        if (!found || c.BreadcrumbIndex >= best) { best = c.BreadcrumbIndex; found = c.pContextString; }
+    }
+    return found ? Narrow(found) : std::string();
+}
+
 template <class Node>
-void Breadcrumbs(std::string& out, const Node* head, bool contexts) {
+void Breadcrumbs(std::string& out, const Node* head, bool contexts, Stop& stop) {
     // A list the GPU was part way through is where it stopped; lists queued behind it had not started.
     int total = 0, stopped = 0, waiting = 0;
     for (const Node* node = head; node && total < 4096; node = node->pNext, ++total) {
@@ -131,6 +166,18 @@ void Breadcrumbs(std::string& out, const Node* head, bool contexts) {
             continue;
         }
         if (++stopped > 8) continue;
+        if (stopped == 1) {
+            stop.list = Name(node->pCommandListDebugNameA, node->pCommandListDebugNameW);
+            stop.mod = stop.list.compare(0, 6, "d2rvr ") == 0;
+            if constexpr (std::is_same_v<Node, D3D12_AUTO_BREADCRUMB_NODE1>) {
+                stop.pass = OpenEvent(*node, done, contexts);
+                stop.markers = contexts;
+                if (contexts) stop.marker = LastModMarker(*node, done);
+            }
+        } else if (!stop.mod) {   // a later list part way through that is the mod's own names the mod as well
+            const std::string name = Name(node->pCommandListDebugNameA, node->pCommandListDebugNameW);
+            if (name.compare(0, 6, "d2rvr ") == 0) { stop.mod = true; stop.list = name; }
+        }
         LineF(out, "GPU crash report: STOPPED IN list %s %p on queue %s %p: %u of %u operations finished",
               Name(node->pCommandListDebugNameA, node->pCommandListDebugNameW).c_str(), (void*)node->pCommandList,
               Name(node->pCommandQueueDebugNameA, node->pCommandQueueDebugNameW).c_str(), (void*)node->pCommandQueue,
@@ -153,6 +200,7 @@ void Breadcrumbs(std::string& out, const Node* head, bool contexts) {
                   OpName(op), context.c_str());
         }
     }
+    stop.stopped = stopped;
     LineF(out, "GPU crash report: %d command lists in the history: %d stopped part way%s, %d not started%s", total, stopped,
           stopped > 8 ? " (the first 8 shown)" : "", waiting, waiting > 8 ? " (the first 8 shown)" : "");
     if (stopped == 0)
@@ -169,8 +217,55 @@ void Allocations(std::string& out, const char* what, const Node* node) {
     if (n == 0) LineF(out, "GPU crash report:   %s: none", what);
 }
 
+// The first line of the report: was it the mod? From what the mod itself can see: a list of its own that the GPU
+// stopped in, a failed D3D12 call of its own before the loss, or its markers in the game's list around the stop.
+// "No sign" is only as far as the mod can see: the game's own calls, the VR runtime, overlays and the driver are
+// outside it.
+std::string Verdict(HRESULT reason, bool breadcrumbs, const Stop& stop, const ModError* own, int ownCount) {
+    char text[600];
+    std::string why;
+    if (stop.mod) why += "the GPU stopped in the mod's own list \"" + stop.list + "\"";
+    if (own) {
+        std::snprintf(text, sizeof text, "%sa D3D12 call of the mod failed in the 10 s before the device was lost: %s (0x%08lX) at %02u:%02u:%02u.%03u%s",
+                      why.empty() ? "" : "; ", own->what, (unsigned long)own->hr, own->at.wHour, own->at.wMinute, own->at.wSecond,
+                      own->at.wMilliseconds, ownCount > 1 ? " (the first; more below)" : "");
+        why += text;
+    }
+    if (!why.empty()) return "VERDICT: THE MOD: " + why;
+    const bool inModWork = !stop.marker.empty() && stop.marker.find(" off") == std::string::npos && stop.marker.find(" end") == std::string::npos;
+    if (stop.stopped && inModWork)
+        return "VERDICT: LIKELY THE MOD: the GPU stopped in the game's list \"" + stop.list + "\" while the mod's \"" + stop.marker +
+               "\" was in effect; no D3D12 call of the mod failed in the 10 s before";
+    std::snprintf(text, sizeof text, "VERDICT: NO SIGN OF THE MOD: device lost with %s; ", ReasonName(reason));
+    std::string v = text;
+    if (!breadcrumbs) v += "no breadcrumbs to say where the GPU was";
+    else if (stop.stopped)
+        v += "the GPU stopped in the game's own list \"" + stop.list + "\"" + (stop.pass.empty() ? "" : " in the pass \"" + stop.pass + "\"") +
+             (stop.markers ? ", outside the mod's marked work" : " (no marker names here to show the mod's work)");
+    else v += "no list of this game was part way through";
+    return v + "; no D3D12 call of the mod failed in the 10 s before. Not checked by the mod: the game's own calls, the VR runtime, overlays, the driver";
+}
+
 void Report(ID3D12Device* device, HRESULT reason) {
-    std::string out;
+    // The mod's failed calls so far: noted before this wake, so before (or at) the loss.
+    AcquireSRWLockShared(&g_errorLock);
+    const int errorCount = g_errorCount;
+    ModError firstErrors[KeptErrors], lastErrors[KeptErrors];
+    std::memcpy(firstErrors, g_firstErrors, sizeof firstErrors);
+    std::memcpy(lastErrors, g_lastErrors, sizeof lastErrors);
+    ReleaseSRWLockShared(&g_errorLock);
+    std::vector<const ModError*> errors;   // in order: the first few, then the latest few not already among them
+    for (int i = 0; i < errorCount && i < KeptErrors; ++i) errors.push_back(&firstErrors[i]);
+    for (int i = std::max(KeptErrors, errorCount - KeptErrors); i < errorCount; ++i) errors.push_back(&lastErrors[i % KeptErrors]);
+    const ULONGLONG now = GetTickCount64();
+    const ModError* own = nullptr;
+    int ownCount = 0;
+    for (const ModError* e : errors)
+        if (!AfterRemoval(e->hr) && now - e->tick <= VerdictWindowMs) { if (!own) own = e; ++ownCount; }
+
+    std::string out, body;
+    Stop stop;
+    bool breadcrumbs = false;
     SYSTEMTIME t{};
     GetLocalTime(&t);
     LineF(out, "GPU crash report: %04u-%02u-%02u %02u:%02u:%02u.%03u the game's D3D12 device was removed: 0x%08lX %s",
@@ -178,40 +273,53 @@ void Report(ID3D12Device* device, HRESULT reason) {
     AcquireSRWLockShared(&g_statsLock);
     const std::string card = g_cardLine;
     ReleaseSRWLockShared(&g_statsLock);
-    if (!card.empty()) LineF(out, "GPU crash report: %s", card.c_str());
     ID3D12DeviceRemovedExtendedData1* dred1 = nullptr;
     ID3D12DeviceRemovedExtendedData* dred = nullptr;
     if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&dred1)))) {
         D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT1 crumbs{};
         const HRESULT hr = dred1->GetAutoBreadcrumbsOutput1(&crumbs);
-        if (SUCCEEDED(hr)) Breadcrumbs(out, crumbs.pHeadAutoBreadcrumbNode, true);
-        else LineF(out, "GPU crash report: no breadcrumbs (0x%08lX; DRED was not on when the device was made?)", (unsigned long)hr);
+        if (SUCCEEDED(hr)) { Breadcrumbs(body, crumbs.pHeadAutoBreadcrumbNode, true, stop); breadcrumbs = true; }
+        else LineF(body, "GPU crash report: no breadcrumbs (0x%08lX; DRED was not on when the device was made?)", (unsigned long)hr);
         D3D12_DRED_PAGE_FAULT_OUTPUT1 fault{};
         if (SUCCEEDED(dred1->GetPageFaultAllocationOutput1(&fault))) {
-            LineF(out, "GPU crash report: page fault at GPU address 0x%016llX%s", (unsigned long long)fault.PageFaultVA,
+            LineF(body, "GPU crash report: page fault at GPU address 0x%016llX%s", (unsigned long long)fault.PageFaultVA,
                   fault.PageFaultVA ? "" : " (none: not a bad memory access)");
             if (fault.PageFaultVA) {
-                Allocations(out, "live there", fault.pHeadExistingAllocationNode);
-                Allocations(out, "freed there recently", fault.pHeadRecentFreedAllocationNode);
+                Allocations(body, "live there", fault.pHeadExistingAllocationNode);
+                Allocations(body, "freed there recently", fault.pHeadRecentFreedAllocationNode);
             }
         }
         dred1->Release();
     } else if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&dred)))) {
         D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT crumbs{};
         const HRESULT hr = dred->GetAutoBreadcrumbsOutput(&crumbs);
-        if (SUCCEEDED(hr)) Breadcrumbs(out, crumbs.pHeadAutoBreadcrumbNode, false);
-        else LineF(out, "GPU crash report: no breadcrumbs (0x%08lX; DRED was not on when the device was made?)", (unsigned long)hr);
+        if (SUCCEEDED(hr)) { Breadcrumbs(body, crumbs.pHeadAutoBreadcrumbNode, false, stop); breadcrumbs = true; }
+        else LineF(body, "GPU crash report: no breadcrumbs (0x%08lX; DRED was not on when the device was made?)", (unsigned long)hr);
         D3D12_DRED_PAGE_FAULT_OUTPUT fault{};
         if (SUCCEEDED(dred->GetPageFaultAllocationOutput(&fault))) {
-            LineF(out, "GPU crash report: page fault at GPU address 0x%016llX%s", (unsigned long long)fault.PageFaultVA,
+            LineF(body, "GPU crash report: page fault at GPU address 0x%016llX%s", (unsigned long long)fault.PageFaultVA,
                   fault.PageFaultVA ? "" : " (none: not a bad memory access)");
             if (fault.PageFaultVA) {
-                Allocations(out, "live there", fault.pHeadExistingAllocationNode);
-                Allocations(out, "freed there recently", fault.pHeadRecentFreedAllocationNode);
+                Allocations(body, "live there", fault.pHeadExistingAllocationNode);
+                Allocations(body, "freed there recently", fault.pHeadRecentFreedAllocationNode);
             }
         }
         dred->Release();
-    } else Line(out, "GPU crash report: this D3D12 has no DRED (older Windows, or not Windows' D3D12)");
+    } else Line(body, "GPU crash report: this D3D12 has no DRED (older Windows, or not Windows' D3D12)");
+
+    // The verdict right under the time, then the card, the mod's failed calls and the history behind it.
+    LineF(out, "GPU crash report: %s", Verdict(reason, breadcrumbs, stop, own, ownCount).c_str());
+    if (!card.empty()) LineF(out, "GPU crash report: %s", card.c_str());
+    if (errorCount == 0) Line(out, "GPU crash report: no D3D12 call of the mod failed this session");
+    else {
+        LineF(out, "GPU crash report: %d D3D12 call%s of the mod failed this session%s", errorCount, errorCount == 1 ? "" : "s",
+              errorCount > 2 * KeptErrors ? " (the first and the latest 4 shown)" : "");
+        for (const ModError* e : errors)
+            LineF(out, "GPU crash report:   %02u:%02u:%02u.%03u %s (0x%08lX)%s", e->at.wHour, e->at.wMinute, e->at.wSecond,
+                  e->at.wMilliseconds, e->what, (unsigned long)e->hr,
+                  AfterRemoval(e->hr) ? ", after the loss" : (now - e->tick > VerdictWindowMs ? ", over 10 s before" : ""));
+    }
+    out += body;
 
     // Straight to disk from this thread, before the game's crash can end the process.
     if (!g_reportPath.empty()) {
@@ -477,5 +585,18 @@ std::vector<std::string> StatsLines() {
 void Marker(ID3D12GraphicsCommandList* list, const wchar_t* text) {
     if (!g_on || !list || !text) return;
     list->SetMarker(0, text, UINT((wcslen(text) + 1) * sizeof(wchar_t)));   // 0: a wide string (PIX's unicode form)
+}
+
+void NoteModError(const char* what, long hr) {
+    ModError e{};
+    GetLocalTime(&e.at);
+    e.tick = GetTickCount64();
+    e.hr = hr;
+    std::snprintf(e.what, sizeof e.what, "%s", what ? what : "?");
+    AcquireSRWLockExclusive(&g_errorLock);
+    if (g_errorCount < KeptErrors) g_firstErrors[g_errorCount] = e;
+    g_lastErrors[g_errorCount % KeptErrors] = e;
+    if (g_errorCount < INT_MAX) ++g_errorCount;
+    ReleaseSRWLockExclusive(&g_errorLock);
 }
 }

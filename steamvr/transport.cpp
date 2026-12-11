@@ -1647,12 +1647,24 @@ bool Check(XrResult r,const char* name) {
 }
 bool Hr(HRESULT r,const char* name) {
     if(SUCCEEDED(r)) return true;
-    char b[160];std::snprintf(b,sizeof b,"Frame D3D12: %s failed (0x%08lx)",name,(unsigned long)r);Say(b);return false;
+    char b[160];std::snprintf(b,sizeof b,"Frame D3D12: %s failed (0x%08lx)",name,(unsigned long)r);Say(b);
+    gpucrash::NoteModError(name,long(r));   // for the GPU crash report's verdict
+    return false;
 }
 // The mod's command lists by name, for the GPU crash report ([debug] gpu_crash_report, gpu_crash_report.h): D3D12
 // keeps the name with the list's breadcrumbs, so a hang in one of ours is named, not "(unnamed)". Once, at creation.
 // Always true: it sits in the creation chains.
 bool Named(ID3D12Object* object,const wchar_t* name){if(object)object->SetName(name);return true;}
+// Closing a list of the mod's own each frame, where a failure used to pass unlogged: the same result, now logged (the
+// first 8 times) and kept for the GPU crash report's verdict. name: a literal naming the list.
+bool Closed(ID3D12GraphicsCommandList* list,const char* name){
+    const HRESULT r=list->Close();
+    if(SUCCEEDED(r))return true;
+    static std::atomic<int> logged{0};
+    if(logged.fetch_add(1)<8){char b[160];std::snprintf(b,sizeof b,"Frame D3D12: %s failed (0x%08lx)",name,(unsigned long)r);Say(b);}
+    gpucrash::NoteModError(name,long(r));
+    return false;
+}
 // Graphics > Diagnostics: first whether the two logs are being written now, from what the plugin is doing, not from the
 // menu's ticks (a tick not yet applied, or a GPU crash report waiting for a restart, reads "not logging"); then, with
 // Show advanced stats, what the graphics card's memory, the game's pools and its upload pages are doing. Read once a
@@ -1694,7 +1706,7 @@ void StartGpuEye(unsigned eye) {
     if(!profile::Active()||!profile::GpuEnabled()||!PrepareGpuProfile())return;
     if(FAILED(p.allocator[eye]->Reset())||FAILED(p.commands[eye]->Reset(p.allocator[eye].Get(),nullptr))){p.failed=true;return;}
     p.commands[eye]->EndQuery(p.heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,eye*5);
-    if(FAILED(p.commands[eye]->Close())){p.failed=true;return;}
+    if(!Closed(p.commands[eye].Get(),"close GPU profile list")){p.failed=true;return;}
     ID3D12CommandList* lists[]={p.commands[eye].Get()};queue->ExecuteCommandLists(1,lists);p.started|=1u<<eye;
 }
 void ProfileEffects(reshade::api::effect_runtime* rt,reshade::api::command_list* cl,reshade::api::resource_view,reshade::api::resource_view) {
@@ -2407,7 +2419,7 @@ bool FlushShared() {
     }
     for(auto& x:b)std::swap(x.Transition.StateBefore,x.Transition.StateAfter);
     sharedCommands->ResourceBarrier(2,b);
-    bool ok=SUCCEEDED(sharedCommands->Close());
+    bool ok=Closed(sharedCommands.Get(),"close shared atlas copy list");
     if(ok){ID3D12CommandList* lists[]={sharedCommands.Get()};queue->ExecuteCommandLists(1,lists);ok=SUCCEEDED(queue->Signal(fence.Get(),++fenceValue));}
     if(ok) {
         sharedFence=fenceValue;sharedLag.Done(index);
@@ -2461,7 +2473,7 @@ bool CopySlots(const SlotCopy* copies,size_t n) {
             }
             for(size_t s=0;s<1+sourceCount;++s)std::swap(b[s].Transition.StateBefore,b[s].Transition.StateAfter);
             slotCommands->ResourceBarrier(UINT(1+sourceCount),b.data());
-            ok=SUCCEEDED(slotCommands->Close());
+            ok=Closed(slotCommands.Get(),"close layer places copy list");
             if(ok){ID3D12CommandList* lists[]={slotCommands.Get()};queue->ExecuteCommandLists(1,lists);ok=SUCCEEDED(queue->Signal(fence.Get(),++fenceValue));}
             if(ok)slotFence=fenceValue;
         }
@@ -9170,7 +9182,7 @@ bool CopyMap(reshade::api::command_queue* rq) {
                        own?mapCopyTop:0,back,frame,floatmap::Grounded()?mapGroundTop:0,groundBearing,fullMap?fullmap::Span(w,h,false,topDown,mapZoom.Zoom(),drawnZoom):0.f)) {
         e.commands->Close();return false;
     }
-    if(FAILED(e.commands->Close()))return false;
+    if(!Closed(e.commands.Get(),"close map copy list"))return false;
     ID3D12CommandList* lists[]={e.commands.Get()};queue->ExecuteCommandLists(1,lists);
     if(FAILED(queue->Signal(fence.Get(),++fenceValue)))return false;
     e.copyFence=fenceValue;e.copied=true;mapCopyOwn=own;return true;
@@ -9950,7 +9962,7 @@ bool CopyUi(reshade::api::command_queue* rq) {
         }
     }
     }   // not frozen
-    if(FAILED(e.commands->Close()))return false;
+    if(!Closed(e.commands.Get(),"close UI copy list"))return false;
     ID3D12CommandList* lists[]={e.commands.Get()};queue->ExecuteCommandLists(1,lists);
     if(FAILED(queue->Signal(fence.Get(),++fenceValue)))return false;
     if(stashReadRecorded>=0){auto& r=stashReads[size_t(stashReadRecorded)];r.fence=fenceValue;r.pending=true;stashReadRecorded=-1;}
@@ -10003,7 +10015,7 @@ void TakeUiShot(reshade::api::command_queue* rq) {
     list->CopyTextureRegion(&to,0,0,0,&from,&box);
     std::swap(b.Transition.StateBefore,b.Transition.StateAfter);
     list->ResourceBarrier(1,&b);
-    list->Close();
+    Closed(list.Get(),"close UI shot list");   // submitted either way, as before
     ID3D12CommandList* lists[]={list.Get()};queue->ExecuteCommandLists(1,lists);
     queue->Signal(fence.Get(),++fenceValue);
     if(!WaitGpu()){Say("Frame UI shot: the GPU did not finish");return;}

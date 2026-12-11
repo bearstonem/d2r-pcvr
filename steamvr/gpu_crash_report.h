@@ -36,6 +36,10 @@ bool NextStart();
 // A marker in a command list, kept with its breadcrumbs (the report shows it by the operation it precedes): only while
 // the report is on, so a list carries nothing extra otherwise. text: a literal (D3D12 copies it).
 void Marker(ID3D12GraphicsCommandList* list, const wchar_t* text);
+// A D3D12 call of the mod's own that failed (what: a literal naming the call and its list; hr: its result), from any
+// thread, whether the report is on or not. Only kept (the first and the latest few, with the time): the report's
+// verdict line says whether the mod had a failed call before the device was lost. The caller logs it as before.
+void NoteModError(const char* what, long hr);
 // VR Settings > Diagnostics > Show advanced stats: graphics memory (the game's card, DXGI's budget), the shared
 // memory the card uses and the game process's own, a line each. Read only; the card is known after the first frame.
 std::vector<std::string> StatsLines();

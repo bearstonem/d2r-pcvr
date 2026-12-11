@@ -99,6 +99,7 @@ State* Get(command_list* cl) {
 bool Hr(HRESULT hr,const char* what) {
     if(SUCCEEDED(hr))return true;
     char line[160];std::snprintf(line,sizeof line,"Frame foveation: %s failed (0x%08lx); using full quality",what,(unsigned long)hr);Say(line);
+    gpucrash::NoteModError(what,long(hr));   // for the GPU crash report's verdict
     ready=false;return false;
 }
 ID3D12Resource* GetGazeMask(const State& state) {
