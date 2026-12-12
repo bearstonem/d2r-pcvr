@@ -61,6 +61,7 @@
 
 #include "strike_skills.h"
 #include "bow_laser.h"
+#include "identify_cursor.h"
 #include "hand_controls.h"
 #include "hand_role.h"
 #include "interaction_ui.h"
@@ -468,6 +469,12 @@ bool strainAtlasPending=false,strainImageReady=false,strainSlotReported=false;
 // Bow path laser: its own small atlas, repainted only when its color changes.
 float bowLaserHue=-1;
 bool bowLaserAtlasPending=false,bowLaserImageReady=false;
+// Identify's cursor at the laser's tip (identify_cursor.h): the picture in panelatlas::Cursor, its source
+// (the game's cursor by serial, or IdentifyScrollArt for the Scroll of Identify's icon; 0 none), and whether it shows.
+constexpr uint64_t IdentifyScrollArt=~0ull;
+uint64_t identifyArt=0;
+uint32_t identifyTried=0;   // the game's cursor last read (GameCursorSerial), so an unreadable one is not read every frame
+bool identifyAtlasPending=false,identifyImageReady=false,identifyShown=false;
 // Low-life heartbeat: its own waveOut stream, since PlaySound plays one sound
 // per process and would cut off the riposte. Frame thread only. Each buffer is
 // one beat period; the next is queued just before the current one ends, so
@@ -6337,6 +6344,24 @@ void Input() {
             }
         }
     }
+    // Identify's cursor (identify_cursor.h): while a scroll or tome of identify waits for its target the laser
+    // ends in the game's own identify cursor, or until the game has set one, the scroll's inventory art.
+    identifyShown=identifycursor::Active();
+    if(identifyShown&&!identifyAtlasPending&&atlasUploads.size()<3) {
+        identifycursor::Raw art;uint64_t source=0;
+        const uint32_t serial=identifycursor::GameCursorSerial();
+        if(serial&&serial!=identifyTried){identifyTried=serial;if(identifycursor::GameCursor(art))source=serial;}
+        if(!source&&!identifyArt)
+            if(const auto icon=interaction::icons::Get(identifycursor::ScrollIconKey)) {
+                art.width=int(icon->width);art.height=int(icon->height);art.hotX=art.width/2;art.hotY=art.height/2;art.rgba=icon->rgba;
+                source=IdentifyScrollArt;
+            }
+        if(source) {
+            const auto pixels=identifycursor::Compose(art);
+            if(!pixels.empty()&&UploadShared(panelatlas::Cursor,pixels,&identifyAtlasPending))identifyArt=source;
+            else if(source!=IdentifyScrollArt)identifyTried=0;
+        }
+    }
     // Arrow path line color (VR Settings > Gameplay > Targeting > Arrow path line); Off keeps the last.
     if(const float hue=hudSettings.values[settings::BowLaser];hue>=0&&hue!=bowLaserHue&&!bowLaserAtlasPending&&atlasUploads.size()<3) {
         if(UploadShared(panelatlas::BowLaser,bowlaser::Paint(hue),&bowLaserAtlasPending))bowLaserHue=hue;
@@ -10467,9 +10492,10 @@ void EndPair() {
             *p=false;
             if(!flushed){if(p==&interactionAtlasPending)interactionPaintValid=false;else if(p==&companionAtlasPending)companionPaintValid=false;else allyPaintValid=false;}
         }
-        for(auto* p:{&settingsAtlasPending,&bloodAtlasPending,&strainAtlasPending,&bowLaserAtlasPending,&noticeAtlasPending,&arcaneAtlasPending,&glyphAtlasPending,&chatAtlasPending,&collectionAtlasPending})if(*p) {
+        for(auto* p:{&settingsAtlasPending,&bloodAtlasPending,&strainAtlasPending,&bowLaserAtlasPending,&noticeAtlasPending,&arcaneAtlasPending,&glyphAtlasPending,&chatAtlasPending,&collectionAtlasPending,&identifyAtlasPending})if(*p) {
             *p=false;
-            if(p==&chatAtlasPending)chatImageReady=flushed;else if(p==&settingsAtlasPending)settingsImageReady=flushed;else if(p==&bloodAtlasPending)bloodImageReady=flushed;
+            if(p==&identifyAtlasPending){identifyImageReady=flushed;if(!flushed)identifyArt=identifyTried=0;}
+            else if(p==&chatAtlasPending)chatImageReady=flushed;else if(p==&settingsAtlasPending)settingsImageReady=flushed;else if(p==&bloodAtlasPending)bloodImageReady=flushed;
             else if(p==&strainAtlasPending)strainImageReady=flushed;else if(p==&bowLaserAtlasPending)bowLaserImageReady=flushed;
             else if(p==&arcaneAtlasPending)arcaneImageReady=flushed;else if(p==&glyphAtlasPending)glyphImageReady=flushed;
             else if(p==&collectionAtlasPending)collectionImageReady=flushed;else noticeImageReady=flushed;
@@ -10959,7 +10985,10 @@ void EndPair() {
         // The pointer needs the same finite-pose checks and normalization as
         // every other optional layer: one bad laser must not hide the menu.
         motionQuad(laser,beamPose,.003f,beamLength,At(panelatlas::Pointer,{{0,0},{64,32}}),pointerChain);
-        if(pointerHit||keyboardPointer)motionQuad(dot,dotPose,.018f,.018f,At(panelatlas::Pointer,{{0,32},{64,64}}),pointerChain);
+        // Identify waits for its target: the game's identify cursor in place of the dot, its hot spot on the point.
+        if(pointerHit&&!keyboardPointer&&identifyShown&&identifyImageReady&&sharedChain)
+            motionQuad(dot,dotPose,identifycursor::QuadMetres,identifycursor::QuadMetres,Rect(panelatlas::Cursor),sharedChain);
+        else if(pointerHit||keyboardPointer)motionQuad(dot,dotPose,.018f,.018f,At(panelatlas::Pointer,{{0,32},{64,64}}),pointerChain);
     }
     // Head-locked blood: VIEW space, with a bounded angular size so large render
     // frusta cannot push the rim out of sight. It goes directly above
@@ -11952,6 +11981,7 @@ void Shutdown(bool preserveResolution) {
     if(teleportShown){telegraph::Current().ClearSkill(telegraph::TeleportMark);teleportShown=false;}
     spellTrigger=0;for(auto& e:spellFree)e.Reset();spellFreeAt=-1;spellGripSince=-1;spellGripCast=false;spellGripsArmed.store(false);spellGate.Reset();
     bowLaserHue=-1;bowLaserAtlasPending=bowLaserImageReady=false;
+    identifyArt=0;identifyTried=0;identifyAtlasPending=identifyImageReady=identifyShown=false;
     noticeWatch={};noticeCards.Clear();noticeCard={};noticePaintRequest=noticeRequestedSequence=noticePaintedSequence=0;noticeAtlasPending=noticeImageReady=false;
     heartStream.Stop();heartPlaying=false;heartLevel.Reset();heartAt=0;heartHush.Reset();heartHealth=-1;
     guardStrain.Reset();strainOutput={};strainPaintKey=~0ull;strainPaintSession=0;strainPaintAt=0;strainAtlasPending=strainImageReady=strainSlotReported=false;
