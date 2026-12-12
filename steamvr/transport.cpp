@@ -1099,6 +1099,11 @@ std::atomic<unsigned> heldClankArms{3};   // the controllers it is felt in: bit 
 XrSwapchain gameplayChain=XR_NULL_HANDLE;
 std::mutex sewerPromptMutex;
 sewerprompt::Target sewerPrompt;
+// The NPC talked to (npc_menu_clearance.h): its menu, placed nearer than its body, is brought in
+// front of it about the eyes it was placed from. 1: as placed.
+std::mutex npcTargetMutex;
+npcmenu::Npc npcTarget;
+float npcMenuPull=1;math::Vec npcMenuEyes{};math::Quat npcMenuLook{0,0,0,1};bool npcMenuChecked=true;
 XrPosef palettePose{};
 // Latched together by MotionPointer: the visible menu, hit box and map inset share the same size.
 float paletteWidth=.45f,paletteHeight=.45f;
@@ -3017,7 +3022,17 @@ bool FocusGameForUi() {
 }
 // Where the native menus are: the journal's book, the leather in the left hand, or the room workspace.
 bool SurfacePlaced(){return journalMode?journalPlacement.Placed():leatherMode?leatherHolder.Placed():workspacePlaced;}
+// An NPC's conversation brought in front of the NPC (npc_menu_clearance.h); not the opaque trade or
+// gamble windows opened from it, which stand at the menu distance.
+bool NpcMenuPulled(){return npcMenuPull<1&&spatialMode&&!journalMode&&!leatherMode&&!opaqueMenuMode&&!campfirePointer.load();}
+panels::Size PlacedSurfaceSize();
 panels::Size UiSurfaceSize() {
+    auto size=PlacedSurfaceSize();
+    if(NpcMenuPulled()){size.width*=npcMenuPull;size.height*=npcMenuPull;}
+    return size;
+}
+// The surface's size where it was placed, before an NPC's menu is brought nearer.
+panels::Size PlacedSurfaceSize() {
     // The handheld journal keeps its book size; native workspaces fit in both axes.
     if(journalMode)return {uiSize,uiSize*(uiCrop[2]>0?float(uiCrop[3])/uiCrop[2]:1.3f)};
     // On the leather: its 16:9 menu band (the canvas is cropped to that band, CopyUi).
@@ -3031,7 +3046,7 @@ panels::Size UiSurfaceSize() {
 XrPosef UiSurfacePose() {
     auto pose=uiPose;
     if(upperBandMenuMode&&!journalMode&&!leatherMode) {
-        const auto p=V(pose.position)+math::Rotate(Q(pose.orientation),{0,panels::UpperBandOffset(UiSurfaceSize()),0});
+        const auto p=V(pose.position)+math::Rotate(Q(pose.orientation),{0,panels::UpperBandOffset(PlacedSurfaceSize()),0});
         pose.position={p.x,p.y,p.z};
     } else if(gamestate::StashButtonsShown()&&!journalMode&&!leatherMode) {
         // The stash is the same tall inventory canvas the tabbed menu is: its window
@@ -3040,11 +3055,12 @@ XrPosef UiSurfacePose() {
         // SetStashScale, so the centring follows the window's own size. stash_drop
         // ([interaction], metres) nudges it further down on top of that; stash_distance
         // pushes the whole window further away (local -z is away from the eyes).
-        const float drop=-panels::UpperBandOffset(UiSurfaceSize())+stashDrop.load();
+        const float drop=-panels::UpperBandOffset(PlacedSurfaceSize())+stashDrop.load();
         const float back=stashDistance.load();
         const auto p=V(pose.position)+math::Rotate(Q(pose.orientation),{0,-drop,-back});
         pose.position={p.x,p.y,p.z};
     }
+    if(NpcMenuPulled()){const auto p=npcmenu::Nearer(npcMenuEyes,V(pose.position),npcMenuPull);pose.position={p.x,p.y,p.z};}
     return pose;
 }
 // The VR keyboard's layout and board this frame, as MenuPointer aims at it and the layer draws it,
@@ -8264,6 +8280,24 @@ void Input() {
     p.reserved[1]=inputEpoch;
     ++p.counter;++a.counter;
 }
+// The NPC's menu, once its surface is placed (the eyes and look it was placed from): when the NPC
+// stands nearer than it, it is brought in front of the NPC's body (npc_menu_clearance.h). Without
+// the NPC or a fresh view it stays as placed, as before.
+void PlaceNpcMenu() {
+    npcMenuPull=1;
+    npcmenu::Npc target;
+    {std::lock_guard lock(npcTargetMutex);target=npcTarget;}
+    const auto now=GetTickCount64();
+    const auto eyes=npcMenuEyes;
+    const bool spaceFresh=stageWorld.valid&&now>=stageWorld.at&&now-stageWorld.at<=1000;
+    math::Vec npc{};
+    if(!npcmenu::Fresh(target,gamestate::LocalPlayer(),now)||!spaceFresh||
+       !npcmenu::Room(target,stageWorld.origin,stageWorld.hero,stageWorld.base,stageWorld.upm,stageWorld.eyeHeight,npc))return;
+    const auto look=npcMenuLook;
+    const auto ahead=math::Rotate(math::Yaw(math::Heading(look)),{0,0,-1});
+    const float distance=math::Dot(V(uiPose.position)-eyes,ahead);
+    npcMenuPull=npcmenu::Pull(eyes,look,distance,PlacedSurfaceSize().width,npc);
+}
 void PlaceMainMenu() {
     if(!panels::CanAnchor(menuPlaced,render&&valid,state==XR_SESSION_STATE_FOCUSED,motionHeadTracked))return;
     if(cinemaMode) {   // straight ahead at eye height, upright, never moved by a grab's offset
@@ -8400,7 +8434,7 @@ bool Begin(bool pair=false) {
     const bool sheet=spatial&&!book&&leatherOn.load()&&gamestate::LeatherMenuOpen();
     const bool surfaceChanged=spatial!=spatialMode||book!=journalMode||sheet!=leatherMode;
     if(surfaceChanged) {
-        workspacePlaced=false;uiMissingFrames=0;std::fill_n(uiCrop,4,0);
+        workspacePlaced=false;uiMissingFrames=0;std::fill_n(uiCrop,4,0);npcMenuPull=1;
         if(book)journalPlacement.Open();
         if(sheet)leatherHolder.Open();
         if(sheet) {
@@ -8474,7 +8508,7 @@ bool Begin(bool pair=false) {
         }
         const int distancePreset=int(vrsettings::Read().values[settings::MenuDistance]);
         static int previousDistance=-1;
-        if(distancePreset!=previousDistance){workspacePlaced=menuPlaced=false;previousDistance=distancePreset;menuOffset={};}
+        if(distancePreset!=previousDistance){workspacePlaced=menuPlaced=false;previousDistance=distancePreset;menuOffset={};npcMenuPull=1;}
         if(spatialMode&&!journalMode&&!leatherMode&&panels::CanAnchor(workspacePlaced,render,state==XR_SESSION_STATE_FOCUSED,motionHeadTracked)) {
             uiBase=panels::AtEyeLevel(V(head.position),Q(head.orientation),panels::MenuDistance(distancePreset));
             if(campfirePointer.load()) {   // the campfire: low before you, between you and the heroes, tilted up to the eyes
@@ -8489,6 +8523,11 @@ bool Begin(bool pair=false) {
             }
             uiPose=Placed(uiBase,menuOffset);
             uiSize=panels::Width;workspacePlaced=true;
+            npcMenuEyes=V(head.position);npcMenuLook=Q(head.orientation);npcMenuPull=1;npcMenuChecked=false;
+        }
+        // The NPC's Talk / Trade menu on that surface (as it opens, or once speech gives way to it).
+        if(spatialMode&&workspacePlaced&&!npcMenuChecked&&npcChoicesMode&&!journalMode&&!leatherMode&&!campfirePointer.load()) {
+            npcMenuChecked=true;PlaceNpcMenu();
         }
         if(panelMode)PlaceMainMenu();
     }
@@ -10175,6 +10214,9 @@ void CampfireBurst(){fireBursts.fetch_add(1);}
 bool VrGameplay(uint64_t now) {const auto at=vrGameplayAt.load();return at&&now>=at&&now-at<=1500;}
 void PublishSewerPrompt(const sewerprompt::Target& target) {
     std::lock_guard lock(sewerPromptMutex);sewerPrompt=target;
+}
+void PublishNpcTarget(const npcmenu::Npc& target) {
+    std::lock_guard lock(npcTargetMutex);npcTarget=target;
 }
 void ConfigureDeferredWait(bool on) {
     if(deferredWait.exchange(on)!=on)Say(on?"Frame OpenXR: GPU wait deferred until copy allocator reuse":"Frame OpenXR: conservative GPU wait before image release");

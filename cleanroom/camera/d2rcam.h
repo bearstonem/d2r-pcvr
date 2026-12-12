@@ -58,6 +58,10 @@ struct MonsterPlates {int names=1;uint32_t anchorsHidden=0,panelsHidden=0,panels
 MonsterPlates TakeMonsterPlates();
 // Trial: paint the monster health panel after current-eye tooltip updates.
 void SetMonsterDrawOrder(bool on);
+// Called on the game's thread just before PanelManager draws the panels, in each eye's pass
+// (gamestate::KeepNpcBoxOnCanvas). Needs the draw slots SetMonsterDrawOrder's trial puts in.
+using BeforePanelsFn=void(*)();
+void SetBeforePanels(BeforePanelsFn fn);
 // The game's TooltipsPanel left unpainted (the Collection page covers the stash and the mod
 // draws the tooltips over it). Any thread; the hook goes in with the camera's.
 void SetHideGameTooltips(bool on);
