@@ -196,6 +196,12 @@ int main(int argc,char** argv){
         const auto screen=cinema::ScreenSize(cinema::MovieBand(1536,1536,1536,864),6);
         Check(Near(screen.width,6)&&Near(screen.height,3.375),"a 16:9 film, 6 x 3.375 m");
     }
+    {   // The film's edges: a few texels in on every side, never more than a sliver.
+        auto c=cinema::Inset({0,0,1536,864},cinema::EdgeTexels);
+        Check(c.x==2&&c.y==2&&c.w==1532&&c.h==860,"two texels off each edge");
+        c=cinema::Inset({0,0,6,6},2);Check(c.w==6&&c.h==6,"too small to trim: left whole");
+        Check(cinema::EdgeTexels*2*100<864,"under half a percent of the film");
+    }
     {   // The curved screen.
         Check(cinema::Screen{}.curved&&cinema::Clamped(5,6).curved,"curved by default");
         const auto c=cinema::Curved({6,3.375f},5);
@@ -235,6 +241,10 @@ int main(int argc,char** argv){
         Has(transport,"transport.cpp","cylinder.radius=curve.radius;cylinder.centralAngle=curve.angle;cylinder.aspectRatio=curve.aspect;","the curved screen is a cylinder layer");
         Has(transport,"transport.cpp","else if(l&&l->type==XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR) {","the cylinder keeps the eyes' steady place");
         Has(transport,"transport.cpp","pointerHit=cinema::IntersectCurve(","the laser hits the curve, not the flat quad's plane");
+        Has(transport,"transport.cpp","if(cinemaMode&&gameSwapchain==swap&&session&&!failed){capturedAtPresent=true;Capture(rq,swap);}","the film taken before ReShade's effects and overlay");
+        Has(transport,"transport.cpp","if(capturedAtPresent)capturedAtPresent=false;","and not taken again after them");
+        Has(transport,"transport.cpp","const auto band=cinema::Inset(cinema::MovieBand(width,height,window.w,window.h),cinema::EdgeTexels);","the edge texels left off");
+        Has(transport,"transport.cpp","if(cinemaMode&&!spatialMode&&layer&&count) {","nothing but the film (and the laser on it) while one plays");
         Has(transport,"transport.cpp","menuPose=PanelPose(menuBase);menuPlaced=true;","placed once, world-locked, at its own distance (not the menus' grab limits)");
     }
     std::puts("cinema-screen-test: ok");

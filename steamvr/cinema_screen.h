@@ -128,6 +128,14 @@ inline Screen Clamped(float distance,float width) {
     const auto keep=[](float v,float fallback,float lo,float hi){return std::isfinite(v)?std::clamp(v,lo,hi):fallback;};
     return {keep(distance,5.f,1.f,20.f),keep(width,6.f,.5f,48.f),true};
 }
+// The film's edge texels are left off the screen: the runtime filters across the picture's edge, and the rows
+// under the band are whatever the frame held there, so a light fringe showed round the film (owner 2026-12-12:
+// "white artifacts on edges ... like some antialiasing"). A few texels of a 864-row or larger band: unseen.
+constexpr uint32_t EdgeTexels=2;
+inline Crop Inset(Crop c,uint32_t by) {
+    if(c.w<=4*by||c.h<=4*by)return c;
+    return {c.x+by,c.y+by,c.w-2*by,c.h-2*by};
+}
 struct Size { float width=0,height=0; };
 // The screen's size in metres: the band's own shape at the width asked for.
 inline Size ScreenSize(Crop band,float width) {

@@ -1572,6 +1572,7 @@ std::atomic<float> cinemaDistance{5.f},cinemaWidth{6.f};   // SetCinemaScreen (c
 std::atomic<bool> cinemaCurved{true};                       // [cinema] curved: the screen a part of a cylinder round you
 bool cylinderExtension=false;                               // XR_KHR_composition_layer_cylinder enabled on this instance
 XrPosef cinemaCenter{};                                     // the curved screen's axis: the eyes where it was placed, upright
+bool capturedAtPresent=false;                               // this frame taken in Prepare (a cinematic), not AfterEffects
 // The curved screen is shown: asked for, the runtime has cylinder layers, and not under Wine (its layer
 // converter sizes every element from the first layer's type; kept to the layers it is known to take).
 bool CinemaCurved(){return cinemaMode&&cinemaCurved.load()&&cylinderExtension&&!wineOpenXR;}
@@ -1609,7 +1610,7 @@ FlatSurface FlatPanel() {
         // The size the film is fitted into, top left: the interface's band of the live VR source once fitted
         // (panel_input.cpp; the window itself with no VR source applied), else the window's own size.
         const auto window=resolution::MovieFitted()?resolution::MovieCanvas():resolution::WindowClient();
-        const auto band=cinema::MovieBand(width,height,window.w,window.h);
+        const auto band=cinema::Inset(cinema::MovieBand(width,height,window.w,window.h),cinema::EdgeTexels);
         const auto screen=cinema::ScreenSize(band,cinemaWidth.load());
         return {{screen.width,screen.height},{{int32_t(band.x),int32_t(band.y)},{int32_t(band.w),int32_t(band.h)}},band};
     }
@@ -10110,6 +10111,11 @@ void Prepare(reshade::api::command_queue* rq,reshade::api::swapchain* swap,const
     }
     if(gameSwapchain==swap&&session&&running)resolution::Update(static_cast<HWND>(swap->get_hwnd()),!failed,
         recommendedResolution,maximumResolution,{width,height},int(vrsettings::Read().values[settings::RenderResolution]));
+    // A cinematic: the frame is taken here, before ReShade's effects and its overlay are drawn on it (owner
+    // 2026-12-12: ReShade's labels over the film, light fringes at its edges). The film needs none of the
+    // effects (no sky or fog while one plays); AfterEffects then leaves this frame alone.
+    if(gameSwapchain==swap)capturedAtPresent=false;
+    if(cinemaMode&&gameSwapchain==swap&&session&&!failed){capturedAtPresent=true;Capture(rq,swap);}
 }
 void AfterEffects(reshade::api::effect_runtime* rt) {
     // ReShade's 'present' event is BEFORE its effects. Capture at its later
@@ -10141,7 +10147,8 @@ void AfterEffects(reshade::api::effect_runtime* rt) {
                 std::snprintf(line,sizeof line,"Frame capture: %s; pose %.4f %.4f %.4f; FOV %.5f %.5f %.5f %.5f",name,v.pose.position.x,v.pose.position.y,v.pose.position.z,v.fov.angleLeft,v.fov.angleRight,v.fov.angleUp,v.fov.angleDown);Say(line);
             }
         }
-        Capture(rt->get_command_queue(),gameSwapchain);
+        if(capturedAtPresent)capturedAtPresent=false;   // a cinematic's frame, taken before ReShade drew on it (Prepare)
+        else Capture(rt->get_command_queue(),gameSwapchain);
     }
 }
 void DestroySwap(reshade::api::swapchain* swap,bool resize) {
@@ -11147,6 +11154,17 @@ void EndPair() {
                 l.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;}});   // premultiplied (SetupStatic)
         if(count>before&&floatMapAnchor)
             for(uint32_t i=0;i<before;++i)if(layers[i]==floatMapAnchor){std::rotate(layers.data()+i+1,layers.data()+before,layers.data()+count);break;}
+    }
+    // A cinematic: the film on black and nothing else - no notices, captions, wrist or hand pictures over it;
+    // only the laser while it points at the screen, and VR Settings if opened.
+    if(cinemaMode&&!spatialMode&&layer&&count) {
+        uint32_t kept=0;
+        for(uint32_t i=0;i<count;++i) {
+            const auto* l=layers[i];
+            if(l==layer||l==reinterpret_cast<const XrCompositionLayerBaseHeader*>(&laser)||l==reinterpret_cast<const XrCompositionLayerBaseHeader*>(&dot)||
+               (settingsModel.open&&l==reinterpret_cast<const XrCompositionLayerBaseHeader*>(&settingsPanel)))layers[kept++]=l;
+        }
+        count=kept;
     }
     XrCompositionLayerQuad winePadding{XR_TYPE_COMPOSITION_LAYER_QUAD};
     if(padQuads&&composition::PrependQuadPadding(layers.data(),count,capacity,winePadding,headSpace,pointerChain,{panelatlas::Pointer.x,panelatlas::Pointer.y+32})) {
