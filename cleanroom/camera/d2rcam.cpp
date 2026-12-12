@@ -93,6 +93,7 @@ std::atomic<bool> g_waitForLabel{false},g_labelSeen{false};
 struct LabelAnchor {LabelAnchor* previous=nullptr;void* cam=nullptr;uint32_t count=0;float first[3]{},last[3]{};};
 thread_local LabelAnchor* t_labelAnchor=nullptr;
 std::atomic<bool> g_monsterDrawOrder{false};
+std::atomic<BeforePanelsFn> g_beforePanels{nullptr};   // SetBeforePanels
 #ifdef D2RVR_NATIVE_OPENXR
 using WidgetDrawFn=void(__fastcall*)(void* widget);
 WidgetDrawFn g_drawPanelManager=nullptr,g_drawMonsterHealth=nullptr;
@@ -595,6 +596,7 @@ void __fastcall DrawMonsterHealth(void* widget) {
 }
 void __fastcall DrawPanelManager(void* widget) {
     if(t_stereoUiEye==1&&framevr::SpatialMenu())return; // one native UI update for the shared journal texture
+    if(t_stereoUiEye>=0)if(const BeforePanelsFn before=g_beforePanels.load(std::memory_order_relaxed))before();
     const Frame& f=Current();
     if(!g_monsterDrawOrder.load(std::memory_order_relaxed)||t_stereoUiEye<0||
        !f.ourView||!f.ourProj||t_deferredHealth) {
@@ -862,6 +864,7 @@ MonsterPlates TakeMonsterPlates(){
     return p;
 }
 void SetMonsterDrawOrder(bool on){g_monsterDrawOrder.store(on);}
+void SetBeforePanels(BeforePanelsFn fn){g_beforePanels.store(fn);}
 void SetHideGameTooltips(bool on){g_hideTooltips.store(on,std::memory_order_relaxed);}
 void SetStereoUiEye(int eye){
 #ifdef D2RVR_NATIVE_OPENXR

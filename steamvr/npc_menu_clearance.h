@@ -60,12 +60,14 @@ inline float Pull(math::Vec head,math::Quat look,float distance,float width,math
 // A point of the panel placed about `eyes`, brought nearer by `pull`.
 inline math::Vec Nearer(math::Vec eyes,math::Vec point,float pull) {return eyes+(point-eyes)*pull;}
 
-// The Talk / Trade box itself (NpcDialogPanel, laid out in the 3840-unit-wide interface band): the
-// game pins it near the right edge of the eye's interface (x 3290 of 3840 in every open of one
-// session, wherever the NPC stood), sized for its rectangle, but draws its frame and its longest
-// line ("Reset Stat/Skill Point") wider than that in the VR canvas: the right side ran past the
-// canvas and was never drawn (owner, 2026-12-11/12, Akara). It is moved to the band's middle, kept
-// at its height: the panel is placed where you face as it opens, which is at the NPC.
-inline constexpr int32_t BandWidth=3840;
+// The Talk / Trade box itself (NpcDialogPanel, laid out in the 3840x2160 interface band): the game
+// pins it near the band's right edge (x 3413 of 3840 for Akara's 494-wide box) and puts it back
+// there on every frame, so its right side ran past the VR canvas and was never drawn (owner,
+// 2026-12-11/12). Before each draw it goes to the band's middle and wholly inside the band's height:
+// the panel is placed where you face as it opens, which is at the NPC.
+inline constexpr int32_t BandWidth=3840,BandHeight=2160;
 inline int32_t CentredX(int32_t width) {return width>0&&width<BandWidth?(BandWidth-width)/2:0;}
+inline int32_t InsideY(int32_t y,int32_t height) {
+    return height<=0||height>=BandHeight?0:std::clamp(y,int32_t(0),BandHeight-height);
+}
 }

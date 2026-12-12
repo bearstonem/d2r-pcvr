@@ -58,5 +58,8 @@ int main(){
     // The box in the band's middle: the log's 494-wide box (drawn up to ~1.4x that) fits either side.
     Check(npcmenu::CentredX(494)==1673&&1673+494*14/10<npcmenu::BandWidth,"the Talk / Trade box goes to the middle, clear of both edges");
     Check(npcmenu::CentredX(0)==0&&npcmenu::CentredX(5000)==0,"no width, or wider than the band: the left edge");
+    Check(npcmenu::InsideY(740,283)==740&&npcmenu::InsideY(2000,283)==2160-283&&npcmenu::InsideY(-40,283)==0,
+        "the box keeps its height when inside the band, and is brought inside when not");
+    Check(npcmenu::InsideY(500,0)==0&&npcmenu::InsideY(500,3000)==0,"no height, or taller than the band: the top");
     std::puts("npc-menu-clearance-test: ok");
 }
