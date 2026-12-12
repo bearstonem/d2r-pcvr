@@ -254,14 +254,21 @@ as it last saved them; change those in its Options > Video.
 
 VR Settings > Graphics > Frames > **Frame generation** (experimental, Off by default) runs
 [OFXR Bridge](https://github.com/tig3rmast3r/OFXR-Bridge) by tig3rmast3r
-(LGPL-3.0-or-later), an OpenXR API layer that adds a frame made by optical flow
+(GPL-3.0-or-later), an OpenXR API layer that adds a frame made by optical flow
 between two the game draws. On native Windows, Setup downloads its pinned
-0.2.1 release (build V116; the SHA-256 is in `install.py`) and installs the
-layer, its licenses, a layer manifest and `ofxr_bridge.ini` in
-`mods\D2R-PCVR\d2rloader\plugins\ofxr`. Its tray program is not installed and
-nothing is registered: while the setting is on, the mod adds that folder to
-`XR_API_LAYER_PATH` for its own process and names the layer in
-`xrCreateInstance` (`steamvr/frame_generation.h`). Turning it on or off takes a
+0.4.0 release (build v1185; the SHA-256 is in `install.py`) and installs the
+layer's folder (the layer and the DLLs it loads), its licenses, a layer manifest
+and `ofxr_bridge.ini` in `mods\D2R-PCVR\d2rloader\plugins\ofxr`. Its tray program
+is not installed and nothing is registered: while the setting is on, the mod
+adds that folder to `XR_API_LAYER_PATH` for its own process and names the layer
+in `xrCreateInstance` (`steamvr/frame_generation.h`). Before that it writes the
+layer's own settings into `plugins\ofxr\profile` and points the layer there
+(`OFXR_BRIDGE_PROFILE_DIR`): its default pacing (Independent; on SteamVR two
+swapchains of its own per eye, and the panels go through it), optical flow at
+2X with the backend, quality and scale chosen here, and its meter off.
+`[render] frame_generation_bridge_log=1` turns its own flight log on (written
+beside the layer). Its own keys (F10 menu, F6 FPS counter) stay; a change made
+in its menu lasts the session. Turning it on or off takes a
 restart; Off while it is loaded asks it to step aside at once. FidelityFX runs
 on any graphics card; NVIDIA uses the optical flow hardware of RTX and GTX 1660
 cards, with its quality (Slow, Medium, Fast) and scale (100%, 75%, 50%) as
