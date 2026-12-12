@@ -1,6 +1,7 @@
 #include "hit_indicator.h"
 #include <cstdio>
 #include <cstdlib>
+#include <algorithm>
 using namespace framevr;
 using namespace framevr::hitdir;
 static void Check(bool b,const char* label){if(!b){std::fprintf(stderr,"FAIL: %s\n",label);std::exit(1);}}
@@ -44,7 +45,7 @@ static void CheckShownAndPlace() {
     const auto tip=math::Rotate(diag.orientation,{0,1,0});
     Check(diag.position.x>0&&diag.position.y<0&&tip.x>0&&tip.y<0,"from behind on the right: low right, pointing there");
     const float off=std::atan2(std::hypot(r.position.x,r.position.y),Distance);
-    Check(off>.3f&&off<.45f,"the ring sits well inside a headset's view");
+    Check(off>.35f&&off<.5f,"the ring sits well inside a headset's view");
 }
 static void CheckFade() {
     Check(Strength(0)==1&&Strength(uint64_t(HoldSeconds*1000))==1,"full strength while it holds");
@@ -74,31 +75,36 @@ static void CheckBoard() {
     board.Note(5,false,3,3,2000);board.Clear();
     Check(board.Live(2000,live)==0,"cleared on a new session");
 }
-static void CheckStrip() {
-    constexpr int gap=8;
-    const auto strip=PaintStrip(gap);
-    const int width=StripWidth(gap);
-    Check(strip.size()==size_t(width)*CellHeight*4,"the strip is Steps cells and their gaps");
-    auto px=[&](int step,int x,int y){return &strip[(size_t(y)*width+step*(CellWidth+gap)+x)*4];};
-    // The tip near the top centre is blood red and solid; the corners are clear.
-    const auto* tip=px(0,CellWidth/2,10);
-    Check(tip[3]>240&&tip[0]>180&&tip[1]<60&&tip[2]<60,"the tip is solid blood red");
-    const auto* shaft=px(0,CellWidth/2,64);
-    Check(shaft[3]>200&&shaft[0]>shaft[2]+40,"the shaft is bronze and solid");
-    Check(px(0,0,64)[3]==0&&px(0,CellWidth-1,64)[3]==0&&px(0,0,0)[3]==0,"beside the shaft and in the corners it is clear");
-    // A dark rim just beside the shaft.
-    const auto* rim=px(0,CellWidth/2-3,64);
-    Check(rim[3]>60&&rim[0]<60,"a dark rim outlines the arrow");
-    // Premultiplied: no colour brighter than its alpha.
+static void CheckGlow() {
+    using namespace framevr::hitdir::art;
+    const auto full=PaintCell(0);
+    Check(full.size()==size_t(CellWidth)*CellHeight*4,"a picture is one cell");
+    auto px=[](const std::vector<uint8_t>& c,int x,int y){return &c[(size_t(y)*CellWidth+x)*4];};
+    const int crest=int(BandY);
+    const auto* mid=px(full,CellWidth/2,crest);
+    Check(mid[3]>150&&mid[0]>150&&mid[1]<40&&mid[2]<40,"the middle of the band is a strong red");
+    Check(px(full,CellWidth/2,crest)[3]>px(full,CellWidth/2-30,crest)[3],"it fades toward the ends of the segment");
+    Check(px(full,CellWidth/2,crest)[3]>px(full,CellWidth/2,crest-14)[3]&&px(full,CellWidth/2,crest)[3]>px(full,CellWidth/2,crest+14)[3],
+          "it fades inward and outward from the ring");
+    // Soft, no hard edge: neighbouring texels never jump by much.
+    int jump=0;
+    for(int y=0;y<CellHeight;++y)for(int x=1;x<CellWidth;++x)jump=std::max(jump,std::abs(int(px(full,x,y)[3])-int(px(full,x-1,y)[3])));
+    for(int y=1;y<CellHeight;++y)for(int x=0;x<CellWidth;++x)jump=std::max(jump,std::abs(int(px(full,x,y)[3])-int(px(full,x,y-1)[3])));
+    Check(jump<=26,"the glow is blurred, with no hard edge");
+    bool clearRim=true;
+    for(int x=0;x<CellWidth;++x)clearRim=clearRim&&px(full,x,0)[3]==0&&px(full,x,CellHeight-1)[3]==0;
+    for(int y=0;y<CellHeight;++y)clearRim=clearRim&&px(full,0,y)[3]==0&&px(full,CellWidth-1,y)[3]==0;
+    Check(clearRim,"the picture's border is clear, so the quad shows no seam");
+    // The band bends with the ring: at the segment's ends it sits lower (inward) than at its middle.
+    auto peakRow=[&](int x){int best=0,at=0;for(int y=0;y<CellHeight;++y)if(px(full,x,y)[3]>best){best=px(full,x,y)[3];at=y;}return at;};
+    Check(peakRow(CellWidth/2-36)>peakRow(CellWidth/2),"the band curves with the ring");
     bool premultiplied=true;
-    for(size_t i=0;i<strip.size();i+=4)premultiplied=premultiplied&&strip[i]<=strip[i+3]&&strip[i+1]<=strip[i+3]&&strip[i+2]<=strip[i+3];
-    Check(premultiplied,"the strip is premultiplied");
-    // Each later picture is fainter; the gaps between them stay clear.
-    for(int s=1;s<Steps;++s)Check(px(s,CellWidth/2,10)[3]<px(s-1,CellWidth/2,10)[3],"each picture fainter than the one before");
-    for(int y=0;y<CellHeight;++y)for(int x=CellWidth;x<CellWidth+gap;++x)Check(strip[(size_t(y)*width+x)*4+3]==0,"the gap is clear");
+    for(size_t i=0;i<full.size();i+=4)premultiplied=premultiplied&&full[i]<=full[i+3]&&full[i+1]<=full[i+3]&&full[i+2]<=full[i+3];
+    Check(premultiplied,"the picture is premultiplied");
+    for(int s=1;s<Steps;++s)Check(px(PaintCell(s),CellWidth/2,crest)[3]<px(PaintCell(s-1),CellWidth/2,crest)[3],"each picture fainter than the one before");
 }
 int main() {
-    CheckBearing();CheckShownAndPlace();CheckFade();CheckBoard();CheckStrip();
+    CheckBearing();CheckShownAndPlace();CheckFade();CheckBoard();CheckGlow();
     std::puts("hit indicator: ok");
     return 0;
 }

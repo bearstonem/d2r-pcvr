@@ -12,25 +12,25 @@
 //
 // When a monster or its missile takes life from the local player (vr/combat.cpp, the game's own damage
 // application and its life write), the attacker's grid position against the player's is kept for a moment.
-// Each frame that way is turned into the head's frame, and an arrow is shown on a ring round the centre of
-// the view, pointing toward the attacker: straight up for ahead, right for the right, straight down for
-// behind. It follows the head while it lasts, so turning toward the attacker moves it up, and once the
-// attacker is in plain view ahead it goes. It shows at full strength, holds, then fades out.
+// Each frame that way is turned into the head's frame, and a soft red glow is shown on a ring round the centre
+// of the view, on the attacker's side: at the top for ahead, the right for the right, the bottom for behind (the
+// damage-direction glow of shooters; owner, 2026-12-12: "a red blurred triangle would be nice ... something that
+// just maps to the enemy position"). It follows the head while it lasts, so turning toward the attacker moves it
+// up, and once the attacker is in plain view ahead it goes. It shows at full strength, holds, then fades out.
 //
-// The arrow is the mod's own nocked-arrow guide (transport.cpp PaintGameplay: the same head, shaft and
-// fletching), half size and dyed blood red, with a dark rim so it reads over bright floors. It is painted
-// once into the static atlas at a few strengths (Steps) of one size, so a fading arrow only moves between
-// pictures of one size at one place (layer_slots.h). Value-only: nothing here reads game memory or OpenXR.
+// The glow is a blurred segment of the ring, painted here as a gradient (no art file): once into the static
+// atlas at a few strengths (Steps) of one size, so a fading glow only moves between pictures of one size at one
+// place (layer_slots.h). Value-only: nothing here reads game memory or OpenXR.
 namespace framevr::hitdir {
 inline constexpr float HoldSeconds=.45f,FadeSeconds=.65f;   // full strength, then fading out
-inline constexpr float FrontConeRadians=.61f;   // ~35 degrees either side of ahead: seen anyway, no arrow
+inline constexpr float FrontConeRadians=.61f;   // ~35 degrees either side of ahead: seen anyway, no glow
 inline constexpr float MinCells=.5f;            // attacker this near the player's own spot: no way to read
-inline constexpr int Slots=2;                   // arrows at once (the latest attackers)
-// On the view: a ring RingRadians out from the centre (narrower vertically: views are less tall than wide),
-// at Distance metres, each arrow Length x Width.
-inline constexpr float RingRadians=.38f,RingVertical=.8f,Distance=4.f,Length=.55f,Width=Length/4;
+inline constexpr int Slots=2;                   // glows at once (the latest attackers)
+// On the view: a ring RingRadians out from the centre (narrower vertically: views are less tall than wide), at
+// Distance metres; each glow a QuadWidth x QuadHeight quad on the ring, its picture's top outward.
+inline constexpr float RingRadians=.46f,RingVertical=.8f,Distance=4.f,QuadWidth=1.9f,QuadHeight=QuadWidth/2;
 // The pictures: Steps strengths, each CellWidth x CellHeight (a small copy class: layer_slots.h A).
-inline constexpr int CellWidth=32,CellHeight=128,Steps=6;
+inline constexpr int CellWidth=128,CellHeight=64,Steps=6;
 inline constexpr std::array<float,Steps> StepStrength{1.f,.8f,.6f,.42f,.26f,.13f};
 
 // One attacker's hit: the attacker's grid position less the player's, in grid cells (subtiles).
@@ -88,8 +88,8 @@ inline bool Bearing(math::Vec roomWay,math::Quat head,float& bearing) {
     return std::isfinite(bearing);
 }
 inline bool Shown(float bearing) {return std::isfinite(bearing)&&std::fabs(bearing)>=FrontConeRadians;}
-// Head-locked placement (view space: +x right, +y up, -z ahead): on the ring at the bearing, the arrow's
-// tip (+y of its picture) pointing outward toward the attacker.
+// Head-locked placement (view space: +x right, +y up, -z ahead): on the ring at the bearing, the glow's
+// outer edge (+y of its picture) toward the attacker.
 struct Placement {math::Vec position{};math::Quat orientation{0,0,0,1};};
 inline Placement Place(float bearing) {
     const float r=Distance*std::tan(RingRadians),s=std::sin(bearing),c=std::cos(bearing);
@@ -97,83 +97,44 @@ inline Placement Place(float bearing) {
     return {{r*s,r*c*RingVertical,-Distance},{0,0,std::sin(-bearing*.5f),std::cos(-bearing*.5f)}};
 }
 
-// The arrow guide's shape (PaintGameplay: its 64 x 256 region, tip up), in that region's pixels.
+// The glow: a band along the ring (its curve as the quad shows it: the ring's radius in cell texels), brightest
+// on the ring and at the middle of the segment, fading softly inward, a little faster outward, and to both ends.
 namespace art {
-struct P {float x,y;};
-inline constexpr std::array<P,3> Tip{{{32,3},{50,35},{14,35}}};
-inline constexpr std::array<P,4> FeatherLeft{{{28,207},{8,229},{8,249},{30,232}}};
-inline constexpr std::array<P,4> FeatherRight{{{36,207},{56,229},{56,249},{34,232}}};
-inline constexpr float ShaftLeft=28,ShaftRight=36,ShaftTop=27,ShaftBottom=237;
-inline constexpr float GuideWidth=64,GuideHeight=256;
-// Inside a convex polygon (either winding).
-template<size_t N> bool Inside(const std::array<P,N>& poly,float x,float y) {
-    int sign=0;
-    for(size_t i=0;i<N;++i) {
-        const auto a=poly[i],b=poly[(i+1)%N];
-        const float cross=(b.x-a.x)*(y-a.y)-(b.y-a.y)*(x-a.x);
-        if(cross==0)continue;
-        const int s=cross>0?1:-1;
-        if(sign&&s!=sign)return false;
-        sign=s;
-    }
-    return true;
-}
-enum class Part:uint8_t {None,Tip,Shaft,Feather};
-inline Part At(float x,float y) {
-    if(Inside(Tip,x,y))return Part::Tip;
-    if(Inside(FeatherLeft,x,y)||Inside(FeatherRight,x,y))return Part::Feather;
-    if(x>=ShaftLeft&&x<=ShaftRight&&y>=ShaftTop&&y<=ShaftBottom)return Part::Shaft;
-    return Part::None;
-}
-// Blood red head and fletching, the guide's bronze shaft darkened, a near-black rim.
+inline constexpr float TexelsPerMetre=CellWidth/QuadWidth;
+inline constexpr float BandY=CellHeight*.55f;                   // the ring's crest, from the picture's top
+inline constexpr float InnerSoft=11.f,OuterSoft=6.f;            // texels: the band's blur inward / outward
+inline constexpr float HalfAngle=.20f;                          // radians: the blur along the ring
+inline constexpr float Peak=.8f;                                // the strongest opacity
 struct Rgb {float r,g,b;};
-inline constexpr Rgb TipColor{214,38,26},FeatherColor{150,22,16},ShaftColor{170,128,70},RimColor{14,6,4};
-inline constexpr float RimStrength=.75f;
+inline constexpr Rgb Core{205,18,10},Edge{120,0,0};             // blood red, darker where thin
+// Opacity 0..1 of the glow at a texel centre (x, y from the picture's top left).
+inline float Glow(float x,float y) {
+    const float RingTexels=Distance*std::tan(RingRadians)*TexelsPerMetre;   // the ring's radius as the quad shows it
+    const float cx=CellWidth*.5f,cy=BandY+RingTexels;           // the ring's centre, below the picture
+    const float dx=x-cx,dy=cy-y,r=std::hypot(dx,dy);
+    const float angle=std::atan2(dx,dy);
+    const float off=r-RingTexels,soft=off<0?InnerSoft:OuterSoft;
+    const float radial=std::exp(-(off*off)/(2*soft*soft)),along=std::exp(-(angle*angle)/(2*HalfAngle*HalfAngle));
+    // Clear at the picture's edges, so no seam shows where the quad ends.
+    const float ex=(std::min(x,CellWidth-x)-1)/6.f,ey=(std::min(y,CellHeight-y)-1)/6.f;
+    return Peak*radial*along*std::clamp(std::min(ex,ey),0.f,1.f);
 }
-// The strip: Steps cells side by side, Gap texels apart, CellWidth x CellHeight each, premultiplied RGBA
-// (blend with source alpha, not unpremultiplied). Width StripWidth(gap), height CellHeight.
-inline constexpr int StripWidth(int gap){return Steps*CellWidth+(Steps-1)*gap;}
-inline std::vector<uint8_t> PaintStrip(int gap) {
+}
+// One picture at StepStrength[step], CellWidth x CellHeight, premultiplied RGBA (blend with source alpha, not
+// unpremultiplied).
+inline std::vector<uint8_t> PaintCell(int step) {
     using namespace art;
-    constexpr int SS=4;   // samples per texel edge
-    const float sx=GuideWidth/CellWidth,sy=GuideHeight/CellHeight;
-    // Coverage of each part and the rim (the shape grown by about a texel) at full strength.
-    std::vector<float> rgb(size_t(CellWidth)*CellHeight*3),alpha(size_t(CellWidth)*CellHeight);
+    std::vector<uint8_t> cell(size_t(CellWidth)*CellHeight*4,0);
+    const float k=step>=0&&step<Steps?StepStrength[size_t(step)]:0.f;
     for(int y=0;y<CellHeight;++y)for(int x=0;x<CellWidth;++x) {
-        float r=0,g=0,b=0,shape=0,rim=0;
-        for(int j=0;j<SS;++j)for(int i=0;i<SS;++i) {
-            const float gx=(x+(i+.5f)/SS)*sx,gy=(y+(j+.5f)/SS)*sy;
-            const Part part=At(gx,gy);
-            if(part!=Part::None) {
-                const Rgb c=part==Part::Tip?TipColor:part==Part::Feather?FeatherColor:ShaftColor;
-                r+=c.r;g+=c.g;b+=c.b;shape+=1;continue;
-            }
-            // The rim: any part within one cell texel of this sample.
-            bool beside=false;
-            for(int k=0;k<8&&!beside;++k) {
-                const float a=float(k)*.78539816f;
-                beside=At(gx+std::cos(a)*sx,gy+std::sin(a)*sy)!=Part::None;
-            }
-            if(beside)rim+=1;
-        }
-        const float n=float(SS*SS),cover=shape/n,rimCover=rim/n*RimStrength;
-        const size_t at=size_t(y)*CellWidth+x;
-        // Premultiplied: the parts' colour (already weighted by coverage) over the rim's.
-        rgb[at*3]=r/n+RimColor.r*rimCover;rgb[at*3+1]=g/n+RimColor.g*rimCover;rgb[at*3+2]=b/n+RimColor.b*rimCover;
-        alpha[at]=std::min(1.f,cover+rimCover);
+        constexpr int SS=2;float a=0;
+        for(int j=0;j<SS;++j)for(int i=0;i<SS;++i)a+=Glow(x+(i+.5f)/SS,y+(j+.5f)/SS);
+        a=std::clamp(a/(SS*SS)*k,0.f,1.f);
+        const float t=std::clamp(a/Peak,0.f,1.f);   // the core redder, the thin edge darker
+        const float r=Edge.r+(Core.r-Edge.r)*t,g=Edge.g+(Core.g-Edge.g)*t,b=Edge.b+(Core.b-Edge.b)*t;
+        auto* p=&cell[(size_t(y)*CellWidth+x)*4];
+        p[0]=uint8_t(r*a+.5f);p[1]=uint8_t(g*a+.5f);p[2]=uint8_t(b*a+.5f);p[3]=uint8_t(a*255.f+.5f);
     }
-    const int width=StripWidth(gap);
-    std::vector<uint8_t> strip(size_t(width)*CellHeight*4,0);
-    for(int step=0;step<Steps;++step) {
-        const float k=StepStrength[size_t(step)];
-        const int left=step*(CellWidth+gap);
-        for(int y=0;y<CellHeight;++y)for(int x=0;x<CellWidth;++x) {
-            const size_t from=size_t(y)*CellWidth+x;
-            auto* p=&strip[(size_t(y)*width+left+x)*4];
-            for(int c=0;c<3;++c)p[c]=uint8_t(std::clamp(rgb[from*3+c]*k+.5f,0.f,255.f));
-            p[3]=uint8_t(std::clamp(alpha[from]*255.f*k+.5f,0.f,255.f));
-        }
-    }
-    return strip;
+    return cell;
 }
 }

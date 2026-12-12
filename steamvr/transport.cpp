@@ -457,7 +457,7 @@ strain::Engine guardStrain;
 strain::Output strainOutput;
 std::mutex strainTuningMutex;strain::Tuning strainTuning;
 // Directional hit indicator (hit_indicator.h): the game thread notes each monster or missile that takes the
-// player's life (HitFrom); the frame shows an arrow toward each latest attacker, from the static atlas.
+// player's life (HitFrom); the frame shows a red glow toward each latest attacker, from the static atlas.
 std::mutex hitMutex;hitdir::Board hitBoard;
 std::atomic<bool> hitIndicatorOn{true};   // [hud] hit_indicator
 std::atomic<float> strainRecoverSeconds{1.5f};   // [gameplay] guard_strain_recover_ms; 0 = only lowering drains
@@ -2507,7 +2507,7 @@ bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uin
         kinds[i]=k;
     }
     int left=Assign(kinds.data(),int(count),places,placeOf.data());
-    // The last optionalTail pictures (the hit indicator's arrows) are the least: last in, so they take only a place
+    // The last optionalTail pictures (the hit indicator's glows) are the least: last in, so they take only a place
     // nothing before them wanted, and one with no place left is simply not shown, not counted as left out.
     for(uint32_t i=count-std::min(optionalTail,count);i<count;++i)if(placeOf[i]<0)--left;
     std::array<const XrCompositionLayerBaseHeader*,32> placed{};
@@ -2661,12 +2661,13 @@ std::vector<uint8_t> PaintGameplay() {
         rgba[4*i]=b[4*i+2];rgba[4*i+1]=b[4*i+1];rgba[4*i+2]=b[4*i];
         rgba[4*i+3]=(b[4*i]||b[4*i+1]||b[4*i+2])?255:0;
     }
-    {   // The hit indicator's arrows (hit_indicator.h), premultiplied, over the unused corner's dark fill.
+    {   // The hit indicator's glows (hit_indicator.h), premultiplied, over the unused corner's dark fill.
         using namespace panelatlas;
-        const auto strip=hitdir::PaintStrip(Gap);
-        const int width=hitdir::StripWidth(Gap);
-        for(int y=0;y<hitdir::CellHeight+Gap;++y)std::memset(&rgba[size_t(y)*1024*4],0,size_t(width+Gap)*4);
-        for(int y=0;y<hitdir::CellHeight;++y)std::memcpy(&rgba[(size_t(HitArrow(0).y+y)*1024+HitArrow(0).x)*4],&strip[size_t(y)*width*4],size_t(width)*4);
+        for(int y=0;y<HitGlow(hitdir::Steps-1).y+hitdir::CellHeight+Gap;++y)std::memset(&rgba[size_t(y)*1024*4],0,size_t(3*(hitdir::CellWidth+Gap))*4);
+        for(int step=0;step<hitdir::Steps;++step) {
+            const auto cell=hitdir::PaintCell(step);const auto r=HitGlow(step);
+            for(int y=0;y<r.h;++y)std::memcpy(&rgba[(size_t(r.y+y)*1024+r.x)*4],&cell[size_t(y)*r.w*4],size_t(r.w)*4);
+        }
     }
     SelectObject(dc,oldFont);DeleteObject(font);SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);
     return rgba;
@@ -11127,7 +11128,7 @@ void EndPair() {
         if(count>before&&floatMapAnchor)
             for(uint32_t i=0;i<before;++i)if(layers[i]==floatMapAnchor){std::rotate(layers.data()+i+1,layers.data()+before,layers.data()+count);break;}
     }
-    // Directional hit indicator (hit_indicator.h): an arrow on a ring round the view's centre toward each
+    // Directional hit indicator (hit_indicator.h): a soft red glow on a ring round the view's centre toward each
     // latest attacker, head-locked like the blood, while the stage-to-world frame is fresh. The way is turned
     // into the head's heading every frame, so it follows a turn and goes once the attacker is in view ahead.
     // Least of all the frame's pictures (owner, 2026-12-12: "if cant show it dont show it rather than pushing out
@@ -11149,8 +11150,8 @@ void EndPair() {
                 auto& q=hitQuads[size_t(i)];q={XR_TYPE_COMPOSITION_LAYER_QUAD};
                 q.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;   // premultiplied (PaintGameplay)
                 q.space=headSpace;q.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
-                q.pose=XrPose({place.position,place.orientation});q.size={hitdir::Width,hitdir::Length};
-                q.subImage.swapchain=gameplayChain;q.subImage.imageRect=Rect(panelatlas::HitArrow(step));
+                q.pose=XrPose({place.position,place.orientation});q.size={hitdir::QuadWidth,hitdir::QuadHeight};
+                q.subImage.swapchain=gameplayChain;q.subImage.imageRect=Rect(panelatlas::HitGlow(step));
                 layers[count++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);++hitShown;
             }
         }

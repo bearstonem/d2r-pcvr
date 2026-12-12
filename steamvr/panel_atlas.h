@@ -36,10 +36,10 @@ constexpr int Gap=8;
 // beside it.
 constexpr Region Gameplay{0,0,1024,1024};
 constexpr Region Pointer{Gameplay.w+Gap,0,64,96};
-// Inside the gameplay art's top left, which no quad showed (PaintGameplay): the hit indicator's arrow
-// (hit_indicator.h) at each of its strengths, side by side, clear of the sewer prompts at (512, 384).
-constexpr Region HitArrow(int step){return {Gameplay.x+step*(hitdir::CellWidth+Gap),Gameplay.y,hitdir::CellWidth,hitdir::CellHeight};}
-static_assert(hitdir::StripWidth(Gap)+Gap<=512&&hitdir::CellHeight+Gap<=384,"the hit arrows stay in the gameplay art's unused corner");
+// Inside the gameplay art's top left, which no quad showed (PaintGameplay): the hit indicator's glow
+// (hit_indicator.h) at each of its strengths, three to a row, clear of the sewer prompts at (512, 384).
+constexpr Region HitGlow(int step){return {Gameplay.x+(step%3)*(hitdir::CellWidth+Gap),Gameplay.y+(step/3)*(hitdir::CellHeight+Gap),hitdir::CellWidth,hitdir::CellHeight};}
+static_assert(3*(hitdir::CellWidth+Gap)<=512&&((hitdir::Steps+2)/3)*(hitdir::CellHeight+Gap)<=384,"the hit glows stay in the gameplay art's unused corner");
 constexpr Region Compass{0,Gameplay.h+Gap,compass::Width,compass::Height};
 constexpr Region Leather{0,Compass.y+Compass.h+Gap,1024,800};
 // Beside the leather: the tabbed menu's Advanced Stats button (stats_button.h), and lit
