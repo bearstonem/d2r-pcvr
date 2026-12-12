@@ -261,6 +261,11 @@ uint32_t HeldCollisionBlocks();
 void ImpactSurface(int hand,int surface,uint32_t flags=0);
 void ShieldGuardImpact(bool parry=false,float weight=1); // thread-safe; a physical block taps the left controller and strains the guard by weight (the attacker's rank; a parry does not)
 bool GuardBroken(); // thread-safe; guard strain is full (broken) this frame
+// Thread-safe (the game thread): a monster (or its missile, missile=true) took the local player's life. source:
+// its unit id; dx, dy: its grid position less the player's, in grid cells. Shows the hit indicator's arrow.
+void HitFrom(uint32_t source,bool missile,float dx,float dy);
+// [hud] hit_indicator (default 1): the directional hit indicator (hit_indicator.h); 0 hides it. Any thread.
+void ConfigureHitIndicator(bool on);
 void ShieldParryMiss(); // thread-safe; a parry swing that missed buzzes the left controller softly
 // Thread-safe, every guard tick: shield eligible (first person, shield, no menu) and raised.
 void ShieldGuardState(bool eligible,bool raised);

@@ -456,6 +456,11 @@ bool noticeAtlasPending=false,noticeImageReady=false;
 strain::Engine guardStrain;
 strain::Output strainOutput;
 std::mutex strainTuningMutex;strain::Tuning strainTuning;
+// Directional hit indicator (hit_indicator.h): the game thread notes each monster or missile that takes the
+// player's life (HitFrom); the frame shows an arrow toward each latest attacker, from the static atlas.
+std::mutex hitMutex;hitdir::Board hitBoard;
+std::atomic<bool> hitIndicatorOn{true};   // [hud] hit_indicator
+std::atomic<unsigned> hitsNoted{0},hitsMissile{0},hitsUnread{0},hitsShown{0};   // for the ten-second line
 std::atomic<float> strainRecoverSeconds{1.5f};   // [gameplay] guard_strain_recover_ms; 0 = only lowering drains
 std::atomic<unsigned> guardBlockEvents{0},guardParryEvents{0},guardBlockWeight{0}; // weight in 1/1000ths
 std::atomic<bool> guardBroken{false};   // the game thread's chip check
@@ -2653,6 +2658,13 @@ std::vector<uint8_t> PaintGameplay() {
     for(int i=0;i<1024*1024;++i) {
         rgba[4*i]=b[4*i+2];rgba[4*i+1]=b[4*i+1];rgba[4*i+2]=b[4*i];
         rgba[4*i+3]=(b[4*i]||b[4*i+1]||b[4*i+2])?255:0;
+    }
+    {   // The hit indicator's arrows (hit_indicator.h), premultiplied, over the unused corner's dark fill.
+        using namespace panelatlas;
+        const auto strip=hitdir::PaintStrip(Gap);
+        const int width=hitdir::StripWidth(Gap);
+        for(int y=0;y<hitdir::CellHeight+Gap;++y)std::memset(&rgba[size_t(y)*1024*4],0,size_t(width+Gap)*4);
+        for(int y=0;y<hitdir::CellHeight;++y)std::memcpy(&rgba[(size_t(HitArrow(0).y+y)*1024+HitArrow(0).x)*4],&strip[size_t(y)*width*4],size_t(width)*4);
     }
     SelectObject(dc,oldFont);DeleteObject(font);SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);
     return rgba;
@@ -11050,6 +11062,43 @@ void EndPair() {
             Say(line);failReportAt=now+2000;
         }
     }
+    // Directional hit indicator (hit_indicator.h): an arrow on a ring round the view's centre toward each
+    // latest attacker, head-locked like the blood, while the stage-to-world frame is fresh. The way is turned
+    // into the head's heading every frame, so it follows a turn and goes once the attacker is in view ahead.
+    std::array<XrCompositionLayerQuad,hitdir::Slots> hitQuads{};
+    {
+        const auto now=GetTickCount64();
+        std::array<hitdir::Hit,hitdir::Slots> live{};int n=0;
+        {std::lock_guard lock(hitMutex);n=hitBoard.Live(now,live);}
+        if(n&&hitIndicatorOn.load()&&gameplayChain&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!bodyCalibration.Active()&&headSpace&&
+           stageWorld.valid&&now>=stageWorld.at&&now-stageWorld.at<=250) {
+            for(int i=0;i<n&&count<contentLimit;++i) {
+                float bearing=0;
+                if(!hitdir::Bearing(hitdir::RoomWay(live[size_t(i)].dx,live[size_t(i)].dy,stageWorld.base),Q(head.orientation),bearing)||!hitdir::Shown(bearing))continue;
+                const int step=hitdir::Step(hitdir::Strength(now-live[size_t(i)].at));
+                if(step<0)continue;
+                const auto place=hitdir::Place(bearing);
+                auto& q=hitQuads[size_t(i)];q={XR_TYPE_COMPOSITION_LAYER_QUAD};
+                q.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;   // premultiplied (PaintGameplay)
+                q.space=headSpace;q.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
+                q.pose=XrPose({place.position,place.orientation});q.size={hitdir::Width,hitdir::Length};
+                q.subImage.swapchain=gameplayChain;q.subImage.imageRect=Rect(panelatlas::HitArrow(step));
+                layers[count++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);
+                static uint64_t shownAt[hitdir::Slots]{};   // one count per hit shown, not per frame
+                if(shownAt[size_t(i)]!=live[size_t(i)].at){shownAt[size_t(i)]=live[size_t(i)].at;hitsShown.fetch_add(1);}
+            }
+        }
+        static ULONGLONG hitReportAt=0;
+        if(now>=hitReportAt) {
+            const unsigned noted=hitsNoted.exchange(0),missile=hitsMissile.exchange(0),unread=hitsUnread.exchange(0),shown=hitsShown.exchange(0);
+            if(noted||unread) {
+                char line[240];std::snprintf(line,sizeof line,"Frame hit indicator: ten seconds: %u hits taken (%u from missiles), %u arrows shown (the rest from ahead), %u with the attacker on the player's spot (no way to show)%s",
+                    noted,missile,shown,unread,hitIndicatorOn.load()?"":" - [hud] hit_indicator is off");
+                Say(line);
+            }
+            hitReportAt=now+10000;
+        }
+    }
     // Floating map: the pulled copy is added last, only while a content slot is free, so a full layer budget drops only
     // the copy, never another layer; then it is moved back to its place just above floatMapAnchor (the wrist panels), so
     // the bow laser, skill cues, notices and HUD vitals still draw over it.
@@ -11602,6 +11651,13 @@ void ShieldGuardImpact(bool parry,float weight) {
     guardBlockEvents.fetch_add(1);
 }
 bool GuardBroken() {return guardBroken.load();}
+void HitFrom(uint32_t source,bool missile,float dx,float dy) {
+    bool noted=false;
+    {std::lock_guard lock(hitMutex);noted=hitBoard.Note(source,missile,dx,dy,GetTickCount64());}
+    if(!noted){hitsUnread.fetch_add(1);return;}
+    hitsNoted.fetch_add(1);if(missile)hitsMissile.fetch_add(1);
+}
+void ConfigureHitIndicator(bool on) {hitIndicatorOn=on;}
 void ShieldParryMiss() {parryMissAt=GetTickCount64();}
 void ShieldGuardState(bool eligible,bool raised) {guardStateAt=GetTickCount64();guardEligible=eligible;guardRaised=raised;}
 void ConfigureGuardStrain(float perBlock,float resetSeconds,float clear,float breatheSeconds,float softness,float brightness,uint32_t color,float density) {
@@ -11941,6 +11997,7 @@ void Shutdown(bool preserveResolution) {
     companionAtlasPending=companionPaintValid=false;companionPaintContext={};
     compassChain=XR_NULL_HANDLE;wristHeading.Reset();compassFrame=compassAtlasReady=false;   // staticChain, below
     gameplayChain=XR_NULL_HANDLE;
+    {std::lock_guard lock(hitMutex);hitBoard.Clear();}
     bloodScreen.Reset();bloodOutput={};bloodShown=0;bloodPaintKey=bloodRequestedKey=~0ull;bloodPaintRequest=0;bloodPaintAt=0;bloodAtlasPending=bloodImageReady=false;
     arcaneController.Reset();arcaneOutput={};arcanePaintKey=~0ull;arcanePaintSession=0;arcanePaintAt=0;arcaneAtlasPending=arcaneImageReady=false;
     glyphStroke={};glyphHand=-1;glyphCast={};glyphPaintKey=glyphShownStroke=0;glyphBeganAt=0;glyphEndedAt=-1;glyphPaintAt=0;glyphLook=glyphtrail::Look::Drawing;glyphPressRt=glyphTrailShown=false;glyphAtlasPending=glyphImageReady=false;

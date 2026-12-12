@@ -1072,15 +1072,31 @@ struct RollContext {uintptr_t attacker=0;bool missile=false;};
 thread_local RollContext roll;
 thread_local Seed acceptedRoll;
 void IncomingRoll(uintptr_t attacker,uintptr_t defender,bool hit);
+bool GridPosition(uintptr_t unit,float& x,float& z);
+// The directional hit indicator (hit_indicator.h): a monster (unit type 1), or a missile (3) - a monster's
+// arrow or spell; the record names the missile - whose damage application just took the local player's life
+// (its native life write lowered life, or the record's final life damage +0x134 is above 0: the game's
+// application runs only for a hit that landed, never a block, dodge or avoid). The attacker's grid way from
+// the player goes to the frame, which shows an arrow toward it.
+void NoteIncomingHit(uintptr_t attacker,uintptr_t defender,uintptr_t damage,bool lifeLost) {
+    uint32_t id=0,a[3]{},d[3]{};int dealt=0;
+    if(!LocalPlayerId(id)||!Read(defender,d)||d[0]!=0||d[2]!=id||!Read(attacker,a)||(a[0]!=1&&a[0]!=3))return;
+    if(!lifeLost&&!(damage&&Read(damage+0x134,dealt)&&dealt>0))return;
+    float ax=0,az=0,px=0,pz=0;
+    if(!GridPosition(attacker,ax,az)||!GridPosition(defender,px,pz))return;
+    framevr::HitFrom(a[2],a[0]==3,(ax-px)*.5f,(az-pz)*.5f);   // GridPosition is in half cells
+}
 uint64_t ObservedDamage(uintptr_t game,uintptr_t attacker,uintptr_t defender,int flag,uintptr_t damage){
  framevr::clienthit::LifeLoss life{defender};
  const auto previous=observedLife;observedLife=&life;
  struct RestoreLife{framevr::clienthit::LifeLoss*previous;~RestoreLife(){observedLife=previous;}} restore{previous};
- return framevr::clienthit::Observe(attacker,defender,flag,damage,
+ const uint64_t result=framevr::clienthit::Observe(attacker,defender,flag,damage,
   [](uintptr_t address,void*out,size_t n){return framevr::ReadMemory(out,reinterpret_cast<const void*>(address),n);},
   [&]{return (fullDamageRules.load()||remotePlayer)?ApplyDamage(game,attacker,defender,flag,damage):originalApplyDamage(game,attacker,defender,flag,damage);},
   [&]{return life.lost;},
   [](uint32_t player,uint32_t target){if(const auto fn=clientHitObserver.load())fn(player,target);});
+ if(!remotePlayer)NoteIncomingHit(attacker,defender,damage,life.lost);
+ return result;
 }
 
 int Hit(uintptr_t attacker,uintptr_t defender,int accuracy,int missile) {
