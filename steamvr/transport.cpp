@@ -460,7 +460,6 @@ std::mutex strainTuningMutex;strain::Tuning strainTuning;
 // player's life (HitFrom); the frame shows an arrow toward each latest attacker, from the static atlas.
 std::mutex hitMutex;hitdir::Board hitBoard;
 std::atomic<bool> hitIndicatorOn{true};   // [hud] hit_indicator
-std::atomic<unsigned> hitsNoted{0},hitsMissile{0},hitsUnread{0},hitsShown{0};   // for the ten-second line
 std::atomic<float> strainRecoverSeconds{1.5f};   // [gameplay] guard_strain_recover_ms; 0 = only lowering drains
 std::atomic<unsigned> guardBlockEvents{0},guardParryEvents{0},guardBlockWeight{0}; // weight in 1/1000ths
 std::atomic<bool> guardBroken{false};   // the game thread's chip check
@@ -2486,7 +2485,7 @@ XrRect2Di slotHideRect{};   // the hide's rect in the static atlas, for its plac
 // a millimetre behind the head on each place nothing uses. layers and count are replaced; quads holds
 // the frame's changed quads and stand-ins. False when the copies failed: layers are left as they were.
 bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uint32_t& count,uint32_t capacity,
-                  std::array<XrCompositionLayerQuad,layerslots::PlaceCount>& quads,uint32_t& standIns) {
+                  std::array<XrCompositionLayerQuad,layerslots::PlaceCount>& quads,uint32_t& standIns,uint32_t optionalTail=0) {
     using namespace layerslots;
     const int places=int(std::min<uint32_t>(capacity,uint32_t(PlaceCount)));
     std::array<Kind,32> kinds{};std::array<int,32> placeOf{};
@@ -2507,7 +2506,10 @@ bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uin
         if(k==Kind::Eye)eye=true;
         kinds[i]=k;
     }
-    const int left=Assign(kinds.data(),int(count),places,placeOf.data());
+    int left=Assign(kinds.data(),int(count),places,placeOf.data());
+    // The last optionalTail pictures (the hit indicator's arrows) are the least: last in, so they take only a place
+    // nothing before them wanted, and one with no place left is simply not shown, not counted as left out.
+    for(uint32_t i=count-std::min(optionalTail,count);i<count;++i)if(placeOf[i]<0)--left;
     std::array<const XrCompositionLayerBaseHeader*,32> placed{};
     std::array<SlotCopy,PlaceCount> copies{};size_t copyCount=0;
     for(uint32_t i=0;i<count;++i) {
@@ -11062,43 +11064,6 @@ void EndPair() {
             Say(line);failReportAt=now+2000;
         }
     }
-    // Directional hit indicator (hit_indicator.h): an arrow on a ring round the view's centre toward each
-    // latest attacker, head-locked like the blood, while the stage-to-world frame is fresh. The way is turned
-    // into the head's heading every frame, so it follows a turn and goes once the attacker is in view ahead.
-    std::array<XrCompositionLayerQuad,hitdir::Slots> hitQuads{};
-    {
-        const auto now=GetTickCount64();
-        std::array<hitdir::Hit,hitdir::Slots> live{};int n=0;
-        {std::lock_guard lock(hitMutex);n=hitBoard.Live(now,live);}
-        if(n&&hitIndicatorOn.load()&&gameplayChain&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!bodyCalibration.Active()&&headSpace&&
-           stageWorld.valid&&now>=stageWorld.at&&now-stageWorld.at<=250) {
-            for(int i=0;i<n&&count<contentLimit;++i) {
-                float bearing=0;
-                if(!hitdir::Bearing(hitdir::RoomWay(live[size_t(i)].dx,live[size_t(i)].dy,stageWorld.base),Q(head.orientation),bearing)||!hitdir::Shown(bearing))continue;
-                const int step=hitdir::Step(hitdir::Strength(now-live[size_t(i)].at));
-                if(step<0)continue;
-                const auto place=hitdir::Place(bearing);
-                auto& q=hitQuads[size_t(i)];q={XR_TYPE_COMPOSITION_LAYER_QUAD};
-                q.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;   // premultiplied (PaintGameplay)
-                q.space=headSpace;q.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
-                q.pose=XrPose({place.position,place.orientation});q.size={hitdir::Width,hitdir::Length};
-                q.subImage.swapchain=gameplayChain;q.subImage.imageRect=Rect(panelatlas::HitArrow(step));
-                layers[count++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);
-                static uint64_t shownAt[hitdir::Slots]{};   // one count per hit shown, not per frame
-                if(shownAt[size_t(i)]!=live[size_t(i)].at){shownAt[size_t(i)]=live[size_t(i)].at;hitsShown.fetch_add(1);}
-            }
-        }
-        static ULONGLONG hitReportAt=0;
-        if(now>=hitReportAt) {
-            const unsigned noted=hitsNoted.exchange(0),missile=hitsMissile.exchange(0),unread=hitsUnread.exchange(0),shown=hitsShown.exchange(0);
-            if(noted||unread) {
-                char line[240];std::snprintf(line,sizeof line,"Frame hit indicator: ten seconds: %u hits taken (%u from missiles), %u arrows shown (the rest from ahead), %u with the attacker on the player's spot (no way to show)%s",
-                    noted,missile,shown,unread,hitIndicatorOn.load()?"":" - [hud] hit_indicator is off");
-                Say(line);
-            }
-            hitReportAt=now+10000;
-        }
-    }
     // Floating map: the pulled copy is added last, only while a content slot is free, so a full layer budget drops only
     // the copy, never another layer; then it is moved back to its place just above floatMapAnchor (the wrist panels), so
     // the bow laser, skill cues, notices and HUD vitals still draw over it.
@@ -11162,6 +11127,34 @@ void EndPair() {
         if(count>before&&floatMapAnchor)
             for(uint32_t i=0;i<before;++i)if(layers[i]==floatMapAnchor){std::rotate(layers.data()+i+1,layers.data()+before,layers.data()+count);break;}
     }
+    // Directional hit indicator (hit_indicator.h): an arrow on a ring round the view's centre toward each
+    // latest attacker, head-locked like the blood, while the stage-to-world frame is fresh. The way is turned
+    // into the head's heading every frame, so it follows a turn and goes once the attacker is in view ahead.
+    // Least of all the frame's pictures (owner, 2026-12-12: "if cant show it dont show it rather than pushing out
+    // something important"): added last, only into a layer still free, and on the steady places only into a
+    // place nothing else of the frame took (PlaceInSlots' optional tail: left out without a word).
+    std::array<XrCompositionLayerQuad,hitdir::Slots> hitQuads{};uint32_t hitShown=0;
+    {
+        const auto now=GetTickCount64();
+        std::array<hitdir::Hit,hitdir::Slots> live{};int n=0;
+        {std::lock_guard lock(hitMutex);n=hitBoard.Live(now,live);}
+        if(n&&hitIndicatorOn.load()&&gameplayChain&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!bodyCalibration.Active()&&headSpace&&
+           stageWorld.valid&&now>=stageWorld.at&&now-stageWorld.at<=250) {
+            for(int i=0;i<n&&count<contentLimit;++i) {
+                float bearing=0;
+                if(!hitdir::Bearing(hitdir::RoomWay(live[size_t(i)].dx,live[size_t(i)].dy,stageWorld.base),Q(head.orientation),bearing)||!hitdir::Shown(bearing))continue;
+                const int step=hitdir::Step(hitdir::Strength(now-live[size_t(i)].at));
+                if(step<0)continue;
+                const auto place=hitdir::Place(bearing);
+                auto& q=hitQuads[size_t(i)];q={XR_TYPE_COMPOSITION_LAYER_QUAD};
+                q.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;   // premultiplied (PaintGameplay)
+                q.space=headSpace;q.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
+                q.pose=XrPose({place.position,place.orientation});q.size={hitdir::Width,hitdir::Length};
+                q.subImage.swapchain=gameplayChain;q.subImage.imageRect=Rect(panelatlas::HitArrow(step));
+                layers[count++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);++hitShown;
+            }
+        }
+    }
     XrCompositionLayerQuad winePadding{XR_TYPE_COMPOSITION_LAYER_QUAD};
     if(padQuads&&composition::PrependQuadPadding(layers.data(),count,capacity,winePadding,headSpace,pointerChain,{panelatlas::Pointer.x,panelatlas::Pointer.y+32})) {
         static bool reported=false;
@@ -11170,7 +11163,7 @@ void EndPair() {
     // Steady places (layer_slots.h): every place keeps one size, so SteamVR never remakes its copy of one
     // (each remake flashes across the view on SteamVR 2.19). Without the slot image, as before below.
     std::array<XrCompositionLayerQuad,layerslots::PlaceCount> slotQuads{};uint32_t standInCount=0;
-    const bool slotted=steadyPlaces.load()&&!padQuads&&headSpace&&count&&(slotChain||MakeSlots())&&PlaceInSlots(layers,count,capacity,slotQuads,standInCount);
+    const bool slotted=steadyPlaces.load()&&!padQuads&&headSpace&&count&&(slotChain||MakeSlots())&&PlaceInSlots(layers,count,capacity,slotQuads,standInCount,hitShown);
     // Else each layer at a place whose SteamVR copy has its size, stand-ins between.
     std::array<XrCompositionLayerQuad,composition::MaxPlaces> standIns{};
     if(!slotted&&!padQuads&&headSpace&&pointerChain&&count) {
@@ -11652,10 +11645,7 @@ void ShieldGuardImpact(bool parry,float weight) {
 }
 bool GuardBroken() {return guardBroken.load();}
 void HitFrom(uint32_t source,bool missile,float dx,float dy) {
-    bool noted=false;
-    {std::lock_guard lock(hitMutex);noted=hitBoard.Note(source,missile,dx,dy,GetTickCount64());}
-    if(!noted){hitsUnread.fetch_add(1);return;}
-    hitsNoted.fetch_add(1);if(missile)hitsMissile.fetch_add(1);
+    std::lock_guard lock(hitMutex);hitBoard.Note(source,missile,dx,dy,GetTickCount64());   // false: on the player's spot, no way to show
 }
 void ConfigureHitIndicator(bool on) {hitIndicatorOn=on;}
 void ShieldParryMiss() {parryMissAt=GetTickCount64();}
