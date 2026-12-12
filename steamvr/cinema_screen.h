@@ -107,12 +107,12 @@ private:
 // cut off wherever the window is bigger than the frame (owner 2026-12-12: "its all clipped" - a 2560x1440
 // window and a 1536x1536 frame left the film's right 40% outside the picture, the game itself never drew it).
 // panel_input.cpp now answers those two calls with the interface's band (resolution::UiSize) as it does the
-// interface, so the film fills the band at the frame's top: movieFitted, the band. Unfitted (the calls not
-// verified in this game build), as before: the window's own size, top left, clamped to the frame.
-// windowWidth/windowHeight: the game window's client size (resolution::WindowClient), 0 = not known.
+// interface, so the film fills the band at the frame's top. windowWidth/windowHeight: the size the film is
+// fitted into - fitted, resolution::MovieCanvas (the band of the live VR source, or the window with none applied);
+// unfitted (the calls not verified in this game build), the window's own client size - 0 = not known.
 struct Crop { uint32_t x=0,y=0,w=0,h=0; };
-inline Crop MovieBand(uint32_t width,uint32_t height,uint32_t windowWidth=0,uint32_t windowHeight=0,bool movieFitted=false) {
-    if(!movieFitted&&width&&height&&windowWidth&&windowHeight)return {0,0,std::min(windowWidth,width),std::min(windowHeight,height)};
+inline Crop MovieBand(uint32_t width,uint32_t height,uint32_t windowWidth=0,uint32_t windowHeight=0) {
+    if(width&&height&&windowWidth&&windowHeight)return {0,0,std::min(windowWidth,width),std::min(windowHeight,height)};
     const auto band=resolution::UiCanvas({width,height});
     return {0,0,band.w,band.h};
 }

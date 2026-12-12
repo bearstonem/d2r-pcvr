@@ -1606,9 +1606,10 @@ XrPosef PanelPose(panels::Placement p) {
 struct FlatSurface {panels::Size size;XrRect2Di rect;cinema::Crop band;};
 FlatSurface FlatPanel() {
     if(cinemaMode) {
-        // The film fitted into the interface's band (panel_input.cpp), else at the window's own size, top left.
-        const auto window=resolution::WindowClient();
-        const auto band=cinema::MovieBand(width,height,window.w,window.h,resolution::MovieFitted());
+        // The size the film is fitted into, top left: the interface's band of the live VR source once fitted
+        // (panel_input.cpp; the window itself with no VR source applied), else the window's own size.
+        const auto window=resolution::MovieFitted()?resolution::MovieCanvas():resolution::WindowClient();
+        const auto band=cinema::MovieBand(width,height,window.w,window.h);
         const auto screen=cinema::ScreenSize(band,cinemaWidth.load());
         return {{screen.width,screen.height},{{int32_t(band.x),int32_t(band.y)},{int32_t(band.w),int32_t(band.h)}},band};
     }

@@ -24,4 +24,7 @@ Size WindowClient();
 // not drawn at the window's size: the cinema screen shows the band (cinema_screen.h MovieBand).
 void SetMovieFitted(bool fitted);
 bool MovieFitted();
+// The size the movie is fitted into once MovieFitted: what UiSize gives it - the interface's band
+// of the applied VR source, or with none applied (Desktop, before the resize) the window itself.
+Size MovieCanvas();
 }

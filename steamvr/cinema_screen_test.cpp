@@ -181,10 +181,19 @@ int main(int argc,char** argv){
         // The owner's 2026-12-11 session: a 2560x1440 window, a 1536x1536 frame.
         auto band=cinema::MovieBand(1536,1536,2560,1440);
         Check(band.w==1536&&band.h==1440,"unfitted: the frame's width only - the film's right 40% was never in the picture");
-        band=cinema::MovieBand(1536,1536,2560,1440,true);
-        Check(band.x==0&&band.y==0&&band.w==1536&&band.h==864,"fitted: the whole film, the band at the frame's top");
-        band=cinema::MovieBand(3072,3072,1920,1080,true);Check(band.w==3072&&band.h==1728,"fitted under a smaller window: the band too");
-        const auto screen=cinema::ScreenSize(cinema::MovieBand(1536,1536,2560,1440,true),6);
+        // Fitted, the film is fitted into resolution::MovieCanvas: the band of whatever VR source is applied,
+        // whatever the window. Every VR resolution choice, and windows of every shape, give the whole film.
+        for(const resolution::Size frame:{resolution::Size{1536,1536},{2048,2048},{2560,2560},{3072,3072},{4096,4096},{2112,2304},{2160,2160},{2448,2448}}) {
+            const auto canvas=resolution::UiCanvas(frame);
+            band=cinema::MovieBand(frame.w,frame.h,canvas.w,canvas.h);
+            Check(band.x==0&&band.y==0&&band.w==frame.w&&band.h==canvas.h&&band.h<=frame.h,"fitted: the band at the frame's top, the whole film");
+            const auto s=cinema::ScreenSize(band,6);Check(Near(s.height,6*9/16.,.01),"a 16:9 screen at every VR size");
+        }
+        band=cinema::MovieBand(1536,1536,1536,864);Check(band.w==1536&&band.h==864,"the owner's 1536 square: 1536x864, not 1536x1440");
+        // Desktop (no VR source applied): the film is fitted into the window, which is the frame - all of it, any shape.
+        band=cinema::MovieBand(1920,1200,1920,1200);Check(band.w==1920&&band.h==1200,"a 16:10 desktop: the whole frame (the film letterboxed in it)");
+        band=cinema::MovieBand(3440,1440,3440,1440);Check(band.w==3440&&band.h==1440,"an ultrawide desktop: the whole frame");
+        const auto screen=cinema::ScreenSize(cinema::MovieBand(1536,1536,1536,864),6);
         Check(Near(screen.width,6)&&Near(screen.height,3.375),"a 16:9 film, 6 x 3.375 m");
     }
     {   // The curved screen.
@@ -221,7 +230,7 @@ int main(int argc,char** argv){
         Has(transport,"transport.cpp","const bool panel=cinema||(","in a game too, the flat panel");
         Has(transport,"transport.cpp","bool SpatialMenu(){return !gamestate::CinemaPlaying()&&","vrcam's stereo checks agree");
         Has(transport,"transport.cpp","quad.subImage.imageRect=flat.rect;","the quad shows the movie band only");
-        Has(transport,"transport.cpp","cinema::MovieBand(width,height,window.w,window.h,resolution::MovieFitted())","the film in the band once fitted, else at the window's size");
+        Has(transport,"transport.cpp","const auto window=resolution::MovieFitted()?resolution::MovieCanvas():resolution::WindowClient();","the film's own canvas once fitted, else the window's size");
         Has(transport,"transport.cpp","enabled.push_back(XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME);","cylinder layers asked for where the runtime has them");
         Has(transport,"transport.cpp","cylinder.radius=curve.radius;cylinder.centralAngle=curve.angle;cylinder.aspectRatio=curve.aspect;","the curved screen is a cylinder layer");
         Has(transport,"transport.cpp","else if(l&&l->type==XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR) {","the cylinder keeps the eyes' steady place");
