@@ -126,6 +126,9 @@ bool LocalPlayerUnit(uintptr_t& unit);
 // UI thread: a worn item's new durability onto the local player's client item.
 void MirrorClientDurability(uint32_t itemId,int value);
 bool LocalPlayerId(uint32_t& id);
+// Game thread (projectiles.cpp, the server's missile creation): a missile just made and its owner. A monster's
+// is kept with where the monster stood, so the hit indicator points back along the missile's flight.
+void NoteMissileStart(uintptr_t missile,uintptr_t owner);
 // A unit's full stat (D2Common GetUnitStat, layer 0: base + items + states). False
 // when the game's stat getter is not as expected. Any game thread.
 bool UnitStat(uintptr_t unit,int stat,int& value);
