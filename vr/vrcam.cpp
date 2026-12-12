@@ -54,6 +54,7 @@
 #include "../steamvr/effect_passes.h"
 #include "../steamvr/elemental_hands.h"
 #include "../steamvr/leather_menu.h"
+#include "../steamvr/identify_cursor.h"
 #include "../steamvr/head_shadow.h"
 #include "../steamvr/head_skip.h"
 #include "../steamvr/whirl_steer.h"   // Whirlwind aimed along the walk stick; walkdir::OnGround for the walk too
@@ -7682,20 +7683,93 @@ HCURSOR Crosshair() {
     return g_cross[CrosshairSizeIndex()].load();
 }
 
+// Identify's cursor at the laser's tip (steamvr/identify_cursor.h). Cursor.cpp's pointer state is
+// one int, 5 while a scroll or tome of identify waits for its target. Its address is the one the
+// store in 0x14f440 (SetTargetCursor: item ? 5 : 6) writes, read from that instruction itself, so
+// no data address is assumed. Resolved on the frame thread (IdentifyState), only read elsewhere.
+constexpr uint64_t kCursorStateStoreRva = 0x14f48a;
+constexpr uint8_t kCursorStateStoreSig[] = {0x89, 0x35, 0x7c, 0x92, 0x93, 0x02,   // mov [state+4], esi
+    0x1b, 0xc0, 0x83, 0xc0, 0x06,                                              // sbb eax, eax; add eax, 6
+    0x89, 0x05, 0x6d, 0x92, 0x93, 0x02};                                        // mov [state], eax
+std::atomic<uintptr_t> g_cursorStateAt{0};
+std::atomic<HCURSOR> g_identifyCursor{nullptr};   // the cursor the game set last while identifying
+std::atomic<uint32_t> g_identifyCursorSerial{0};
+
+// The state's address once the store is verified; retried once a second until then (the code may still be encrypted).
+uintptr_t CursorStateAddress() {
+    if (const uintptr_t at = g_cursorStateAt.load(std::memory_order_acquire)) return at;
+    static uint64_t retry = 0;
+    const uint64_t now = GetTickCount64();
+    if (now < retry) return 0;
+    retry = now + 1000;
+    if (!Matches(kCursorStateStoreRva, kCursorStateStoreSig, sizeof kCursorStateStoreSig)) return 0;
+    const uintptr_t store = d2rsig::Addr(kCursorStateStoreRva);
+    int32_t disp = 0;
+    if (!store || !SafeRead(&disp, (const void*)(store + 13), sizeof disp)) return 0;
+    const uintptr_t at = store + sizeof kCursorStateStoreSig + (intptr_t)disp;
+    g_cursorStateAt.store(at, std::memory_order_release);
+    return at;
+}
+bool CursorTargeting(uintptr_t at) {
+    int32_t state = 0;
+    return at && SafeRead(&state, (const void*)at, sizeof state) && state == framevr::identifycursor::Targeting;
+}
+
 HCURSOR WINAPI HookSetCursor(HCURSOR c) {
+    // The game's own cursor while it identifies (never ours: ours replace it below).
+    if (c && CursorTargeting(g_cursorStateAt.load(std::memory_order_acquire)) && g_identifyCursor.exchange(c) != c)
+        g_identifyCursorSerial.fetch_add(1);
     if (c && CrosshairNow())
         if (HCURSOR x = Crosshair()) c = x;
     return OrigSetCursor(c);
 }
 
-// Only in flat mode; once (user32 is there from the start).
+// Once (user32 is there from the start). Flat and VR F2's mouse look swap in the crosshair;
+// VR keeps the game's identify cursor for the laser's tip.
 void HookCursor() {
-    if (g_crossHooked.load() || (g_set.platform.load() != 0 && !g_set.vrKeyWalk.load())) return;   // flat, or VR F2's mouse look
+    if (g_crossHooked.load()) return;
     g_crossHooked.store(true);
     void* fn = (void*)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetCursor");
     const bool ok = fn && MH_CreateHook(fn, (void*)&HookSetCursor, (void**)&OrigSetCursor) == MH_OK && MH_EnableHook(fn) == MH_OK;
-    Log(ok ? "vrcam: flat: user32!SetCursor hooked - the crosshair in place of the gauntlet while the mouse looks"
-           : "vrcam: flat: user32!SetCursor hook FAILED - the game's own pointer stays");
+    Log(ok ? "vrcam: user32!SetCursor hooked - the crosshair in place of the gauntlet while the mouse looks, identify's cursor for the laser"
+           : "vrcam: user32!SetCursor hook FAILED - the game's own pointer stays");
+}
+
+// A cursor's picture as straight RGBA: its colour bitmap's alpha, or its mask where it has none.
+bool ReadCursorPicture(HCURSOR c, framevr::identifycursor::Raw& out) {
+    ICONINFO ii{};
+    if (!c || !GetIconInfo(c, &ii)) return false;
+    bool ok = false;
+    BITMAP bm{};
+    if (ii.hbmColor && GetObjectW(ii.hbmColor, sizeof bm, &bm) && bm.bmWidth > 0 && bm.bmHeight > 0 && bm.bmWidth <= 512 && bm.bmHeight <= 512) {
+        const int w = bm.bmWidth, h = bm.bmHeight;
+        BITMAPINFO bi{};
+        bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = w; bi.bmiHeader.biHeight = -h;
+        bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
+        std::vector<uint8_t> bgra((size_t)w * h * 4), mask;
+        if (HDC dc = GetDC(nullptr)) {
+            ok = GetDIBits(dc, ii.hbmColor, 0, (UINT)h, bgra.data(), &bi, DIB_RGB_COLORS) == h;
+            bool alpha = false;
+            for (size_t i = 3; ok && i < bgra.size() && !alpha; i += 4) alpha = bgra[i] != 0;
+            if (ok && !alpha) {   // no alpha at all: the AND mask decides (0 = drawn)
+                BITMAPINFO mi = bi;
+                mask.resize(bgra.size());
+                ok = ii.hbmMask && GetDIBits(dc, ii.hbmMask, 0, (UINT)h, mask.data(), &mi, DIB_RGB_COLORS) == h;
+            }
+            ReleaseDC(nullptr, dc);
+        }
+        if (ok) {
+            out.width = w; out.height = h; out.hotX = (int)ii.xHotspot; out.hotY = (int)ii.yHotspot;
+            out.rgba.resize(bgra.size());
+            for (size_t i = 0; i < bgra.size(); i += 4) {
+                out.rgba[i] = bgra[i + 2]; out.rgba[i + 1] = bgra[i + 1]; out.rgba[i + 2] = bgra[i];
+                out.rgba[i + 3] = mask.empty() ? bgra[i + 3] : (mask[i] ? 0 : 255);
+            }
+        }
+    }
+    if (ii.hbmColor) DeleteObject(ii.hbmColor);
+    if (ii.hbmMask) DeleteObject(ii.hbmMask);
+    return ok && framevr::identifycursor::Valid(out);
 }
 
 // W A S D are ours while the shooter controls are on (the game has skills
@@ -14230,6 +14304,12 @@ D2RL_PLUGIN_EXPORT void D2RLoaderUnloadPlugin() noexcept {
     framevr::logging::Stop();
 #endif
     g_ctx = nullptr;
+}
+// Identify's cursor for the laser's tip (steamvr/identify_cursor.h); the frame thread.
+namespace framevr::identifycursor {
+bool Active() { return CursorTargeting(CursorStateAddress()); }
+uint32_t GameCursorSerial() { return g_identifyCursorSerial.load(); }
+bool GameCursor(Raw& out) { return ReadCursorPicture(g_identifyCursor.load(), out); }
 }
 // The monster nearest a cell (transport.h): an aimed throw's sigil takes the monster under it (toss.h).
 namespace framevr {
