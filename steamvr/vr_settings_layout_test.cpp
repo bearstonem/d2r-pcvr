@@ -77,6 +77,7 @@ static const GoldenRow Golden[]={
     {"turn.snap",View::Moving,0,content::RowKind::Stepper,"Snap turn angle",0,0},
     {"turn.speed",View::Moving,0,content::RowKind::Slider,"Smooth turn speed",0,0},
     {"gameplay.run_speed_pct",View::Moving,1,content::RowKind::Slider,"Movement speed",0,12},   // main's #308: Walk, Base run, Run 10..90%, Full run
+    {"gameplay.death_camera",View::Moving,2,content::RowKind::Toggle,"Lift and follow killer",0,0},   // 2026-12-12: the death cam can be turned off
 
     {"interactions.seated",View::Body,0,content::RowKind::Toggle,"Seated play",0,0},
     {"gameplay.room_steps",View::Body,0,content::RowKind::Toggle,"Room follows you",0,0},   // drawn inside Seated play's row (2026-11-08)
@@ -282,7 +283,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==145,"existing settings plus ten optional loot beam controls");
+        Check(tables.rowCount==146,"existing settings plus ten optional loot beam controls and the death cam");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};

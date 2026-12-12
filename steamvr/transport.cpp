@@ -1360,6 +1360,7 @@ std::atomic<bool> uiSupported{false};
 bool journalMode=false,spatialMode=false,workspacePlaced=false,opaqueMenuMode=false,upperBandMenuMode=false,deathMenuMode=false;
 bool npcChoicesMode=false;
 deathcam::Camera deathView;uint64_t deathViewFrame=0;math::Quat deathViewBase{0,0,0,1};
+std::atomic<bool> deathCameraOn{true};   // VR Settings > Comfort > Moving > Death cam; Off: the death menu over the view where you fell
 float deathViewUpm=0,deathViewCeiling=0;   // DeathView's, for DeathEye
 UiBlit uiBlit;
 UiBlit mapBlit; // Own descriptors: native menu and map copies may share a frame.
@@ -6064,6 +6065,7 @@ void Input() {
     // (below, off by default). The push is owned either way, so it never snap-turns.
     interactionInput.reservedLeft=(controls.buttons&OwnStickClick(1))!=0;interactionInput.trigger=handOutput.wheel==0?controls.lt/255.f:controls.rt/255.f;interactionInput.hover=motionInput.hover;
     const auto hudSettings=vrsettings::Read();
+    deathCameraOn.store(hudSettings.values[settings::DeathCamera]>.5f);
     interactionInput.clickToDrink=hudSettings.values[settings::ClickToDrink]>.5f;
     // Drinking owns the raw pull even if a previously armed mercenary chord
     // withheld it from the game's controls before this frame's bottle update.
@@ -8954,6 +8956,10 @@ void CaptureTurn(int turned) {
 // it. Room walking cannot push the observer through a roof. False before
 // DeathView ran in this death.
 bool DeathEye(int eye,math::Vec& at,math::Quat& turn) {
+    if(deathMenuMode&&!deathCameraOn.load()&&eye>=0&&viewWorld[eye&1].ok) {   // no death camera: the eye where View drew it
+        at=viewWorld[eye&1].at;turn=viewWorld[eye&1].turn;
+        return true;
+    }
     if(!deathMenuMode||!deathView.active||deathViewUpm<=0)return false;
     const auto& pose=eye<0?head:views[eye&1].pose;
     at=deathView.Eye()+math::Rotate(deathViewBase,V(pose.position)-V(head.position))*deathViewUpm;
@@ -12028,6 +12034,12 @@ bool View(float out[16],const float hero[3],float eyeHeight,float userEyeHeight,
 bool DeathView(float out[16],const float corpse[3],float standing,float upm,float heading,float ceiling,int eye) {
     std::lock_guard lock(mutex);
     if(!Active()||!deathMenuMode||!std::isfinite(ceiling)||upm<=0)return false;
+    if(!deathCameraOn.load()) {   // Death cam Off: the ordinary view where you fell (View); the killer's plate still over it
+        if(deathView.active)deathView.Reset();
+        const auto now=GetTickCount64();
+        deathcamera::followingAt.store(deathcam::Fresh(deathcamera::Latest(now),gamestate::LocalPlayer(),now)?now:0);
+        return false;
+    }
     if(!deathView.active||deathViewFrame!=frameSerial) {
         const auto now=GetTickCount64();
         const float facing=heading+math::Heading(Q(head.orientation));

@@ -969,10 +969,17 @@ int main(int argc,char** argv){
             Check(t.Get()[TCrossCalibrate]==0&&t.Click({Kind::Apply}).changed==(ChangeMask{1}<<TCrossCalibrate),"the switch turns it Off, and Apply saves only it");
         }
     }
+    {   // Death cam > Lift and follow killer (death_camera.h): On by default, [gameplay] death_camera, explained, its own change bit, on Comfort > Moving
+        const auto* row=content::RowOf(DeathCamera);
+        Check(Defaults()[DeathCamera]==1&&std::wstring(Definitions[DeathCamera].section)==L"gameplay"&&
+              std::wstring(Definitions[DeathCamera].key)==L"death_camera"&&Definitions[DeathCamera].min==0&&Definitions[DeathCamera].max==1&&
+              HelpText(DeathCamera)[0]!=0&&DeathCamera<ChangeMask::Bits&&row&&row->page==View::Moving,
+              "Lift and follow killer: On by default, [gameplay] death_camera Off / On, explained, its own change bit, on Comfort > Moving");
+    }
     {   // Left-handed (#307, hand_role.h): Off by default, experimental, a row of its own, saved alone
         Check(Defaults()[LeftHanded]==0&&std::wstring(Definitions[LeftHanded].section)==L"interactions"&&
               std::wstring(Definitions[LeftHanded].key)==L"left_handed"&&Definitions[LeftHanded].min==0&&Definitions[LeftHanded].max==1&&
-              HelpText(LeftHanded)[0]!=0&&LeftHanded<ChangeMask::Bits&&LeftHanded+1==HeldCollisions&&ControllerMenuSize<AllyHealthBars&&AllyHealthBars+1==DetachedMapPlacement&&GroundMapDistance+1==TeleportSkillAiming&&TeleportSkillAiming+1==LootBeamRuneMin&&LootBeamShields==Count-1,
+              HelpText(LeftHanded)[0]!=0&&LeftHanded<ChangeMask::Bits&&LeftHanded+1==HeldCollisions&&ControllerMenuSize<AllyHealthBars&&AllyHealthBars+1==DetachedMapPlacement&&GroundMapDistance+1==TeleportSkillAiming&&TeleportSkillAiming+1==LootBeamRuneMin&&LootBeamShields+1==DeathCamera&&DeathCamera==Count-1,
               "Left-handed: Off by default, [interactions] left_handed Off / On, explained, its own change bit, appended after the haptics (Weapons collide after it)");
         const auto* row=content::RowOf(LeftHanded);
         Check(row&&!row->beside&&row->page==View::Hands&&row->kind==content::RowKind::Toggle&&std::strcmp(row->label,"Left-handed (experimental)")==0&&
