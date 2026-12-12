@@ -10160,7 +10160,7 @@ void PushArms() {
 #ifdef D2RVR_NATIVE_OPENXR
     // The NPC's Talk / Trade box kept whole on the menu's canvas (npc_menu_clearance.h): while its
     // conversation is open, that NPC's screen anchor stays inside the view.
-    d2rcam::SetTalkAnchor(gamestate::NpcChoicesOnly() ? reinterpret_cast<void*>(g_npcUnit.load()) : nullptr);
+    d2rcam::SetTalkAnchor(reinterpret_cast<void*>(g_npcUnit.load()), gamestate::NpcChoicesOnly());
     // Bodies that give way: in first person with physical melee, the hook
     // posts the monsters and townsfolk within reach of the hero.
     skel::SetLimbs(own && heroPlaced && framevr::BodyPhysics(), hero, std::max(1.f, ScaleHeight()) / UserEyeHeightM(), g_set.bodyRadius.load());

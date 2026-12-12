@@ -79,6 +79,8 @@ WorldToScreenFn o_worldToScreen = nullptr;
 UnitToScreenFn o_unitToScreen = nullptr;
 std::atomic<bool> g_stereoLabels{false};
 std::atomic<void*> g_talkUnit{nullptr};   // SetTalkAnchor
+std::atomic<bool> g_talkOpen{false};
+std::atomic<uint32_t> g_talkTrace[2]{};    // the menu's first unit / world projections, logged once per open (TalkTrace)
 // VR Settings > Interface > Labels > Monster names (monsterbars::Names); -1 until the ini is first read.
 std::atomic<int> g_monsterNames{-1};
 // Ten seconds of it (TakeMonsterPlates): overhead anchors and panel paints the
@@ -690,20 +692,33 @@ bool __fastcall HookUnitToScreen(void* context,void* unit,float* out,uint8_t abo
 #endif
     return UnitAnchorTalk(context,unit,out,above,reinterpret_cast<uintptr_t>(_ReturnAddress()));
 }
-// The anchor, and for the NPC being talked to, kept inside the viewport (SetTalkAnchor).
+#ifdef D2RVR_NATIVE_OPENXR
+// While an NPC's menu is open: its first projections, so a log shows which call places the box.
+void TalkTrace(const char* kind,uintptr_t caller,const void* unit,uint8_t above,const float* out,bool shown) {
+    if(g_talkTrace[kind[0]=='w'].fetch_add(1,std::memory_order_relaxed)>=32)return;
+    char line[240];std::snprintf(line,sizeof line,"Frame NPC menu trace: %s caller %llx unit %p%s above %u shown %d -> %.1f %.1f",
+        kind,(unsigned long long)(caller-g_base),unit,unit&&unit==g_talkUnit.load(std::memory_order_relaxed)?" (the NPC)":"",
+        unsigned(above),int(shown),out?out[0]:-1.f,out?out[1]:-1.f);
+    framevr::logging::Write(line);
+}
+#endif
+// The anchor; while an NPC's menu is open, every unit's anchor is kept inside the viewport
+// (SetTalkAnchor): the box goes where the game projects the NPC, and the game hands its own
+// unit to that projection, which need not be the unit A aimed at.
 bool UnitAnchorTalk(void* context,void* unit,float* out,uint8_t above,uintptr_t caller) {
     const bool shown=UnitAnchor(context,unit,out,above,caller);
 #ifdef D2RVR_NATIVE_OPENXR
-    if(shown&&out&&unit&&unit==g_talkUnit.load(std::memory_order_relaxed)) {
+    if(g_talkOpen.load(std::memory_order_relaxed)&&out) {
+        TalkTrace("unit",caller,unit,above,out,shown);
         const Frame& f=Current();
-        if(f.cam) {
+        if(shown&&f.cam) {
             const float before[2]={out[0],out[1]};
             if(framevr::npcmenu::KeepAnchorInside(out[0],out[1],At<float>(f.cam,camf::ViewportW),At<float>(f.cam,camf::ViewportH))) {
                 static std::atomic<uint32_t> reports{0};
                 if(reports.fetch_add(1)<12) {
-                    char line[220];std::snprintf(line,sizeof line,"Frame NPC menu: talk anchor %.0f,%.0f kept inside the %.0fx%.0f view at %.0f,%.0f (caller %llx, above %u)",
+                    char line[240];std::snprintf(line,sizeof line,"Frame NPC menu: talk anchor %.0f,%.0f kept inside the %.0fx%.0f view at %.0f,%.0f (caller %llx, above %u%s)",
                         before[0],before[1],At<float>(f.cam,camf::ViewportW),At<float>(f.cam,camf::ViewportH),out[0],out[1],
-                        (unsigned long long)(caller-g_base),unsigned(above));
+                        (unsigned long long)(caller-g_base),unsigned(above),unit==g_talkUnit.load(std::memory_order_relaxed)?", the NPC":"");
                     framevr::logging::Write(line);
                 }
             }
@@ -750,6 +765,15 @@ bool UnitAnchor(void* context,void* unit,float* out,uint8_t above,uintptr_t call
 
 bool __fastcall HookWorldToScreen(void* cam,const float* point,float* out) {
     if(t_labelAnchor&&point){auto& a=*t_labelAnchor;a.cam=cam;if(!a.count)std::memcpy(a.first,point,sizeof a.first);std::memcpy(a.last,point,sizeof a.last);++a.count;}
+#ifdef D2RVR_NATIVE_OPENXR
+    // While an NPC's menu is open, a projection outside UnitToScreen is logged too: if the box
+    // is placed from one, the trace names its caller.
+    if(!t_labelProjection&&g_talkOpen.load(std::memory_order_relaxed)&&out) {
+        const bool shown=Orig(o_worldToScreen)(cam,point,out);
+        TalkTrace("world",reinterpret_cast<uintptr_t>(_ReturnAddress()),nullptr,0,out,shown);
+        return shown;
+    }
+#endif
     const Frame& f=Current();
     if(!t_labelProjection||!g_stereoLabels.load(std::memory_order_relaxed)||cam!=f.cam||!f.ourView||!f.ourProj||!point||!out)
         return Orig(o_worldToScreen)(cam,point,out);
@@ -870,7 +894,10 @@ bool Install(const D2RL::PluginContext* ctx) {
 
 void SetEnabled(bool on) { g_enabled.store(on); }
 void SetStereoLabels(bool on){g_stereoLabels.store(on);}
-void SetTalkAnchor(void* unit){g_talkUnit.store(unit,std::memory_order_relaxed);}
+void SetTalkAnchor(void* unit,bool open){
+    g_talkUnit.store(unit,std::memory_order_relaxed);
+    if(g_talkOpen.exchange(open,std::memory_order_relaxed)!=open&&open)for(auto& n:g_talkTrace)n.store(0,std::memory_order_relaxed);
+}
 void SetMonsterNames(int names){
     names=names<0?int(monsterbars::DefaultNames):names>2?2:names;
     if(g_monsterNames.exchange(names)==names)return;
