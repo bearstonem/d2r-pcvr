@@ -141,7 +141,10 @@ band at the top of its full-size texture. Feeding the full square height to
 the native UI triggered a text-rendering crash during startup in the first
 candidate; the fitted band also keeps font sizing in the native layout's
 aspect. The world source and laser-to-source coordinates remain full-size.
-Movie and other engine consumers retain their original dimensions. Before
+The cinematics' film fit (MoviePlayerWidget, returns 0x667ff1/0x668003, guarded
+separately) gets the same band since 2026-12-12: given the physical window it
+drew the film at the window's size and a window wider than the VR source cut the
+film off. Other engine consumers retain their original dimensions. Before
 resize, after XR shutdown and in Desktop mode,
 it returns the original result. No global `GetClientRect` override is used.
 If the hook installs after the first resize, it queues one reflow on the window

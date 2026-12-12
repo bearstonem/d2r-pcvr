@@ -20,4 +20,11 @@ void OptionsApplied();
 void Describe(char* text,size_t capacity,Size source);
 // The game window's own client area in physical pixels; none until attached.
 Size WindowClient();
+// The cinematics' film is fitted into the interface's band (panel_input.cpp MovieFitReturns),
+// not drawn at the window's size: the cinema screen shows the band (cinema_screen.h MovieBand).
+void SetMovieFitted(bool fitted);
+bool MovieFitted();
+// The size the movie is fitted into once MovieFitted: what UiSize gives it - the interface's band
+// of the applied VR source, or with none applied (Desktop, before the resize) the window itself.
+Size MovieCanvas();
 }
