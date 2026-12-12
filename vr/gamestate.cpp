@@ -44,6 +44,7 @@
 #include "../steamvr/desktop_mode.h"
 #endif
 #include "../steamvr/native_panels.h"
+#include "../steamvr/npc_menu_clearance.h"
 #include "../steamvr/leather_menu.h"
 #include "../steamvr/stats_button.h"
 #include "../steamvr/stats_scroll.h"
@@ -1597,6 +1598,23 @@ void ReadNpcChoicesRect() {
     Widgets::WidgetHandle panel=0,border=0;Widgets::Rect root{},box{},child{};
     if(g_widgets->findPanel(g_ctx,"NpcDialogPanel",&panel)!=Widgets::Result::Success||
        g_widgets->getWidgetRect(g_ctx,panel,&root)!=Widgets::Result::Success)return;
+    // The Talk / Trade box to the band's middle (npc_menu_clearance.h): where the game pins it, near
+    // the right edge, its frame and longest line ran off the VR canvas. Through the game's own layout
+    // setter, so its clicks and the controller's highlight move with it; again whenever the game
+    // puts it back.
+    if(HasWidgetServiceField(g_widgets,WidgetServiceSetWidgetRectFieldEnd)&&g_widgets->setWidgetRect&&root.width>0&&root.height>0) {
+        const int32_t x=framevr::npcmenu::CentredX(root.width);
+        if(x>0&&root.x!=x) {
+            const Widgets::Rect moved{x,root.y,root.width,root.height};
+            const auto result=g_widgets->setWidgetRect(g_ctx,panel,&moved);
+            static uint32_t told=0;
+            if(told<16) {
+                ++told;char b[200];snprintf(b,sizeof b,"Frame NPC choices: box moved from x %d to %d (of %d, %dx%d) to stay whole on the canvas (result %u)",
+                    root.x,x,framevr::npcmenu::BandWidth,root.width,root.height,unsigned(result));Log(b);
+            }
+            if(result==Widgets::Result::Success)root=moved;
+        }
+    }
     box=root;
     // DialogBorder includes the title, all available choices and the outline;
     // the panel also contains a full-screen click catcher which is not content.

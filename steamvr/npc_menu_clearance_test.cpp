@@ -55,21 +55,8 @@ int main(){
         Check(!npcmenu::Room(at,origin,hero,{0,0,0,0},upm,eyeHeight,out)&&!npcmenu::Room(at,origin,hero,math::Yaw(0),0,eyeHeight,out),
             "no stage, no NPC position");
     }
-    // The talk anchor: Akara far to the right (the log's 3483+494 on 3840) is kept inside, the box whole.
-    {
-        const float w=1536,h=1536;
-        float x=w*.95f,y=h*.2f;
-        Check(npcmenu::KeepAnchorInside(x,y,w,h)&&Near(x,w*(1-npcmenu::AnchorInsetX))&&Near(y,h*.2f),"an anchor near the right edge comes inside, its height kept");
-        Check(x+w*494.f/3840.f<=w,"the whole box (494 of 3840) then fits to the right of it");
-        x=-50;y=-30;
-        Check(npcmenu::KeepAnchorInside(x,y,w,h)&&Near(x,w*npcmenu::AnchorInsetX)&&Near(y,h*npcmenu::AnchorInsetY),"an anchor past the top left comes inside");
-        Check(x-w*494.f/3840.f>=0,"the whole box fits to the left of it too");
-        x=w*.5f;y=h*.4f;
-        Check(!npcmenu::KeepAnchorInside(x,y,w,h)&&Near(x,w*.5f)&&Near(y,h*.4f),"an anchor well inside is left alone");
-        x=-1000000.f;y=-1000000.f;
-        Check(!npcmenu::KeepAnchorInside(x,y,w,h)&&x==-1000000.f,"a culled anchor (behind the camera) stays culled");
-        x=2000;y=100;
-        Check(!npcmenu::KeepAnchorInside(x,y,0,0)&&x==2000,"no viewport, no change");
-    }
+    // The box in the band's middle: the log's 494-wide box (drawn up to ~1.4x that) fits either side.
+    Check(npcmenu::CentredX(494)==1673&&1673+494*14/10<npcmenu::BandWidth,"the Talk / Trade box goes to the middle, clear of both edges");
+    Check(npcmenu::CentredX(0)==0&&npcmenu::CentredX(5000)==0,"no width, or wider than the band: the left edge");
     std::puts("npc-menu-clearance-test: ok");
 }

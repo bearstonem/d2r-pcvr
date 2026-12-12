@@ -60,21 +60,12 @@ inline float Pull(math::Vec head,math::Quat look,float distance,float width,math
 // A point of the panel placed about `eyes`, brought nearer by `pull`.
 inline math::Vec Nearer(math::Vec eyes,math::Vec point,float pull) {return eyes+(point-eyes)*pull;}
 
-// The game places the Talk / Trade box at the NPC's overhead anchor on its screen (UnitToScreen,
-// projected with the eye's own matrices), and lets it run past the screen's edge. An NPC off to the
-// side then pushes the box off the native canvas, and what lies past the edge was never drawn: the
-// box's right side and its "Reset Stat/Skill Point" are cut off (owner, 2026-12-11, Akara; the log's
-// native bounds 3483+494 on a 3840-wide layout). While the NPC's conversation is open, the anchor of
-// that NPC is kept this far inside the viewport, so the whole box (494 of 3840 wide, about 13%)
-// stays on the canvas, at the edge nearest the NPC, whichever side of the anchor the box hangs.
-inline constexpr float AnchorInsetX=.18f,AnchorInsetY=.12f;   // shares of the viewport's width / height
-// True when the anchor (viewport pixels) was moved inside; an anchor culled far off (behind the
-// camera, -1e6) or a viewport unknown is left alone.
-inline bool KeepAnchorInside(float& x,float& y,float width,float height) {
-    if(!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(width)||!std::isfinite(height)||width<16||height<16)return false;
-    if(x<-100000.f||y<-100000.f)return false;
-    const float nx=std::clamp(x,width*AnchorInsetX,width*(1-AnchorInsetX));
-    const float ny=std::clamp(y,height*AnchorInsetY,height*(1-AnchorInsetY));
-    const bool moved=nx!=x||ny!=y;x=nx;y=ny;return moved;
-}
+// The Talk / Trade box itself (NpcDialogPanel, laid out in the 3840-unit-wide interface band): the
+// game pins it near the right edge of the eye's interface (x 3290 of 3840 in every open of one
+// session, wherever the NPC stood), sized for its rectangle, but draws its frame and its longest
+// line ("Reset Stat/Skill Point") wider than that in the VR canvas: the right side ran past the
+// canvas and was never drawn (owner, 2026-12-11/12, Akara). It is moved to the band's middle, kept
+// at its height: the panel is placed where you face as it opens, which is at the NPC.
+inline constexpr int32_t BandWidth=3840;
+inline int32_t CentredX(int32_t width) {return width>0&&width<BandWidth?(BandWidth-width)/2:0;}
 }

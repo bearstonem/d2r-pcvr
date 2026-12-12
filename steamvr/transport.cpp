@@ -8292,23 +8292,11 @@ void PlaceNpcMenu() {
     const bool spaceFresh=stageWorld.valid&&now>=stageWorld.at&&now-stageWorld.at<=1000;
     math::Vec npc{};
     if(!npcmenu::Fresh(target,gamestate::LocalPlayer(),now)||!spaceFresh||
-       !npcmenu::Room(target,stageWorld.origin,stageWorld.hero,stageWorld.base,stageWorld.upm,stageWorld.eyeHeight,npc)) {
-        Say("Frame NPC menu: no NPC position as it opened - placed at the menu distance");
-        return;
-    }
+       !npcmenu::Room(target,stageWorld.origin,stageWorld.hero,stageWorld.base,stageWorld.upm,stageWorld.eyeHeight,npc))return;
     const auto look=npcMenuLook;
     const auto ahead=math::Rotate(math::Yaw(math::Heading(look)),{0,0,-1});
     const float distance=math::Dot(V(uiPose.position)-eyes,ahead);
-    const float pull=npcmenu::Pull(eyes,look,distance,PlacedSurfaceSize().width,npc);
-    auto toNpc=npc-eyes;toNpc.y=0;
-    char line[200];
-    if(pull<1) {
-        npcMenuPull=pull;
-        std::snprintf(line,sizeof line,"Frame NPC menu: NPC %u %.2f m away, %.2f m ahead - menu brought from %.2f m to %.2f m, in front of it",
-            target.id,std::sqrt(math::Dot(toNpc,toNpc)),math::Dot(toNpc,ahead),distance,distance*pull);
-    } else std::snprintf(line,sizeof line,"Frame NPC menu: NPC %u %.2f m away, %.2f m ahead - clear of the menu at %.2f m",
-            target.id,std::sqrt(math::Dot(toNpc,toNpc)),math::Dot(toNpc,ahead),distance);
-    Say(line);
+    npcMenuPull=npcmenu::Pull(eyes,look,distance,PlacedSurfaceSize().width,npc);
 }
 void PlaceMainMenu() {
     if(!panels::CanAnchor(menuPlaced,render&&valid,state==XR_SESSION_STATE_FOCUSED,motionHeadTracked))return;
