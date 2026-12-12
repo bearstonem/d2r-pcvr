@@ -304,7 +304,7 @@ inline constexpr ContentSection SectionTable[]={
     {View::Menus,"Game menus"},{View::Menus,"Controller menus"},
     {View::Labels,"Names and bars"},{View::Labels,"Loot beams"},
     {View::Outlines,"Monster outline"},
-    {View::Warnings,"Low life"},{View::Warnings,"Low mana"},
+    {View::Warnings,"Low life"},{View::Warnings,"Low mana"},{View::Warnings,"When hit"},
     {View::Performance,"Image"},{View::Performance,"Draw distance"},
     {View::Frames,"Frame generation"},
     {View::Environment,"Sky and dungeons"},{View::Environment,"Glow"},
@@ -824,6 +824,9 @@ inline constexpr Override Overrides[]={
     {.id="hud.arcane_intensity_pct",.page=View::Warnings,.section="Low mana",.kind=RowKind::Slider,.label="Effect intensity",
      .help="Overall brightness and opacity scale of the arcane warning effect.",
      .format={.unit="%"},.beside=true,.besideLabel="Strength"},   // beside Starts below
+    // Warnings: When hit (hit_indicator.h)
+    {.id="hud.hit_indicator",.page=View::Warnings,.section="When hit",.kind=RowKind::Toggle,.label="Hit direction glow",
+     .help="When a monster or its missile takes your life, a soft red glow shows on that side of your view. Behind you is the bottom; it fades in about a second."},
     // Performance: Image
     {.id="stereo.rendering",.page=View::Performance,.section="Image",.kind=RowKind::Choice,.label="Eyes drawn per frame",
      .help="The biggest speed setting: drawing one eye a frame can nearly double the frame rate. Menus and views other than first person draw both eyes.",

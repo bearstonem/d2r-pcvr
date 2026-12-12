@@ -459,7 +459,6 @@ std::mutex strainTuningMutex;strain::Tuning strainTuning;
 // Directional hit indicator (hit_indicator.h): the game thread notes each monster or missile that takes the
 // player's life (HitFrom); the frame shows a red glow toward each latest attacker, from the static atlas.
 std::mutex hitMutex;hitdir::Board hitBoard;
-std::atomic<bool> hitIndicatorOn{true};   // [hud] hit_indicator
 std::atomic<float> strainRecoverSeconds{1.5f};   // [gameplay] guard_strain_recover_ms; 0 = only lowering drains
 std::atomic<unsigned> guardBlockEvents{0},guardParryEvents{0},guardBlockWeight{0}; // weight in 1/1000ths
 std::atomic<bool> guardBroken{false};   // the game thread's chip check
@@ -11139,7 +11138,7 @@ void EndPair() {
         const auto now=GetTickCount64();
         std::array<hitdir::Hit,hitdir::Slots> live{};int n=0;
         {std::lock_guard lock(hitMutex);n=hitBoard.Live(now,live);}
-        if(n&&hitIndicatorOn.load()&&gameplayChain&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!bodyCalibration.Active()&&headSpace&&
+        if(n&&vrsettings::Read().values[settings::HitIndicator]>.5f&&gameplayChain&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!bodyCalibration.Active()&&headSpace&&
            stageWorld.valid&&now>=stageWorld.at&&now-stageWorld.at<=250) {
             for(int i=0;i<n&&count<contentLimit;++i) {
                 float bearing=0;
@@ -11648,7 +11647,6 @@ bool GuardBroken() {return guardBroken.load();}
 void HitFrom(uint32_t source,bool missile,float dx,float dy) {
     std::lock_guard lock(hitMutex);hitBoard.Note(source,missile,dx,dy,GetTickCount64());   // false: on the player's spot, no way to show
 }
-void ConfigureHitIndicator(bool on) {hitIndicatorOn=on;}
 void ShieldParryMiss() {parryMissAt=GetTickCount64();}
 void ShieldGuardState(bool eligible,bool raised) {guardStateAt=GetTickCount64();guardEligible=eligible;guardRaised=raised;}
 void ConfigureGuardStrain(float perBlock,float resetSeconds,float clear,float breatheSeconds,float softness,float brightness,uint32_t color,float density) {

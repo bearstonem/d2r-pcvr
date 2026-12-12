@@ -119,6 +119,7 @@ inline const char* WrittenHelpText(int id) {
         case HapticAlert:return "Strength of low-health and low-mana warning vibration on the left controller. Actual warnings also require Interface > Warnings > Low life and mana alert to be On. Feel it plays it even when warnings are off.";
         case BloodVisor:return "Shows peripheral blood splatters as life falls below 60%, 40% and 20%. Healing back above each threshold fades that layer. Face wipe gesture lets you clear splatters by hand.";
         case BloodWipe:return "With blood on the visor, move either hand side to side in front of your face with that hand's trigger released. Successful wipes remove blood with vibration. This does not restore health.";
+        case HitIndicator:return "When a monster or its arrow or spell takes your life, a soft red glow shows on a ring round the middle of your view, on the side it came from: top for ahead, bottom for behind. It follows your turning and fades in about a second.";
         case ArcaneDecay:return "Subtle spectral visual warning around the screen edges when mana falls below the configured percentage. Dark gothic Diablo atmosphere without obstructing central vision.";
         case ArcaneFade:return "Smoothly fades the spectral arcane vignette in and out with delta-time exponential smoothing rather than jumping instantly when mana changes.";
         case ManaThreshold:return "Mana percentage below which Arcane Decay activates (5% to 90%, default 50%). Uses a 3 percentage point hysteresis to prevent flickering.";

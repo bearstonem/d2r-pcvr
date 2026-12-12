@@ -148,6 +148,7 @@ static const GoldenRow Golden[]={
     {"hud.arcane_fade",View::Warnings,1,content::RowKind::Toggle,"Fade animation",0,0},
     {"hud.mana_threshold_pct",View::Warnings,1,content::RowKind::Slider,"Starts below",0,0},
     {"hud.arcane_intensity_pct",View::Warnings,1,content::RowKind::Slider,"Effect intensity",0,0},
+    {"hud.hit_indicator",View::Warnings,2,content::RowKind::Toggle,"Hit direction glow",0,0},
     {"stereo.rendering",View::Performance,0,content::RowKind::Choice,"Eyes drawn per frame",2,0},
     {"render.vr_resolution",View::Performance,0,content::RowKind::Choice,"Render resolution",7,0},
     {"render.fixed_foveation",View::Performance,0,content::RowKind::Choice,"Lower detail at edges",3,0},
@@ -282,7 +283,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==145,"existing settings plus ten optional loot beam controls");
+        Check(tables.rowCount==146,"existing settings, ten optional loot beam controls and the hit direction glow");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};

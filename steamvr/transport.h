@@ -264,8 +264,6 @@ bool GuardBroken(); // thread-safe; guard strain is full (broken) this frame
 // Thread-safe (the game thread): a monster (or its missile, missile=true) took the local player's life. source:
 // its unit id; dx, dy: its grid position less the player's, in grid cells. Shows the hit indicator's glow.
 void HitFrom(uint32_t source,bool missile,float dx,float dy);
-// [hud] hit_indicator (default 1): the directional hit indicator (hit_indicator.h); 0 hides it. Any thread.
-void ConfigureHitIndicator(bool on);
 void ShieldParryMiss(); // thread-safe; a parry swing that missed buzzes the left controller softly
 // Thread-safe, every guard tick: shield eligible (first person, shield, no menu) and raised.
 void ShieldGuardState(bool eligible,bool raised);
