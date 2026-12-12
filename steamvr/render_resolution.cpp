@@ -104,6 +104,9 @@ Size WindowClient() {
     if(!h||!GetClientRect(h,&client)||client.right<1||client.bottom<1)return {};
     return {uint32_t(client.right),uint32_t(client.bottom)};
 }
+std::atomic<bool> movieFitted{false};
+void SetMovieFitted(bool fitted){movieFitted.store(fitted);}
+bool MovieFitted(){return movieFitted.load();}
 void Restore(){reapplyAt=0;requested=0;window.Restore();}
 void Describe(char* text,size_t capacity,Size source) {
     const auto wanted=Unpack(requested.load());

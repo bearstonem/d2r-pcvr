@@ -20,11 +20,24 @@ inline bool MonsterClipCaller(uintptr_t rva) {
     return monsterPlateDrawing&&rva==0x846239;
 }
 // Audited native UI root, layout-global and cursor-scale consumers. The same
-// engine size query serves movies and other render paths; leave those alone.
+// engine size query serves other render paths; leave those alone.
 inline constexpr uintptr_t UiCanvasReturns[]={0x843ed5,0x844195,0x8453a9,0x846239,
     0x14d7e4,0x14f31d,0x14f943};
 inline bool UiCanvasCaller(uintptr_t rva) {
     for(auto address:UiCanvasReturns)if(rva==address)return true;
+    return false;
+}
+// The cinematics: MoviePlayerWidget::Draw (8e4c30) draws the film through its
+// one frame helper (667e60, no other caller), which fits the video, centred,
+// into the canvas query's width (call returning at 667ff1) and height (668003).
+// Native, that is the physical window: a 2560x1440 window put the film at
+// 2560x1440 in the top left of a 1536-square VR picture and its right 40% was
+// never drawn (owner 2026-12-12). Given the interface's band like the UI root
+// above, the film fills the band. Guarded on its own (panel_input.cpp): the
+// interface's hook never waits on these.
+inline constexpr uintptr_t MovieFitReturns[]={0x667ff1,0x668003};
+inline bool MovieFitCaller(uintptr_t rva) {
+    for(auto address:MovieFitReturns)if(rva==address)return true;
     return false;
 }
 // TooltipsPanel layout and its positioning helpers obtain width through GetWidth (7f510),

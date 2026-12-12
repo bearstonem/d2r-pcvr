@@ -1569,6 +1569,12 @@ bool menuPlaced=false;
 // [cinema] distance ahead at eye height, [cinema] width wide, showing only the frame's movie band.
 bool cinemaMode=false;
 std::atomic<float> cinemaDistance{5.f},cinemaWidth{6.f};   // SetCinemaScreen (cinema_screen.h Screen)
+std::atomic<bool> cinemaCurved{true};                       // [cinema] curved: the screen a part of a cylinder round you
+bool cylinderExtension=false;                               // XR_KHR_composition_layer_cylinder enabled on this instance
+XrPosef cinemaCenter{};                                     // the curved screen's axis: the eyes where it was placed, upright
+// The curved screen is shown: asked for, the runtime has cylinder layers, and not under Wine (its layer
+// converter sizes every element from the first layer's type; kept to the layers it is known to take).
+bool CinemaCurved(){return cinemaMode&&cinemaCurved.load()&&cylinderExtension&&!wineOpenXR;}
 bool panelMode=false,pointerVisible=false,pointerHit=false,mouseDown=false,triggerWasDown=false,cancelWasDown=false;
 HWND gameWindow=nullptr;
 WORD heldKeyScan=0;
@@ -1600,8 +1606,9 @@ XrPosef PanelPose(panels::Placement p) {
 struct FlatSurface {panels::Size size;XrRect2Di rect;cinema::Crop band;};
 FlatSurface FlatPanel() {
     if(cinemaMode) {
-        const auto window=resolution::WindowClient();   // the movie is drawn at the window's own size, top left
-        const auto band=cinema::MovieBand(width,height,window.w,window.h);
+        // The film fitted into the interface's band (panel_input.cpp), else at the window's own size, top left.
+        const auto window=resolution::WindowClient();
+        const auto band=cinema::MovieBand(width,height,window.w,window.h,resolution::MovieFitted());
         const auto screen=cinema::ScreenSize(band,cinemaWidth.load());
         return {{screen.width,screen.height},{{int32_t(band.x),int32_t(band.y)},{int32_t(band.w),int32_t(band.h)}},band};
     }
@@ -1985,9 +1992,11 @@ bool LoadFunctions() {
     // wants them (gazeAimWanted).
     gazeExtension=supports(XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME);
     frameControllerExtension=supports(controllers::FrameExtension);
+    cylinderExtension=supports(XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME);   // the curved cinema screen
     std::vector<const char*> enabled{XR_KHR_D3D12_ENABLE_EXTENSION_NAME};
     if(gazeExtension)enabled.push_back(XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME);
     if(frameControllerExtension)enabled.push_back(controllers::FrameExtension);
+    if(cylinderExtension)enabled.push_back(XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME);
     XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};
     std::strcpy(ci.applicationInfo.applicationName,"D2R Steam Frame prototype");
     ci.applicationInfo.applicationVersion=1;ci.applicationInfo.apiVersion=XR_API_VERSION_1_0;
@@ -2489,6 +2498,10 @@ bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uin
     for(uint32_t i=0;i<count;++i) {
         const auto* l=layers[i];Kind k=Kind::None;
         if(l&&l->type==XR_TYPE_COMPOSITION_LAYER_PROJECTION)k=eye?Kind::None:Kind::Eye;
+        else if(l&&l->type==XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR) {   // the curved cinema screen: the eyes' place
+            const auto chain=reinterpret_cast<const XrCompositionLayerCylinderKHR*>(l)->subImage.swapchain;
+            k=!eye&&chain&&(chain==eyes[0].chain||chain==eyes[1].chain)?Kind::Eye:Kind::None;
+        }
         else if(l&&l->type==XR_TYPE_COMPOSITION_LAYER_QUAD) {
             const auto& q=*reinterpret_cast<const XrCompositionLayerQuad*>(l);
             const auto chain=q.subImage.swapchain;const auto& e=q.subImage.imageRect.extent;
@@ -3250,15 +3263,25 @@ void MenuPointer(const menus::Pad& controls) {
     math::PanelHit hit{};
     if(aimTracked) {
         const auto ray=V(aim.pose.position),direction=math::Rotate(Q(aim.pose.orientation),{0,0,-1});
-        pointerHit=math::IntersectPanel(ray,direction,V(surfacePose.position),Q(surfacePose.orientation),surface.width,surface.height,hit);
+        const bool curvedScreen=!spatialMode&&CinemaCurved();
+        if(curvedScreen) {   // the curved cinema screen: the ray against its cylinder, in the screen's own frame
+            const auto inverse=math::Conjugate(Q(cinemaCenter.orientation));
+            const auto o=math::Rotate(inverse,ray-V(cinemaCenter.position)),d=math::Rotate(inverse,direction);
+            cinema::CurveHit c{};
+            pointerHit=cinema::IntersectCurve(o.x,o.y,o.z,d.x,d.y,d.z,cinema::Curved({surface.width,surface.height},cinemaDistance.load()),c);
+            if(pointerHit)hit={c.u,c.v,c.t,ray+direction*c.t};
+        } else pointerHit=math::IntersectPanel(ray,direction,V(surfacePose.position),Q(surfacePose.orientation),surface.width,surface.height,hit);
         if(pointerHit){uiCursorU=hit.u;uiCursorV=hit.v;}
         beamLength=pointerHit?hit.distance:panelDistance*1.8f;
         const auto mid=ray+direction*(beamLength*.5f);
         const auto rot=math::BeamOrientation(direction,V(head.position)-mid);
         beamPose.position={mid.x,mid.y,mid.z};beamPose.orientation={rot.x,rot.y,rot.z,rot.w};pointerVisible=true;
         if(pointerHit) {
-            const auto point=hit.point+math::Rotate(Q(surfacePose.orientation),{0,0,.006f});
-            dotPose=surfacePose;dotPose.position={point.x,point.y,point.z};
+            // On the curve the dot faces the axis: the screen's turn plus the hit's angle round it.
+            const auto facing=curvedScreen?math::Multiply(Q(cinemaCenter.orientation),
+                math::Yaw(-(hit.u-.5f)*cinema::Curved({surface.width,surface.height},cinemaDistance.load()).angle)):Q(surfacePose.orientation);
+            const auto point=hit.point+math::Rotate(facing,{0,0,.006f});
+            dotPose=surfacePose;dotPose.orientation={facing.x,facing.y,facing.z,facing.w};dotPose.position={point.x,point.y,point.z};
         }
         // The cinema screen: no beam across the film unless it is pointed at it.
         if(cinemaMode&&!spatialMode&&!pointerHit)pointerVisible=false;
@@ -8270,9 +8293,12 @@ void PlaceMainMenu() {
         const float distance=cinemaDistance.load();
         menuBase=panels::AtEyeLevel(V(head.position),Q(head.orientation),distance);
         menuPose=PanelPose(menuBase);menuPlaced=true;   // not Placed: its grab limits (1.5 m) would pull the screen in
+        cinemaCenter=PanelPose(panels::AtEyeLevel(V(head.position),Q(head.orientation),0));   // the curve's axis: here, upright
         const auto flat=FlatPanel();
-        char b[240];std::snprintf(b,sizeof b,"Frame cinema: screen placed %.1f m ahead at eye height %.3f m, %.2f x %.2f m, showing the frame's %ux%u band of %ux%u",
-            distance,head.position.y,flat.size.width,flat.size.height,flat.band.w,flat.band.h,width,height);
+        const bool curved=CinemaCurved();
+        char b[300];std::snprintf(b,sizeof b,"Frame cinema: %s screen placed %.1f m ahead at eye height %.3f m, %.2f x %.2f m%s, showing the frame's %ux%u band of %ux%u%s",
+            curved?"curved":"flat",distance,head.position.y,flat.size.width,flat.size.height,curved?" (arc)":"",flat.band.w,flat.band.h,width,height,
+            curved?"":cinemaCurved.load()?(wineOpenXR?" (curved asked for: flat under Wine)":" (curved asked for: the runtime has no cylinder layers)"):"");
         Say(b);
         return;
     }
@@ -10149,7 +10175,7 @@ bool RightPickHeld(){return rightPickHeld.load();}
 // (owner, 2026-11-10). The camera opens the frame itself (vrcam CampfireView), as BeginPair does in play.
 void OpenCampfireFrame(){std::lock_guard lock(mutex);if(session&&running&&!failed&&!panelMode&&!frame)Begin();}
 void SetCampfirePointer(bool on,float metres){campfirePointer.store(on);campfirePointerM.store(metres);if(!on){campfireMenuHit.store(false);campfireBoardFailed.store(false);}}
-void SetCinemaScreen(float distance,float width){const auto screen=cinema::Clamped(distance,width);cinemaDistance.store(screen.distance);cinemaWidth.store(screen.width);}
+void SetCinemaScreen(float distance,float width,bool curved){const auto screen=cinema::Clamped(distance,width);cinemaDistance.store(screen.distance);cinemaWidth.store(screen.width);cinemaCurved.store(curved);}
 void SetCampfireMenu(float width,float distance,float drop){campfireMenuWidth.store(width);campfireMenuDistance.store(distance);campfireMenuDrop.store(drop);}
 void SetStashScale(float scale){stashScale.store(std::clamp(scale,0.5f,4.0f));}
 void SetStashDrop(float drop){stashDrop.store(std::clamp(drop,-1.5f,1.5f));}
@@ -10441,6 +10467,7 @@ void EndPair() {
     XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
     std::array<XrCompositionLayerProjectionView,2> pv{{{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}}};
     XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    XrCompositionLayerCylinderKHR cylinder{XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
     const XrCompositionLayerBaseHeader* layer=nullptr;
     const auto drawn=[&](int i){return eyes[i].copied||(turn&&lastEyes[i].ok);};
     if(render&&valid&&!panelMode&&drawn(0)&&drawn(1)&&(eyes[0].copied||eyes[1].copied)) {
@@ -10457,6 +10484,13 @@ void EndPair() {
         const auto flat=FlatPanel();   // the menu's whole frame, or the cinema screen's movie band
         quad.space=space;quad.eyeVisibility=XR_EYE_VISIBILITY_BOTH;quad.pose=menuPose;quad.size={flat.size.width,flat.size.height};
         quad.subImage.swapchain=eyes[0].chain;quad.subImage.imageRect=flat.rect;layer=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quad);
+        // The cinema screen curved round you (cinema_screen.h Curved): the same picture on a cylinder layer.
+        if(CinemaCurved())
+            if(const auto curve=cinema::Curved({flat.size.width,flat.size.height},cinemaDistance.load());curve.radius>0) {
+                cylinder.space=space;cylinder.eyeVisibility=XR_EYE_VISIBILITY_BOTH;cylinder.pose=cinemaCenter;
+                cylinder.radius=curve.radius;cylinder.centralAngle=curve.angle;cylinder.aspectRatio=curve.aspect;
+                cylinder.subImage=quad.subImage;layer=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&cylinder);
+            }
     }
     XrFrameEndInfo ei{XR_TYPE_FRAME_END_INFO};ei.displayTime=frameDisplayTime;ei.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
     std::array<const XrCompositionLayerBaseHeader*,32> layers{};uint32_t count=0;
