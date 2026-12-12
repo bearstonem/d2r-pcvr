@@ -1331,6 +1331,7 @@ void LoadSettings() {
     // Parry at hit: the stagger waits for the blow to land on the shield (1),
     // or fires the moment the downstroke swing is made (0, cuts the blow off).
     melee::ConfigureParryAtHit(IniB(L"gameplay",L"parry_at_hit",true));
+    // Directional hit indicator (hit_indicator.h): an arrow toward a monster that hits you from the side or behind.
     // Guard strain light: % of the guard each block strains, lowered reset time,
     // % of the view left clear at full swell, the broken guard's breathing period,
     // the width of the shadow's inner blend (% of the visor radius) and opacity (% peak;

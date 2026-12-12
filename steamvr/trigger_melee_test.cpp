@@ -42,7 +42,7 @@ bool Check(uint64_t,const void*,uint32_t){return false;}
 bool Hook(uint64_t,const void*,uint32_t,void*,void**){return false;}
 }
 namespace framevr::logging {void Write(const char*){}}
-namespace framevr {void ShieldParryMiss(){}bool GuardBroken(){return false;}void ShieldGuardImpact(bool,float){}void ShieldGuardState(bool,bool){}}
+namespace framevr {void ShieldParryMiss(){}bool GuardBroken(){return false;}void ShieldGuardImpact(bool,float){}void ShieldGuardState(bool,bool){}void HitFrom(uint32_t,bool,float,float){}}
 namespace melee {bool QueueParry(uint32_t,int){return false;}uint64_t AttackStart(uint32_t){return 0;}uint64_t ParryOpens(uint32_t){return 0;}void QueueBlockSound(){}
 void QueueClientDurability(uint32_t,int){}void NoteAttackRolled(uint32_t){}void QueueParrySwing(){}
 ButtonStroke ButtonHit(uint32_t monster){++fixture::strokes;fixture::strokeMonster=monster;return fixture::stroke;}}

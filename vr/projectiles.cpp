@@ -197,6 +197,7 @@ uintptr_t Server(uintptr_t game,uintptr_t params) {
     if(crossbow)crossbowvr::ServerDone(bolt,unit&&bowvr::AdoptCrossbow(game,unit,bolt.flight));
     if(unit&&enabled.load())bowvr::AdoptFan(game,params,unit);   // a drawn Multiple Shot's fan
     ReportSpell(params,1,unit);
+    if(unit){uintptr_t owner=0;if(Read(params+8,owner))combat::NoteMissileStart(unit,owner);}   // the hit indicator's flight start
     Telegraph(params,unit);
     flightWatch=outer;
     if(unit)bowvr::Created(game,params,unit);
