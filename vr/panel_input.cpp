@@ -32,6 +32,7 @@ bool canvasSizeIn=false;
 std::atomic<bool> tooltipWidthReady{false};
 std::atomic<bool> movieFitReady{false};   // the cinematics' two size calls verified (MovieFitReturns)
 bool movieFitTried=false;
+std::atomic<const volatile uint32_t*> movieVideoWidth{nullptr},movieVideoHeight{nullptr};   // MovieVideoSizeReads' globals
 uintptr_t canvasImageBase=0;
 uint64_t OnCanvasSize(){
     const auto caller=reinterpret_cast<uintptr_t>(_ReturnAddress());
@@ -68,6 +69,16 @@ void InstallCanvasSize() {
             std::memcpy(call+1,&delta,sizeof delta);
             if(!d2rsig::Check(address-5,call,sizeof call)){verified=false;break;}
         }
+        // Where the helper reads the video's size: each a verified mov eax,[rip+disp32], its target from the live displacement.
+        const volatile uint32_t* sizes[2]{};
+        if(verified)for(int i=0;i<2;++i) {
+            const auto rva=framevr::panels::MovieVideoSizeReads[i];
+            constexpr uint8_t mov[2]{0x8b,0x05};
+            if(!d2rsig::Check(rva,mov,sizeof mov)){sizes[0]=sizes[1]=nullptr;break;}
+            const auto at=canvasImageBase+rva;int32_t disp=0;std::memcpy(&disp,reinterpret_cast<const void*>(at+2),sizeof disp);
+            sizes[i]=reinterpret_cast<const volatile uint32_t*>(at+6+int64_t(disp));
+        }
+        if(sizes[0]&&sizes[1]){movieVideoWidth.store(sizes[0]);movieVideoHeight.store(sizes[1]);}
         if(verified) {
             movieFitReady.store(true,std::memory_order_relaxed);framevr::resolution::SetMovieFitted(true);
             framevr::logging::Write("Frame cinema: the game's film is fitted into the VR interface band (both movie size calls verified)");
@@ -477,6 +488,13 @@ bool ControllerReady(){
     return false;
 }
 void BeginUiMessage(const char* target,const char* command){BeginMessage(target,command);}
+bool MovieVideoSize(uint32_t& width,uint32_t& height) {
+    const auto* w=movieVideoWidth.load();const auto* h=movieVideoHeight.load();
+    if(!w||!h)return false;
+    const uint32_t vw=*w,vh=*h;
+    if(vw<16||vh<16||vw>16384||vh>16384)return false;   // none loaded yet, or not a video's size
+    width=vw;height=vh;return true;
+}
 void Install() {
     InstallImeWatch();
     InstallCanvasSize();

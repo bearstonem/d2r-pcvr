@@ -202,6 +202,17 @@ int main(int argc,char** argv){
         c=cinema::Inset({0,0,6,6},2);Check(c.w==6&&c.h==6,"too small to trim: left whole");
         Check(cinema::EdgeTexels*2*100<864,"under half a percent of the film");
     }
+    {   // Only the film: the band less the game's bars round a film of another shape.
+        auto f=cinema::FilmIn({0,0,1536,864},1920,800);   // a 2.4:1 film in a 16:9 band: bars above and below
+        Check(f.x==0&&f.w==1536&&f.y==112&&f.h==640,"2.4:1: 1536x640, 112 rows of bar above and below left off");
+        f=cinema::FilmIn({0,0,1536,864},1920,1080);Check(f.y==0&&f.h==864&&f.w==1536,"16:9: all of the band");
+        f=cinema::FilmIn({0,0,1536,864},1440,1080);Check(f.y==0&&f.h==864&&f.x==192&&f.w==1152,"4:3: bars left and right left off");
+        f=cinema::FilmIn({0,0,1537,864},1920,1080);Check(f.w==1537&&f.h==864,"a pixel off 16:9: all of it");
+        f=cinema::FilmIn({0,0,2112,1188},2048,858);Check(f.y==152&&f.y+f.h<=1188-151&&f.w==2112,"other sources: inside the bars");
+        f=cinema::FilmIn({0,0,1536,864},0,0);Check(f.h==864,"no video size known: the band, as before");
+        const auto s=cinema::ScreenSize(cinema::Inset(cinema::FilmIn({0,0,1536,864},1920,800),cinema::EdgeTexels),6);
+        Check(Near(s.height,6*636/1532.,1e-3),"the screen takes the film's own shape");
+    }
     {   // The curved screen.
         Check(cinema::Screen{}.curved&&cinema::Clamped(5,6).curved,"curved by default");
         const auto c=cinema::Curved({6,3.375f},5);
@@ -243,7 +254,8 @@ int main(int argc,char** argv){
         Has(transport,"transport.cpp","pointerHit=cinema::IntersectCurve(","the laser hits the curve, not the flat quad's plane");
         Has(transport,"transport.cpp","if(cinemaMode&&gameSwapchain==swap&&session&&!failed){capturedAtPresent=true;Capture(rq,swap);}","the film taken before ReShade's effects and overlay");
         Has(transport,"transport.cpp","if(capturedAtPresent)capturedAtPresent=false;","and not taken again after them");
-        Has(transport,"transport.cpp","const auto band=cinema::Inset(cinema::MovieBand(width,height,window.w,window.h),cinema::EdgeTexels);","the edge texels left off");
+        Has(transport,"transport.cpp","band=cinema::FilmIn(band,vw,vh);","only the film, not the bars round it");
+        Has(transport,"transport.cpp","band=cinema::Inset(band,cinema::EdgeTexels);","the edge texels left off");
         Has(transport,"transport.cpp","if(cinemaMode&&!spatialMode&&layer&&count) {","nothing but the film (and the laser on it) while one plays");
         Has(transport,"transport.cpp","menuPose=PanelPose(menuBase);menuPlaced=true;","placed once, world-locked, at its own distance (not the menus' grab limits)");
     }

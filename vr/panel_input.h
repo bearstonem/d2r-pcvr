@@ -15,6 +15,11 @@ bool OverItem(); // the game's cursor is on an item (its tooltip was asked for i
 uint64_t TooltipShownAgo(); // ms since an item's tooltip was last let through to the game (drawn); huge if never
 void HoverStats(char* out,size_t size); // [dev] collection_log: pointer moves, item-grid cursor queries, tooltip calls since the last call
 
+// Any thread: the cinematic's video frame, width x height in pixels, as the game's movie fit reads it
+// (MoviePlayerWidget's frame helper, guarded with its size calls: framevr::panels::MovieVideoSizeReads).
+// False until verified, or while no plausible size is there.
+bool MovieVideoSize(uint32_t& width,uint32_t& height);
+
 bool ControllerReady(); // UI thread: request native controller mode, report when committed
 bool ControllerAction(void (*action)(void*),void*); // synchronous native binding operation, controller bank only
 // UI thread, from D2RLoader's UI message listener (gamestate, the first of all listeners): a native panel message

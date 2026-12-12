@@ -36,6 +36,12 @@ inline bool UiCanvasCaller(uintptr_t rva) {
 // above, the film fills the band. Guarded on its own (panel_input.cpp): the
 // interface's hook never waits on these.
 inline constexpr uintptr_t MovieFitReturns[]={0x667ff1,0x668003};
+// The same helper then reads the video frame's width (mov eax,[rip+d] at 668037) and
+// height (668046) for the film's shape, letterboxing it in that size, centred; the
+// texture it uploads is made from the same two values. The film's own rectangle, so
+// the cinema screen can show the film and nothing round it (owner 2026-12-12: dark
+// purple bands above and below the film, inside the screen).
+inline constexpr uintptr_t MovieVideoSizeReads[]={0x668037,0x668046};   // width, height; each 8B 05 disp32, 6 bytes
 inline bool MovieFitCaller(uintptr_t rva) {
     for(auto address:MovieFitReturns)if(rva==address)return true;
     return false;

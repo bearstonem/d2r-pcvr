@@ -1610,7 +1610,10 @@ FlatSurface FlatPanel() {
         // The size the film is fitted into, top left: the interface's band of the live VR source once fitted
         // (panel_input.cpp; the window itself with no VR source applied), else the window's own size.
         const auto window=resolution::MovieFitted()?resolution::MovieCanvas():resolution::WindowClient();
-        const auto band=cinema::Inset(cinema::MovieBand(width,height,window.w,window.h),cinema::EdgeTexels);
+        auto band=cinema::MovieBand(width,height,window.w,window.h);
+        // Only the film: the band less the bars the game leaves round a film of another shape (cinema_screen.h FilmIn).
+        if(uint32_t vw=0,vh=0;resolution::MovieFitted()&&panelinput::MovieVideoSize(vw,vh))band=cinema::FilmIn(band,vw,vh);
+        band=cinema::Inset(band,cinema::EdgeTexels);
         const auto screen=cinema::ScreenSize(band,cinemaWidth.load());
         return {{screen.width,screen.height},{{int32_t(band.x),int32_t(band.y)},{int32_t(band.w),int32_t(band.h)}},band};
     }
@@ -8298,8 +8301,10 @@ void PlaceMainMenu() {
         cinemaCenter=PanelPose(panels::AtEyeLevel(V(head.position),Q(head.orientation),0));   // the curve's axis: here, upright
         const auto flat=FlatPanel();
         const bool curved=CinemaCurved();
-        char b[300];std::snprintf(b,sizeof b,"Frame cinema: %s screen placed %.1f m ahead at eye height %.3f m, %.2f x %.2f m%s, showing the frame's %ux%u band of %ux%u%s",
-            curved?"curved":"flat",distance,head.position.y,flat.size.width,flat.size.height,curved?" (arc)":"",flat.band.w,flat.band.h,width,height,
+        uint32_t vw=0,vh=0;const bool video=panelinput::MovieVideoSize(vw,vh);
+        char b[340];std::snprintf(b,sizeof b,"Frame cinema: %s screen placed %.1f m ahead at eye height %.3f m, %.2f x %.2f m%s, showing the film's %ux%u at %u,%u of %ux%u (video %ux%u)%s",
+            curved?"curved":"flat",distance,head.position.y,flat.size.width,flat.size.height,curved?" (arc)":"",flat.band.w,flat.band.h,flat.band.x,flat.band.y,width,height,
+            video?vw:0,video?vh:0,
             curved?"":cinemaCurved.load()?(wineOpenXR?" (curved asked for: flat under Wine)":" (curved asked for: the runtime has no cylinder layers)"):"");
         Say(b);
         return;

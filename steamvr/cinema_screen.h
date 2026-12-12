@@ -132,6 +132,23 @@ inline Screen Clamped(float distance,float width) {
 // under the band are whatever the frame held there, so a light fringe showed round the film (owner 2026-12-12:
 // "white artifacts on edges ... like some antialiasing"). A few texels of a 864-row or larger band: unseen.
 constexpr uint32_t EdgeTexels=2;
+// The film inside the band: the game fits the video's own shape into the band, centred (its frame helper,
+// panel_input_mode.h MovieVideoSizeReads), and leaves the rest - bars above and below a film wider than the
+// band - to whatever the frame held there (owner 2026-12-12: dark purple, not black). The screen shows only
+// this rectangle, rounded inwards to whole pixels; nothing round it is sent, so round it is the black void.
+inline Crop FilmIn(Crop band,uint32_t videoWidth,uint32_t videoHeight) {
+    if(!band.w||!band.h||!videoWidth||!videoHeight)return band;
+    const double video=double(videoWidth)/videoHeight,box=double(band.w)/band.h;
+    if(std::fabs(video/box-1)<.002)return band;   // the band's own shape: all of it
+    if(video>box) {   // wider: bars above and below
+        const double h=band.w/video,y=(band.h-h)*.5;
+        const auto top=uint32_t(std::ceil(y)),bottom=uint32_t(std::floor(y+h));
+        return bottom>top?Crop{band.x,band.y+top,band.w,bottom-top}:band;
+    }
+    const double w=band.h*video,x=(band.w-w)*.5;   // narrower: bars left and right
+    const auto left=uint32_t(std::ceil(x)),right=uint32_t(std::floor(x+w));
+    return right>left?Crop{band.x+left,band.y,right-left,band.h}:band;
+}
 inline Crop Inset(Crop c,uint32_t by) {
     if(c.w<=4*by||c.h<=4*by)return c;
     return {c.x+by,c.y+by,c.w-2*by,c.h-2*by};
