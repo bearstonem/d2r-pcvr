@@ -51,33 +51,36 @@ int main(){
   t.position={.8f,0,-8};
   for(uint64_t at=2611;at<3200;at+=11){t.at=at;c.Step(1,at,{},head,0,1.7f,upm,10,t);}
   assert(Angle(c.yaw,heldYaw)<1e-3f&&std::fabs(c.pitch-heldPitch)<1e-3f);
-  // Darting back and forth (a fast lancer): the view barely moves.
-  t.position={0,0,-8};
-  for(uint64_t at=3211;at<4000;at+=11){t.at=at;c.Step(1,at,{},head,0,1.7f,upm,10,t);}
-  const float calmYaw=c.yaw,calmPitch=c.pitch;
-  for(uint64_t at=4011,n=0;at<8000;at+=11,++n){
-   t.at=at;t.position={(n/14)%2?2.5f:-2.5f,0,(n/9)%2?-6.5f:-9.5f};
+  // Darting about anywhere in view, even far off the middle (a fast lancer): the view never moves.
+  for(uint64_t at=3211,n=0;at<7000;at+=11,++n){
+   t.at=at;t.position={(n/14)%2?4.f:-4.f,0,(n/9)%2?-5.f:-10.f};
    c.Step(1,at,{},head,0,1.7f,upm,10,t);
-   assert(Angle(c.yaw,calmYaw)<.12f&&std::fabs(c.pitch-calmPitch)<.12f);
+   assert(c.InView(t.position)&&Angle(c.yaw,heldYaw)<1e-3f&&std::fabs(c.pitch-heldPitch)<1e-3f);
   }
-  // Running off somewhere else: followed in time, never faster than CalmRate, then still again.
-  lastYaw=c.yaw;lastPitch=c.pitch;maxRate=0;
-  for(uint64_t at=8011;at<16000;at+=11){
-   const float s=std::min(1.f,float(at-8011)*.001f/1.5f);   // 1.5 s run, about 5 m/s
-   t.at=at;t.position={5*s,0,-8+2*s};c.Step(1,at,{},head,0,1.7f,upm,10,t);
+  // Running out of view: re-framed in one smooth turn once it has left completely, then still again.
+  lastYaw=c.yaw;lastPitch=c.pitch;maxRate=0;bool left=false;
+  for(uint64_t at=7011;at<10000;at+=11){
+   const float s=std::min(1.f,float(at-7011)*.001f/2.f);   // 2 s run, about 6 m/s
+   t.at=at;t.position={12*s,0,-8+8*s};
+   const bool shown=c.InView(t.position)||c.InView(t.position+Vec{0,Camera::HeadM*upm,0});
+   c.Step(1,at,{},head,0,1.7f,upm,10,t);
+   if(!left&&shown)assert(Angle(c.yaw,lastYaw)<1e-4f);   // no turn while any of it still shows
+   left=left||!shown;
    maxRate=std::max({maxRate,Angle(c.yaw,lastYaw)/.011f,std::fabs(c.pitch-lastPitch)/.011f});
    lastYaw=c.yaw;lastPitch=c.pitch;
-   if(at<8400)assert(Angle(c.yaw,yaw)<.12f);   // not yet chasing the first steps
   }
-  assert(maxRate<=Camera::CalmRate+1e-3f);
+  assert(left&&maxRate<=Camera::ReframeRate+1e-3f);
   Toward(c,t.position,upm,yaw,pitch);
-  assert(Angle(c.yaw,yaw)<.2f&&std::fabs(c.pitch-pitch)<.15f);   // framed again, inside the dead zone
+  assert(Angle(c.yaw,yaw)<.03f&&std::fabs(c.pitch-pitch)<.03f&&!c.reframing);
+  // Darting back in view after the re-frame: still again.
+  const float settledYaw=c.yaw;
+  for(uint64_t at=10011;at<11000;at+=11){t.at=at;t.position={12.f+((at/150)%2?2.f:-2.f),0,0};c.Step(1,at,{},head,0,1.7f,upm,10,t);}
+  assert(Angle(c.yaw,settledYaw)<.012f&&!c.reframing);   // only the last of the settle
   // A stale killer: the view holds.
   const float still=c.yaw;
-  uint64_t gone=16000;
-  for(uint64_t at=16011;at<16700;at+=11)c.Step(1,at,{},head,0,1.7f,upm,10,t);
+  for(uint64_t at=11011;at<11700;at+=11)c.Step(1,at,{},head,0,1.7f,upm,10,t);
   assert(Angle(c.yaw,still)<1e-3f&&!c.following);
-  assert(!Fresh(t,2,gone)&&!Fresh(t,1,16700)&&!Fresh(t,1,t.at-1));}
+  assert(!Fresh(t,2,11000)&&!Fresh(t,1,11700)&&!Fresh(t,1,t.at-1));}
  // A long frame (a hitch) never throws the view: the follow is exact for any frame time.
  {Camera c;Target t{1,1000,7,{6,0,0}};
   c.Step(1,1000,{},head,0,1.7f,upm,10,t);
@@ -97,5 +100,5 @@ int main(){
   assert(Ramp(0)==0&&Ramp(RampS)==1&&Ramp(10)==1&&Ramp(.2f*RampS)>.45f);
   for(float t=0;t<RampS;t+=.05f)assert(Ramp(t+.05f)>=Ramp(t));
   assert(Darken>0&&Darken<1&&Lift>0&&Lift<Darken);}
- std::puts("Death camera: fast lift, ceiling, pull-back, hand-over to the killer, framed hold, jitter held, slow follow, rate limit, hitches, stale targets, reset, head freedom and the death screen's look passed");
+ std::puts("Death camera: fast lift, ceiling, pull-back, hand-over to the killer, held while in view, re-frame once out of view, rate limit, hitches, stale targets, reset, head freedom and the death screen's look passed");
 }
