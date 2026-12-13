@@ -1711,23 +1711,23 @@ struct Builder {
             auto line=[&](int y,const char* text,bool heading=false){
                 Add(Role::Readout,{328,y,920,52},{},NoHelp,heading?Selected:0,text);
             };
-            // Each heading is a whole line of its own: it draws in the heading colour and the
-            // text under it in white, so a sentence never changes colour halfway.
+            // Highlighted lines are whole sentences or titles of their own: a line is one colour,
+            // so no sentence changes colour halfway. How recognition works leads the page.
             // The slots behave as sound_commands.cs matches them: a sound is scored against
             // every slot that has examples (the mean of its two closest), the nearest slot
             // casts if it is within Sensitivity and clearly ahead of the next one.
-            line(184,"Sound slots and examples",true);
-            line(238,"Each character has 6 sound slots. Each slot casts one skill.");
-            line(292,"In each slot, record 1 to 3 examples of the same sound.");
-            line(346,"One is enough. Extra takes, said slightly differently, help.");
-            line(400,"Voice compares audio, not words: copy pitch and rhythm.");
-            line(454,"It casts the closest slot. Similar slots cast nothing.");
-            line(532,"Record and test",true);
-            line(586,"1. Pick a sound slot with < > and press Choose skill.");
-            line(640,"2. Press Record example, make a short sound, then pause.");
-            line(694,"3. Optional: Example < > to record takes 2 and 3.");
-            line(748,"4. Repeat the sound and check Last match. No casts here.");
-            line(802,"5. Select Voice: On, Save changes and close settings.");
+            line(184,"Voice compares audio, not words: copy pitch and rhythm.",true);
+            line(238,"Make the sound the way you recorded it. A hum works too.");
+            line(316,"Sound slots and examples",true);
+            line(370,"Each character has 6 sound slots. Each slot casts one skill.");
+            line(424,"In each slot, record 1 to 3 examples of the same sound.");
+            line(478,"One is enough. Use Example < > to add takes 2 and 3.");
+            line(532,"It casts the closest slot. Similar slots cast nothing.");
+            line(610,"Record and test",true);
+            line(664,"1. Choose a mic, pick a slot and press Choose skill.");
+            line(718,"2. Record example: a short sound, then pause. Saved at once.");
+            line(772,"3. Test it and check Last match. Missed? Raise Sensitivity.");
+            line(826,"4. Select Voice: On, Save changes and close settings.");
             return;
         }
         if(v.picker){
