@@ -3,6 +3,11 @@
 // H solid with even-odd holes, B band (stroke of width w over an ink stroke w+2),
 // D carved detail line (ink 55%, 1.5 px), F carved area (ink 45%).
 // Transform 1 / 2: rotate +45 / -45 degrees and scale 1.1 about the center.
+static const IconLayer Icon_microphone[]={
+    {'S',0,0,"M16 12C16 1 32 1 32 12L32 22C32 33 16 33 16 22Z"},
+    {'D',0,0,"M16 13L23 13 M16 18L23 18 M16 23L23 23"},
+    {'B',3.5f,0,"M10 19L10 22C10 41 38 41 38 22L38 19 M24 36L24 44 M16 44L32 44"},
+};
 // Arcane glint and orbit, matching the set's solid silhouettes and carved ink.
 static const IconLayer Icon_effects[]={
     {'B',2.8f,0,"M12 10C5 15 4 26 9 33C14 40 25 43 33 37 M36 32C41 26 41 18 36 13"},
@@ -235,4 +240,5 @@ static const IconDef IconDefs[]={
     {"plus",Icon_plus,1},
     {"minus",Icon_minus,1},
     {"effects",Icon_effects,4},
+    {"microphone",Icon_microphone,3},
 };

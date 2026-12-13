@@ -1705,6 +1705,26 @@ struct Builder {
     void Voice(){
         const auto& v=m.voice;
         auto button=[&](Rect r,Hit h,const std::string& text,bool enabled=true){Add(Role::Chip,r,h,NoHelp,enabled?Enabled:0,text);};
+        if(v.help){
+            Add(Role::Readout,{328,100,708,64},{},NoHelp,Selected,"How to use Voice");
+            button({1060,100,188,64},{Kind::VoiceEdit,13},"Back");
+            auto line=[&](int y,const char* text,bool heading=false){
+                Add(Role::Readout,{328,y,920,52},{},NoHelp,heading?Selected:0,text);
+            };
+            line(184,"Match the sound, not the words",true);
+            line(238,"Voice compares audio to your recordings. It never reads text.");
+            line(292,"Copy the pitch, rhythm and length as closely as you can.");
+            line(346,"The same words spoken differently may miss. A hum works too.");
+            line(424,"Record and test",true);
+            line(478,"1. Choose a mic. Speak and check that the meter moves.");
+            line(532,"2. Pick a sound slot and skill. Press Record example.");
+            line(586,"3. Make a short sound under 3 seconds, then pause.");
+            line(640,"4. Listen and repeat it. Check Last match. No casts here.");
+            line(694,"5. Select Voice: On, save changes and close settings.");
+            line(772,"Use distinct sounds for each skill. Try up to 3 examples",true);
+            line(826,"per sound. Each character has 6 sound slots.");
+            return;
+        }
         if(v.picker){
             Add(Role::Readout,{328,100,708,64},{},NoHelp,0,"Choose a skill for sound "+std::to_string(v.slot+1));
             button({1060,100,188,64},{Kind::VoiceEdit,9},"Back");
@@ -1734,9 +1754,11 @@ struct Builder {
         button({912,432,280,64},{Kind::VoiceSave,0,5},"Delete example",v.HasSample()&&!v.character.empty());
         button({328,520,500,64},{Kind::VoiceEdit,8},std::string("Sensitivity: ")+(v.tolerance==0?"Low":v.tolerance==1?"Medium":"High"));
         if(v.dirty)button({844,520,404,64},{Kind::VoiceEdit,12},"Discard changes");
-        Add(Role::Readout,{328,596,920,48},{},NoHelp,0,"Last match: "+v.lastResult);
-        Add(Role::VoiceSaveButton,{328,666,350,64},{Kind::VoiceSave},NoHelp,uint16_t((v.character.empty()?0:Enabled)|(v.dirty?Changed:Selected)),v.dirty?"SAVE CHANGES":v.activeMode?"SAVED":"RETRY MICROPHONE");
-        auto& meter=Add(Role::VoiceMeter,{700,666,548,64},{},NoHelp,0,std::string(v.activeMode?"Listening":"Microphone off")+" - "+std::to_string(v.level)+"%"+(v.signal?" - sound detected":""));meter.fill=v.level*.01f;
+        Add(Role::Readout,{328,596,696,64},{},NoHelp,0,"Last match: "+v.lastResult);
+        button({1040,596,208,64},{Kind::VoiceEdit,13},"How to use");
+        const bool starting=!v.activeMode&&v.status.find("Starting")==0;
+        Add(Role::VoiceSaveButton,{328,666,350,64},{Kind::VoiceSave},NoHelp,uint16_t((v.character.empty()||(!v.dirty&&starting)?0:Enabled)|(v.dirty?Changed:Selected)),v.dirty?"SAVE CHANGES":v.activeMode?"SAVED":starting?"STARTING MIC":v.character.empty()?"NO CHARACTER":"RETRY MICROPHONE");
+        auto& meter=Add(Role::VoiceMeter,{700,666,548,64},{},NoHelp,0,std::string(v.activeMode==3?"Recording":v.activeMode?"Mic active":v.character.empty()?"No character":v.status.find("Starting")==0?"Starting mic":"Mic inactive")+" - "+std::to_string(v.level)+"%"+(v.signal?" - sound detected":""));meter.fill=v.level*.01f;
         if(v.dirty){Add(Role::Readout,{328,748,920,64},{},NoHelp,Warn,std::string("UNSAVED CHANGES - gameplay still uses saved ")+(v.savedMode==2?"ON":"OFF"));Add(Role::Readout,{328,828,920,80},{},NoHelp,0,v.status);}
         else if(in.card!=NoHelp||m.confirmClose||m.Dirty())Card(738);
         else {
