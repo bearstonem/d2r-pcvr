@@ -9056,7 +9056,7 @@ bool LayDeathPlate(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int ey
     t.Transition={target,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,state,D3D12_RESOURCE_STATE_RENDER_TARGET};
     const bool moved=state!=D3D12_RESOURCE_STATE_RENDER_TARGET;
     if(moved)list->ResourceBarrier(1,&t);
-    const bool laid=plateWarp.Interface(device.Get(),list,deathPlate.Get(),target,homography,(eye&1)*2+int(frameSerial&1));
+    const bool laid=plateWarp.Interface(device.Get(),list,deathPlate.Get(),target,homography,(eye&1)*2+int(frameSerial&1),true);   // the death dim round it lifted out: the plate alone
     std::swap(t.Transition.StateBefore,t.Transition.StateAfter);
     if(moved)list->ResourceBarrier(1,&t);
     static bool told=false;

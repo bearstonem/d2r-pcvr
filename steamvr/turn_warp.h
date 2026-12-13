@@ -219,7 +219,10 @@ public:
     // `homography` (this frame's image coordinates to the layer's; TurnIdentity
     // where it was drawn). Nothing is laid where the layer is not. at 0-3: its
     // own descriptor, two an eye, as the GPU may still read the others'.
+    // backdrop: the layer carries an even backdrop (a menu's dim) under what it
+    // shows; its least covered corner is taken as that backdrop and lifted out,
+    // so only what was drawn over it is laid (the death camera's killer plate).
     bool Interface(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12Resource* layer,ID3D12Resource* target,
-                   const std::array<float,9>& homography,int at);
+                   const std::array<float,9>& homography,int at,bool backdrop=false);
 };
 }

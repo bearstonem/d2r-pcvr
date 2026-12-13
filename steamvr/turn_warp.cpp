@@ -37,7 +37,8 @@ constexpr char Shader[]=R"(
 Texture2D<float4> drawn : register(t0);
 SamplerState edge : register(s0);
 // TurnHomography's rows: this frame's image coordinates to the drawn image's;
-// filter.x: 1 Catmull-Rom (Sharp), 0 bilinear
+// filter.x: 1 Catmull-Rom (Sharp), 0 bilinear; filter.y: 1 lift the layer's
+// backdrop out (Interface's backdrop)
 cbuffer Turn : register(b0) {float4 row0;float4 row1;float4 row2;float4 filter;};
 )" TURN_SHARP R"(
 float4 Read(float2 uv){return filter.x>0?Sharp(drawn,edge,uv):drawn.SampleLevel(edge,uv,0);}
@@ -58,7 +59,21 @@ float4 Layer(Pixel p):SV_Target {
     const float3 h=float3(dot(row0.xyz,at),dot(row1.xyz,at),dot(row2.xyz,at));
     const float2 uv=h.xy/max(h.z,1e-6);
     if(h.z<=1e-6||any(uv<0)||any(uv>1))return float4(0,0,0,1);   // none of the layer here: the picture as it is
-    const float4 l=Read(uv);
+    float4 l=Read(uv);
+    if(filter.y>0) {
+        // An even backdrop under the layer (the death menu's dim): rgb c, letting
+        // t of the picture through. Drawn over it, a pixel of coverage 1-a' gives
+        // rgb' + a'c and a't: take both back out. The least covered corner is it.
+        float sizeX,sizeY;drawn.GetDimensions(sizeX,sizeY);
+        const int2 last=int2(sizeX,sizeY)-1;
+        float4 c=drawn.Load(int3(0,0,0));
+        const float4 c1=drawn.Load(int3(last.x,0,0)),c2=drawn.Load(int3(0,last.y,0)),c3=drawn.Load(int3(last,0));
+        if(c1.a>c.a)c=c1;
+        if(c2.a>c.a)c=c2;
+        if(c3.a>c.a)c=c3;
+        const float t=max(saturate(c.a),1e-3),a=saturate(l.a/t);
+        l=float4(max(l.rgb-a*c.rgb,0),a);
+    }
     return float4(l.rgb,saturate(l.a));
 }
 )";
@@ -803,7 +818,7 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
     return true;
 }
 bool TurnWarp::Interface(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D12Resource* layer,ID3D12Resource* target,
-                         const std::array<float,9>& homography,int at) {
+                         const std::array<float,9>& homography,int at,bool backdrop) {
     if(!layerPipeline||!layer||!target||at<0||at>3)return false;
     const auto l=layer->GetDesc(),t=target->GetDesc();const auto view=UnormView(format);
     if(!RenderTargetCompatible(l.Format,DXGI_FORMAT_R16G16B16A16_FLOAT)||!RenderTargetCompatible(t.Format,view)||
@@ -822,7 +837,7 @@ bool TurnWarp::Interface(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID
     list->SetGraphicsRootDescriptorTable(0,gpu);
     float rows[TurnConstants]{};
     for(int r=0;r<3;++r)for(int c=0;c<3;++c)rows[r*4+c]=homography[r*3+c];
-    rows[12]=sharp?1.f:0.f;
+    rows[12]=sharp?1.f:0.f;rows[13]=backdrop?1.f:0.f;
     list->SetGraphicsRoot32BitConstants(1,TurnConstants,rows,0);
     list->OMSetRenderTargets(1,&rtvHandle,FALSE,nullptr);
     const D3D12_VIEWPORT viewport{0,0,float(t.Width),float(t.Height),0,1};const D3D12_RECT rect{0,0,LONG(t.Width),LONG(t.Height)};
