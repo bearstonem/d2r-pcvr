@@ -290,30 +290,23 @@ float PS(float4 position:SV_Position):SV_Target {
 // then spread as the near blocks are (NearShader's Spread).
 // The death screen's look (Look, death_look.h): the picture drained toward a
 // cool gray and darkened round a pool of light on the killer, which keeps its
-// colors, and the spirit's wisps glowing over it. Alpha is left as it was.
+// colors. Alpha is left as it was.
 constexpr char LookShader[]=R"(
 Texture2D<float4> picture : register(t0);
 cbuffer Look : register(b0) {
-    float4 amount;   // x: drain 0..1, y: spotlight 0..1, z: 1 with a pool on the killer
-    float4 pool;     // xy: its centre (uv), z: its radius (view tangent)
+    float4 amount;   // x: drain 0..1, y: spotlight 0..1, z: 1 with a pool on the killer, w: how much darker round it at full spotlight
+    float4 pool;     // xy: its centre (uv), z: its radius (view tangent), w: how much brighter in it at full spotlight
     float4 span;     // xy: the eye's view tangents across and down (right - left, up - down)
-    float4 wisp[8];  // xy: uv, z: radius (view tangent), w: strength
 };
 struct Pixel {float4 position:SV_Position;float2 uv:TEXCOORD0;};
 float4 Look(Pixel p):SV_Target {
     const float4 c=picture.Load(int3(p.position.xy,0));
     const float luma=dot(c.rgb,float3(.299,.587,.114));
     const float2 fromPool=(p.uv-pool.xy)*span.xy;
-    const float lit=amount.z*(1-smoothstep(.45,1,length(fromPool)/max(pool.z,1e-4)));
+    const float lit=amount.z*(1-smoothstep(.55,1,length(fromPool)/max(pool.z,1e-4)));
     float3 o=lerp(c.rgb,luma*float3(.94,.98,1.06),saturate(amount.x*(1-lit)));
-    o*=1-amount.y*amount.z*.5*(1-lit);   // the world round the pool darkens
-    o*=1+amount.y*.18*lit;               // and the pool is a little brighter
-    [unroll] for(int i=0;i<8;++i) {
-        const float2 d=(p.uv-wisp[i].xy)*span.xy;
-        const float r=max(wisp[i].z,1e-5);
-        const float k=wisp[i].w*exp(-dot(d,d)/(r*r));
-        o+=k*float3(.62,.82,1)+k*k*float3(.3,.3,.3);   // a soft pale-blue halo, whiter at its heart
-    }
+    o*=1-amount.y*amount.z*amount.w*(1-lit);   // the world round the pool darkens
+    o*=1+amount.y*pool.w*lit;                   // and the pool is a little brighter
     return float4(saturate(o),c.a);
 }
 )";

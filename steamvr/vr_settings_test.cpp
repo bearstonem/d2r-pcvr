@@ -976,12 +976,13 @@ int main(int argc,char** argv){
               HelpText(DeathCamera)[0]!=0&&DeathCamera<ChangeMask::Bits&&row&&row->page==View::Moving,
               "Lift and follow killer: On by default, [gameplay] death_camera Off / On, explained, its own change bit, on Comfort > Moving");
     }
-    {   // Death cam > Gray world and Killer spotlight (death_look.h): 50% by default, [gameplay] death_drain_pct / death_spotlight_pct, explained, on Comfort > Moving
+    {   // Death cam > Gray world (60% by default) and Killer spotlight (50%) (death_look.h): [gameplay] death_drain_pct / death_spotlight_pct, explained, on Comfort > Moving
+        Check(Defaults()[DeathDrain]==60&&Defaults()[DeathSpotlight]==50,"Gray world 60% and Killer spotlight 50% by default");
         for(const Key k:{DeathDrain,DeathSpotlight}) {
             const auto* row=content::RowOf(k);
-            Check(Defaults()[k]==50&&std::wstring(Definitions[k].section)==L"gameplay"&&Definitions[k].min==0&&Definitions[k].max==100&&
+            Check(std::wstring(Definitions[k].section)==L"gameplay"&&Definitions[k].min==0&&Definitions[k].max==100&&
                   HelpText(k)[0]!=0&&k<ChangeMask::Bits&&row&&row->page==View::Moving&&row->kind==content::RowKind::Slider,
-                  "Gray world and Killer spotlight: 50% by default, [gameplay] 0..100%, explained, sliders on Comfort > Moving");
+                  "Gray world and Killer spotlight: [gameplay] 0..100%, explained, sliders on Comfort > Moving");
         }
         Check(std::wstring(Definitions[DeathDrain].key)==L"death_drain_pct"&&std::wstring(Definitions[DeathSpotlight].key)==L"death_spotlight_pct",
               "Gray world and Killer spotlight: their ini keys");

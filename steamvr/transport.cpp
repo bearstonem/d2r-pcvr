@@ -1363,7 +1363,7 @@ bool npcChoicesMode=false;
 deathcam::Camera deathView;uint64_t deathViewFrame=0;math::Quat deathViewBase{0,0,0,1};
 std::atomic<bool> deathCameraOn{true};
 // The death screen's look (death_look.h): Death cam > Gray world and Killer spotlight, 0..1; the corpse and the death's start, from DeathView.
-std::atomic<float> deathDrain{.5f},deathSpotlight{.5f};
+std::atomic<float> deathDrain{.6f},deathSpotlight{.5f};
 math::Vec deathCorpse{};float deathCorpseUpm=0;bool deathCorpseOk=false;ULONGLONG deathLookStart=0;   // VR Settings > Comfort > Moving > Death cam; Off: the death menu over the view where you fell
 float deathViewUpm=0,deathViewCeiling=0;   // DeathView's, for DeathEye
 UiBlit uiBlit;
@@ -9014,13 +9014,13 @@ bool DeathEyeUv(int eye,math::Vec world,float& u,float& v,float& depth) {
 std::array<ComPtr<ID3D12Resource>,2> deathLookCopy;   // each eye's picture, read while the look is drawn over it
 bool DeathLookWanted() {return deathMenuMode&&deathCorpseOk&&deathCorpseUpm>0;}
 // target in `state` (and left so): an eye's picture, UNORM-compatible. The
-// world drained and darkened round the killer's pool, the wisps over it.
+// world drained and darkened round the killer's pool.
 bool LayDeathLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state) {
     if(!DeathLookWanted()||!PlateWarpReady()||!plateWarp.LookReady())return false;
     const auto now=GetTickCount64();
     const float seconds=float(now>=deathLookStart?now-deathLookStart:0)*.001f,ramp=deathlook::Ramp(seconds),upm=deathCorpseUpm;
     std::array<float,TurnWarp::LookConstants> k{};
-    k[0]=std::clamp(deathDrain.load(),0.f,1.f)*ramp;k[1]=std::clamp(deathSpotlight.load(),0.f,1.f)*ramp;
+    k[0]=std::clamp(deathDrain.load(),0.f,1.f)*ramp;k[1]=std::clamp(deathSpotlight.load(),0.f,1.f)*ramp;k[3]=deathlook::Darken;k[7]=deathlook::Lift;
     const auto& f=views[eye&1].fov;
     k[8]=std::tan(f.angleRight)-std::tan(f.angleLeft);k[9]=std::tan(f.angleUp)-std::tan(f.angleDown);
     if(!(k[8]>0&&k[9]>0))return false;
@@ -9028,15 +9028,7 @@ bool LayDeathLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye
     const auto killer=deathcamera::Latest(now);
     if(deathcam::Fresh(killer,gamestate::LocalPlayer(),now)&&
        DeathEyeUv(eye,killer.position+math::Vec{0,deathlook::PoolUpM*upm,0},u,v,depth)){k[2]=1;k[4]=u;k[5]=v;k[6]=deathlook::PoolM*upm/depth;}
-    bool any=k[0]>0||k[1]*k[2]>0;
-    for(int i=0;i<deathlook::Wisps;++i) {
-        const auto w=deathlook::WispAt(i,seconds,deathCorpse,upm);
-        if(!(w.alpha>0)||!DeathEyeUv(eye,w.at,u,v,depth))continue;
-        const float alpha=w.alpha*deathlook::Smooth(deathlook::WispNearM*upm,deathlook::WispClearM*upm,depth);
-        if(alpha<=0)continue;
-        float* s=&k[12+4*i];s[0]=u;s[1]=v;s[2]=std::min(w.radius/depth,deathlook::WispMostTan);s[3]=alpha;any=true;
-    }
-    if(!any)return false;
+    if(!(k[0]>0||k[1]*k[2]>0))return false;
     const auto desc=target->GetDesc();
     auto& copy=deathLookCopy[eye&1];
     if(copy) {

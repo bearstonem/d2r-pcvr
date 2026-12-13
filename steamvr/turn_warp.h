@@ -229,9 +229,9 @@ public:
     // The death screen's look (death_look.h) over target (RENDER_TARGET; the
     // eye format's UnormView, or typeless) from picture, a copy of it
     // (PIXEL_SHADER_RESOURCE, the same size and format family). look: the
-    // shader's constants (amount, pool, span, then eight wisps; four floats
-    // each). at 0-3: its own descriptor, two an eye.
-    static constexpr UINT LookConstants=44;
+    // shader's constants (amount, pool, span; four floats each). at 0-3: its
+    // own descriptor, two an eye.
+    static constexpr UINT LookConstants=12;
     bool LookReady() const {return lookPipeline!=nullptr;}
     bool Look(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12Resource* picture,ID3D12Resource* target,
               const std::array<float,LookConstants>& look,int at);
