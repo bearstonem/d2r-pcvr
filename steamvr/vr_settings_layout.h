@@ -1711,18 +1711,23 @@ struct Builder {
             auto line=[&](int y,const char* text,bool heading=false){
                 Add(Role::Readout,{328,y,920,52},{},NoHelp,heading?Selected:0,text);
             };
-            line(184,"Match the sound, not the words",true);
-            line(238,"Voice compares audio to your recordings. It never reads text.");
-            line(292,"Copy the pitch, rhythm and length as closely as you can.");
-            line(346,"The same words spoken differently may miss. A hum works too.");
-            line(424,"Record and test",true);
-            line(478,"1. Choose a mic. Speak and check that the meter moves.");
-            line(532,"2. Pick a sound slot and skill. Press Record example.");
-            line(586,"3. Make a short sound under 3 seconds, then pause.");
-            line(640,"4. Listen and repeat it. Check Last match. No casts here.");
-            line(694,"5. Select Voice: On, save changes and close settings.");
-            line(772,"Use distinct sounds for each skill. Try up to 3 examples",true);
-            line(826,"per sound. Each character has 6 sound slots.");
+            // Each heading is a whole line of its own: it draws in the heading colour and the
+            // text under it in white, so a sentence never changes colour halfway.
+            // The slots behave as sound_commands.cs matches them: a sound is scored against
+            // every slot that has examples (the mean of its two closest), the nearest slot
+            // casts if it is within Sensitivity and clearly ahead of the next one.
+            line(184,"Sound slots and examples",true);
+            line(238,"Each character has 6 sound slots. Each slot casts one skill.");
+            line(292,"In each slot, record 1 to 3 examples of the same sound.");
+            line(346,"One is enough. Extra takes, said slightly differently, help.");
+            line(400,"Voice compares audio, not words: copy pitch and rhythm.");
+            line(454,"It casts the closest slot. Similar slots cast nothing.");
+            line(532,"Record and test",true);
+            line(586,"1. Pick a sound slot with < > and press Choose skill.");
+            line(640,"2. Press Record example, make a short sound, then pause.");
+            line(694,"3. Optional: Example < > to record takes 2 and 3.");
+            line(748,"4. Repeat the sound and check Last match. No casts here.");
+            line(802,"5. Select Voice: On, Save changes and close settings.");
             return;
         }
         if(v.picker){
