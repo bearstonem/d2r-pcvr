@@ -35,6 +35,7 @@
 #include "../vr/melee.h"
 #include "../vr/billboards.h"
 #include "frame_math.h"
+#include "death_look.h"
 #include "armor_graft.h"
 #include "composition_layers.h"
 #include "layer_slots.h"
@@ -1360,7 +1361,10 @@ std::atomic<bool> uiSupported{false};
 bool journalMode=false,spatialMode=false,workspacePlaced=false,opaqueMenuMode=false,upperBandMenuMode=false,deathMenuMode=false;
 bool npcChoicesMode=false;
 deathcam::Camera deathView;uint64_t deathViewFrame=0;math::Quat deathViewBase{0,0,0,1};
-std::atomic<bool> deathCameraOn{true};   // VR Settings > Comfort > Moving > Death cam; Off: the death menu over the view where you fell
+std::atomic<bool> deathCameraOn{true};
+// The death screen's look (death_look.h): Death cam > Gray world and Killer spotlight, 0..1; the corpse and the death's start, from DeathView.
+std::atomic<float> deathDrain{.5f},deathSpotlight{.5f};
+math::Vec deathCorpse{};float deathCorpseUpm=0;bool deathCorpseOk=false;ULONGLONG deathLookStart=0;   // VR Settings > Comfort > Moving > Death cam; Off: the death menu over the view where you fell
 float deathViewUpm=0,deathViewCeiling=0;   // DeathView's, for DeathEye
 UiBlit uiBlit;
 UiBlit mapBlit; // Own descriptors: native menu and map copies may share a frame.
@@ -6066,6 +6070,7 @@ void Input() {
     interactionInput.reservedLeft=(controls.buttons&OwnStickClick(1))!=0;interactionInput.trigger=handOutput.wheel==0?controls.lt/255.f:controls.rt/255.f;interactionInput.hover=motionInput.hover;
     const auto hudSettings=vrsettings::Read();
     deathCameraOn.store(hudSettings.values[settings::DeathCamera]>.5f);
+    deathDrain.store(hudSettings.values[settings::DeathDrain]*.01f);deathSpotlight.store(hudSettings.values[settings::DeathSpotlight]*.01f);
     interactionInput.clickToDrink=hudSettings.values[settings::ClickToDrink]>.5f;
     // Drinking owns the raw pull even if a previously armed mercenary chord
     // withheld it from the game's controls before this frame's bottle update.
@@ -8408,6 +8413,7 @@ bool Begin(bool pair=false) {
     static panels::Offset beforeDeathOffset{};
     if(death!=deathMenuMode) {
         deathView.Reset();deathViewFrame=0;deathcamera::followingAt.store(0);
+        deathCorpseOk=false;deathLookStart=GetTickCount64();
         // A death never inherits a grabbed inventory position or tilt. Return
         // the ordinary menus to their previous offset after dismissal.
         if(death){beforeDeathOffset=menuOffset;menuOffset={};}
@@ -8678,6 +8684,8 @@ bool TurnTarget(ID3D12Resource* image) {
 constexpr float CarriedNear=1.0f,CarriedFar=1.6f;
 bool DeathPlateWanted();
 bool LayDeathPlate(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state);
+bool DeathLookWanted();
+bool LayDeathLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state);
 bool TurnEye(int i) {
     auto& e=eyes[i];
     // All of a swapchain's images are alike: checked before one is acquired,
@@ -8741,7 +8749,8 @@ bool TurnEye(int i) {
     // blends it (UNORM), and then it goes to its swapchain image.
     ID3D12Resource* image=e.images[e.index].texture;
     const bool plate=DeathPlateWanted();   // the killer's plate goes over the turned eye too
-    const bool layered=(layerKept[i]||plate)&&TurnTarget(image);
+    const bool look=DeathLookWanted();     // and the death screen's look under it
+    const bool layered=(layerKept[i]||plate||look)&&TurnTarget(image);
     turnWarp.Sharpen(turnsSharp.load());turnWarp.Fill(turnsFill.load());turnWarp.Rims(turnsRims.load());
     const bool turned=turnWarp.Render(device.Get(),e.commands.Get(),turnImages[i].Get(),layered?turnTarget.Get():image,h,i,moving,fromDrawn);
     if(turnCapture.left>0){auto& c=turnCapture;c.noted=true;c.fromDrawn=fromDrawn;c.moved=moving;c.other=other;c.own=depth;c.turn=h;}
@@ -8751,6 +8760,7 @@ bool TurnEye(int i) {
         // Its own interface as its pass drew it, turned as its picture was:
         // each label where this eye last saw it, at its own depth, never moved
         // with the scene behind it or cut along a monster's edge.
+        if(look)LayDeathLook(e.commands.Get(),turnTarget.Get(),i,D3D12_RESOURCE_STATE_RENDER_TARGET);
         if(layerKept[i])LayInterface(e.commands.Get(),turnLayers[i].Get(),turnTarget.Get(),h,i*2,D3D12_RESOURCE_STATE_RENDER_TARGET);
         if(plate)LayDeathPlate(e.commands.Get(),turnTarget.Get(),i,D3D12_RESOURCE_STATE_RENDER_TARGET);
         D3D12_RESOURCE_BARRIER c[2]{};
@@ -8979,6 +8989,84 @@ ComPtr<ID3D12Resource> deathPlate;
 TurnWarp plateWarp;   // its own descriptors: never one an eye's interface or the turned eye uses this frame
 bool plateWarpTried=false;
 struct DeathPlateFollow {math::Vec at{};ULONGLONG time=0;unsigned frame=~0u;bool ok=false;} plateFollow;
+// The plate's and the look's own TurnWarp, built at the first death.
+bool PlateWarpReady() {
+    if(!plateWarpTried) {
+        plateWarpTried=true;
+        if(!plateWarp.Initialize(device.Get(),turnFormat,nullptr)||!plateWarp.InterfaceReady())
+            Say("Frame death camera: the killer's plate cannot be laid over the eyes (no interface pipeline); it is left off the menu");
+        if(plateWarp.Ready()&&!plateWarp.LookReady())Say("Frame death camera: no death screen look (its shader did not build); the death screen stays as the game draws it");
+    }
+    return plateWarp.Ready();
+}
+// A world point in this eye's picture as DeathEye places it: uv (down from
+// the top) and its distance along the view. False behind the eye.
+bool DeathEyeUv(int eye,math::Vec world,float& u,float& v,float& depth) {
+    math::Vec at{};math::Quat turn{0,0,0,1};
+    if(!DeathEye(eye,at,turn))return false;
+    const auto d=math::Rotate(math::Conjugate(turn),world-at);
+    const auto& f=views[eye&1].fov;
+    const float l=std::tan(f.angleLeft),r=std::tan(f.angleRight),down=std::tan(f.angleDown),up=std::tan(f.angleUp);
+    if(!(r>l&&up>down)||d.z>-1e-3f)return false;
+    depth=-d.z;u=(d.x/depth-l)/(r-l);v=(up-d.y/depth)/(up-down);
+    return true;
+}
+std::array<ComPtr<ID3D12Resource>,2> deathLookCopy;   // each eye's picture, read while the look is drawn over it
+bool DeathLookWanted() {return deathMenuMode&&deathCorpseOk&&deathCorpseUpm>0;}
+// target in `state` (and left so): an eye's picture, UNORM-compatible. The
+// world drained and darkened round the killer's pool, the wisps over it.
+bool LayDeathLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state) {
+    if(!DeathLookWanted()||!PlateWarpReady()||!plateWarp.LookReady())return false;
+    const auto now=GetTickCount64();
+    const float seconds=float(now>=deathLookStart?now-deathLookStart:0)*.001f,ramp=deathlook::Ramp(seconds),upm=deathCorpseUpm;
+    std::array<float,TurnWarp::LookConstants> k{};
+    k[0]=std::clamp(deathDrain.load(),0.f,1.f)*ramp;k[1]=std::clamp(deathSpotlight.load(),0.f,1.f)*ramp;
+    const auto& f=views[eye&1].fov;
+    k[8]=std::tan(f.angleRight)-std::tan(f.angleLeft);k[9]=std::tan(f.angleUp)-std::tan(f.angleDown);
+    if(!(k[8]>0&&k[9]>0))return false;
+    float u=0,v=0,depth=0;
+    const auto killer=deathcamera::Latest(now);
+    if(deathcam::Fresh(killer,gamestate::LocalPlayer(),now)&&
+       DeathEyeUv(eye,killer.position+math::Vec{0,deathlook::PoolUpM*upm,0},u,v,depth)){k[2]=1;k[4]=u;k[5]=v;k[6]=deathlook::PoolM*upm/depth;}
+    bool any=k[0]>0||k[1]*k[2]>0;
+    for(int i=0;i<deathlook::Wisps;++i) {
+        const auto w=deathlook::WispAt(i,seconds,deathCorpse,upm);
+        if(!(w.alpha>0)||!DeathEyeUv(eye,w.at,u,v,depth))continue;
+        const float alpha=w.alpha*deathlook::Smooth(deathlook::WispNearM*upm,deathlook::WispClearM*upm,depth);
+        if(alpha<=0)continue;
+        float* s=&k[12+4*i];s[0]=u;s[1]=v;s[2]=std::min(w.radius/depth,deathlook::WispMostTan);s[3]=alpha;any=true;
+    }
+    if(!any)return false;
+    const auto desc=target->GetDesc();
+    auto& copy=deathLookCopy[eye&1];
+    if(copy) {
+        const auto c=copy->GetDesc();
+        if(c.Width!=desc.Width||c.Height!=desc.Height||c.Format!=desc.Format){if(!WaitGpu())return false;copy.Reset();}
+    }
+    if(!copy) {
+        D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;
+        auto d=desc;d.Alignment=0;d.Flags=D3D12_RESOURCE_FLAG_NONE;d.MipLevels=1;d.DepthOrArraySize=1;
+        if(!Hr(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&d,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,nullptr,IID_PPV_ARGS(&copy)),"create death screen look copy"))return false;
+    }
+    D3D12_RESOURCE_BARRIER b[2]{};
+    for(auto& x:b){x.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;x.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;}
+    b[0].Transition.pResource=copy.Get();b[0].Transition.StateBefore=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_DEST;
+    b[1].Transition.pResource=target;b[1].Transition.StateBefore=state;b[1].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE;
+    const UINT toCopy=state==D3D12_RESOURCE_STATE_COPY_SOURCE?1:2;
+    list->ResourceBarrier(toCopy,b);
+    list->CopyResource(copy.Get(),target);
+    b[0].Transition.StateBefore=D3D12_RESOURCE_STATE_COPY_DEST;b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    b[1].Transition.StateBefore=D3D12_RESOURCE_STATE_COPY_SOURCE;b[1].Transition.StateAfter=D3D12_RESOURCE_STATE_RENDER_TARGET;
+    list->ResourceBarrier(2,b);
+    const bool drawn=plateWarp.Look(device.Get(),list,copy.Get(),target,k,(eye&1)*2+int(frameSerial&1));
+    if(state!=D3D12_RESOURCE_STATE_RENDER_TARGET) {
+        b[1].Transition.StateBefore=D3D12_RESOURCE_STATE_RENDER_TARGET;b[1].Transition.StateAfter=state;
+        list->ResourceBarrier(1,&b[1]);
+    }
+    static bool told=false;
+    if(drawn&&!told){told=true;Say("Frame death camera: the death screen's look drawn over each eye (first frame)");}
+    return drawn;
+}
 bool DeathPlateWanted() {
     d2rcam::DeathPlate p;
     return deathMenuMode&&d2rcam::LatestDeathPlate(p)&&GetTickCount64()-p.at<=d2rcam::DeathPlateFreshMs;
@@ -8988,12 +9076,7 @@ bool LayDeathPlate(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int ey
     d2rcam::DeathPlate p;const auto now=GetTickCount64();
     if(!deathMenuMode||!d2rcam::LatestDeathPlate(p)||now-p.at>d2rcam::DeathPlateFreshMs||!(p.canvas[0]>0&&p.canvas[1]>0)){plateFollow.ok=false;return false;}
     if(!RenderTargetCompatible(target->GetDesc().Format,UnormView(turnFormat)))return false;
-    if(!plateWarpTried) {
-        plateWarpTried=true;
-        if(!plateWarp.Initialize(device.Get(),turnFormat,nullptr)||!plateWarp.InterfaceReady())
-            Say("Frame death camera: the killer's plate cannot be laid over the eyes (no interface pipeline); it is left off the menu");
-    }
-    if(!plateWarp.InterfaceReady())return false;
+    if(!PlateWarpReady()||!plateWarp.InterfaceReady())return false;
     uint32_t w=0,h=0;int32_t crop[4]{};
     auto* ui=reinterpret_cast<ID3D12Resource*>(hud::UiTexture(w,h,crop));
     if(!ui||w<64||h<64)return false;
@@ -9092,6 +9175,8 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     turnDepths[eye].ok=((keepDepth&&turnKept[eye])||IceArmorDepthWanted())&&KeepDepth(e.commands.Get(),int(eye));
     // and where the game's effects were in it (TurnDepth::keepEffects)
     if(keepDepth&&turnDepths[eye].ok)KeepEffects(e.commands.Get(),int(eye));else turnWarp.ForgetEffects(int(eye));
+    // The death screen's look, on the world only: under the game's interface and the killer's plate.
+    if(deathMenuMode)LayDeathLook(e.commands.Get(),src,int(eye),D3D12_RESOURCE_STATE_COPY_SOURCE);
     // By turns the game's interface was taken out of its picture: laid back as
     // the game lays it, before the headset and the window get the picture.
     uint32_t layerWidth=0,layerHeight=0;
@@ -12034,6 +12119,7 @@ bool View(float out[16],const float hero[3],float eyeHeight,float userEyeHeight,
 bool DeathView(float out[16],const float corpse[3],float standing,float upm,float heading,float ceiling,int eye) {
     std::lock_guard lock(mutex);
     if(!Active()||!deathMenuMode||!std::isfinite(ceiling)||upm<=0)return false;
+    if(std::isfinite(corpse[0]+corpse[1]+corpse[2])){deathCorpse={corpse[0],corpse[1],corpse[2]};deathCorpseUpm=upm;deathCorpseOk=true;}
     if(!deathCameraOn.load()) {   // Death cam Off: the ordinary view where you fell (View); the killer's plate still over it
         if(deathView.active)deathView.Reset();
         const auto now=GetTickCount64();
@@ -12124,7 +12210,7 @@ void Shutdown(bool preserveResolution) {
     for(auto& e:eyes){if(e.chain&&pDestroySwapchain)pDestroySwapchain(e.chain);e={};}
     mirrorSupported=mirrorMono=false;
     turnFrame=keepTurns=keepDepth=false;lastEyes={};viewBase={{{0,0,0,1},{0,0,0,1}}};viewWorld={};turnDepths={};turnCounts={};turnImages={};turnKept={};turnImagesFailed=turnWarpTried=false;turnWarp={};
-    turnLayers={};layerKept={};turnTarget.Reset();layersFailed=false;deathPlate.Reset();plateWarp={};plateWarpTried=false;plateFollow={};placesKept={};placesKeptCount=0;
+    turnLayers={};layerKept={};turnTarget.Reset();layersFailed=false;deathPlate.Reset();plateWarp={};plateWarpTried=false;plateFollow={};deathLookCopy={};deathCorpseOk=false;placesKept={};placesKeptCount=0;
     turnCapture.left=0;turnCapture.buffer.Reset();turnCapture.size=0;turnCapture.list.Reset();turnCapture.allocator.Reset();
     for(auto& s:handSpaces){if(s&&pDestroySpace)pDestroySpace(s);s=XR_NULL_HANDLE;}
     if(headSpace&&pDestroySpace)pDestroySpace(headSpace);if(space&&pDestroySpace)pDestroySpace(space);

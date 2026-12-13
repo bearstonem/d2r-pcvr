@@ -976,10 +976,20 @@ int main(int argc,char** argv){
               HelpText(DeathCamera)[0]!=0&&DeathCamera<ChangeMask::Bits&&row&&row->page==View::Moving,
               "Lift and follow killer: On by default, [gameplay] death_camera Off / On, explained, its own change bit, on Comfort > Moving");
     }
+    {   // Death cam > Gray world and Killer spotlight (death_look.h): 50% by default, [gameplay] death_drain_pct / death_spotlight_pct, explained, on Comfort > Moving
+        for(const Key k:{DeathDrain,DeathSpotlight}) {
+            const auto* row=content::RowOf(k);
+            Check(Defaults()[k]==50&&std::wstring(Definitions[k].section)==L"gameplay"&&Definitions[k].min==0&&Definitions[k].max==100&&
+                  HelpText(k)[0]!=0&&k<ChangeMask::Bits&&row&&row->page==View::Moving&&row->kind==content::RowKind::Slider,
+                  "Gray world and Killer spotlight: 50% by default, [gameplay] 0..100%, explained, sliders on Comfort > Moving");
+        }
+        Check(std::wstring(Definitions[DeathDrain].key)==L"death_drain_pct"&&std::wstring(Definitions[DeathSpotlight].key)==L"death_spotlight_pct",
+              "Gray world and Killer spotlight: their ini keys");
+    }
     {   // Left-handed (#307, hand_role.h): Off by default, experimental, a row of its own, saved alone
         Check(Defaults()[LeftHanded]==0&&std::wstring(Definitions[LeftHanded].section)==L"interactions"&&
               std::wstring(Definitions[LeftHanded].key)==L"left_handed"&&Definitions[LeftHanded].min==0&&Definitions[LeftHanded].max==1&&
-              HelpText(LeftHanded)[0]!=0&&LeftHanded<ChangeMask::Bits&&LeftHanded+1==HeldCollisions&&ControllerMenuSize<AllyHealthBars&&AllyHealthBars+1==DetachedMapPlacement&&GroundMapDistance+1==TeleportSkillAiming&&TeleportSkillAiming+1==LootBeamRuneMin&&LootBeamShields+1==DeathCamera&&DeathCamera==Count-1,
+              HelpText(LeftHanded)[0]!=0&&LeftHanded<ChangeMask::Bits&&LeftHanded+1==HeldCollisions&&ControllerMenuSize<AllyHealthBars&&AllyHealthBars+1==DetachedMapPlacement&&GroundMapDistance+1==TeleportSkillAiming&&TeleportSkillAiming+1==LootBeamRuneMin&&LootBeamShields+1==DeathCamera&&DeathCamera+1==DeathDrain&&DeathDrain+1==DeathSpotlight&&DeathSpotlight==Count-1,
               "Left-handed: Off by default, [interactions] left_handed Off / On, explained, its own change bit, appended after the haptics (Weapons collide after it)");
         const auto* row=content::RowOf(LeftHanded);
         Check(row&&!row->beside&&row->page==View::Hands&&row->kind==content::RowKind::Toggle&&std::strcmp(row->label,"Left-handed (experimental)")==0&&

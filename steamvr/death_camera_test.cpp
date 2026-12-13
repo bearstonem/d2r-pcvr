@@ -1,4 +1,5 @@
 #include "death_camera.h"
+#include "death_look.h"
 #include <cassert>
 #include <cstdio>
 using namespace framevr;using namespace deathcam;
@@ -74,5 +75,24 @@ int main(){
  {Camera d;const auto initial=math::Yaw(.6f);
   const auto base=d.Step(1,1000,{},initial,.6f,1.7f,1,3,{});
   assert(std::fabs(math::Heading(math::Multiply(base,math::Yaw(.8f)))-.8f)<.001f);}
- std::puts("Death camera: fast lift, ceiling, pull-back, hand-over to the killer, framed hold, re-frame, rate limit, hitches, stale targets, reset and head freedom passed");
+ // The death screen's look: ramps in, and the spirit's wisps rise from the corpse and are gone in a few seconds.
+ {using namespace deathlook;
+  assert(Ramp(0)==0&&Ramp(RampS)==1&&Ramp(.2f*RampS)>.45f);
+  for(float t=0;t<RampS;t+=.05f)assert(Ramp(t+.05f)>=Ramp(t));
+  const Vec corpse{10,2,-4};const float u=3;
+  for(int i=0;i<Wisps;++i) {
+   float lastY=-1e9f,peak=0;
+   for(float t=0;t<8;t+=.02f) {
+    const auto w=WispAt(i,t,corpse,u);
+    assert(w.alpha>=0&&w.alpha<=.56f&&std::isfinite(w.radius));
+    if(w.alpha>0){assert(w.at.y>corpse.y&&w.at.y>=lastY-1e-4f);lastY=w.at.y;peak=std::max(peak,w.alpha);   // always rising, above the body
+     assert(std::hypot(w.at.x-corpse.x,w.at.z-corpse.z)<.5f*u);}                                          // round the body, not off across the room
+   }
+   assert(peak>.3f);
+   assert(WispAt(i,WispStartS+WispEveryS*i+WispLifeS+.01f,corpse,u).alpha==0);
+  }
+  assert(WispAt(0,1.f,corpse,u).radius>WispAt(1,1.f,corpse,u).radius);   // the spirit is the largest
+  assert(WispAt(0,.5f,corpse,u).alpha>0&&WispAt(0,4.f,corpse,u).alpha==0);   // leaves as the camera lifts, gone in seconds
+  assert(WispAt(-1,1,corpse,u).alpha==0&&WispAt(Wisps,1,corpse,u).alpha==0&&WispAt(2,1,corpse,0).alpha==0);}
+ std::puts("Death camera: fast lift, ceiling, pull-back, hand-over to the killer, framed hold, re-frame, rate limit, hitches, stale targets, reset, head freedom and the death screen's look passed");
 }

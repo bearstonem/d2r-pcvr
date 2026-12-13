@@ -288,6 +288,35 @@ float PS(float4 position:SV_Position):SV_Target {
 // TurnDepth::keepEffects: the strongest channel of one of the game's effects
 // targets over each block, blended as the larger into the block (Effects),
 // then spread as the near blocks are (NearShader's Spread).
+// The death screen's look (Look, death_look.h): the picture drained toward a
+// cool gray and darkened round a pool of light on the killer, which keeps its
+// colors, and the spirit's wisps glowing over it. Alpha is left as it was.
+constexpr char LookShader[]=R"(
+Texture2D<float4> picture : register(t0);
+cbuffer Look : register(b0) {
+    float4 amount;   // x: drain 0..1, y: spotlight 0..1, z: 1 with a pool on the killer
+    float4 pool;     // xy: its centre (uv), z: its radius (view tangent)
+    float4 span;     // xy: the eye's view tangents across and down (right - left, up - down)
+    float4 wisp[8];  // xy: uv, z: radius (view tangent), w: strength
+};
+struct Pixel {float4 position:SV_Position;float2 uv:TEXCOORD0;};
+float4 Look(Pixel p):SV_Target {
+    const float4 c=picture.Load(int3(p.position.xy,0));
+    const float luma=dot(c.rgb,float3(.299,.587,.114));
+    const float2 fromPool=(p.uv-pool.xy)*span.xy;
+    const float lit=amount.z*(1-smoothstep(.45,1,length(fromPool)/max(pool.z,1e-4)));
+    float3 o=lerp(c.rgb,luma*float3(.94,.98,1.06),saturate(amount.x*(1-lit)));
+    o*=1-amount.y*amount.z*.5*(1-lit);   // the world round the pool darkens
+    o*=1+amount.y*.18*lit;               // and the pool is a little brighter
+    [unroll] for(int i=0;i<8;++i) {
+        const float2 d=(p.uv-wisp[i].xy)*span.xy;
+        const float r=max(wisp[i].z,1e-5);
+        const float k=wisp[i].w*exp(-dot(d,d)/(r*r));
+        o+=k*float3(.62,.82,1)+k*k*float3(.3,.3,.3);   // a soft pale-blue halo, whiter at its heart
+    }
+    return float4(saturate(o),c.a);
+}
+)";
 constexpr char EffectsShader[]=R"(
 Texture2D<float4> input : register(t0);
 SamplerState edge : register(s0);
@@ -314,7 +343,7 @@ constexpr float Ahead=1e-3f;   // the depth shader's: a grid point's depth-buffe
 // two targets, the two between), then a grid's table an eye for the strips
 // (Fill), then two an eye for the rims (this eye's depth, the drawn eye's).
 constexpr UINT GridDescriptors=8,SlotDescriptors=2*GridDescriptors+1,InterfaceDescriptors=2*SlotDescriptors,EffectsDescriptors=InterfaceDescriptors+4,
-               HoleDescriptors=EffectsDescriptors+8,RimDescriptors=HoleDescriptors+2*GridDescriptors,HeapDescriptors=RimDescriptors+4;
+               HoleDescriptors=EffectsDescriptors+8,RimDescriptors=HoleDescriptors+2*GridDescriptors,LookDescriptors=RimDescriptors+4,HeapDescriptors=LookDescriptors+4;
 // The shaders' bytecode, compiled once a process: the compiles were about 106
 // of the 112 ms Initialize took on the render thread at every new session
 // (RTX 5090 / Ryzen 9 5950X, 2026-10-20). Copied out of the compiler's blobs,
@@ -322,7 +351,7 @@ constexpr UINT GridDescriptors=8,SlotDescriptors=2*GridDescriptors+1,InterfaceDe
 // failed for the process; its pass is then unavailable as before.
 struct Compiled {
     bool compiler=false;
-    std::vector<uint8_t> vs,ps,layer,depthVs,depthPs,nearVs,nearReduce,nearSpread,effectsReduce,holeVs,holePs,rimVs,rimPs;
+    std::vector<uint8_t> vs,ps,layer,look,depthVs,depthPs,nearVs,nearReduce,nearSpread,effectsReduce,holeVs,holePs,rimVs,rimPs;
     std::string errors,depthErrors,nearErrors,effectsErrors,holeErrors,rimErrors;   // the first failure's messages of each group
 };
 const Compiled& Shaders() {
@@ -342,6 +371,7 @@ const Compiled& Shaders() {
             build(Shader,sizeof(Shader)-1,"turn-warp","VS","vs_5_0",c.vs,&c.errors);
             build(Shader,sizeof(Shader)-1,"turn-warp","PS","ps_5_0",c.ps,&c.errors);
             build(Shader,sizeof(Shader)-1,"turn-warp","Layer","ps_5_0",c.layer,nullptr);
+            build(LookShader,sizeof(LookShader)-1,"death-look","Look","ps_5_0",c.look,nullptr);
             build(DepthShader,sizeof(DepthShader)-1,"turn-depth","VS","vs_5_0",c.depthVs,&c.depthErrors);
             build(DepthShader,sizeof(DepthShader)-1,"turn-depth","PS","ps_5_0",c.depthPs,&c.depthErrors);
             build(NearShader,sizeof(NearShader)-1,"turn-near","VS","vs_5_0",c.nearVs,&c.nearErrors);
@@ -401,6 +431,24 @@ bool TurnWarp::Initialize(ID3D12Device* device,DXGI_FORMAT targetFormat,void (*l
         if(FAILED(device->CreateGraphicsPipelineState(&layer,IID_PPV_ARGS(&layerPipeline))))layerPipeline.Reset();
     }
     if(!layerPipeline&&log)log("Frame OpenXR: by turns - laying the game's interface over each eye unavailable; it stays in the picture");
+    // The death screen's look is optional too: without it the death screen is as the game draws it.
+    if(!shaders.look.empty()) {
+        D3D12_DESCRIPTOR_RANGE lookRange{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,0,0,0};
+        D3D12_ROOT_PARAMETER lookParameters[2]{};
+        lookParameters[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+        lookParameters[0].DescriptorTable={1,&lookRange};lookParameters[0].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
+        lookParameters[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        lookParameters[1].Constants={0,0,LookConstants};lookParameters[1].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
+        D3D12_ROOT_SIGNATURE_DESC lookDesc{};lookDesc.NumParameters=2;lookDesc.pParameters=lookParameters;
+        ComPtr<ID3DBlob> lookSignature,lookErrors;
+        if(SUCCEEDED(serialize(&lookDesc,D3D_ROOT_SIGNATURE_VERSION_1,&lookSignature,&lookErrors))&&
+           SUCCEEDED(device->CreateRootSignature(0,lookSignature->GetBufferPointer(),lookSignature->GetBufferSize(),IID_PPV_ARGS(&lookRoot)))) {
+            D3D12_GRAPHICS_PIPELINE_STATE_DESC look=state;look.pRootSignature=lookRoot.Get();look.PS=Code(shaders.look);
+            look.BlendState.RenderTarget[0].RenderTargetWriteMask=D3D12_COLOR_WRITE_ENABLE_RED|D3D12_COLOR_WRITE_ENABLE_GREEN|D3D12_COLOR_WRITE_ENABLE_BLUE;
+            look.RTVFormats[0]=UnormView(targetFormat);
+            if(FAILED(device->CreateGraphicsPipelineState(&look,IID_PPV_ARGS(&lookPipeline)))){lookPipeline.Reset();lookRoot.Reset();}
+        } else lookRoot.Reset();
+    }
     D3D12_DESCRIPTOR_HEAP_DESC heap{};heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;heap.NumDescriptors=HeapDescriptors;heap.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     if(FAILED(device->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&sourceHeap))))return fail("no descriptor heap");
     heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_RTV;heap.NumDescriptors=1;heap.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
@@ -815,6 +863,32 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
             list->ResourceBarrier(2,r+2);   // both grids' depth back to be written
         }
     }
+    return true;
+}
+bool TurnWarp::Look(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D12Resource* picture,ID3D12Resource* target,
+                    const std::array<float,LookConstants>& look,int at) {
+    if(!lookPipeline||!lookRoot||!picture||!target||at<0||at>3)return false;
+    const auto p=picture->GetDesc(),t=target->GetDesc();const auto view=UnormView(format);
+    if(!RenderTargetCompatible(p.Format,view)||!RenderTargetCompatible(t.Format,view)||p.Width!=t.Width||p.Height!=t.Height||
+       p.SampleDesc.Count!=1||t.SampleDesc.Count!=1)return false;
+    D3D12_SHADER_RESOURCE_VIEW_DESC srv{};srv.Format=view;srv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;
+    srv.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;srv.Texture2D.MipLevels=1;
+    const UINT step=device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    auto cpu=sourceHeap->GetCPUDescriptorHandleForHeapStart();auto gpu=sourceHeap->GetGPUDescriptorHandleForHeapStart();
+    cpu.ptr+=SIZE_T(step)*(LookDescriptors+at);gpu.ptr+=UINT64(step)*(LookDescriptors+at);
+    device->CreateShaderResourceView(picture,&srv,cpu);
+    D3D12_RENDER_TARGET_VIEW_DESC rtv{};rtv.Format=view;rtv.ViewDimension=D3D12_RTV_DIMENSION_TEXTURE2D;
+    const auto rtvHandle=targetHeap->GetCPUDescriptorHandleForHeapStart();
+    device->CreateRenderTargetView(target,&rtv,rtvHandle);
+    list->SetGraphicsRootSignature(lookRoot.Get());
+    ID3D12DescriptorHeap* heaps[]={sourceHeap.Get()};list->SetDescriptorHeaps(1,heaps);
+    list->SetGraphicsRootDescriptorTable(0,gpu);
+    list->SetGraphicsRoot32BitConstants(1,LookConstants,look.data(),0);
+    list->OMSetRenderTargets(1,&rtvHandle,FALSE,nullptr);
+    const D3D12_VIEWPORT viewport{0,0,float(t.Width),float(t.Height),0,1};const D3D12_RECT rect{0,0,LONG(t.Width),LONG(t.Height)};
+    list->RSSetViewports(1,&viewport);list->RSSetScissorRects(1,&rect);
+    list->SetPipelineState(lookPipeline.Get());
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);list->DrawInstanced(3,1,0,0);
     return true;
 }
 bool TurnWarp::Interface(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D12Resource* layer,ID3D12Resource* target,
