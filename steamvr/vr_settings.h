@@ -342,9 +342,9 @@ inline constexpr std::array<Definition,Count> Definitions{{
     // Comfort > Moving > Death cam (death_camera.h): On lifts the view over the corpse and follows the killer. Off keeps
     // the view where you fell; the death menu and the killer's plate are the same either way.
     {"Lift and follow killer", "After you die, the camera lifts above your body and follows the monster that killed you",L"gameplay",L"death_camera",1,0,1,1},
-    // Death cam (death_look.h): the death screen's look, its two strengths.
-    {"Gray world", "How much color leaves the world when you die; the killer keeps its own", L"gameplay",L"death_drain_pct",60,0,100,10},
-    {"Killer spotlight", "How much the world darkens round a pool of light on the killer when you die", L"gameplay",L"death_spotlight_pct",50,0,100,10},
+    // The death screen's look (death_look.h), its two strengths: in the ini only, no row in VR Settings.
+    {"Gray world", "How much color leaves the world when you die; the killer keeps its own", L"gameplay",L"death_drain_pct",70,0,100,10},
+    {"Killer spotlight", "How much the world darkens round a pool of light on the killer when you die", L"gameplay",L"death_spotlight_pct",60,0,100,10},
 }};
 using Values=std::array<float,Count>;
 // The setting holding the skill on glyph shape i (glyph_recognizer.h order): the right hand's (0), or the left's (1).

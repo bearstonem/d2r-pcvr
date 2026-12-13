@@ -78,8 +78,6 @@ static const GoldenRow Golden[]={
     {"turn.speed",View::Moving,0,content::RowKind::Slider,"Smooth turn speed",0,0},
     {"gameplay.run_speed_pct",View::Moving,1,content::RowKind::Slider,"Movement speed",0,12},   // main's #308: Walk, Base run, Run 10..90%, Full run
     {"gameplay.death_camera",View::Moving,2,content::RowKind::Toggle,"Lift and follow killer",0,0},   // 2026-12-12: the death cam can be turned off
-    {"gameplay.death_drain_pct",View::Moving,2,content::RowKind::Slider,"Gray world",0,0},             // 2026-12-13: the death screen's look
-    {"gameplay.death_spotlight_pct",View::Moving,2,content::RowKind::Slider,"Killer spotlight",0,0},
 
     {"interactions.seated",View::Body,0,content::RowKind::Toggle,"Seated play",0,0},
     {"gameplay.room_steps",View::Body,0,content::RowKind::Toggle,"Room follows you",0,0},   // drawn inside Seated play's row (2026-11-08)
@@ -285,7 +283,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==148,"existing settings plus ten optional loot beam controls and the death cam's three");
+        Check(tables.rowCount==146,"existing settings plus ten optional loot beam controls and the death cam");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};

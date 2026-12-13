@@ -1362,8 +1362,8 @@ bool journalMode=false,spatialMode=false,workspacePlaced=false,opaqueMenuMode=fa
 bool npcChoicesMode=false;
 deathcam::Camera deathView;uint64_t deathViewFrame=0;math::Quat deathViewBase{0,0,0,1};
 std::atomic<bool> deathCameraOn{true};
-// The death screen's look (death_look.h): Death cam > Gray world and Killer spotlight, 0..1; the corpse and the death's start, from DeathView.
-std::atomic<float> deathDrain{.6f},deathSpotlight{.5f};
+// The death screen's look (death_look.h): [gameplay] death_drain_pct and death_spotlight_pct (ini only), 0..1; the corpse and the death's start, from DeathView.
+std::atomic<float> deathDrain{.7f},deathSpotlight{.6f};
 math::Vec deathCorpse{};float deathCorpseUpm=0;bool deathCorpseOk=false;ULONGLONG deathLookStart=0;   // VR Settings > Comfort > Moving > Death cam; Off: the death menu over the view where you fell
 float deathViewUpm=0,deathViewCeiling=0;   // DeathView's, for DeathEye
 UiBlit uiBlit;

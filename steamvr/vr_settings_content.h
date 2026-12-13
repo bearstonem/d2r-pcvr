@@ -613,12 +613,8 @@ inline constexpr Override Overrides[]={
     // Moving: Death cam
     {.id="gameplay.death_camera",.page=View::Moving,.section="Death cam",.kind=RowKind::Toggle,.label="Lift and follow killer",
      .help="On: after you die, the camera lifts above your body and follows the monster that killed you. Off: the view stays where you fell."},
-    {.id="gameplay.death_drain_pct",.page=View::Moving,.section="Death cam",.kind=RowKind::Slider,.label="Gray world",
-     .help="When you die the world fades toward gray, while the monster that killed you keeps its colors. 0% keeps every color.",
-     .format={.unit="%"}},
-    {.id="gameplay.death_spotlight_pct",.page=View::Moving,.section="Death cam",.kind=RowKind::Slider,.label="Killer spotlight",
-     .help="When you die the world darkens round a soft pool of light on the monster that killed you. 0% leaves the light even.",
-     .format={.unit="%"}},
+    // The death screen's look, Gray world and Killer spotlight (death_look.h): ini only.
+    {.id="gameplay.death_drain_pct",.page=NotInMenu},{.id="gameplay.death_spotlight_pct",.page=NotInMenu},
     // Body: Play space
 
     {.id="interactions.seated",.page=View::Body,.section="Play space",.kind=RowKind::Toggle,.label="Seated play",
