@@ -17,7 +17,7 @@ struct Draw {
 struct Surface {
     std::shared_ptr<const Mesh> mesh;
     std::array<float,16> world{};
-    math::Vec attachment{};
+    math::Vec attachment{},tip{};
 };
 }
 namespace skel {

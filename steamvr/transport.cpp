@@ -8576,32 +8576,14 @@ bool KeepDepth(ID3D12GraphicsCommandList* list,int eye) {
 }
 // The depth copy and its source eye travel together. In By turns use the
 // other eye drawn THIS frame, never this eye's stale depth after a head turn.
-// Use the melee segment for hand matching and wiping only.
-// Paint before KeepTurn, so a reprojected eye carries the stain with the model.
 std::atomic<bool> stainedWeaponVisible{false};
-struct BladeFilm {math::Vec base{};float amount=0;bool held=false;};
-std::array<BladeFilm,2> BladeFilms(){
-    std::array<BladeFilm,2> films{};
-    const auto& in=interactionInput;
-    if(!weaponblood::enabled.load(std::memory_order_relaxed)||!motionInput.active||!in.stage.known||InShapeForm()||gamestate::MenuOpen())return films;
+bool DirtyWeapon(){
+    if(!weaponblood::enabled.load(std::memory_order_relaxed)||!motionInput.active||InShapeForm()||gamestate::MenuOpen())return false;
     const auto gear=gamestate::MeleeEquipment();
-    const auto now=GetTickCount64();
     const auto session=gamestate::LocalPlayer();
-    std::lock_guard lock(bottleWeaponMutex);
-    for(int h=0;h<2;++h){
-        const auto& w=bottleWeapons[h];
-        if(!w.valid||now<w.at||now-w.at>100||!in.tracked[h])continue;
-        const auto item=weaponblood::Item(gear,h);
-        if(!item)continue;
-        const auto& b=w.blade;
-        const auto palm=in.stage.World(in.hand[h^1].p);
-        const auto amount=weaponblood::Sample(session,item,now,b.base,b.tip,
-            in.tracked[h^1]&&!interactionOutput.Holding(h^1)?&palm:nullptr);
-        films[h]={b.base,amount,true};
-    }
-    return films;
+    return weaponblood::Dirty(session,weaponblood::Item(gear,0))||weaponblood::Dirty(session,weaponblood::Item(gear,1));
 }
-void PaintBlades(ID3D12GraphicsCommandList* list,ID3D12Resource* src,unsigned eye,const std::array<BladeFilm,2>& films){
+void PaintBlades(ID3D12GraphicsCommandList* list,ID3D12Resource* src,unsigned eye){
     const auto& world=viewWorld[eye];const auto& depth=turnDepths[eye];
     if(!world.ok||!depth.ok||!(world.nearPlane>0)||!stageWorld.valid||!(stageWorld.upm>=1&&stageWorld.upm<=12))return;
     if(!turnWarpTried){turnWarpTried=true;turnWarp.Initialize(device.Get(),turnFormat,&Say);}
@@ -8612,15 +8594,25 @@ void PaintBlades(ID3D12GraphicsCommandList* list,ID3D12Resource* src,unsigned ey
     math::Projection(f.angleLeft,f.angleRight,f.angleDown,f.angleUp,world.nearPlane,projection);
     const auto desc=depth.texture->GetDesc(),target=src->GetDesc();
     const float unit=1/stageWorld.upm;
+    const auto gear=gamestate::MeleeEquipment();
+    const auto session=gamestate::LocalPlayer();
+    const auto now=GetTickCount64();
     std::vector<weaponblood::Draw> draws;
     for(const auto& part:skel::WeaponSurfaces(motionInput.equipment)){
-        // Match against both hands, including a clean second weapon.
-        float best=.35f*.35f,amount=0;
-        for(const auto& film:films)if(film.held){
-            const auto offset=part.attachment*unit-film.base;
-            const float distance=math::Dot(offset,offset);
-            if(distance<best){best=distance;amount=film.amount;}
+        // A single equipped weapon always belongs to the main role. The
+        // melee collider is transient and may be absent while wiping.
+        const auto base=part.attachment*unit;
+        const auto& in=interactionInput;
+        int hand=0;
+        if(weaponblood::Item(gear,1)){
+            if(!in.stage.known||!in.tracked[0]||!in.tracked[1])continue;
+            const auto right=base-in.stage.World(in.hand[0].p),left=base-in.stage.World(in.hand[1].p);
+            hand=math::Dot(left,left)<math::Dot(right,right);
         }
+        const int other=hand^1;
+        const auto palm=in.stage.World(in.hand[other].p);
+        const auto amount=weaponblood::Sample(session,weaponblood::Item(gear,hand),now,base,part.tip*unit,
+            in.stage.known&&in.tracked[other]&&!interactionOutput.Holding(other)?&palm:nullptr);
         if(!amount)continue;
         weaponblood::Draw draw;draw.mesh=part.mesh;
         auto& k=draw.constants;
@@ -9026,11 +9018,10 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     // the picture: neither is in the scene's depth, so by turns the eye not
     // drawn lays its own over (TurnEye) instead of moving these with the
     // depth behind them.
-    const auto films=BladeFilms();
-    const bool blood=films[0].amount>0||films[1].amount>0;
+    const bool blood=DirtyWeapon();
     stainedWeaponVisible.store(blood,std::memory_order_relaxed);
     turnDepths[eye].ok=((keepDepth&&keepTurns)||IceArmorDepthWanted()||blood)&&KeepDepth(e.commands.Get(),int(eye));
-    if(blood)PaintBlades(e.commands.Get(),src,eye,films);
+    if(blood)PaintBlades(e.commands.Get(),src,eye);
     turnKept[eye]=keepTurns&&KeepTurn(e.commands.Get(),src,int(eye),D3D12_RESOURCE_STATE_COPY_SOURCE);
     // and where the game's effects were in it (TurnDepth::keepEffects)
     if(keepDepth&&turnDepths[eye].ok)KeepEffects(e.commands.Get(),int(eye));else turnWarp.ForgetEffects(int(eye));

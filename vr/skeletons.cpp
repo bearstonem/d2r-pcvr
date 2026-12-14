@@ -36,6 +36,8 @@
 
 #include "skeletons.h"
 #include "../steamvr/weapon_surface.h"
+#include <filesystem>
+#include <fstream>
 #include "upper_body_skin.h"
 #include "upper_body_render.h"
 #include "offline_difficulty.h"
@@ -5973,6 +5975,7 @@ struct BloodPart {
     int bone;
     Mat inverseBind;
     std::shared_ptr<const BloodMesh> mesh;
+    framevr::math::Vec tip;
 };
 
 // Packed Granny rigid weapon layout. Reject unsupported vertex formats,
@@ -6004,12 +6007,54 @@ std::shared_ptr<const BloodMesh> ReadBloodMesh(uintptr_t mesh) {
     for(const auto& v:source)result->vertices.push_back({v.pos[0]*unit,v.pos[1]*unit,v.pos[2]*unit});
     return result;
 }
+// Some game builds release the vertex/index streams once the GPU has them.
+// Use the same named mesh from this installation, never a generic silhouette.
+std::shared_ptr<const BloodMesh> CachedBloodMesh(std::string name) {
+    for(char& c:name)if(c>='A'&&c<='Z')c+='a'-'A';
+    if(name.rfind("weapon_",0)!=0||name.find_first_not_of("abcdefghijklmnopqrstuvwxyz_0123456789")!=std::string::npos)return {};
+    static const auto folder=[]()->std::filesystem::path{
+        HMODULE module=nullptr;wchar_t path[32768]{};
+        if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                reinterpret_cast<LPCWSTR>(&CachedBloodMesh),&module)||!GetModuleFileNameW(module,path,32768))return {};
+        return std::filesystem::path(path).parent_path()/L"d2r_vr_potions";
+    }();
+    if(folder.empty())return {};
+    std::ifstream file(folder/(name+".wmesh"),std::ios::binary);
+    uint32_t nv=0,ni=0;float scale=0;
+    auto read=[&](void* p,size_t bytes){return bool(file.read(static_cast<char*>(p),bytes));};
+    if(!read(&nv,4)||!read(&ni,4)||!read(&scale,4)||nv<3||nv>65536||ni<3||ni>393216||ni%3||!(scale>0&&scale<256))return {};
+    std::vector<int16_t> xyz(nv*3);
+    auto result=std::make_shared<BloodMesh>();
+    result->indices.resize(ni);
+    if(!read(xyz.data(),nv*6)||!read(result->indices.data(),ni*2))return {};
+    for(auto index:result->indices)if(index>=nv)return {};
+    const float unit=scale/32767.f;
+    result->vertices.reserve(nv);
+    for(size_t i=0;i<xyz.size();i+=3)result->vertices.push_back({xyz[i]*unit,xyz[i+1]*unit,xyz[i+2]*unit});
+    return result;
+}
 void LearnBloodParts(std::vector<BloodPart>& parts,uint32_t entity,uintptr_t self) {
     uintptr_t model=0,rig=0,bones=0,bindings=0;
     int count=0,num=0;
     if(!self||!Get(self+8,&model)||!model||!Get(model+8,&rig)||!rig||
-       !Get(rig+8,&count)||count<1||count>64||!Get(rig+12,&bones)||!bones||
-       !Get(model+0x54,&num)||num<1||num>16||!Get(model+0x58,&bindings)||!bindings)return;
+       !Get(rig+8,&count)||count<1||count>64||!Get(rig+12,&bones)||!bones)return;
+    const auto before=parts.size();
+    auto add=[&](int j,std::shared_ptr<const BloodMesh> geometry){
+        Mat inverse{};
+        if(!geometry||!SafeCopy(&inverse,reinterpret_cast<const void*>(bones+j*0xa4+0x50),sizeof inverse))return;
+        // The longest reach from the grip, in rest coordinates. This
+        // stays valid when the collision capsule is shortened or idle.
+        const auto grip=InvAffine(inverse);
+        const framevr::math::Vec pivot{grip.m[12],grip.m[13],grip.m[14]};
+        float farthest=0;framevr::math::Vec tip{};
+        for(auto v:geometry->vertices){
+            const auto delta=v-pivot;
+            const float d=framevr::math::Dot(delta,delta);
+            if(d>farthest){farthest=d;tip=v;}
+        }
+        parts.push_back({entity,self,model,bones,j,inverse,geometry,tip});
+    };
+    if(!Get(model+0x54,&num)||num<1||num>16||!Get(model+0x58,&bindings)||!bindings)num=0;
     for(int i=0;i<num;++i){
         uintptr_t mesh=0,bound=0,label=0,name=0;
         int n=0;
@@ -6018,11 +6063,22 @@ void LearnBloodParts(std::vector<BloodPart>& parts,uint32_t entity,uintptr_t sel
         const auto boneName=Str(label);
         if(boneName.empty()||(boneName.find("weapon_")==std::string::npos&&Str(name).find("weapon_")==std::string::npos))continue;
         for(int j=0;j<count;++j){
-            uintptr_t bone=0;Mat inverse{};
-            if(!Get(bones+j*0xa4,&bone)||Str(bone)!=boneName||
-               !SafeCopy(&inverse,reinterpret_cast<const void*>(bones+j*0xa4+0x50),sizeof inverse))continue;
-            if(auto geometry=ReadBloodMesh(mesh))parts.push_back({entity,self,model,bones,j,inverse,geometry});
+            uintptr_t bone=0;
+            if(!Get(bones+j*0xa4,&bone)||Str(bone)!=boneName)continue;
+            auto geometry=ReadBloodMesh(mesh);
+            if(!geometry)geometry=CachedBloodMesh(Str(name));
+            add(j,geometry);
             break;
+        }
+    }
+    // A skeleton-only instance can retain the grip bone without MeshBindings.
+    // The club and throwing knife use <bone>Shape for the rigid mesh.
+    if(parts.size()==before){
+        for(int j=0;j<count;++j){
+            uintptr_t bone=0;
+            if(!Get(bones+j*0xa4,&bone))continue;
+            const auto label=Str(bone);
+            if(label.rfind("weapon_",0)==0)add(j,CachedBloodMesh(label+"Shape"));
         }
     }
 }
@@ -6072,7 +6128,10 @@ std::vector<framevr::weaponblood::Surface> WeaponSurfaces(uint32_t equipment) {
         framevr::weaponblood::Surface surface;
         surface.mesh=part.mesh;
         std::copy_n(final.m,16,surface.world.data());
-        surface.attachment={item.m[12],item.m[13],item.m[14]};
+        const auto grip=Mul(bone,item);
+        surface.attachment={grip.m[12],grip.m[13],grip.m[14]};
+        auto end=[&](int i){return final.m[12+i]+part.tip.x*final.m[i]+part.tip.y*final.m[4+i]+part.tip.z*final.m[8+i];};
+        surface.tip={end(0),end(1),end(2)};
         out.push_back(std::move(surface));
     }
     if(out.empty())parts.clear();

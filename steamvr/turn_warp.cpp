@@ -67,7 +67,7 @@ float4 Layer(Pixel p):SV_Target {
 // weapon-local pattern, including when the player turns their wrist.
 constexpr char BloodShader[]=R"(
 Texture2D<float> scene : register(t0);
-cbuffer Blood : register(b0) {float4 lens,depthInfo,viewX,viewY,viewZ;};
+cbuffer WeaponFilm : register(b0) {float4 lens,depthInfo,viewX,viewY,viewZ;};
 float hashCell(float3 c) {
     c=frac(c*float3(.1031,.1030,.0973));
     c+=dot(c,c.yzx+33.33);
@@ -95,14 +95,15 @@ Painted WeaponVS(float3 pointIn:POSITION) {
 }
 float4 Blood(Painted input):SV_Target {
     float d=scene.Load(int3(input.pos.xy*depthInfo.xy,0));
-    // Both depths use the game's reversed-Z projection. Keep only the
-    // front surface, including when a hand or scenery crosses the weapon.
-    if(d<=0||abs(depthInfo.z/d-depthInfo.z/input.pos.z)>.0015)discard;
+    // Reversed Z. Reject nearer occluders only: translucent ethereal
+    // items can leave the background depth in the scene buffer.
+    if(d>0 && depthInfo.z/d+.002 < depthInfo.z/input.pos.z)discard;
     float3 p=input.bindPos*float3(8,3,8);
     float pools=noiseAt(p);
     float flecks=noiseAt(p*float3(2.8,2.8,5.2));
     float density=.68*pools+.32*flecks;
-    float edge=.90-.92*depthInfo.w;
+    // A few visible flecks on the first contact, then spreading pools.
+    float edge=.66-.42*depthInfo.w-.30*depthInfo.w*depthInfo.w;
     float cover=smoothstep(edge-.055,edge+.035,density);
     float3 red=lerp(float3(.18,.006,.009),float3(.58,.035,.018),flecks*flecks);
     red+=float3(.17,.05,.035)*smoothstep(.75,.92,pools);

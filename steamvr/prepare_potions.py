@@ -14,7 +14,7 @@ from game_assets import open_assets
 from potion_assets import Granny, texture
 import bone_pieces
 
-VERSION = 5   # the cache; 2 adds the arrow, 3 the thrown traps, 4 the throwing potions, 5 Bone Armor's pieces
+VERSION = 6   # 6 adds held weapon geometry; 2 adds the arrow, 3 the thrown traps, 4 the throwing potions, 5 Bone Armor's pieces
 FORMAT = 1    # each .pvr file's layout
 CODES = tuple(f'{kind}p{tier}' for kind in 'hm' for tier in range(1, 6)) + ('rvs','rvl','yps','wms','vps')
 # The gas and oil potions thrown by hand (#292): each flies as its own bottle
@@ -120,6 +120,56 @@ def unit_model(assets, unit_path):
     return model.replace('.model', '_lod0.model'), albedo
 
 
+def weapon_surfaces(assets, previous=None):
+    """Rigid local models only. The renderer can discard the CPU buffers after upload."""
+    import re
+    if previous:
+        try:
+            manifest = json.loads((previous/'cache.json').read_text())
+            hashes = manifest['surfaces']
+            if hashes and manifest['version'] == VERSION and manifest['build'] == assets.build_hash:
+                cached = {n:(previous/n).read_bytes() for n in hashes if re.fullmatch(r'weapon_[a-z0-9_]{1,87}\.wmesh', n)}
+                if len(cached) == len(hashes) and all(hashlib.sha256(data).hexdigest() == hashes[n] for n,data in cached.items()):
+                    yield from cached.items()
+                    return
+        except (OSError, KeyError, TypeError, ValueError):
+            pass
+    for path in sorted(getattr(assets, "files", ())):
+        if not path.startswith('data/hd/items/weapon/') or not path.endswith('_lod0.model'):
+            continue
+        if any(s in path for s in ('/bow/', 'crossbow', '_monsters', 'dropped')):
+            continue
+        try:
+            g = Granny(assets.read(path))
+            for mesh in g.array(g.root['Meshes']):
+                bindings = g.array(mesh['BoneBindings'])
+                if len(bindings) != 1:
+                    continue
+                name = g.string(g.ptr(mesh['Name'][3])).lower()
+                if not re.fullmatch('weapon_[a-z0-9_]{1,87}', name):
+                    continue
+                ext = mesh['ExtendedData'][3]
+                scale, = g.scalar(g.fields(g.ptr(ext, 8), g.ptr(ext))['VertexScale'])
+                field = g.reference(mesh['PrimaryVertexData'])['Vertices'][3]
+                layout, stride = g.definition(g.ptr(field))
+                indices = g.reference(mesh['PrimaryTopology'])['Indices16'][3]
+                nv, = g.read((field[0], field[1]+8), '<I')
+                ni, = g.read(indices, '<I')
+                if layout[0][0] != 'Position' or layout[0][1] != 17 or layout[0][3] < 3:
+                    continue
+                if not (0 < scale < 256 and 3 <= nv <= 65536 and 3 <= ni <= 393216 and ni % 3 == 0):
+                    continue
+                sec, start = g.ptr(field, 12)
+                data = g.sections[sec]
+                positions = b''.join(data[i:i+6] for i in range(start, start+nv*stride, stride))
+                sec, start = g.ptr(indices, 4)
+                ix = g.sections[sec][start:start+2*ni]
+                if len(positions) == nv*6 and len(ix) == ni*2:
+                    yield name+'.wmesh', struct.pack('<IIf', nv, ni, scale)+positions+ix
+        except (ValueError, KeyError, OSError, IndexError, TypeError, struct.error):
+            continue
+
+
 def prepare(game, destination=None, force=False, casclib=None):
     game=Path(game)
     destination=Path(destination) if destination else game/'d2rloader/plugins/d2r_vr_potions'
@@ -165,8 +215,13 @@ def prepare(game, destination=None, force=False, casclib=None):
             sources['bones']={'model':bone_pieces.MODEL,'albedo':bone_pieces.ALBEDO}
         except (ValueError,KeyError,OSError,IndexError,struct.error) as error:
             bones={'pieces':0,'error':str(error)}
+        import mod_identity
+        surfaces = {}
+        for name, data in weapon_surfaces(assets, game/mod_identity.PLUGIN.parent/'d2r_vr_potions'):
+            (destination/name).write_bytes(data)
+            surfaces[name] = hashlib.sha256(data).hexdigest()
         # Decode/validate all assets before replacing any live cache files.
-        result={'version':VERSION,'build':assets.build_hash,'models':len(CODES),'thrown':len(THROWN),'arrow':True,'toss':len(TOSS),'bones':bones,'sources':sources,
+        result={'version':VERSION,'build':assets.build_hash,'models':len(CODES),'thrown':len(THROWN),'arrow':True,'toss':len(TOSS),'bones':bones,'sources':sources,'surfaces':surfaces,
                 'sha256':{code:hashlib.sha256(data).hexdigest() for code,data in output.items()}}
         for code,data in output.items():
             temp=destination/(code+'.pvr.tmp');temp.write_bytes(data);os.replace(temp,destination/(code+'.pvr'))
