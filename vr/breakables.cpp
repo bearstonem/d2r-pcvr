@@ -9,12 +9,13 @@
 #include "../steamvr/world_coordinates.h"
 #include "../steamvr/bow_flight.h"
 #include "../steamvr/haptic_impact.h"
+#include "../steamvr/quest_smash.h"
 #include <intrin.h>
 #include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
-namespace framevr {void MeleeImpact(int hand);void ImpactSurface(int hand,int surface,uint32_t flags);}
+namespace framevr {void MeleeImpact(int hand);void ImpactSurface(int hand,int surface,uint32_t flags);void QuestSmashed(uint32_t classId,float gridX,float gridZ);}
 
 namespace breakables {
 namespace {
@@ -23,7 +24,7 @@ using namespace abi;
 using ModeFn=int(*)(uintptr_t,uintptr_t,uintptr_t,int,int,uint32_t,int,int);
 ModeFn originalMode=nullptr;
 std::atomic<bool> ready{false};
-std::atomic<unsigned> broken[2]{},brokenProjectiles{0},blocked{0},refused{0};
+std::atomic<unsigned> broken[2]{},brokenProjectiles{0},blocked{0},refused{0},questStruck{0},questSmashed{0};
 std::array<HitSet,2> attempted; // separate from monster hits, cleave and cadence
 struct Context {uintptr_t game=0,player=0;uint32_t object=0;};
 thread_local Context physical;
@@ -46,11 +47,14 @@ template<class T>bool Read(uintptr_t address,T& out) {
     return address>0x10000&&address<=UINTPTR_MAX-sizeof out&&
         framevr::ReadMemory(&out,reinterpret_cast<void*>(address),sizeof out);
 }
-struct Object {uint32_t id=0,classId=0;int x=0,y=0,sizeX=0,sizeY=0;uint8_t operation=0;};
-bool Inspect(uintptr_t game,uintptr_t unit,Object& o) {
+struct Object {uint32_t id=0,classId=0,mode=0;int x=0,y=0,sizeX=0,sizeY=0;uint8_t operation=0,selectable[8]{};bool quest=false;};
+// quest: also the Compelling Orb and the Hellforge (quest_smash.h), in any
+// mode their row lets be selected. Only a weapon's swing asks for them
+// (Apply); arrows and spells never do.
+bool Inspect(uintptr_t game,uintptr_t unit,Object& o,bool quest=false) {
     uint32_t header[4]{},flags=0;uintptr_t back=0,data=0,row=0,path=0,room=0;
     std::array<uint8_t,0x168> fields{};
-    if(!Read(unit,header)||header[0]!=2||header[3]!=0||header[1]>4095||
+    if(!Read(unit,header)||header[0]!=2||header[3]>7||header[1]>4095||
        !Read(unit+0x124,flags)||!(flags&2)||
        !Read(unit+0xd8,back)||back!=game||!Read(unit+0x10,data)||!Read(data,row)||!Read(row,fields)||
        !Read(unit+0x38,path)||!Read(path,room)||room<0x10000||
@@ -58,8 +62,12 @@ bool Inspect(uintptr_t game,uintptr_t unit,Object& o) {
     // Compiled Objects rows: attackable, selectable neutral state and one of
     // the native urn/basket, barrel or exploding-barrel handlers. No corpses,
     // ordinary chests, doors, shrines, portals, racks or special quest objects.
-    o.operation=fields[0x15e];
-    if(fields[0xe8]!=1||fields[0x85]!=1||(o.operation!=3&&o.operation!=5&&o.operation!=7))return false;
+    o.operation=fields[0x15e];o.mode=header[3];
+    std::memcpy(o.selectable,fields.data()+0x85,sizeof o.selectable);   // Selectable0..7, read by mode (SelectableSig)
+    o.quest=quest&&framevr::questsmash::Quest(header[1],o.operation);
+    if(o.quest) {
+        if(fields[0xe8]!=1||!framevr::questsmash::SelectableIn(o.selectable,o.mode))return false;
+    } else if(header[3]!=0||fields[0xe8]!=1||fields[0x85]!=1||(o.operation!=3&&o.operation!=5&&o.operation!=7))return false;
     std::memcpy(&o.sizeX,fields.data()+0x90,4);std::memcpy(&o.sizeY,fields.data()+0x94,4);
     if(o.sizeX<1||o.sizeY<1||o.sizeX>8||o.sizeY>8)return false;
     o.id=header[2];o.classId=header[1];return true;
@@ -81,6 +89,11 @@ bool Weapon(uintptr_t player,const Sample& s) {
 }
 Body Volume(const Object& o,float unitsPerMetre,float playerY) {
     const float scale=unitsPerMetre;
+    if(o.quest) {   // the orb on its pedestal, the stone on the forge: a tall column, easy to strike
+        const Vec ground=framevr::coordinates::RenderGround({2.f*o.x/scale,0,2.f*o.y/scale},playerY);
+        using namespace framevr::questsmash;
+        return {ground+Vec{0,RadiusM,0},ground+Vec{0,HeightM-RadiusM,0},RadiusM};
+    }
     // Native footprint, approximate vertical volume in game world units.
     // Large urns are taller; remaining pots/baskets are lower than barrels.
     const bool large=o.classId==4||o.classId==94||o.classId==95;
@@ -109,7 +122,7 @@ void Apply(uintptr_t game,uintptr_t player,std::span<const Strike> strikes,bool 
     for(uintptr_t unit:buckets)for(unsigned chain=0;unit&&chain<256&&visited++<4096&&count<ids.size();++chain) {
         uintptr_t next=0;if(!Read(unit+0x158,next))break;
         Object o;
-        if(Inspect(game,unit,o)&&std::hypot(2.f*o.x-playerPos.x,2.f*o.y-playerPos.z)<24)ids[count++]=o.id;
+        if(Inspect(game,unit,o,true)&&std::hypot(2.f*o.x-playerPos.x,2.f*o.y-playerPos.z)<24)ids[count++]=o.id;
         unit=next;
     }
     for(size_t i=0;i<count;++i)for(const auto& r:strikes) {
@@ -118,7 +131,9 @@ void Apply(uintptr_t game,uintptr_t player,std::span<const Strike> strikes,bool 
         if(!Player(game,player,playerPos))return; // a native trap may have killed us
         if(!framevr::coordinates::MatchesPlayer(playerPos,s.player,s.unitsPerMetre))continue;
         const auto unit=melee::ServerUnit(game,2,ids[i]);Object o;
-        if(!Inspect(game,unit,o)||o.id!=ids[i])continue;
+        if(!Inspect(game,unit,o,true)||o.id!=ids[i])continue;
+        // A quest object takes only its own quest weapon, in the hand that swung it.
+        if(o.quest&&!framevr::questsmash::Smashes(o.classId,o.operation,framevr::questsmash::Weapon(s.weapons.Quest(s.handIndex))))continue;
         if(attempted[s.handIndex].Contains(r.session,r.sweep.stroke,o.id))continue;
         if(!Touches(r.sweep.before,r.sweep.after,Volume(o,s.unitsPerMetre,s.player.y)))continue;
         // Native interaction line test temporarily excludes endpoint collision,
@@ -130,6 +145,20 @@ void Apply(uintptr_t game,uintptr_t player,std::span<const Strike> strikes,bool 
          reinterpret_cast<int(*)(uintptr_t,uintptr_t,uintptr_t)>(d2rsig::Addr(OperateRva))(game,player,unit);}
         uint32_t after[4]{};
         const auto resolved=melee::ServerUnit(game,2,o.id);
+        if(o.quest) {
+            // The game's own operation ran its quest step. The blow that leaves the object done
+            // (no longer selectable) is the smash: the shockwave. Laying the Soulstone is a tap.
+            if(Read(resolved,after)&&after[0]==2&&after[2]==o.id&&after[3]!=o.mode) {
+                ++questStruck;
+                framevr::ImpactSurface(s.handIndex,int(framevr::haptics::Surface::Container),0);framevr::MeleeImpact(s.handIndex);
+                const bool finished=framevr::questsmash::Finished(o.selectable,o.mode,after[3]);
+                char line[160];std::snprintf(line,sizeof line,"Frame quest smash: object %u (class %u) struck by the %s hand, mode %u -> %u%s",
+                    o.id,o.classId,s.handIndex?"left":"right",o.mode,after[3],finished?"; smashed":"");
+                framevr::logging::Write(line);
+                if(finished){++questSmashed;framevr::QuestSmashed(o.classId,2.f*o.x,2.f*o.y);}
+            } else ++refused;
+            continue;
+        }
         if(Read(resolved,after)&&after[0]==2&&after[2]==o.id&&after[3]!=0) {
             ++broken[s.handIndex];framevr::ImpactSurface(s.handIndex,int(framevr::haptics::Surface::Container),0);framevr::MeleeImpact(s.handIndex);
         } else ++refused;
@@ -208,8 +237,9 @@ bool OperateMissile(uintptr_t game,uintptr_t player,uint32_t id) {
 }
 void Report() {
     const auto r=broken[0].exchange(0),l=broken[1].exchange(0),p=brokenProjectiles.exchange(0),w=blocked.exchange(0),f=refused.exchange(0);
-    if(!r&&!l&&!p&&!w&&!f)return;
-    char line[200];std::snprintf(line,sizeof line,"Frame breakables: right broken=%u left broken=%u arrow broken=%u walls=%u native refused=%u",r,l,p,w,f);
+    const auto q=questStruck.exchange(0),x=questSmashed.exchange(0);
+    if(!r&&!l&&!p&&!w&&!f&&!q&&!x)return;
+    char line[240];std::snprintf(line,sizeof line,"Frame breakables: right broken=%u left broken=%u arrow broken=%u walls=%u native refused=%u quest struck=%u smashed=%u",r,l,p,w,f,q,x);
     framevr::logging::Write(line);
 }
 }

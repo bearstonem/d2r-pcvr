@@ -59,6 +59,7 @@
 #include "../steamvr/attack_speed.h"
 #include "../steamvr/dual_wield.h"
 #include "../steamvr/weapon_reach.h"
+#include "../steamvr/quest_smash.h"
 #include "../steamvr/cinema_screen.h"
 #include <mutex>
 #ifdef D2RVR_NATIVE_OPENXR
@@ -894,7 +895,8 @@ void __cdecl ReadItems(const PluginContext* ctx, void* token) noexcept {
         if(g_meleeEquipment.id[0]!=id[0]||g_meleeEquipment.id[1]!=id[1])g_meleeEquipment={};
         g_meleeEquipment.id[0]=id[0];g_meleeEquipment.id[1]=id[1];
         g_meleeEquipment.type[0]=handTypes[0];g_meleeEquipment.type[1]=handTypes[1];
-        g_meleeEquipment.flail[0]=framevr::reach::FlailCode(code[0]);g_meleeEquipment.flail[1]=framevr::reach::FlailCode(code[1]);}
+        g_meleeEquipment.flail[0]=framevr::reach::FlailCode(code[0]);g_meleeEquipment.flail[1]=framevr::reach::FlailCode(code[1]);
+        g_meleeEquipment.quest[0]=uint8_t(framevr::questsmash::WeaponOf(code[0]));g_meleeEquipment.quest[1]=uint8_t(framevr::questsmash::WeaponOf(code[1]));}
     if (g_objLitOffset == -2) CalibrateObjectLights();
     if (g_twoOffset == -2 && g_typeOffset >= 0) CalibrateTwoHanded();
     uint32_t kind = KindOf(code[0]);

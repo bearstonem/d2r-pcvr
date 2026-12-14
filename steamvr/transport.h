@@ -252,6 +252,10 @@ void MeleeImpact(int hand=0); // thread-safe; haptic delivered by XR input updat
 // Held items collide (held_collision.h): the weapon struck the shield or the other weapon - a clank of this strength
 // (0..1) in both controllers on the next input frame; or an item struck a wall or the floor (held_world.h) - in that
 // one: arms, bit 0 the right controller, bit 1 the left (physical, not roles). Thread-safe.
+// A quest object smashed by a physical swing of its quest weapon (quest_smash.h, vr/breakables.cpp): the Compelling Orb
+// or the Soulstone on the Hellforge, at its server grid place (world units). A heavy thud and aftershock in both
+// hands and a crack. Thread-safe.
+void QuestSmashed(uint32_t classId,float gridX,float gridZ);
 void HeldClank(float strength,unsigned arms=3);
 // Held items collide: what of the last input frame keeps the hands' items from colliding (held::Reason bits: Menu
 // while the hands are pointers or no frame ran lately, Wheel, Leather, Throwing). Thread-safe.
