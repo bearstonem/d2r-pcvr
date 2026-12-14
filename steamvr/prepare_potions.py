@@ -170,6 +170,30 @@ def weapon_surfaces(assets, previous=None):
             continue
 
 
+def weapon_transforms(assets, dictionary, index):
+    """Equipped overrides are class-specific. The root transform is for dropped items."""
+    import math
+    rows, units = [], {}
+    for line in index.splitlines():
+        code, _ = line.split()
+        path = 'data/hd/items/weapon/'+dictionary[code]['asset']+'.json'
+        try:
+            if path not in units:
+                units[path] = json.loads(assets.read(path))
+            for entity in units[path]['entities']:
+                for component in entity['components']:
+                    for cls, pose in component.get('playerClassTransforms', {}).items():
+                        sx, sy, sz = (pose['scale'][k] for k in 'xyz')
+                        tx, ty, tz = (pose['translation'][k] for k in 'xyz')
+                        yaw = math.radians(pose['rotation']['y'])
+                        c, s = math.cos(yaw), math.sin(yaw)
+                        values = (sx*c,0,-sx*s, 0,sy,0, sz*s,0,sz*c, tx,ty,tz)
+                        rows.append(f'{code} {cls} '+' '.join(map(str,values))+'\n')
+        except (KeyError, ValueError, OSError, TypeError):
+            continue
+    return ''.join(rows)
+
+
 def weapon_index(dictionary, surfaces):
     # All tiers sharing a model use the same local mesh. Some authored
     # shape names have a numeric suffix (axe1, spiked_club19).
@@ -234,7 +258,9 @@ def prepare(game, destination=None, force=False, casclib=None):
         for name, data in weapon_surfaces(assets, game/mod_identity.PLUGIN.parent/'d2r_vr_potions'):
             (destination/name).write_bytes(data)
             surfaces[name] = hashlib.sha256(data).hexdigest()
-        (destination/'weapon_index.txt').write_text(weapon_index(dictionary, surfaces), encoding='ascii')
+        index = weapon_index(dictionary, surfaces)
+        (destination/'weapon_index.txt').write_text(index, encoding='ascii')
+        (destination/'weapon_pose.txt').write_text(weapon_transforms(assets, dictionary, index), encoding='ascii')
         # Decode/validate all assets before replacing any live cache files.
         result={'version':VERSION,'build':assets.build_hash,'models':len(CODES),'thrown':len(THROWN),'arrow':True,'toss':len(TOSS),'bones':bones,'sources':sources,'surfaces':surfaces,
                 'sha256':{code:hashlib.sha256(data).hexdigest() for code,data in output.items()}}

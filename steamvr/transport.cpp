@@ -192,7 +192,7 @@ namespace gamestate {bool FrontOptionsOpen();bool CloseFrontOptions();bool Stone
 namespace gamestate {bool MenuOpen();uint32_t WeaponType();uint32_t HandsKey();uint32_t WeaponSet();uint32_t WeaponClass();uint32_t TwoHanded();uint64_t LocalPlayer();uint32_t MenuEpoch();int AttackWsm(int hand);}
 namespace gamecmd {void RequestPotion(int slot);void CancelPotion();}
 namespace gamestate {void MenuMap(bool wanted);uint32_t QuestNotices();bool NoticePanelOpen();bool NoticeText(int kind,char* out,uint32_t size);}
-namespace gamestate {bool LeftShield();uint32_t PotionHands();uint32_t ThrowingPotionCode(int hand);framevr::dualwield::Equipment MeleeEquipment();}
+namespace gamestate {bool EtherealWeapon(uint32_t);bool LeftShield();uint32_t PotionHands();uint32_t ThrowingPotionCode(int hand);framevr::dualwield::Equipment MeleeEquipment();}
 namespace combat {float GameVolume();}
 namespace projectiles {int ObservedGait(uint64_t& at,bool* tired);void StickFullRun(bool on);bool CombatWalking(uint64_t now,int* source);}
 
@@ -544,7 +544,23 @@ public:
 bool heartPlaying=false;
 // Guard break: a bone snap on its own stream, so neither the heartbeat nor the
 // riposte (PlaySound) cuts it off. Frame thread only; source under breakMutex.
-HeartStream breakStream;
+HeartStream breakStream,rubStream;
+void WeaponRubAudio(){
+    rubStream.Reap();
+    if(!weaponblood::rubSound.exchange(false,std::memory_order_relaxed)||rubStream.Remaining())return;
+    // A soft filtered cloth rasp with a different grain on each pass.
+    static uint32_t seed=0x9e3779b9u;
+    std::vector<int16_t> pcm(2880);
+    float fast=0,slow=0;
+    for(size_t i=0;i<pcm.size();++i){
+        seed=1664525u*seed+1013904223u;
+        const float noise=float(seed>>8)/8388608.f-1.f;
+        fast+=.48f*(noise-fast);slow+=.09f*(noise-slow);
+        const float t=float(i)/float(pcm.size());
+        pcm[i]=int16_t(2900.f*(fast-slow)*4.f*t*(1.f-t));
+    }
+    rubStream.Queue(24000,1,std::move(pcm));
+}
 std::mutex breakMutex;std::shared_ptr<const heartbeat::Pcm> breakSource;float breakVolume=1;
 std::wstring breakFile=L"?";   // never a real path: the first configure loads the built-in snap
 void PlayGuardBreak() {
@@ -6431,6 +6447,7 @@ void Input() {
         } else if(fireStream.Remaining()==0) fireStream.Stop();
     }
     {
+        WeaponRubAudio();
         heartStream.Reap();breakStream.Reap();   // breakStream: the guard-break bone snap
         heartbeat::Tuning heart;std::shared_ptr<const heartbeat::Pcm> source;const char* sourceName=nullptr;
         {std::lock_guard lock(heartMutex);heart=heartTuning;source=heartSource;sourceName=heartSourceName;}
@@ -8618,7 +8635,7 @@ void PaintBlades(ID3D12GraphicsCommandList* list,ID3D12Resource* src,unsigned ey
         auto& k=draw.constants;
         k={projection[0],projection[5],-projection[8],-projection[9],
            float(desc.Width)*depth.scale[0]/float(target.Width),float(desc.Height)*depth.scale[1]/float(target.Height),
-           world.nearPlane*unit,amount};
+           world.nearPlane*unit,gamestate::EtherealWeapon(weaponblood::Item(gear,hand))?-amount:amount};
         for(int i=0;i<4;++i){
             const auto* row=part.world.data()+4*i;
             const auto p=math::Rotate(inv,(math::Vec{row[0],row[1],row[2]}-(i==3?world.at:math::Vec{}))*unit);
@@ -8642,7 +8659,7 @@ void PaintBlades(ID3D12GraphicsCommandList* list,ID3D12Resource* src,unsigned ey
         const auto& k=draws.front().constants;
         char line[192];
         std::snprintf(line,sizeof line,"Frame weapon blood: submitted %u triangles, stain %.3f, model origin in eye space %.3f %.3f %.3f m",
-                      triangles,k[7],k[11],k[15],k[19]);
+                      triangles,std::abs(k[7]),k[11],k[15],k[19]);
         Say(line);
     }
     std::swap(barrier.Transition.StateBefore,barrier.Transition.StateAfter);
@@ -12031,6 +12048,7 @@ void Shutdown(bool preserveResolution) {
     spellTrigger=0;for(auto& e:spellFree)e.Reset();spellFreeAt=-1;spellGripSince=-1;spellGripCast=false;spellGripsArmed.store(false);spellGate.Reset();
     bowLaserHue=-1;bowLaserAtlasPending=bowLaserImageReady=false;
     noticeWatch={};noticeCards.Clear();noticeCard={};noticePaintRequest=noticeRequestedSequence=noticePaintedSequence=0;noticeAtlasPending=noticeImageReady=false;
+    rubStream.Stop();weaponblood::rubSound.store(false);
     heartStream.Stop();heartPlaying=false;heartLevel.Reset();heartAt=0;heartHush.Reset();heartHealth=-1;
     guardStrain.Reset();strainOutput={};strainPaintKey=~0ull;strainPaintSession=0;strainPaintAt=0;strainAtlasPending=strainImageReady=strainSlotReported=false;
     if(staticChain&&pDestroySwapchain)pDestroySwapchain(staticChain);staticChain=pointerChain=leatherChain=XR_NULL_HANDLE;staticMaster.Reset();stashArtReady=stashShown=false;stashInput.Reset();stashPad=0;statsIconReady=statsShown=statsLit=false;grabHintReady=grabHintSigns=false;

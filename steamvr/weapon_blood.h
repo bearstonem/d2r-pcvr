@@ -12,10 +12,12 @@ namespace framevr::weaponblood {
 struct Stain {
     uint32_t item=0;
     float amount=0;
-    uint64_t hit=0,touch=0;
+    uint64_t hit=0,touch=0,rub=0;
+    int direction=0;
     float start=0,last=0;
 };
-inline std::atomic<bool> enabled{true};
+inline constexpr float HitsToSaturate=120.f;
+inline std::atomic<bool> enabled{true},rubSound{false};
 inline std::mutex guard;
 inline std::array<Stain,16> stains{};
 inline uint64_t owner=0;
@@ -33,8 +35,8 @@ inline void Hit(uint64_t session,uint32_t item,uint64_t now){
         if(s.hit<entry->hit)entry=&s;
     }
     if(entry->item!=item)*entry={item};
-    entry->amount=std::min(1.f,entry->amount+1.f/40.f);
-    entry->hit=now;entry->touch=0;
+    entry->amount=std::min(1.f,entry->amount+1.f/HitsToSaturate);
+    entry->hit=now;entry->touch=0;entry->direction=0;
 }
 inline bool Dirty(uint64_t session,uint32_t item){
     std::lock_guard lock(guard);
@@ -51,15 +53,20 @@ inline float Sample(uint64_t session,uint32_t item,uint64_t now,math::Vec base,m
         if(!palm||length<.06f||now<s.hit||now-s.hit<250){s.touch=0;return s.amount;}
         const float along=math::Dot(*palm-base,axis)/length;
         const auto gap=*palm-base-axis*(along/length);
-        if(along<-.025f||along>length+.075f||math::Dot(gap,gap)>.135f*.135f){
+        if(along<-.025f||along>length+.075f||math::Dot(gap,gap)>.105f*.105f){
             s.touch=0;return s.amount;
         }
         // Require deliberate travel along the shaft. Resting a second hand
         // on the grip or crossing the blade sideways does not clean it.
-        if(!s.touch||now-s.touch>120||std::abs(along-s.last)>.16f)s.start=along;
+        if(!s.touch||now-s.touch>120||std::abs(along-s.last)>.16f){s.start=along;s.direction=0;}
         s.last=along;s.touch=now;
-        if(std::abs(along-s.start)>=std::clamp(.3f*length,.045f,.13f)){
-            s.amount=std::max(0.f,s.amount-.5f);s.start=along;
+        // Count one stroke per reversal, regardless of eye or frame rate.
+        if(s.direction>0)s.start=std::max(s.start,along);
+        if(s.direction<0)s.start=std::min(s.start,along);
+        if(now-s.rub>=140&&std::abs(along-s.start)>=std::clamp(.36f*length,.06f,.16f)){
+            s.direction=along>s.start?1:-1;s.start=along;s.rub=now;
+            s.amount=std::max(0.f,s.amount-.0625f);
+            rubSound.store(true,std::memory_order_relaxed);
         }
         return s.amount;
     }

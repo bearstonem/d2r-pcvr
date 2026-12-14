@@ -625,7 +625,7 @@ std::atomic<uint32_t> g_bowPlaneAxis{0};
 struct GunBoneOut { float o[3], ax[3][3]; ULONGLONG at; Mat leftToHead; uintptr_t hero;
 #ifdef D2RVR_NATIVE_OPENXR
     MeleeWeaponPose melee{};bool haveMelee=false;
-    Mat bloodGrip[2]{};uint32_t bloodCode[2]{};
+    Mat bloodGrip[2]{};uint32_t bloodCode[2]{};int bloodClass=-1;
     uint32_t poseStamp=0;bool havePoseStamp=false;
     bow::Vec handOffset{};
     bool crossbow=false;Mat crossbowWorld{};uint32_t weaponKey=0,heroGeneration=0;
@@ -3412,6 +3412,7 @@ void PoseBody(Posed& posed, const Hero& h, const Input& given, float legHold) {
             g.melee.flail=(gamestate::Flails()&4u)!=0;   // the item the kind came from (weapon_reach.h)
             const auto equipment=gamestate::MeleeEquipment();
             if(contactBone>=0&&!gun){
+                g.bloodClass=h.cls;
                 g.bloodGrip[0]=Mul(newW[contactBone],model);
                 g.bloodCode[0]=gamestate::SurfaceCode(equipment.BodyHand(0));
                 if(h.weapon[1]>=0&&h.weapon[1]<n&&equipment.BodyHand(1)>=0){
@@ -6168,6 +6169,21 @@ std::vector<framevr::weaponblood::Surface> WeaponSurfaces(uint32_t equipment) {
         while(input>>code>>name)if(code.size()==3&&name.size()<96)entries[code]=name;
         return entries;
     }();
+    static const auto offsets=[]{
+        std::map<std::pair<uint32_t,int>,Mat> entries;
+        if(BloodFolder().empty())return entries;
+        std::ifstream input(BloodFolder()/"weapon_pose.txt");
+        std::string id;int cls;
+        while(input>>id>>cls){
+            Mat local{};local.m[15]=1;
+            for(int i=0;i<12;++i)input>>local.m[(i/3)*4+i%3];
+            if(input&&id.size()==3){
+                const uint32_t key=uint32_t(id[0])|(uint32_t(id[1])<<8)|(uint32_t(id[2])<<16);
+                entries[{key,cls}]=local;
+            }
+        }
+        return entries;
+    }();
     struct Cached {uint32_t code=0;std::shared_ptr<const BloodMesh> mesh;framevr::math::Vec end{};};
     static Cached cache[2];
     for(int h=0;h<2;++h){
@@ -6185,7 +6201,9 @@ std::vector<framevr::weaponblood::Surface> WeaponSurfaces(uint32_t equipment) {
                 if(framevr::math::Dot(v,v)>framevr::math::Dot(c.end,c.end))c.end=v;
         }
         if(!c.mesh)continue;
-        const auto* m=pose.bloodGrip[h].m;
+        const auto offset=offsets.find({code,pose.bloodClass});
+        const auto world=offset==offsets.end()?pose.bloodGrip[h]:Mul(offset->second,pose.bloodGrip[h]);
+        const auto* m=world.m;
         framevr::weaponblood::Surface part;part.mesh=c.mesh;part.hand=h;
         std::copy_n(m,16,part.world.data());
         part.attachment={m[12],m[13],m[14]};

@@ -95,19 +95,22 @@ Painted WeaponVS(float3 pointIn:POSITION) {
 }
 float4 Blood(Painted input):SV_Target {
     float d=scene.Load(int3(input.pos.xy*depthInfo.xy,0));
-    // Reversed Z. Reject nearer occluders only: translucent ethereal
-    // items can leave the background depth in the scene buffer.
-    if(d>0 && depthInfo.z/d+.002 < depthInfo.z/input.pos.z)discard;
-    float3 p=input.bindPos*float3(8,3,8);
-    float pools=noiseAt(p);
-    float flecks=noiseAt(p*float3(2.8,2.8,5.2));
-    float density=.68*pools+.32*flecks;
-    // A few visible flecks on the first contact, then spreading pools.
-    float edge=.66-.42*depthInfo.w-.30*depthInfo.w*depthInfo.w;
-    float cover=smoothstep(edge-.055,edge+.035,density);
-    float3 red=lerp(float3(.18,.006,.009),float3(.58,.035,.018),flecks*flecks);
-    red+=float3(.17,.05,.035)*smoothstep(.75,.92,pools);
-    float opacity=cover*(.58+.22*depthInfo.w);
+    // Opaque stains must coincide with the visible surface. Ethereal
+    // models can leave only the background in the depth buffer.
+    float delta=depthInfo.z/max(d,1e-7)-depthInfo.z/input.pos.z;
+    if(delta<-.005 || (depthInfo.w>0 && (d<=0 || delta>.012)))discard;
+    float amount=abs(depthInfo.w);
+    float3 p=input.bindPos*float3(9,7,9);
+    float patchiness=noiseAt(p*.56);
+    float drops=noiseAt(p*2.35);
+    float mist=noiseAt(p*5.7);
+    float wet=sqrt(amount);
+    float pools=smoothstep(.83-.20*wet,.91-.20*wet,.72*noiseAt(p)+.28*patchiness);
+    float specks=smoothstep(.79-.14*wet,.86-.14*wet,drops+.24*(patchiness-.5));
+    float spray=smoothstep(.84-.10*wet,.91-.10*wet,mist);
+    float cover=max(pools,max(.82*specks,.52*spray));
+    float3 red=lerp(float3(.105,.032,.026),float3(.305,.068,.046),drops);
+    float opacity=cover*(.40+.25*wet)*(depthInfo.w<0?.58:1);
     return float4(red*opacity,1-opacity);
 }
 )";
