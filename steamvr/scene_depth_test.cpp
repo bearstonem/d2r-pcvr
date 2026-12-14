@@ -88,5 +88,11 @@ int main(){
     bind(2,43,4096,4096);assert(scene.Select(2,4096,4096).resource==43); // exact square scene is allowed
     scene.Destroy(2);bind(2,44,2048,2048);
     assert(scene.Select(2,4096,4096).resource==44); // square DLSS scene is valid when color-paired
+    // Reset (a resize) retires every tracked depth: ForEach names each once, by device.
+    scene.Destroy(2);bind(1,50,1536,1536,2);bind(2,51,1536,1536,2);
+    int seen=0;uint64_t sum=0;
+    scene.ForEach([&](uintptr_t device,uint64_t resource){++seen;sum+=resource*device;});
+    assert(seen==2&&sum==50*1+51*2);
+    scene.Clear();seen=0;scene.ForEach([&](uintptr_t,uint64_t){++seen;});assert(!seen);
     std::puts("Scene depth: shadow rejection, scaling, per-eye freshness, known states and resource/device lifetimes passed");
 }
