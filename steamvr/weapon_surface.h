@@ -9,6 +9,13 @@ namespace framevr::weaponblood {
 struct Mesh {
     std::vector<math::Vec> vertices;
     std::vector<uint16_t> indices;
+    math::Vec extent{};
+    void AddVertex(math::Vec v){
+        vertices.push_back(v);
+        extent.x=std::max(extent.x,std::abs(v.x));
+        extent.y=std::max(extent.y,std::abs(v.y));
+        extent.z=std::max(extent.z,std::abs(v.z));
+    }
 };
 struct Draw {
     std::shared_ptr<const Mesh> mesh;
@@ -17,7 +24,7 @@ struct Draw {
 struct Surface {
     std::shared_ptr<const Mesh> mesh;
     std::array<float,16> world{};
-    math::Vec attachment{},tip{};
+    math::Vec attachment{};
     int hand=-1;
 };
 }

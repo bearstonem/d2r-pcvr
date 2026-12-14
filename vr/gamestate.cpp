@@ -58,6 +58,7 @@
 #include "../steamvr/wrist_full_map.h"
 #include "../steamvr/attack_speed.h"
 #include "../steamvr/dual_wield.h"
+#include "../steamvr/weapon_blood.h"
 #include "../steamvr/weapon_reach.h"
 #include "../steamvr/cinema_screen.h"
 #include <mutex>
@@ -826,6 +827,8 @@ void __cdecl ReadItems(const PluginContext* ctx, void* token) noexcept {
         info.structSize = sizeof info;
         if (g_items->getItemInfo(ctx, item, &info) != Items::Result::Success) continue;
         id[i] = info.runtimeId ? info.runtimeId : info.code;
+        // Observe both weapon sets, including repairs made while swapped.
+        framevr::weaponblood::Condition(player,id[i],info.durability,info.maximumDurability);
         if(i<2)g_etherealId[i].store((info.stateFlags&Items::ItemStateEthereal)?id[i]:0);
         if (i < 2) { code[i] = CodeText(info.code); ownLoc[i] = info.bodyLocation; }
         else other[i - 2] = CodeText(info.code);

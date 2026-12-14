@@ -5985,7 +5985,6 @@ struct BloodPart {
     int bone;
     Mat inverseBind;
     std::shared_ptr<const BloodMesh> mesh;
-    framevr::math::Vec tip;
 };
 
 // Packed Granny rigid weapon layout. Reject unsupported vertex formats,
@@ -6014,7 +6013,7 @@ std::shared_ptr<const BloodMesh> ReadBloodMesh(uintptr_t mesh) {
     for(auto index:result->indices)if(index>=nv)return {};
     result->vertices.reserve(nv);
     const float unit=scale/32767.f;
-    for(const auto& v:source)result->vertices.push_back({v.pos[0]*unit,v.pos[1]*unit,v.pos[2]*unit});
+    for(const auto& v:source)result->AddVertex({v.pos[0]*unit,v.pos[1]*unit,v.pos[2]*unit});
     return result;
 }
 // Some game builds release the vertex/index streams once the GPU has them.
@@ -6044,7 +6043,7 @@ std::shared_ptr<const BloodMesh> CachedBloodMesh(std::string name) {
     for(auto index:result->indices)if(index>=nv)return {};
     const float unit=scale/32767.f;
     result->vertices.reserve(nv);
-    for(size_t i=0;i<xyz.size();i+=3)result->vertices.push_back({xyz[i]*unit,xyz[i+1]*unit,xyz[i+2]*unit});
+    for(size_t i=0;i<xyz.size();i+=3)result->AddVertex({xyz[i]*unit,xyz[i+1]*unit,xyz[i+2]*unit});
     return result;
 }
 void LearnBloodParts(std::vector<BloodPart>& parts,uint32_t entity,uintptr_t self) {
@@ -6056,17 +6055,7 @@ void LearnBloodParts(std::vector<BloodPart>& parts,uint32_t entity,uintptr_t sel
     auto add=[&](int j,std::shared_ptr<const BloodMesh> geometry){
         Mat inverse{};
         if(!geometry||!SafeCopy(&inverse,reinterpret_cast<const void*>(bones+j*0xa4+0x50),sizeof inverse))return;
-        // The longest reach from the grip, in rest coordinates. This
-        // stays valid when the collision capsule is shortened or idle.
-        const auto grip=InvAffine(inverse);
-        const framevr::math::Vec pivot{grip.m[12],grip.m[13],grip.m[14]};
-        float farthest=0;framevr::math::Vec tip{};
-        for(auto v:geometry->vertices){
-            const auto delta=v-pivot;
-            const float d=framevr::math::Dot(delta,delta);
-            if(d>farthest){farthest=d;tip=v;}
-        }
-        parts.push_back({entity,self,model,bones,j,inverse,geometry,tip});
+        parts.push_back({entity,self,model,bones,j,inverse,geometry});
     };
     if(!Get(model+0x54,&num)||num<1||num>16||!Get(model+0x58,&bindings)||!bindings)num=0;
     for(int i=0;i<num;++i){
@@ -6144,8 +6133,6 @@ static std::vector<framevr::weaponblood::Surface> EntitySurfaces(uint32_t equipm
         std::copy_n(final.m,16,surface.world.data());
         const auto grip=Mul(bone,item);
         surface.attachment={grip.m[12],grip.m[13],grip.m[14]};
-        auto end=[&](int i){return final.m[12+i]+part.tip.x*final.m[i]+part.tip.y*final.m[4+i]+part.tip.z*final.m[8+i];};
-        surface.tip={end(0),end(1),end(2)};
         out.push_back(std::move(surface));
     }
     if(out.empty())parts.clear();
@@ -6184,7 +6171,7 @@ std::vector<framevr::weaponblood::Surface> WeaponSurfaces(uint32_t equipment) {
         }
         return entries;
     }();
-    struct Cached {uint32_t code=0;std::shared_ptr<const BloodMesh> mesh;framevr::math::Vec end{};};
+    struct Cached {uint32_t code=0;std::shared_ptr<const BloodMesh> mesh;};
     static Cached cache[2];
     for(int h=0;h<2;++h){
         const auto code=pose.bloodCode[h];
@@ -6196,9 +6183,6 @@ std::vector<framevr::weaponblood::Surface> WeaponSurfaces(uint32_t equipment) {
             const auto found=names.find(id);
             if(found==names.end())continue;
             c.mesh=CachedBloodMesh(found->second);
-            if(!c.mesh)continue;
-            for(const auto v:c.mesh->vertices)
-                if(framevr::math::Dot(v,v)>framevr::math::Dot(c.end,c.end))c.end=v;
         }
         if(!c.mesh)continue;
         const auto offset=offsets.find({code,pose.bloodClass});
@@ -6207,8 +6191,6 @@ std::vector<framevr::weaponblood::Surface> WeaponSurfaces(uint32_t equipment) {
         framevr::weaponblood::Surface part;part.mesh=c.mesh;part.hand=h;
         std::copy_n(m,16,part.world.data());
         part.attachment={m[12],m[13],m[14]};
-        auto end=[&](int i){return m[12+i]+c.end.x*m[i]+c.end.y*m[4+i]+c.end.z*m[8+i];};
-        part.tip={end(0),end(1),end(2)};
         parts.push_back(std::move(part));
     }
 #endif

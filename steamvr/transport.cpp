@@ -8628,8 +8628,10 @@ void PaintBlades(ID3D12GraphicsCommandList* list,ID3D12Resource* src,unsigned ey
         }
         const int other=hand^1;
         const auto palm=in.stage.World(in.hand[other].p);
-        const auto amount=weaponblood::Sample(session,weaponblood::Item(gear,hand),now,base,part.tip*unit,
-            in.stage.known&&in.tracked[other]&&!interactionOutput.Holding(other)?&palm:nullptr);
+        math::Vec point{};
+        const bool touching=in.stage.known&&in.tracked[other]&&!interactionOutput.Holding(other)&&
+            weaponblood::Contact(part,unit,palm,point);
+        const auto amount=weaponblood::Sample(session,weaponblood::Item(gear,hand),now,touching?&point:nullptr);
         if(!amount)continue;
         weaponblood::Draw draw;draw.mesh=part.mesh;
         auto& k=draw.constants;
