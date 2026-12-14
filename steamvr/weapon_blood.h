@@ -33,7 +33,7 @@ inline void Hit(uint64_t session,uint32_t item,uint64_t now){
         if(s.hit<entry->hit)entry=&s;
     }
     if(entry->item!=item)*entry={item};
-    entry->amount=std::min(1.f,entry->amount+1.f/120.f);
+    entry->amount=std::min(1.f,entry->amount+1.f/40.f);
     entry->hit=now;entry->touch=0;
 }
 inline bool Dirty(uint64_t session,uint32_t item){

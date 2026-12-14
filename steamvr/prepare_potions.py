@@ -170,6 +170,20 @@ def weapon_surfaces(assets, previous=None):
             continue
 
 
+def weapon_index(dictionary, surfaces):
+    # All tiers sharing a model use the same local mesh. Some authored
+    # shape names have a numeric suffix (axe1, spiked_club19).
+    import re
+    names = {re.sub(r'[0-9]*shape\.wmesh$', '', name[7:]):name[:-6] for name in surfaces}
+    rows = []
+    for code, item in dictionary.items():
+        asset = item.get('asset', '') if isinstance(item, dict) else ''
+        mesh = names.get((asset or '').rsplit('/', 1)[-1].lower())
+        if mesh and re.fullmatch('[a-zA-Z0-9]{3}', code):
+            rows.append(f'{code} {mesh}\n')
+    return ''.join(sorted(rows))
+
+
 def prepare(game, destination=None, force=False, casclib=None):
     game=Path(game)
     destination=Path(destination) if destination else game/'d2rloader/plugins/d2r_vr_potions'
@@ -220,6 +234,7 @@ def prepare(game, destination=None, force=False, casclib=None):
         for name, data in weapon_surfaces(assets, game/mod_identity.PLUGIN.parent/'d2r_vr_potions'):
             (destination/name).write_bytes(data)
             surfaces[name] = hashlib.sha256(data).hexdigest()
+        (destination/'weapon_index.txt').write_text(weapon_index(dictionary, surfaces), encoding='ascii')
         # Decode/validate all assets before replacing any live cache files.
         result={'version':VERSION,'build':assets.build_hash,'models':len(CODES),'thrown':len(THROWN),'arrow':True,'toss':len(TOSS),'bones':bones,'sources':sources,'surfaces':surfaces,
                 'sha256':{code:hashlib.sha256(data).hexdigest() for code,data in output.items()}}

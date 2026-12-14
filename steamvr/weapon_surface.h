@@ -18,6 +18,7 @@ struct Surface {
     std::shared_ptr<const Mesh> mesh;
     std::array<float,16> world{};
     math::Vec attachment{},tip{};
+    int hand=-1;
 };
 }
 namespace skel {

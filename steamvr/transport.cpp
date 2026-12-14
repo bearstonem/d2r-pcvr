@@ -8603,8 +8603,8 @@ void PaintBlades(ID3D12GraphicsCommandList* list,ID3D12Resource* src,unsigned ey
         // melee collider is transient and may be absent while wiping.
         const auto base=part.attachment*unit;
         const auto& in=interactionInput;
-        int hand=0;
-        if(weaponblood::Item(gear,1)){
+        int hand=part.hand<0?0:part.hand;
+        if(part.hand<0&&weaponblood::Item(gear,1)){
             if(!in.stage.known||!in.tracked[0]||!in.tracked[1])continue;
             const auto right=base-in.stage.World(in.hand[0].p),left=base-in.stage.World(in.hand[1].p);
             hand=math::Dot(left,left)<math::Dot(right,right);
@@ -8626,12 +8626,25 @@ void PaintBlades(ID3D12GraphicsCommandList* list,ID3D12Resource* src,unsigned ey
         }
         draws.push_back(std::move(draw));
     }
-    if(draws.empty())return;
+    static uint64_t nextReport=0;
+    const bool report=now>=nextReport;
+    if(report)nextReport=now+10000;
+    if(draws.empty()){
+        if(report)Say("Frame weapon blood: dirty item, no matching posed surface");
+        return;
+    }
     D3D12_RESOURCE_BARRIER barrier{};
     barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     barrier.Transition={src,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_RENDER_TARGET};
     list->ResourceBarrier(1,&barrier);
-    turnWarp.Blood(device.Get(),list,depth.texture.Get(),depth.format,src,eye,draws);
+    const auto triangles=turnWarp.Blood(device.Get(),list,depth.texture.Get(),depth.format,src,eye,draws);
+    if(report){
+        const auto& k=draws.front().constants;
+        char line[192];
+        std::snprintf(line,sizeof line,"Frame weapon blood: submitted %u triangles, stain %.3f, model origin in eye space %.3f %.3f %.3f m",
+                      triangles,k[7],k[11],k[15],k[19]);
+        Say(line);
+    }
     std::swap(barrier.Transition.StateBefore,barrier.Transition.StateAfter);
     list->ResourceBarrier(1,&barrier);
 }

@@ -863,12 +863,12 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
 }
 // Called after waiting for this eye's copy fence. Buffers for the other
 // eye may still be in flight, so each eye owns its own immutable uploads.
-void TurnWarp::Blood(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D12Resource* depth,
+unsigned TurnWarp::Blood(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D12Resource* depth,
                      DXGI_FORMAT depthFormat,ID3D12Resource* target,unsigned eye,
                      const std::vector<weaponblood::Draw>& draws) {
-    if(!bloodPipeline||!depth||!target||eye>1||draws.empty())return;
+    if(!bloodPipeline||!depth||!target||eye>1||draws.empty())return 0;
     const auto t=target->GetDesc();
-    if(!RenderTargetCompatible(t.Format,UnormView(format))||t.SampleDesc.Count!=1)return;
+    if(!RenderTargetCompatible(t.Format,UnormView(format))||t.SampleDesc.Count!=1)return 0;
     const UINT step=device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     auto cpu=sourceHeap->GetCPUDescriptorHandleForHeapStart();auto gpu=sourceHeap->GetGPUDescriptorHandleForHeapStart();
     cpu.ptr+=SIZE_T(step)*(BloodDescriptors+eye);gpu.ptr+=UINT64(step)*(BloodDescriptors+eye);
@@ -887,6 +887,7 @@ void TurnWarp::Blood(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D12
     list->RSSetViewports(1,&viewport);list->RSSetScissorRects(1,&rect);
     list->SetPipelineState(bloodPipeline.Get());
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    unsigned triangles=0;
     auto& uploads=bloodBuffers[eye];
     uploads.resize(draws.size());
     for(size_t i=0;i<draws.size();++i){
@@ -914,7 +915,9 @@ void TurnWarp::Blood(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D12
         list->IASetVertexBuffers(0,1,&vertices);list->IASetIndexBuffer(&indices);
         list->SetGraphicsRoot32BitConstants(1,TurnConstants,draw.constants.data(),0);
         list->DrawIndexedInstanced(UINT(mesh.indices.size()),1,0,0,0);
+        triangles+=unsigned(mesh.indices.size()/3);
     }
+    return triangles;
 }
 
 bool TurnWarp::Interface(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D12Resource* layer,ID3D12Resource* target,

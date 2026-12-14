@@ -70,7 +70,7 @@
 #include "../steamvr/limb_board.h"
 #include "../steamvr/look_at.h"
 #include "wall_cells.h"
-namespace gamestate {framevr::dualwield::Equipment MeleeEquipment();uint64_t LocalPlayer();uint32_t HandsKey();uint32_t WeaponSet();uint32_t Flails();}
+namespace gamestate {uint32_t SurfaceCode(int);framevr::dualwield::Equipment MeleeEquipment();uint64_t LocalPlayer();uint32_t HandsKey();uint32_t WeaponSet();uint32_t Flails();}
 namespace gamedraw {bool Now(uint32_t* serial);}   // vrcam: the game draw being posed for (a stereo pair's two passes are one), false outside one
 #endif
 
@@ -625,6 +625,7 @@ std::atomic<uint32_t> g_bowPlaneAxis{0};
 struct GunBoneOut { float o[3], ax[3][3]; ULONGLONG at; Mat leftToHead; uintptr_t hero;
 #ifdef D2RVR_NATIVE_OPENXR
     MeleeWeaponPose melee{};bool haveMelee=false;
+    Mat bloodGrip[2]{};uint32_t bloodCode[2]{};
     uint32_t poseStamp=0;bool havePoseStamp=false;
     bow::Vec handOffset{};
     bool crossbow=false;Mat crossbowWorld{};uint32_t weaponKey=0,heroGeneration=0;
@@ -3410,6 +3411,14 @@ void PoseBody(Posed& posed, const Hero& h, const Input& given, float legHold) {
             g.melee.weaponType=in.weaponType;
             g.melee.flail=(gamestate::Flails()&4u)!=0;   // the item the kind came from (weapon_reach.h)
             const auto equipment=gamestate::MeleeEquipment();
+            if(contactBone>=0&&!gun){
+                g.bloodGrip[0]=Mul(newW[contactBone],model);
+                g.bloodCode[0]=gamestate::SurfaceCode(equipment.BodyHand(0));
+                if(h.weapon[1]>=0&&h.weapon[1]<n&&equipment.BodyHand(1)>=0){
+                    g.bloodGrip[1]=Mul(newW[h.weapon[1]],model);
+                    g.bloodCode[1]=gamestate::SurfaceCode(equipment.BodyHand(1));
+                }
+            }
             if(framevr::dualwield::Eligible(h.cls,equipment)){g.melee.weaponType=equipment.Type(0);g.melee.flail=equipment.Flail(0);}
             const V3 headAxis=back(Norm({attachment.m[4],attachment.m[5],attachment.m[6]}));
             const float* holdRot=in.rot[mainArm];   // the controller of the hand that holds it (a free staff's too)
@@ -6009,15 +6018,19 @@ std::shared_ptr<const BloodMesh> ReadBloodMesh(uintptr_t mesh) {
 }
 // Some game builds release the vertex/index streams once the GPU has them.
 // Use the same named mesh from this installation, never a generic silhouette.
-std::shared_ptr<const BloodMesh> CachedBloodMesh(std::string name) {
-    for(char& c:name)if(c>='A'&&c<='Z')c+='a'-'A';
-    if(name.rfind("weapon_",0)!=0||name.find_first_not_of("abcdefghijklmnopqrstuvwxyz_0123456789")!=std::string::npos)return {};
+const std::filesystem::path& BloodFolder(){
     static const auto folder=[]()->std::filesystem::path{
         HMODULE module=nullptr;wchar_t path[32768]{};
         if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                reinterpret_cast<LPCWSTR>(&CachedBloodMesh),&module)||!GetModuleFileNameW(module,path,32768))return {};
+                reinterpret_cast<LPCWSTR>(&BloodFolder),&module)||!GetModuleFileNameW(module,path,32768))return {};
         return std::filesystem::path(path).parent_path()/L"d2r_vr_potions";
     }();
+    return folder;
+}
+std::shared_ptr<const BloodMesh> CachedBloodMesh(std::string name) {
+    for(char& c:name)if(c>='A'&&c<='Z')c+='a'-'A';
+    if(name.rfind("weapon_",0)!=0||name.find_first_not_of("abcdefghijklmnopqrstuvwxyz_0123456789")!=std::string::npos)return {};
+    const auto& folder=BloodFolder();
     if(folder.empty())return {};
     std::ifstream file(folder/(name+".wmesh"),std::ios::binary);
     uint32_t nv=0,ni=0;float scale=0;
@@ -6086,7 +6099,7 @@ void LearnBloodParts(std::vector<BloodPart>& parts,uint32_t entity,uintptr_t sel
 
 // Render thread only. Cache topology, never the pose. Revalidate the entity,
 // its local parent and the skeleton before using this eye's bone transform.
-std::vector<framevr::weaponblood::Surface> WeaponSurfaces(uint32_t equipment) {
+static std::vector<framevr::weaponblood::Surface> EntitySurfaces(uint32_t equipment) {
     std::vector<framevr::weaponblood::Surface> out;
     HeroXform hero;
     if(!HeroTransform(&hero))return out;
@@ -6136,6 +6149,52 @@ std::vector<framevr::weaponblood::Surface> WeaponSurfaces(uint32_t equipment) {
     }
     if(out.empty())parts.clear();
     return out;
+}
+
+std::vector<framevr::weaponblood::Surface> WeaponSurfaces(uint32_t equipment) {
+    auto parts=EntitySurfaces(equipment);
+#ifdef D2RVR_NATIVE_OPENXR
+    // A renderer-only held item need not have an ECS skeleton child.
+    if(!parts.empty())return parts;
+    AcquireSRWLockShared(&g_gunBoneLock);
+    const auto pose=g_gunBone;
+    ReleaseSRWLockShared(&g_gunBoneLock);
+    if(!pose.haveMelee||GetTickCount64()-pose.at>250)return parts;
+    static const auto names=[]{
+        std::map<std::string,std::string> entries;
+        if(BloodFolder().empty())return entries;
+        std::ifstream input(BloodFolder()/"weapon_index.txt");
+        std::string code,name;
+        while(input>>code>>name)if(code.size()==3&&name.size()<96)entries[code]=name;
+        return entries;
+    }();
+    struct Cached {uint32_t code=0;std::shared_ptr<const BloodMesh> mesh;framevr::math::Vec end{};};
+    static Cached cache[2];
+    for(int h=0;h<2;++h){
+        const auto code=pose.bloodCode[h];
+        if(!code)continue;
+        auto& c=cache[h];
+        if(c.code!=code){
+            c={};c.code=code;
+            const char id[]={char(code),char(code>>8),char(code>>16),0};
+            const auto found=names.find(id);
+            if(found==names.end())continue;
+            c.mesh=CachedBloodMesh(found->second);
+            if(!c.mesh)continue;
+            for(const auto v:c.mesh->vertices)
+                if(framevr::math::Dot(v,v)>framevr::math::Dot(c.end,c.end))c.end=v;
+        }
+        if(!c.mesh)continue;
+        const auto* m=pose.bloodGrip[h].m;
+        framevr::weaponblood::Surface part;part.mesh=c.mesh;part.hand=h;
+        std::copy_n(m,16,part.world.data());
+        part.attachment={m[12],m[13],m[14]};
+        auto end=[&](int i){return m[12+i]+c.end.x*m[i]+c.end.y*m[4+i]+c.end.z*m[8+i];};
+        part.tip={end(0),end(1),end(2)};
+        parts.push_back(std::move(part));
+    }
+#endif
+    return parts;
 }
 
 // [diag] the held weapons' entities whose parent is the hero's: their TransformComponent local

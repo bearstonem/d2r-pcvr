@@ -704,6 +704,8 @@ def main():
             # Bone Armor's pieces are optional (bone_pieces.py): copied when the cache made them.
             bone_files = [code + '.pvr' for code in BONE_CODES if (Path(temporary) / (code + '.pvr')).is_file()]
             surfaces = [p.name for p in Path(temporary).glob('weapon_*.wmesh')]
+            if (Path(temporary)/'weapon_index.txt').is_file():
+                surfaces.append('weapon_index.txt')
             for name in list(POTION_FILES) + bone_files + surfaces + ['cache.json']:
                 payload[mod_identity.PLUGIN.parent / 'd2r_vr_potions' / safe_relative(name)] = (Path(temporary) / name).read_bytes()
             print(f"Prepared {result['models']} original 3D potion models from your installed game.")
