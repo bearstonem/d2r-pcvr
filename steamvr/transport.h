@@ -347,6 +347,7 @@ bool TurnReady();
 bool TurnDepthWanted();
 // Both eyes' last images have their depth and place kept: walking can go by turns.
 bool TurnDepthReady();
+bool WeaponBloodDepthWanted();
 bool IceArmorDepthWanted(); // Lease from a live Sorceress ice armor graft.
 // How the eyes not drawn went since the last call: moved with depth, or turned only.
 // By turns, the eye not drawn: its own image moved with its depth, or turned

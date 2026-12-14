@@ -160,6 +160,7 @@
 #include "menu_controls.h"
 #include "ui_blit.h"
 #include "turn_warp.h"
+#include "weapon_blood.h"
 #include "turn_capture.h"
 #include "dxgi_views.h"
 #include "scene_depth.h"
@@ -8574,6 +8575,64 @@ bool KeepDepth(ID3D12GraphicsCommandList* list,int eye) {
 }
 // The depth copy and its source eye travel together. In By turns use the
 // other eye drawn THIS frame, never this eye's stale depth after a head turn.
+// Use the very same world-metre segment that follows the posed attachment.
+// Paint before KeepTurn, so a reprojected eye carries the stain with the model.
+std::atomic<bool> stainedWeaponVisible{false};
+struct BladeFilm {math::Vec base{},axis{},side{};float length=0,radius=0,amount=0,seed=0;};
+std::array<BladeFilm,2> BladeFilms(){
+    std::array<BladeFilm,2> films{};
+    const auto& in=interactionInput;
+    if(!motionInput.active||!in.stage.known||InShapeForm()||gamestate::MenuOpen())return films;
+    const auto gear=gamestate::MeleeEquipment();
+    const auto now=GetTickCount64();
+    const auto session=gamestate::LocalPlayer();
+    std::lock_guard lock(bottleWeaponMutex);
+    for(int h=0;h<2;++h){
+        const auto& w=bottleWeapons[h];
+        if(!w.valid||now<w.at||now-w.at>100||!in.tracked[h])continue;
+        const auto item=weaponblood::Item(gear,h);
+        if(!item)continue;
+        const auto& b=w.blade;
+        const auto palm=in.stage.World(in.hand[h^1].p);
+        const auto amount=weaponblood::Sample(session,item,now,b.base,b.tip,
+            in.tracked[h^1]&&!interactionOutput.Holding(h^1)?&palm:nullptr);
+        if(amount<=0)continue;
+        const auto shaft=b.tip-b.base;
+        const float length=std::sqrt(math::Dot(shaft,shaft));
+        if(!(length>.12f&&length<4))continue;
+        const auto axis=shaft*(1/length);
+        const auto grip=math::Multiply(in.stage.base,in.hand[h].q);
+        auto side=math::Cross(axis,math::Rotate(grip,{1,0,0}));
+        if(math::Dot(side,side)<.04f)side=math::Cross(axis,math::Rotate(grip,{0,1,0}));
+        films[h]={b.base,axis,math::Normalized(side),length,std::clamp(b.radius,.048f,.105f),amount,float(item%127)};
+    }
+    return films;
+}
+void PaintBlades(ID3D12GraphicsCommandList* list,ID3D12Resource* src,unsigned eye,const std::array<BladeFilm,2>& films){
+    const auto& world=viewWorld[eye];const auto& depth=turnDepths[eye];
+    if(!world.ok||!depth.ok||!(world.nearPlane>0)||!stageWorld.valid||!(stageWorld.upm>=1&&stageWorld.upm<=12))return;
+    if(!turnWarpTried){turnWarpTried=true;turnWarp.Initialize(device.Get(),turnFormat,&Say);}
+    if(!turnWarp.Ready())return;
+    const auto inv=math::Conjugate(world.turn);
+    const auto& f=views[eye].fov;
+    const float left=std::tan(f.angleLeft),top=std::tan(f.angleUp);
+    const auto desc=depth.texture->GetDesc();
+    D3D12_RESOURCE_BARRIER barrier{};
+    barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    barrier.Transition={src,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_RENDER_TARGET};
+    list->ResourceBarrier(1,&barrier);
+    for(int h=0;h<2;++h){
+        const auto& b=films[h];if(!b.amount)continue;
+        const auto base=math::Rotate(inv,b.base-world.at*(1/stageWorld.upm));
+        const auto axis=math::Rotate(inv,b.axis),side=math::Rotate(inv,b.side);
+        const std::array<float,20> data={left,top,std::tan(f.angleRight)-left,std::tan(f.angleDown)-top,
+            float(desc.Width)*depth.scale[0],float(desc.Height)*depth.scale[1],world.nearPlane/stageWorld.upm,b.amount,
+            base.x,base.y,base.z,b.radius,axis.x,axis.y,axis.z,b.length,side.x,side.y,side.z,b.seed};
+        turnWarp.Interface(device.Get(),list,depth.texture.Get(),src,TurnIdentity,int(eye)*2+h,&data,depth.format);
+    }
+    std::swap(barrier.Transition.StateBefore,barrier.Transition.StateAfter);
+    list->ResourceBarrier(1,&barrier);
+}
 potions::SceneDepth ArmorSceneDepth(unsigned source) {
     if(!IceArmorDepthWanted()||source>1||!turnDepths[source].ok||!viewWorld[source].ok||
        !stageWorld.valid||!(stageWorld.upm>=1&&stageWorld.upm<=12))return {};
@@ -8957,8 +9016,12 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     // the picture: neither is in the scene's depth, so by turns the eye not
     // drawn lays its own over (TurnEye) instead of moving these with the
     // depth behind them.
+    const auto films=BladeFilms();
+    const bool blood=films[0].amount>0||films[1].amount>0;
+    stainedWeaponVisible.store(blood,std::memory_order_relaxed);
+    turnDepths[eye].ok=((keepDepth&&keepTurns)||IceArmorDepthWanted()||blood)&&KeepDepth(e.commands.Get(),int(eye));
+    if(blood)PaintBlades(e.commands.Get(),src,eye,films);
     turnKept[eye]=keepTurns&&KeepTurn(e.commands.Get(),src,int(eye),D3D12_RESOURCE_STATE_COPY_SOURCE);
-    turnDepths[eye].ok=((keepDepth&&turnKept[eye])||IceArmorDepthWanted())&&KeepDepth(e.commands.Get(),int(eye));
     // and where the game's effects were in it (TurnDepth::keepEffects)
     if(keepDepth&&turnDepths[eye].ok)KeepEffects(e.commands.Get(),int(eye));else turnWarp.ForgetEffects(int(eye));
     // By turns the game's interface was taken out of its picture: laid back as
@@ -10332,6 +10395,7 @@ float ReplayProjShift() {
     return .5f*(off(views[0].fov)-off(views[1].fov));
 }
 bool TurnDepthWanted() {return StereoRendering()==1;}
+bool WeaponBloodDepthWanted(){return stainedWeaponVisible.load(std::memory_order_relaxed);}
 bool IceArmorDepthWanted(){const auto until=armorDepthUntil.load(std::memory_order_relaxed);return until&&GetTickCount64()<=until;}
 bool TurnDepthReady() {
     std::lock_guard lock(mutex);
@@ -11965,6 +12029,7 @@ void Shutdown(bool preserveResolution) {
     for(auto& layout:hapticLayouts)layout.store(0);hapticProfilesSaid={};
     for(auto& e:eyes){if(e.chain&&pDestroySwapchain)pDestroySwapchain(e.chain);e={};}
     mirrorSupported=mirrorMono=false;
+    stainedWeaponVisible.store(false,std::memory_order_relaxed);
     turnFrame=keepTurns=keepDepth=false;lastEyes={};viewBase={{{0,0,0,1},{0,0,0,1}}};viewWorld={};turnDepths={};turnCounts={};turnImages={};turnKept={};turnImagesFailed=turnWarpTried=false;turnWarp={};
     turnLayers={};layerKept={};turnTarget.Reset();layersFailed=false;placesKept={};placesKeptCount=0;
     turnCapture.left=0;turnCapture.buffer.Reset();turnCapture.size=0;turnCapture.list.Reset();turnCapture.allocator.Reset();

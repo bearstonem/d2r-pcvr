@@ -151,7 +151,7 @@ inline constexpr std::array<float,9> TurnIdentity{1,0,0, 0,1,0, 0,0,1};
 
 class TurnWarp {
     Microsoft::WRL::ComPtr<ID3D12RootSignature> root,depthRoot;
-    Microsoft::WRL::ComPtr<ID3D12PipelineState> pipeline,depthPipeline,layerPipeline;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> pipeline,depthPipeline,layerPipeline,bloodPipeline;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> sourceHeap,targetHeap,depthHeap;
     Microsoft::WRL::ComPtr<ID3D12Resource> depthTarget;   // this eye's grid's own depth test, the target's size (R32 typeless: read by the next)
     Microsoft::WRL::ComPtr<ID3D12Resource> drawnDepthTarget;   // the drawn eye's grid's
@@ -220,6 +220,7 @@ public:
     // where it was drawn). Nothing is laid where the layer is not. at 0-3: its
     // own descriptor, two an eye, as the GPU may still read the others'.
     bool Interface(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12Resource* layer,ID3D12Resource* target,
-                   const std::array<float,9>& homography,int at);
+                   const std::array<float,9>& homography,int at,
+                   const std::array<float,20>* stain=nullptr,DXGI_FORMAT depthFormat=DXGI_FORMAT_UNKNOWN);
 };
 }

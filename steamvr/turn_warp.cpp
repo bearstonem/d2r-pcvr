@@ -3,6 +3,7 @@
 #include <d3dcompiler.h>
 #include <algorithm>
 #include <climits>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -62,7 +63,47 @@ float4 Layer(Pixel p):SV_Target {
     return float4(l.rgb,saturate(l.a));
 }
 )";
-constexpr UINT TurnConstants=16;
+// Reconstruct each visible surface from depth. Both eyes use the same
+// weapon-local pattern, including when the player turns their wrist.
+constexpr char BloodShader[]=R"(
+Texture2D<float> scene : register(t0);
+cbuffer Blood : register(b0) {float4 lens,depthInfo,grip,shaft,side;};
+float hashCell(float3 c) {
+    c=frac(c*float3(.1031,.1030,.0973));
+    c+=dot(c,c.yzx+33.33);
+    return frac((c.x+c.y)*c.z);
+}
+float noiseAt(float3 p) {
+    float3 i=floor(p),f=frac(p);
+    f=f*f*(3-2*f);
+    float4 a=float4(hashCell(i),hashCell(i+float3(1,0,0)),hashCell(i+float3(0,1,0)),hashCell(i+float3(1,1,0)));
+    i.z+=1;
+    float4 b=float4(hashCell(i),hashCell(i+float3(1,0,0)),hashCell(i+float3(0,1,0)),hashCell(i+float3(1,1,0)));
+    float4 v=lerp(a,b,f.z);
+    float2 w=lerp(v.xy,v.zw,f.y);
+    return lerp(w.x,w.y,f.x);
+}
+float4 Blood(float4 pos:SV_Position,float2 uv:TEXCOORD0):SV_Target {
+    float d=scene.Load(int3(uv*depthInfo.xy,0));
+    if(d<=0)discard;
+    float3 delta=float3(lens.xy+uv*lens.zw,-1)*(depthInfo.z/d)-grip.xyz;
+    float along=dot(delta,shaft.xyz);
+    float3 r=delta-shaft.xyz*along;
+    if(along<.085||along>shaft.w+.025||dot(r,r)>grip.w*grip.w)discard;
+    float3 local=float3(dot(r,side.xyz),dot(r,cross(side.xyz,shaft.xyz)),along);
+    float3 p=local*float3(39,39,13)+side.w;
+    float pools=noiseAt(p);
+    float flecks=noiseAt(p*float3(2.8,2.8,5.2));
+    float density=.68*pools+.32*flecks+.22*saturate(along/shaft.w);
+    float edge=1.03-depthInfo.w;
+    float cover=smoothstep(edge-.055,edge+.035,density)*smoothstep(.085,.15,along);
+    float3 red=lerp(float3(.18,.006,.009),float3(.58,.035,.018),flecks*flecks);
+    red+=float3(.17,.05,.035)*smoothstep(.75,.92,pools);
+    float opacity=cover*(.58+.22*depthInfo.w);
+    return float4(red*opacity,1-opacity);
+}
+)";
+constexpr UINT TurnConstants=20;
 // The grid with the scene's depth (TurnDepth).
 constexpr char DepthShader[]=R"(
 Texture2D<float4> drawn : register(t0);
@@ -299,7 +340,7 @@ constexpr float Ahead=1e-3f;   // the depth shader's: a grid point's depth-buffe
 // two targets, the two between), then a grid's table an eye for the strips
 // (Fill), then two an eye for the rims (this eye's depth, the drawn eye's).
 constexpr UINT GridDescriptors=8,SlotDescriptors=2*GridDescriptors+1,InterfaceDescriptors=2*SlotDescriptors,EffectsDescriptors=InterfaceDescriptors+4,
-               HoleDescriptors=EffectsDescriptors+8,RimDescriptors=HoleDescriptors+2*GridDescriptors,HeapDescriptors=RimDescriptors+4;
+               HoleDescriptors=EffectsDescriptors+8,RimDescriptors=HoleDescriptors+2*GridDescriptors,BloodDescriptors=RimDescriptors+4,HeapDescriptors=BloodDescriptors+4;
 // The shaders' bytecode, compiled once a process: the compiles were about 106
 // of the 112 ms Initialize took on the render thread at every new session
 // (RTX 5090 / Ryzen 9 5950X, 2026-10-20). Copied out of the compiler's blobs,
@@ -307,7 +348,7 @@ constexpr UINT GridDescriptors=8,SlotDescriptors=2*GridDescriptors+1,InterfaceDe
 // failed for the process; its pass is then unavailable as before.
 struct Compiled {
     bool compiler=false;
-    std::vector<uint8_t> vs,ps,layer,depthVs,depthPs,nearVs,nearReduce,nearSpread,effectsReduce,holeVs,holePs,rimVs,rimPs;
+    std::vector<uint8_t> vs,ps,layer,blood,depthVs,depthPs,nearVs,nearReduce,nearSpread,effectsReduce,holeVs,holePs,rimVs,rimPs;
     std::string errors,depthErrors,nearErrors,effectsErrors,holeErrors,rimErrors;   // the first failure's messages of each group
 };
 const Compiled& Shaders() {
@@ -327,6 +368,7 @@ const Compiled& Shaders() {
             build(Shader,sizeof(Shader)-1,"turn-warp","VS","vs_5_0",c.vs,&c.errors);
             build(Shader,sizeof(Shader)-1,"turn-warp","PS","ps_5_0",c.ps,&c.errors);
             build(Shader,sizeof(Shader)-1,"turn-warp","Layer","ps_5_0",c.layer,nullptr);
+            build(BloodShader,sizeof(BloodShader)-1,"weapon-blood","Blood","ps_5_0",c.blood,nullptr);
             build(DepthShader,sizeof(DepthShader)-1,"turn-depth","VS","vs_5_0",c.depthVs,&c.depthErrors);
             build(DepthShader,sizeof(DepthShader)-1,"turn-depth","PS","ps_5_0",c.depthPs,&c.depthErrors);
             build(NearShader,sizeof(NearShader)-1,"turn-near","VS","vs_5_0",c.nearVs,&c.nearErrors);
@@ -376,14 +418,19 @@ bool TurnWarp::Initialize(ID3D12Device* device,DXGI_FORMAT targetFormat,void (*l
     state.NumRenderTargets=1;state.RTVFormats[0]=targetFormat;state.SampleDesc.Count=1;
     if(FAILED(device->CreateGraphicsPipelineState(&state,IID_PPV_ARGS(&pipeline))))return fail("no pipeline for the eye format");
     // The interface pass is optional: without it By turns leaves the interface in the picture.
-    if(!shaders.layer.empty()) {
+    if(!shaders.layer.empty()||!shaders.blood.empty()) {
         D3D12_GRAPHICS_PIPELINE_STATE_DESC layer=state;layer.PS=Code(shaders.layer);
         auto& blend=layer.BlendState.RenderTarget[0];
         blend.BlendEnable=TRUE;blend.SrcBlend=D3D12_BLEND_ONE;blend.DestBlend=D3D12_BLEND_SRC_ALPHA;blend.BlendOp=D3D12_BLEND_OP_ADD;
         blend.SrcBlendAlpha=D3D12_BLEND_ZERO;blend.DestBlendAlpha=D3D12_BLEND_ONE;blend.BlendOpAlpha=D3D12_BLEND_OP_ADD;
         blend.RenderTargetWriteMask=D3D12_COLOR_WRITE_ENABLE_RED|D3D12_COLOR_WRITE_ENABLE_GREEN|D3D12_COLOR_WRITE_ENABLE_BLUE;
         layer.RTVFormats[0]=UnormView(targetFormat);
-        if(FAILED(device->CreateGraphicsPipelineState(&layer,IID_PPV_ARGS(&layerPipeline))))layerPipeline.Reset();
+        if(!shaders.layer.empty()&&FAILED(device->CreateGraphicsPipelineState(&layer,IID_PPV_ARGS(&layerPipeline))))layerPipeline.Reset();
+        if(!shaders.blood.empty()){
+            layer.PS=Code(shaders.blood);
+            if(FAILED(device->CreateGraphicsPipelineState(&layer,IID_PPV_ARGS(&bloodPipeline))))bloodPipeline.Reset();
+        }
+        if(!bloodPipeline&&log)log("Frame OpenXR: weapon stains unavailable");
     }
     if(!layerPipeline&&log)log("Frame OpenXR: by turns - laying the game's interface over each eye unavailable; it stays in the picture");
     D3D12_DESCRIPTOR_HEAP_DESC heap{};heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;heap.NumDescriptors=HeapDescriptors;heap.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
@@ -803,16 +850,17 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
     return true;
 }
 bool TurnWarp::Interface(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D12Resource* layer,ID3D12Resource* target,
-                         const std::array<float,9>& homography,int at) {
-    if(!layerPipeline||!layer||!target||at<0||at>3)return false;
+                         const std::array<float,9>& homography,int at,const std::array<float,20>* stain,DXGI_FORMAT depthFormat) {
+    auto* pass=stain?bloodPipeline.Get():layerPipeline.Get();
+    if(!pass||!layer||!target||at<0||at>3)return false;
     const auto l=layer->GetDesc(),t=target->GetDesc();const auto view=UnormView(format);
-    if(!RenderTargetCompatible(l.Format,DXGI_FORMAT_R16G16B16A16_FLOAT)||!RenderTargetCompatible(t.Format,view)||
+    if((!stain&&!RenderTargetCompatible(l.Format,DXGI_FORMAT_R16G16B16A16_FLOAT))||!RenderTargetCompatible(t.Format,view)||
        l.SampleDesc.Count!=1||t.SampleDesc.Count!=1)return false;
-    D3D12_SHADER_RESOURCE_VIEW_DESC srv{};srv.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;srv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;
+    D3D12_SHADER_RESOURCE_VIEW_DESC srv{};srv.Format=stain?depthFormat:DXGI_FORMAT_R16G16B16A16_FLOAT;srv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;
     srv.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;srv.Texture2D.MipLevels=1;
     const UINT step=device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     auto cpu=sourceHeap->GetCPUDescriptorHandleForHeapStart();auto gpu=sourceHeap->GetGPUDescriptorHandleForHeapStart();
-    cpu.ptr+=SIZE_T(step)*(InterfaceDescriptors+at);gpu.ptr+=UINT64(step)*(InterfaceDescriptors+at);
+    cpu.ptr+=SIZE_T(step)*((stain?BloodDescriptors:InterfaceDescriptors)+at);gpu.ptr+=UINT64(step)*((stain?BloodDescriptors:InterfaceDescriptors)+at);
     device->CreateShaderResourceView(layer,&srv,cpu);
     D3D12_RENDER_TARGET_VIEW_DESC rtv{};rtv.Format=view;rtv.ViewDimension=D3D12_RTV_DIMENSION_TEXTURE2D;
     const auto rtvHandle=targetHeap->GetCPUDescriptorHandleForHeapStart();
@@ -823,11 +871,35 @@ bool TurnWarp::Interface(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID
     float rows[TurnConstants]{};
     for(int r=0;r<3;++r)for(int c=0;c<3;++c)rows[r*4+c]=homography[r*3+c];
     rows[12]=sharp?1.f:0.f;
-    list->SetGraphicsRoot32BitConstants(1,TurnConstants,rows,0);
+    list->SetGraphicsRoot32BitConstants(1,TurnConstants,stain?stain->data():rows,0);
     list->OMSetRenderTargets(1,&rtvHandle,FALSE,nullptr);
     const D3D12_VIEWPORT viewport{0,0,float(t.Width),float(t.Height),0,1};const D3D12_RECT rect{0,0,LONG(t.Width),LONG(t.Height)};
-    list->RSSetViewports(1,&viewport);list->RSSetScissorRects(1,&rect);
-    list->SetPipelineState(layerPipeline.Get());
+    D3D12_RECT bounds=rect;
+    if(stain){
+        // Bound both ends in projection, including the radius. If the
+        // segment crosses the eye plane, leave clipping to the shader.
+        const auto& k=*stain;
+        const float radius=k[11]+.026f;
+        const float z0=-k[10],z1=z0-k[14]*k[15];
+        if(std::max(z0,z1)<-radius)return true;
+        if(std::min(z0,z1)>radius&&k[2]>0&&k[3]<0){
+            bounds={rect.right,rect.bottom,0,0};
+            for(int end=0;end<2;++end)for(float dz:{-radius,radius}){
+                const float along=end?k[15]:0;
+                const float z=(end?z1:z0)+dz;
+                const float x=k[8]+k[12]*along,y=k[9]+k[13]*along;
+                auto u=[&](float v){return std::clamp((v/z-k[0])/k[2],0.f,1.f)*viewport.Width;};
+                auto v=[&](float b){return std::clamp((b/z-k[1])/k[3],0.f,1.f)*viewport.Height;};
+                bounds.left=std::min(bounds.left,LONG(u(x-radius)));
+                bounds.right=std::max(bounds.right,LONG(std::ceil(u(x+radius))));
+                bounds.top=std::min(bounds.top,LONG(v(y+radius)));
+                bounds.bottom=std::max(bounds.bottom,LONG(std::ceil(v(y-radius))));
+            }
+            if(bounds.left>=bounds.right||bounds.top>=bounds.bottom)return true;
+        }
+    }
+    list->RSSetViewports(1,&viewport);list->RSSetScissorRects(1,&bounds);
+    list->SetPipelineState(pass);
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);list->DrawInstanced(3,1,0,0);
     return true;
 }
