@@ -6240,6 +6240,7 @@ void Input() {
     {
         blood::Input in;
         in.time=interactionInput.time;in.session=interactionInput.session;in.epoch=interactionInput.epoch;
+        weaponblood::enabled.store(hudSettings.values[settings::WeaponBlood]>.5f,std::memory_order_relaxed);
         in.enabled=hudSettings.values[settings::BloodVisor]>.5f;
         in.wipe=hudSettings.values[settings::BloodWipe]>.5f;
         in.active=interactionInput.active&&!interactionOutput.wheel&&!interactionOutput.settings;
@@ -8575,14 +8576,14 @@ bool KeepDepth(ID3D12GraphicsCommandList* list,int eye) {
 }
 // The depth copy and its source eye travel together. In By turns use the
 // other eye drawn THIS frame, never this eye's stale depth after a head turn.
-// Use the very same world-metre segment that follows the posed attachment.
+// Use the melee segment for hand matching and wiping only.
 // Paint before KeepTurn, so a reprojected eye carries the stain with the model.
 std::atomic<bool> stainedWeaponVisible{false};
-struct BladeFilm {math::Vec base{},axis{},side{};float length=0,radius=0,amount=0,seed=0;};
+struct BladeFilm {math::Vec base{};float amount=0;bool held=false;};
 std::array<BladeFilm,2> BladeFilms(){
     std::array<BladeFilm,2> films{};
     const auto& in=interactionInput;
-    if(!motionInput.active||!in.stage.known||InShapeForm()||gamestate::MenuOpen())return films;
+    if(!weaponblood::enabled.load(std::memory_order_relaxed)||!motionInput.active||!in.stage.known||InShapeForm()||gamestate::MenuOpen())return films;
     const auto gear=gamestate::MeleeEquipment();
     const auto now=GetTickCount64();
     const auto session=gamestate::LocalPlayer();
@@ -8596,15 +8597,7 @@ std::array<BladeFilm,2> BladeFilms(){
         const auto palm=in.stage.World(in.hand[h^1].p);
         const auto amount=weaponblood::Sample(session,item,now,b.base,b.tip,
             in.tracked[h^1]&&!interactionOutput.Holding(h^1)?&palm:nullptr);
-        if(amount<=0)continue;
-        const auto shaft=b.tip-b.base;
-        const float length=std::sqrt(math::Dot(shaft,shaft));
-        if(!(length>.12f&&length<4))continue;
-        const auto axis=shaft*(1/length);
-        const auto grip=math::Multiply(in.stage.base,in.hand[h].q);
-        auto side=math::Cross(axis,math::Rotate(grip,{1,0,0}));
-        if(math::Dot(side,side)<.04f)side=math::Cross(axis,math::Rotate(grip,{0,1,0}));
-        films[h]={b.base,axis,math::Normalized(side),length,std::clamp(b.radius,.048f,.105f),amount,float(item%127)};
+        films[h]={b.base,amount,true};
     }
     return films;
 }
@@ -8615,21 +8608,38 @@ void PaintBlades(ID3D12GraphicsCommandList* list,ID3D12Resource* src,unsigned ey
     if(!turnWarp.Ready())return;
     const auto inv=math::Conjugate(world.turn);
     const auto& f=views[eye].fov;
-    const float left=std::tan(f.angleLeft),top=std::tan(f.angleUp);
-    const auto desc=depth.texture->GetDesc();
+    float projection[16];
+    math::Projection(f.angleLeft,f.angleRight,f.angleDown,f.angleUp,world.nearPlane,projection);
+    const auto desc=depth.texture->GetDesc(),target=src->GetDesc();
+    const float unit=1/stageWorld.upm;
+    std::vector<weaponblood::Draw> draws;
+    for(const auto& part:skel::WeaponSurfaces(motionInput.equipment)){
+        // Match against both hands, including a clean second weapon.
+        float best=.35f*.35f,amount=0;
+        for(const auto& film:films)if(film.held){
+            const auto offset=part.attachment*unit-film.base;
+            const float distance=math::Dot(offset,offset);
+            if(distance<best){best=distance;amount=film.amount;}
+        }
+        if(!amount)continue;
+        weaponblood::Draw draw;draw.mesh=part.mesh;
+        auto& k=draw.constants;
+        k={projection[0],projection[5],-projection[8],-projection[9],
+           float(desc.Width)*depth.scale[0]/float(target.Width),float(desc.Height)*depth.scale[1]/float(target.Height),
+           world.nearPlane*unit,amount};
+        for(int i=0;i<4;++i){
+            const auto* row=part.world.data()+4*i;
+            const auto p=math::Rotate(inv,(math::Vec{row[0],row[1],row[2]}-(i==3?world.at:math::Vec{}))*unit);
+            k[8+i]=p.x;k[12+i]=p.y;k[16+i]=p.z;
+        }
+        draws.push_back(std::move(draw));
+    }
+    if(draws.empty())return;
     D3D12_RESOURCE_BARRIER barrier{};
     barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     barrier.Transition={src,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_RENDER_TARGET};
     list->ResourceBarrier(1,&barrier);
-    for(int h=0;h<2;++h){
-        const auto& b=films[h];if(!b.amount)continue;
-        const auto base=math::Rotate(inv,b.base-world.at*(1/stageWorld.upm));
-        const auto axis=math::Rotate(inv,b.axis),side=math::Rotate(inv,b.side);
-        const std::array<float,20> data={left,top,std::tan(f.angleRight)-left,std::tan(f.angleDown)-top,
-            float(desc.Width)*depth.scale[0],float(desc.Height)*depth.scale[1],world.nearPlane/stageWorld.upm,b.amount,
-            base.x,base.y,base.z,b.radius,axis.x,axis.y,axis.z,b.length,side.x,side.y,side.z,b.seed};
-        turnWarp.Interface(device.Get(),list,depth.texture.Get(),src,TurnIdentity,int(eye)*2+h,&data,depth.format);
-    }
+    turnWarp.Blood(device.Get(),list,depth.texture.Get(),depth.format,src,eye,draws);
     std::swap(barrier.Transition.StateBefore,barrier.Transition.StateAfter);
     list->ResourceBarrier(1,&barrier);
 }

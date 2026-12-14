@@ -1,5 +1,6 @@
 #pragma once
 #include "frame_math.h"
+#include "weapon_surface.h"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -150,6 +151,11 @@ inline constexpr uint32_t TurnNearBlock=16;
 inline constexpr std::array<float,9> TurnIdentity{1,0,0, 0,1,0, 0,0,1};
 
 class TurnWarp {
+    struct BloodUpload {
+        std::shared_ptr<const weaponblood::Mesh> mesh;
+        Microsoft::WRL::ComPtr<ID3D12Resource> buffer;
+    };
+    std::vector<BloodUpload> bloodBuffers[2];
     Microsoft::WRL::ComPtr<ID3D12RootSignature> root,depthRoot;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> pipeline,depthPipeline,layerPipeline,bloodPipeline;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> sourceHeap,targetHeap,depthHeap;
@@ -219,8 +225,9 @@ public:
     // `homography` (this frame's image coordinates to the layer's; TurnIdentity
     // where it was drawn). Nothing is laid where the layer is not. at 0-3: its
     // own descriptor, two an eye, as the GPU may still read the others'.
+    void Blood(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12Resource*,DXGI_FORMAT,ID3D12Resource*,unsigned,
+               const std::vector<weaponblood::Draw>&);
     bool Interface(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12Resource* layer,ID3D12Resource* target,
-                   const std::array<float,9>& homography,int at,
-                   const std::array<float,20>* stain=nullptr,DXGI_FORMAT depthFormat=DXGI_FORMAT_UNKNOWN);
+                   const std::array<float,9>& homography,int at);
 };
 }

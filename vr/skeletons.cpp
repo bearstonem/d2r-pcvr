@@ -35,6 +35,7 @@
 #include <vector>
 
 #include "skeletons.h"
+#include "../steamvr/weapon_surface.h"
 #include "upper_body_skin.h"
 #include "upper_body_render.h"
 #include "offline_difficulty.h"
@@ -5964,6 +5965,120 @@ void TrackHero(bool on) { g_trackHero.store(on); }
 uint32_t HeroGen() { return g_heroGen.load(); }
 
 #if D2RVR_FIRST_PERSON
+namespace {
+using BloodMesh=framevr::weaponblood::Mesh;
+struct BloodPart {
+    uint32_t entity;
+    uintptr_t self,model,bones;
+    int bone;
+    Mat inverseBind;
+    std::shared_ptr<const BloodMesh> mesh;
+};
+
+// Packed Granny rigid weapon layout. Reject unsupported vertex formats,
+// missing CPU geometry and skinned pieces instead of painting a proxy.
+std::shared_ptr<const BloodMesh> ReadBloodMesh(uintptr_t mesh) {
+    uintptr_t vd=0,top=0,type=0,vertices=0,indices=0,extra=0;
+    int nv=0,ni=0;
+    float scale=0;
+    if(!Get(mesh+8,&vd)||!vd||!Get(mesh+0x1c,&top)||!top||
+       !Get(mesh+0x44,&extra)||!extra||!Get(extra+56,&scale)||!(scale>0&&scale<256)||
+       !Get(vd,&type)||!type||!Get(vd+8,&nv)||nv<3||nv>65536||
+       !Get(vd+12,&vertices)||!vertices||!Get(top+24,&ni)||ni<3||ni>393216||ni%3||
+       !Get(top+28,&indices)||!indices)return {};
+    constexpr int kinds[]={17,13,13,21,0},widths[]={4,4,4,2};
+    for(int i=0;i<5;++i){
+        int kind=0,width=0;
+        if(!Get(type+i*44,&kind)||kind!=kinds[i]||
+           (i<4&&(!Get(type+i*44+20,&width)||width!=widths[i])))return {};
+    }
+    struct Vertex {int16_t pos[4];uint8_t rest[12];};
+    std::vector<Vertex> source(nv);
+    auto result=std::make_shared<BloodMesh>();
+    result->indices.resize(ni);
+    if(!SafeCopy(source.data(),reinterpret_cast<const void*>(vertices),nv*sizeof(Vertex))||
+       !SafeCopy(result->indices.data(),reinterpret_cast<const void*>(indices),ni*sizeof(uint16_t)))return {};
+    for(auto index:result->indices)if(index>=nv)return {};
+    result->vertices.reserve(nv);
+    const float unit=scale/32767.f;
+    for(const auto& v:source)result->vertices.push_back({v.pos[0]*unit,v.pos[1]*unit,v.pos[2]*unit});
+    return result;
+}
+void LearnBloodParts(std::vector<BloodPart>& parts,uint32_t entity,uintptr_t self) {
+    uintptr_t model=0,rig=0,bones=0,bindings=0;
+    int count=0,num=0;
+    if(!self||!Get(self+8,&model)||!model||!Get(model+8,&rig)||!rig||
+       !Get(rig+8,&count)||count<1||count>64||!Get(rig+12,&bones)||!bones||
+       !Get(model+0x54,&num)||num<1||num>16||!Get(model+0x58,&bindings)||!bindings)return;
+    for(int i=0;i<num;++i){
+        uintptr_t mesh=0,bound=0,label=0,name=0;
+        int n=0;
+        if(!Get(bindings+i*8,&mesh)||!mesh||!Get(mesh+0x30,&n)||n!=1||
+           !Get(mesh+0x34,&bound)||!bound||!Get(bound,&label)||!label||!Get(mesh,&name))continue;
+        const auto boneName=Str(label);
+        if(boneName.empty()||(boneName.find("weapon_")==std::string::npos&&Str(name).find("weapon_")==std::string::npos))continue;
+        for(int j=0;j<count;++j){
+            uintptr_t bone=0;Mat inverse{};
+            if(!Get(bones+j*0xa4,&bone)||Str(bone)!=boneName||
+               !SafeCopy(&inverse,reinterpret_cast<const void*>(bones+j*0xa4+0x50),sizeof inverse))continue;
+            if(auto geometry=ReadBloodMesh(mesh))parts.push_back({entity,self,model,bones,j,inverse,geometry});
+            break;
+        }
+    }
+}
+}
+
+// Render thread only. Cache topology, never the pose. Revalidate the entity,
+// its local parent and the skeleton before using this eye's bone transform.
+std::vector<framevr::weaponblood::Surface> WeaponSurfaces(uint32_t equipment) {
+    std::vector<framevr::weaponblood::Surface> out;
+    HeroXform hero;
+    if(!HeroTransform(&hero))return out;
+    static uint32_t generation=0,key=0;
+    static uint64_t retry=0;
+    static std::vector<BloodPart> parts;
+    const auto now=GetTickCount64();
+    const auto gen=HeroGen();
+    if(gen!=generation||key!=equipment){parts.clear();retry=0;generation=gen;key=equipment;}
+    ecs::Locked lock(false);
+    ecs::Header s,x;
+    if(!ecs::HeaderOf(ecs::g_ss,ecs::g_vtS,&s)||!ecs::HeaderOf(ecs::g_xs,ecs::g_vtX,&x)||!x.components)return out;
+    auto child=[&](uint32_t entity,uintptr_t& component){
+        uint32_t index=0,parent=0;
+        if(!ecs::Dense(x,entity,&index))return false;
+        component=x.components+uintptr_t(index)*kTransformSize;
+        return Get(component+0xc0,&parent)&&parent==hero.entity;
+    };
+    if(parts.empty()&&now>=retry&&s.packedEnd>s.packedBegin&&(s.packedEnd-s.packedBegin)/4<=32768){
+        retry=now+1000;
+        std::vector<uint32_t> entities((s.packedEnd-s.packedBegin)/4);
+        if(!SafeCopy(entities.data(),reinterpret_cast<void*>(s.packedBegin),entities.size()*4))return out;
+        for(auto e:entities){
+            uintptr_t comp=0,self=0;
+            if(child(e,comp)&&ecs::SkeletonOf(s,e,&self))LearnBloodParts(parts,e,self);
+        }
+    }
+    for(const auto& part:parts){
+        uintptr_t comp=0,self=0,model=0,rig=0,bones=0,pose=0,matrices=0;
+        int count=0;Mat item{},bone{};
+        if(!child(part.entity,comp)||!ecs::SkeletonOf(s,part.entity,&self)||self!=part.self||
+           !Get(self+8,&model)||model!=part.model||!Get(model+8,&rig)||!rig||!Get(rig+12,&bones)||bones!=part.bones||
+           !Get(self+0x20,&pose)||!pose||!Get(pose,&count)||count<=part.bone||count>64||
+           !Get(pose+4,&matrices)||!matrices||
+           !SafeCopy(&bone,reinterpret_cast<void*>(matrices+part.bone*sizeof(Mat)),sizeof bone)||
+           !SafeCopy(&item,reinterpret_cast<void*>(comp+0x40),sizeof item))continue;
+        auto final=Mul(Mul(part.inverseBind,bone),item);
+        if(!std::all_of(final.m,final.m+16,[](float f){return std::isfinite(f);}))continue;
+        framevr::weaponblood::Surface surface;
+        surface.mesh=part.mesh;
+        std::copy_n(final.m,16,surface.world.data());
+        surface.attachment={item.m[12],item.m[13],item.m[14]};
+        out.push_back(std::move(surface));
+    }
+    if(out.empty())parts.clear();
+    return out;
+}
+
 // [diag] the held weapons' entities whose parent is the hero's: their TransformComponent local
 // (+0x00) and world (+0x40) - does the game change the weapon's own offset as he walks?
 std::string WeaponEntityDiag() {

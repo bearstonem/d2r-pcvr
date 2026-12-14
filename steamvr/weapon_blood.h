@@ -3,6 +3,7 @@
 #include "dual_wield.h"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <mutex>
 
 namespace framevr::weaponblood {
@@ -14,6 +15,7 @@ struct Stain {
     uint64_t hit=0,touch=0;
     float start=0,last=0;
 };
+inline std::atomic<bool> enabled{true};
 inline std::mutex guard;
 inline std::array<Stain,16> stains{};
 inline uint64_t owner=0;
@@ -22,7 +24,7 @@ inline uint32_t Item(const dualwield::Equipment& gear,int hand) {
     return hand?0:(gear.id[0]?gear.id[0]:gear.id[1]);
 }
 inline void Hit(uint64_t session,uint32_t item,uint64_t now){
-    if(!session||!item)return;
+    if(!session||!item||!enabled.load(std::memory_order_relaxed))return;
     std::lock_guard lock(guard);
     if(owner!=session){stains={};owner=session;}
     auto* entry=&stains.front();
@@ -31,7 +33,7 @@ inline void Hit(uint64_t session,uint32_t item,uint64_t now){
         if(s.hit<entry->hit)entry=&s;
     }
     if(entry->item!=item)*entry={item};
-    entry->amount=std::min(1.f,entry->amount+.13f);
+    entry->amount=std::min(1.f,entry->amount+1.f/120.f);
     entry->hit=now;entry->touch=0;
 }
 inline float Sample(uint64_t session,uint32_t item,uint64_t now,math::Vec base,math::Vec tip,const math::Vec* palm){

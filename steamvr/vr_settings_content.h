@@ -810,6 +810,9 @@ inline constexpr Override Overrides[]={
      .beside=true,.besideLabel="Felt"},
     {.id="hud.blood_visor",.page=View::Warnings,.section="Low life",.kind=RowKind::Toggle,.label="Blood on visor",
      .help="Blood splashes the edges of your view as life drops below 60%, 40% and 20%. Healing back up fades it."},
+    {.id="hud.weapon_blood",.page=View::Warnings,.section="Low life",.kind=RowKind::Toggle,.label="Blood on weapons",
+     .help="Melee hits gradually stain your weapon. Slide your other hand along it to wipe the blood away.",
+     .beside=true,.besideLabel="Weapons"},
     {.id="hud.blood_wipe",.page=View::Warnings,.section="Low life",.kind=RowKind::Toggle,.label="Wipe blood by hand",
      .help="Wave a hand side to side in front of your face, trigger released, to wipe the blood away. It does not heal you."},
     // Warnings: Low mana
