@@ -4901,6 +4901,7 @@ void SettingsPress(const settings::Hit& hit,uint64_t ms,const char* how=nullptr)
         MotionPattern(category,haptics::Preview(category,hit.delta-1,settingsModel.Get()[settings::HapticShortMelee]>.5f),&levels);
         return;
     }
+    if(settingsModel.voice.help&&hit.kind==settings::Kind::Close){settingsModel.voice.help=false;++settingsModel.revision;return;}
     if(settingsModel.voice.picker&&hit.kind==settings::Kind::Close){settingsModel.voice.picker=false;++settingsModel.revision;return;}
     if(hit.kind==settings::Kind::Close&&settingsModel.voice.dirty){settingsModel.view=settings::View::Voice;settingsModel.voice.status="Unsaved voice changes. Save or Discard before closing.";++settingsModel.revision;return;}
     const int popoverBefore=settingsModel.popoverKey;

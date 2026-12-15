@@ -1775,6 +1775,31 @@ struct Builder {
     void Voice(){
         const auto& v=m.voice;
         auto button=[&](Rect r,Hit h,const std::string& text,bool enabled=true){Add(Role::Chip,r,h,NoHelp,enabled?Enabled:0,text);};
+        if(v.help){
+            Add(Role::Readout,{328,100,708,64},{},NoHelp,Selected,"How to use Voice");
+            button({1060,100,188,64},{Kind::VoiceEdit,13},"Back");
+            auto line=[&](int y,const char* text,bool heading=false){
+                Add(Role::Readout,{328,y,920,52},{},NoHelp,heading?Selected:0,text);
+            };
+            // Highlighted lines are whole sentences or titles of their own: a line is one colour,
+            // so no sentence changes colour halfway. How recognition works leads the page.
+            // The slots behave as sound_commands.cs matches them: a sound is scored against
+            // every slot that has examples (the mean of its two closest), the nearest slot
+            // casts if it is within Sensitivity and clearly ahead of the next one.
+            line(184,"Voice compares audio, not words: copy pitch and rhythm.",true);
+            line(238,"Make the sound the way you recorded it. A hum works too.");
+            line(316,"Sound slots and examples",true);
+            line(370,"Each character has 6 sound slots. Each slot casts one skill.");
+            line(424,"In each slot, record 1 to 3 examples of the same sound.");
+            line(478,"One is enough. Use Example < > to add takes 2 and 3.");
+            line(532,"It casts the closest slot. Similar slots cast nothing.");
+            line(610,"Record and test",true);
+            line(664,"1. Choose a mic, pick a slot and press Choose skill.");
+            line(718,"2. Record example: a short sound, then pause. Saved at once.");
+            line(772,"3. Test it and check Last match. Missed? Raise Sensitivity.");
+            line(826,"4. Select Voice: On, Save changes and close settings.");
+            return;
+        }
         if(v.picker){
             Add(Role::Readout,{328,100,708,64},{},NoHelp,0,"Choose a skill for sound "+std::to_string(v.slot+1));
             button({1060,100,188,64},{Kind::VoiceEdit,9},"Back");
@@ -1804,9 +1829,11 @@ struct Builder {
         button({912,432,280,64},{Kind::VoiceSave,0,5},"Delete example",v.HasSample()&&!v.character.empty());
         button({328,520,500,64},{Kind::VoiceEdit,8},std::string("Sensitivity: ")+(v.tolerance==0?"Low":v.tolerance==1?"Medium":"High"));
         if(v.dirty)button({844,520,404,64},{Kind::VoiceEdit,12},"Discard changes");
-        Add(Role::Readout,{328,596,920,48},{},NoHelp,0,"Last match: "+v.lastResult);
-        Add(Role::VoiceSaveButton,{328,666,350,64},{Kind::VoiceSave},NoHelp,uint16_t((v.character.empty()?0:Enabled)|(v.dirty?Changed:Selected)),v.dirty?"SAVE CHANGES":v.activeMode?"SAVED":"RETRY MICROPHONE");
-        auto& meter=Add(Role::VoiceMeter,{700,666,548,64},{},NoHelp,0,std::string(v.activeMode?"Listening":"Microphone off")+" - "+std::to_string(v.level)+"%"+(v.signal?" - sound detected":""));meter.fill=v.level*.01f;
+        Add(Role::Readout,{328,596,696,64},{},NoHelp,0,"Last match: "+v.lastResult);
+        button({1040,596,208,64},{Kind::VoiceEdit,13},"How to use");
+        const bool starting=!v.activeMode&&v.status.find("Starting")==0;
+        Add(Role::VoiceSaveButton,{328,666,350,64},{Kind::VoiceSave},NoHelp,uint16_t((v.character.empty()||(!v.dirty&&starting)?0:Enabled)|(v.dirty?Changed:Selected)),v.dirty?"SAVE CHANGES":v.activeMode?"SAVED":starting?"STARTING MIC":v.character.empty()?"NO CHARACTER":"RETRY MICROPHONE");
+        auto& meter=Add(Role::VoiceMeter,{700,666,548,64},{},NoHelp,0,std::string(v.activeMode==3?"Recording":v.activeMode?"Mic active":v.character.empty()?"No character":v.status.find("Starting")==0?"Starting mic":"Mic inactive")+" - "+std::to_string(v.level)+"%"+(v.signal?" - sound detected":""));meter.fill=v.level*.01f;
         if(v.dirty){Add(Role::Readout,{328,748,920,64},{},NoHelp,Warn,std::string("UNSAVED CHANGES - gameplay still uses saved ")+(v.savedMode==2?"ON":"OFF"));Add(Role::Readout,{328,828,920,80},{},NoHelp,0,v.status);}
         else if(in.card!=NoHelp||m.confirmClose||m.Dirty())Card(738);
         else {

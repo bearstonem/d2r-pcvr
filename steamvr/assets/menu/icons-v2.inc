@@ -3,6 +3,11 @@
 // H solid with even-odd holes, B band (stroke of width w over an ink stroke w+2),
 // D carved detail line (ink 55%, 1.5 px), F carved area (ink 45%).
 // Transform 1 / 2: rotate +45 / -45 degrees and scale 1.1 about the center.
+static const IconLayer Icon_microphone[]={
+    {'S',0,0,"M16 12C16 1 32 1 32 12L32 22C32 33 16 33 16 22Z"},
+    {'D',0,0,"M16 13L23 13 M16 18L23 18 M16 23L23 23"},
+    {'B',3.5f,0,"M10 19L10 22C10 41 38 41 38 22L38 19 M24 36L24 44 M16 44L32 44"},
+};
 // Arcane glint and orbit, matching the set's solid silhouettes and carved ink.
 // A faceted drop beneath a rising loot beam.
 static const IconLayer Icon_lootBeam[]={
@@ -242,4 +247,5 @@ static const IconDef IconDefs[]={
     {"minus",Icon_minus,1},
     {"effects",Icon_effects,4},
     {"lootBeam",Icon_lootBeam,3},
+    {"microphone",Icon_microphone,3},
 };
