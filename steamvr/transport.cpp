@@ -8632,12 +8632,13 @@ void PaintBlades(ID3D12GraphicsCommandList* list,ID3D12Resource* src,unsigned ey
             const auto right=base-in.stage.World(in.hand[0].p),left=base-in.stage.World(in.hand[1].p);
             hand=math::Dot(left,left)<math::Dot(right,right);
         }
+        const uint32_t item=part.offhand?weaponblood::ShieldItem(gear):weaponblood::Item(gear,hand);
+        if(!weaponblood::Dirty(session,item))continue;
         const int other=hand^1;
         const auto palm=in.stage.World(in.hand[other].p);
         math::Vec point{};
         const bool touching=motionInput.active&&!gamestate::MenuOpen()&&in.stage.known&&in.tracked[other]&&!interactionOutput.Holding(other)&&
             weaponblood::Contact(part,unit,palm,point);
-        const uint32_t item=part.offhand?weaponblood::ShieldItem(gear):weaponblood::Item(gear,hand);
         math::Vec stroke{0,0,0};
         const auto amount=weaponblood::Sample(session,item,now,touching?&point:nullptr,&stroke);
         if(math::Dot(stroke,stroke)>0){

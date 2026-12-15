@@ -14,7 +14,7 @@ from game_assets import open_assets
 from potion_assets import Granny, texture
 import bone_pieces
 
-VERSION = 7   # 7 adds held shield geometry; 6 held weapon geometry; 2 adds the arrow, 3 the thrown traps, 4 the throwing potions, 5 Bone Armor's pieces
+VERSION = 8   # 8 combines skinned shields; 7 adds held shield geometry; 6 held weapon geometry; 2 adds the arrow, 3 the thrown traps, 4 the throwing potions, 5 Bone Armor's pieces
 FORMAT = 1    # each .pvr file's layout
 CODES = tuple(f'{kind}p{tier}' for kind in 'hm' for tier in range(1, 6)) + ('rvs','rvl','yps','wms','vps')
 # The gas and oil potions thrown by hand (#292): each flies as its own bottle
@@ -120,22 +120,63 @@ def unit_model(assets, unit_path):
     return model.replace('.model', '_lod0.model'), albedo
 
 
-# Shields as the plugin knows them (shield_surface.h ShieldMesh, skeletons.cpp CaptureShield): their
-# folder, else a family name in the mesh's. Cached as offhand_<mesh name>, so blood can stain them too.
-SHIELD_FOLDER = 'data/hd/items/armor/shield/'
-SHIELD_LABELS = ('shield', 'buckler', 'targe', 'rondache', 'bverrit_keep', 'taebaek', 'lance_guard', 'lidless_wall',
-                 'mosers_blessed_circle', 'pelta_lunata', 'steelclash', 'stormchaser', 'stormguild', 'swordback_hold',
-                 'the_ward', 'umbral_disk', 'wall_of_the_eyeless')
+SHIELD_DIRS = ('shield/', 'voodoo_head/')
+ARMOR = 'data/hd/items/armor/'
+
+
+def shield_variants(assets):
+    # HD list order differs from qualityRecordId. Join by name to the
+    # gameplay table and reserve @AA..@ZZ / !AA..!ZZ for unique/set rows.
+    import csv, re
+    def key(name):
+        return re.sub('[^a-z0-9]', '', name.lower())
+    for kind, prefix in (('unique', '@'), ('set', '!')):
+        try:
+            rows = json.loads(assets.read('data/hd/items/'+kind+'s.json'))
+            models = {key(k):v['normal'] for row in rows for k,v in row.items()
+                      if isinstance(v, dict) and str(v.get('normal')).startswith(SHIELD_DIRS)}
+            table = assets.read('data/global/excel/'+kind+'items.txt').decode('utf-8-sig', errors='replace')
+            for row in csv.DictReader(table.splitlines(), delimiter='\t'):
+                model = models.get(key(row['index']))
+                if model and row['*ID'].isdigit():
+                    i = int(row['*ID'])
+                    if i < 676:
+                        yield prefix+chr(65+i//26)+chr(65+i%26), {'asset':model}
+        except (ValueError, KeyError, OSError, TypeError):
+            continue
+
+
+def shield_surface(parts):
+    # Granny positions are already in model bind space. Combine submeshes
+    # once, retaining a single indexed draw and one contact surface.
+    nv, ni = sum(p[0] for p in parts), sum(p[1] for p in parts)
+    if not parts or nv > 65536 or ni > 393216:
+        return None
+    scale = max(p[2] for p in parts)
+    xyz, indices = bytearray(), bytearray()
+    base = 0
+    for count, _, unit, positions, ix in parts:
+        if unit == scale:
+            xyz.extend(positions)
+        else:
+            for (v,) in struct.iter_unpack('<h', positions):
+                xyz.extend(struct.pack('<h', round(v*unit/scale)))
+        for (i,) in struct.iter_unpack('<H', ix):
+            if i >= count:
+                return None
+            indices.extend(struct.pack('<H', base+i))
+        base += count
+    return struct.pack('<IIf', nv, ni, scale)+xyz+indices
 
 
 def weapon_surfaces(assets, previous=None):
-    """Rigid local models only. The renderer can discard the CPU buffers after upload."""
+    """Rigid weapons and whole shields in their rest pose. The renderer can discard the CPU buffers after upload."""
     import re
     if previous:
         try:
             manifest = json.loads((previous/'cache.json').read_text())
             hashes = manifest['surfaces']
-            if hashes and manifest['version'] == VERSION and manifest['build'] == assets.build_hash:
+            if hashes and manifest.get('shields_complete') and manifest['version'] == VERSION and manifest['build'] == assets.build_hash:
                 cached = {n:(previous/n).read_bytes() for n in hashes if re.fullmatch(r'(weapon|offhand)_[a-z0-9_]{1,87}\.wmesh', n)}
                 if len(cached) == len(hashes) and all(hashlib.sha256(data).hexdigest() == hashes[n] for n,data in cached.items()):
                     yield from cached.items()
@@ -146,25 +187,21 @@ def weapon_surfaces(assets, previous=None):
         if not path.endswith('_lod0.model') or any(s in path for s in ('_monsters', 'dropped')):
             continue
         weapon = path.startswith('data/hd/items/weapon/')
-        armor = path.startswith('data/hd/items/armor/')
+        armor = path.startswith(ARMOR) and path[len(ARMOR):].startswith(SHIELD_DIRS)
+        parts = []
         if not (weapon or armor) or (weapon and any(s in path for s in ('/bow/', 'crossbow'))):
             continue
         try:
             g = Granny(assets.read(path))
-            for mesh in g.array(g.root['Meshes']):
-                bindings = g.array(mesh['BoneBindings'])
-                if len(bindings) != 1:
-                    continue
-                name = g.string(g.ptr(mesh['Name'][3])).lower()
+            meshes = g.array(g.root['Meshes'])
+            for mesh in meshes:
                 if weapon:
+                    if len(g.array(mesh['BoneBindings'])) != 1:
+                        continue
+                    name = g.string(g.ptr(mesh['Name'][3])).lower()
                     if not re.fullmatch('weapon_[a-z0-9_]{1,87}', name):
                         continue
                     cached_name = name
-                else:
-                    shield = path.startswith(SHIELD_FOLDER) or any(label in name for label in SHIELD_LABELS)
-                    if not shield or 'weapon_' in name or not re.fullmatch('[a-z0-9_]{1,79}', name):
-                        continue
-                    cached_name = 'offhand_' + name
                 ext = mesh['ExtendedData'][3]
                 scale, = g.scalar(g.fields(g.ptr(ext, 8), g.ptr(ext))['VertexScale'])
                 field = g.reference(mesh['PrimaryVertexData'])['Vertices'][3]
@@ -182,7 +219,15 @@ def weapon_surfaces(assets, previous=None):
                 sec, start = g.ptr(indices, 4)
                 ix = g.sections[sec][start:start+2*ni]
                 if len(positions) == nv*6 and len(ix) == ni*2:
-                    yield cached_name+'.wmesh', struct.pack('<IIf', nv, ni, scale)+positions+ix
+                    if armor:
+                        parts.append((nv, ni, scale, positions, ix))
+                    else:
+                        yield cached_name+'.wmesh', struct.pack('<IIf', nv, ni, scale)+positions+ix
+            if armor and len(parts) == len(meshes):
+                model = path.split('/')[-2]
+                data = shield_surface(parts)
+                if data and re.fullmatch('[a-z0-9_]{1,79}', model):
+                    yield 'offhand_'+model+'.wmesh', data
         except (ValueError, KeyError, OSError, IndexError, TypeError, struct.error):
             continue
 
@@ -220,14 +265,13 @@ def weapon_index(dictionary, surfaces):
     # shape names have a numeric suffix (axe1, spiked_club19).
     import re
     names = {re.sub(r'[0-9]*shape\.wmesh$', '', name[7:]):name[:-6] for name in surfaces if name.startswith('weapon_')}
-    shields = {re.sub(r'[0-9]*shape\.wmesh$', '', name.removeprefix('offhand_').removeprefix('armor_')):name[:-6]
-               for name in surfaces if name.startswith('offhand_')}
+    shields = {name[8:-6]:name[:-6] for name in surfaces if name.startswith('offhand_')}
     rows = []
     for code, item in dictionary.items():
         asset = item.get('asset', '') if isinstance(item, dict) else ''
-        table = shields if (asset or '').startswith('shield/') else names
+        table = shields if (asset or '').startswith(SHIELD_DIRS) else names
         mesh = table.get((asset or '').rsplit('/', 1)[-1].lower())
-        if mesh and re.fullmatch('[a-zA-Z0-9]{3}', code):
+        if mesh and re.fullmatch('[a-zA-Z0-9]{3}|[@!][A-Z]{2}', code):
             rows.append(f'{code} {mesh}\n')
     return ''.join(sorted(rows))
 
@@ -241,13 +285,17 @@ def prepare(game, destination=None, force=False, casclib=None):
         if not force and metadata.is_file():
             try:
                 previous=json.loads(metadata.read_text())
-                if previous['version']==VERSION and previous['build']==assets.build_hash and all(
+                if (previous['version']==VERSION and previous['build']==assets.build_hash
+                    and previous['shields_complete'] and all(
+                        hashlib.sha256((destination/Path(n).name).read_bytes()).hexdigest()==digest
+                        for n,digest in {**previous['surfaces'], **previous['indexes']}.items()) and all(
                     hashlib.sha256((destination/(code+'.pvr')).read_bytes()).hexdigest()==previous['sha256'][code]
-                    for code in CODES+THROWN+(ARROW,)+tuple(TOSS)+tuple(c for c in bone_pieces.CODES if c in previous['sha256'])):
+                    for code in CODES+THROWN+(ARROW,)+tuple(TOSS)+tuple(c for c in bone_pieces.CODES if c in previous['sha256']))):
                     return previous
             except (ValueError,KeyError,OSError):
                 pass
         dictionary={k:v for row in json.loads(assets.read('data/hd/items/items.json')) for k,v in row.items()}
+        dictionary.update(shield_variants(assets))
         output, sources={},{}
         for code in CODES+THROWN:
             asset=('data/hd/items/weapon/' if code in THROWN else 'data/hd/items/misc/')+dictionary[code]['asset']
@@ -288,6 +336,14 @@ def prepare(game, destination=None, force=False, casclib=None):
         # Decode/validate all assets before replacing any live cache files.
         result={'version':VERSION,'build':assets.build_hash,'models':len(CODES),'thrown':len(THROWN),'arrow':True,'toss':len(TOSS),'bones':bones,'sources':sources,'surfaces':surfaces,
                 'sha256':{code:hashlib.sha256(data).hexdigest() for code,data in output.items()}}
+        required = {code for code,item in dictionary.items() if isinstance(item,dict)
+                    and str(item.get('asset')).startswith(SHIELD_DIRS) and len(code)==3}
+        indexed = {line.split()[0] for line in index.splitlines()}
+        result['shields_complete'] = (required <= indexed and
+                                      all(any(code.startswith(prefix) for code in required)
+                                          for prefix in ('@', '!', 'pa', 'ne', 'buc')))
+        result['indexes'] = {name:hashlib.sha256((destination/name).read_bytes()).hexdigest()
+                             for name in ('weapon_index.txt','weapon_pose.txt')}
         for code,data in output.items():
             temp=destination/(code+'.pvr.tmp');temp.write_bytes(data);os.replace(temp,destination/(code+'.pvr'))
         temp=destination/'cache.json.tmp';temp.write_text(json.dumps(result,indent=2)+'\n');os.replace(temp,metadata)

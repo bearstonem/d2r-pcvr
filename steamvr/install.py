@@ -622,6 +622,7 @@ def main():
     loader_digest = hashlib.sha256(read_dependency(archive)).hexdigest()
     if loader_digest not in LOADER_HASHES:
         raise dependency_checksum_error(f'D2RLoader archive {archive}', LOADER_HASHES, loader_digest)
+    shields_complete = False
     payload = {}
     shared_loader = bool(mod_identity.other_loader_users(game))
     try:
@@ -701,6 +702,7 @@ def main():
         except (OSError, ValueError, KeyError, IndexError) as error:
             print(f'Native potion models unavailable; retaining icon fallback: {error}')
         else:
+            shields_complete = result.get('shields_complete', False)
             # Bone Armor's pieces are optional (bone_pieces.py): copied when the cache made them.
             bone_files = [code + '.pvr' for code in BONE_CODES if (Path(temporary) / (code + '.pvr')).is_file()]
             surfaces = [p.name for prefix in ('weapon_', 'offhand_') for p in Path(temporary).glob(prefix+'*.wmesh')]
@@ -981,7 +983,11 @@ def main():
         (saves / 'Settings.json').write_text(json.dumps(settings, indent=4))
     # Complete: record Setup's generation (setup_generation.py), which the plugin and dev_sync.py check. Only here,
     # so an interrupted install never claims to be current.
-    record[setup_generation.KEY] = setup_generation.CURRENT
+    if shields_complete:
+        record[setup_generation.KEY] = setup_generation.CURRENT
+    else:
+        record.pop(setup_generation.KEY, None)
+        print('Shield geometry incomplete. Rerun Setup to retry the shield cache.')
     write_record(game, record)
     print(f'Installed offline VR mod. Save and file backup: {snapshot}')
 
