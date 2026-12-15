@@ -303,7 +303,7 @@ interaction::Input interactionInput;
 interaction::Output interactionOutput;
 // The panels' atlases store B, G, R, A (the eye format; set as a session starts, before any picture is asked for).
 bool Bgra(DXGI_FORMAT f){return f==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB||f==DXGI_FORMAT_B8G8R8A8_UNORM||f==DXGI_FORMAT_B8G8R8A8_TYPELESS;}
-std::atomic<bool> atlasBgra{false};
+std::atomic<bool> atlasBgra{false},atlasSrgb{false};
 // A painter's work finished for its atlas on the painter's own thread (atlas_dirty.h): the picture in the
 // channel order the atlas stores, and which of its tiles changed since the picture before. The draw thread
 // then copies rows as they are, and only the changed ones. The picture type carries `pixels` and `change`.
@@ -326,7 +326,9 @@ LatestWorker<BloodJob,BloodImage> bloodPainter(ForAtlas([](const BloodJob& job) 
         const auto strip=interaction::BloodArt(blood::StripWidth,blood::StripHeight);
         return blood::Prepare(strip.empty()?blood::FallbackStrip():strip);
     }();
-    return BloodImage{blood::Compose(patches,job.visible,job.age,job.opacity),job.visible};
+    auto pixels=blood::Compose(patches,job.visible,job.age,job.opacity);
+    blood::Premultiply(pixels,atlasSrgb.load(std::memory_order_relaxed));
+    return BloodImage{std::move(pixels),job.visible};
 },blood::Size,blood::Size));
 uint64_t bloodPaintKey=~0ull,bloodRequestedKey=~0ull,bloodPaintRequest=0;
 uint32_t bloodShown=0; // splats in the uploaded image
@@ -597,6 +599,8 @@ struct SharedSeen {uint64_t blood=0,arcane=0,strain=0,glyph=0,interaction=0;} sh
 // place showed last (its stand-in shows it again while they are closed).
 XrSwapchain slotChain=XR_NULL_HANDLE;
 std::vector<XrSwapchainImageD3D12KHR> slotImages;
+std::vector<std::array<layerslots::CopyStamp,layerslots::PlaceCount>> slotContents;
+uint32_t slotLastImage=UINT32_MAX;
 ComPtr<ID3D12Resource> staticMaster,slotClear;
 ComPtr<ID3D12CommandAllocator> slotAllocator;
 ComPtr<ID3D12GraphicsCommandList> slotCommands;
@@ -2390,16 +2394,34 @@ bool FlushShared() {
 }
 // A picture for a layer place's cell (layer_slots.h): from its atlas's own texture, at (x, y) in the
 // slot image; the cell's margin cleared first.
-struct SlotCopy {ID3D12Resource* source=nullptr;XrRect2Di from{};int x=0,y=0;layerslots::Cell cell{};};
+struct SlotCopy {ID3D12Resource* source=nullptr;XrRect2Di from{};int x=0,y=0;layerslots::Cell cell{};int place=0;uint64_t revision=0;};
 // This frame's pictures into the slot image's next image, on one command list, and the image released
 // (after the copies, on the session's queue). With none, an image is handed back as it is: the first
 // one, so stand-ins have an image to show from the start.
 bool CopySlots(const SlotCopy* copies,size_t n) {
+    auto stamp=[](const SlotCopy& c){return layerslots::CopyStamp{reinterpret_cast<uintptr_t>(c.source),c.revision,
+        c.from.offset.x,c.from.offset.y,c.from.extent.width,c.from.extent.height,c.x,c.y};};
+    // OpenXR keeps displaying the last released image until we release another.
+    // A settled visor alone needs neither a copy nor another acquire/release.
+    if(n&&slotLastImage<slotContents.size()) {
+        bool unchanged=true;
+        for(size_t i=0;i<n;++i)unchanged=unchanged&&slotContents[slotLastImage][copies[i].place].Same(stamp(copies[i]));
+        if(unchanged)return true;
+    }
     uint32_t index=0;XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
     if(!Check(pAcquireSwapchainImage(slotChain,&ai,&index),"acquire layer places"))return false;
     XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};wi.timeout=XR_INFINITE_DURATION;
     XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
     if(!Check(pWaitSwapchainImage(slotChain,&wi),"wait layer places")||index>=slotImages.size()){pReleaseSwapchainImage(slotChain,&ri);return false;}
+    // Keep ownership with the runtime's acquired image, never with the last
+    // frame: each swapchain image needs its own first copy and later revisions.
+    std::array<SlotCopy,layerslots::PlaceCount> dirty{};
+    size_t dirtyCount=0;
+
+    if(slotContents.size()!=slotImages.size())slotContents.assign(slotImages.size(),{});
+    for(size_t i=0;i<n;++i)
+        if(!slotContents[index][copies[i].place].Same(stamp(copies[i])))dirty[dirtyCount++]=copies[i];
+    copies=dirty.data();n=dirtyCount;
     bool ok=true;
     if(n) {
         ok=WaitGpuValue(slotFence)&&SUCCEEDED(slotAllocator->Reset())&&SUCCEEDED(slotCommands->Reset(slotAllocator.Get(),nullptr));
@@ -2435,7 +2457,13 @@ bool CopySlots(const SlotCopy* copies,size_t n) {
             if(ok)slotFence=fenceValue;
         }
     }
-    return Check(pReleaseSwapchainImage(slotChain,&ri),"release layer places")&&ok;
+    ok=Check(pReleaseSwapchainImage(slotChain,&ri),"release layer places")&&ok;
+    // Publish only after a successful copy submission and release. A failed
+    // submission may have partially overwritten cells, so invalidate the image.
+    if(ok)for(size_t i=0;i<n;++i)slotContents[index][copies[i].place]=stamp(copies[i]);
+    else slotContents[index]={};
+    slotLastImage=ok?index:UINT32_MAX;
+    return ok;
 }
 // The slot image (layer_slots.h), made once a session, its first image handed back at once. False
 // (and not tried again) when it cannot be made: the places stay as before (composition::StablePlaces).
@@ -2449,7 +2477,7 @@ bool MakeSlots() {
     if(r==XR_ERROR_LIMIT_REACHED&&YieldMapSurface("the layer places"))r=pCreateSwapchain(session,&ci,&slotChain);
     const auto fail=[&](const char* what) {
         Say(what);if(slotChain)pDestroySwapchain(slotChain);
-        slotChain=XR_NULL_HANDLE;slotImages.clear();slotClear.Reset();slotCommands.Reset();slotAllocator.Reset();slotsFailed=true;return false;
+        slotChain=XR_NULL_HANDLE;slotImages.clear();slotContents.clear();slotLastImage=UINT32_MAX;slotClear.Reset();slotCommands.Reset();slotAllocator.Reset();slotsFailed=true;return false;
     };
     if(XR_FAILED(r)){slotChain=XR_NULL_HANDLE;return fail("Frame layers: no swapchain for the steady places; places as before (SteamVR may flash as panels come and go)");}
     uint32_t n=0;
@@ -2510,7 +2538,12 @@ bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uin
         if(Copied(PlaceKind(p))) {
             auto q=*reinterpret_cast<const XrCompositionLayerQuad*>(layers[i]);
             const auto r=q.subImage.imageRect;const Cell cell=CellOf(p);const Fit fit=Centre(cell,r.extent.width,r.extent.height);
-            copies[copyCount++]={q.subImage.swapchain==staticChain?staticMaster.Get():sharedMaster.Get(),r,fit.x,fit.y,cell};
+            // Only blood currently supplies a content revision here. Other panels
+            // still copy, and overwrite/invalidate a blood entry in their cell.
+            const bool blood=q.subImage.swapchain==sharedChain&&r.offset.x==panelatlas::Blood.x&&
+                r.offset.y==panelatlas::Blood.y&&r.extent.width==panelatlas::Blood.w&&r.extent.height==panelatlas::Blood.h;
+            copies[copyCount++]={q.subImage.swapchain==staticChain?staticMaster.Get():sharedMaster.Get(),r,fit.x,fit.y,cell,p,
+                blood&&!bloodAtlasPending?sharedSeen.blood:0};
             q.subImage.swapchain=slotChain;q.subImage.imageRect={{cell.x,cell.y},{cell.w,cell.h}};
             q.size.width*=fit.scaleW;q.size.height*=fit.scaleH;
             quads[size_t(p)]=q;placed[size_t(p)]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quads[size_t(p)]);
@@ -2919,6 +2952,7 @@ bool Initialize(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
     if(!fenceEvent) return false;
     if(!SetupStatic(eyeFormat))return false;
     atlasFormat=eyeFormat;atlasBgra.store(Bgra(eyeFormat));
+    atlasSrgb.store(eyeFormat==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB||eyeFormat==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB);
     if(!MakeShared())Say("Frame panels: the shared atlas unavailable; VR Settings, the quest card, blood, the strain light, arcane decay, glyph trails and the bow laser stay hidden");
     potionModels.Initialize(device.Get(),queue.Get(),eyeFormat,width,height,&Say);
     turnFormat=eyeFormat;
@@ -6240,6 +6274,8 @@ void Input() {
         blood::Input in;
         in.time=interactionInput.time;in.session=interactionInput.session;in.epoch=interactionInput.epoch;
         in.enabled=hudSettings.values[settings::BloodVisor]>.5f;
+        // The character-selection campfire also renders a world, but has no player.
+        in.world=inWorld&&inWorld()&&gamestate::LocalPlayer()&&!campfirePointer.load();
         in.wipe=hudSettings.values[settings::BloodWipe]>.5f;
         in.active=interactionInput.active&&!interactionOutput.wheel&&!interactionOutput.settings;
         in.fresh=interaction::Fresh(interactionInput.snapshot,interactionInput.session,interactionInput.at);
@@ -10978,15 +11014,18 @@ void EndPair() {
                 At(panelatlas::Allies,{{0,int(i)*allyhealth::RowHeight},{allyhealth::Width,allyhealth::RowHeight}}),sharedChain);
         }
     }
+    // Visor effects must yield the large atlas slot to interactive menus.
+    // Blood is inserted before the wheel; both fit only the single D slot,
+    // so submitting both made the open wheel disappear at low health.
     XrCompositionLayerQuad bloodQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    if(bloodImageReady&&bloodShown&&bloodOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&
+    if(inWorld&&inWorld()&&gamestate::LocalPlayer()&&!campfirePointer.load()&&bloodImageReady&&bloodShown&&bloodOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
        !bodyCalibration.Active()&&headSpace&&count<contentLimit) {
         const auto extent=blood::VisorExtent(
             {views[0].fov.angleLeft,views[0].fov.angleRight,views[0].fov.angleDown,views[0].fov.angleUp},
             {views[1].fov.angleLeft,views[1].fov.angleRight,views[1].fov.angleDown,views[1].fov.angleUp});
         const float width=extent.width,height=extent.height;
         if(std::isfinite(width)&&std::isfinite(height)&&width>0&&height>0) {
-            bloodQuad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT|XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
+            bloodQuad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT; // already premultiplied by the painter
             bloodQuad.space=headSpace;bloodQuad.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
             bloodQuad.pose.orientation.w=1;bloodQuad.pose.position.z=-blood::VisorDistance;bloodQuad.size={width,height};
             bloodQuad.subImage.swapchain=sharedChain;bloodQuad.subImage.imageRect=Rect(panelatlas::Blood);
@@ -11000,7 +11039,7 @@ void EndPair() {
     // inserted at the same slot after the blood, so it sits directly above the
     // world and beneath the blood.
     XrCompositionLayerQuad strainQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    if(strainImageReady&&strainPaintKey&&strainPaintKey!=~0ull&&strainOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&
+    if(strainImageReady&&strainPaintKey&&strainPaintKey!=~0ull&&strainOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
        !bodyCalibration.Active()&&headSpace) {
         auto extent=blood::VisorExtent(
             {views[0].fov.angleLeft,views[0].fov.angleRight,views[0].fov.angleDown,views[0].fov.angleUp},
@@ -11020,7 +11059,7 @@ void EndPair() {
     }
     // Arcane Decay: head-locked quad directly above the world scene and beneath HUD panels
     XrCompositionLayerQuad arcaneQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    if(arcaneImageReady&&arcanePaintKey&&arcanePaintKey!=~0ull&&arcaneOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&
+    if(arcaneImageReady&&arcanePaintKey&&arcanePaintKey!=~0ull&&arcaneOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
        !bodyCalibration.Active()&&headSpace&&count<contentLimit) {
         const auto extent=blood::VisorExtent(
             {views[0].fov.angleLeft,views[0].fov.angleRight,views[0].fov.angleDown,views[0].fov.angleUp},
@@ -11934,7 +11973,7 @@ void Shutdown(bool preserveResolution) {
     if(sharedChain&&pDestroySwapchain)pDestroySwapchain(sharedChain);sharedChain=XR_NULL_HANDLE;
     sharedImages.clear();sharedMaster.Reset();sharedCommands.Reset();sharedAllocator.Reset();sharedFence=0;sharedDirty=false;sharedLag={};sharedSeen={};
     if(slotChain&&pDestroySwapchain)pDestroySwapchain(slotChain);slotChain=XR_NULL_HANDLE;
-    slotImages.clear();slotClear.Reset();slotCommands.Reset();slotAllocator.Reset();slotFence=0;slotsFailed=false;slotUiRect={};slotHideRect={};slotUiChain=slotMapChain=XR_NULL_HANDLE;
+    slotImages.clear();slotContents.clear();slotLastImage=UINT32_MAX;slotClear.Reset();slotCommands.Reset();slotAllocator.Reset();slotFence=0;slotsFailed=false;slotUiRect={};slotHideRect={};slotUiChain=slotMapChain=XR_NULL_HANDLE;
     atlasUploads.clear();atlasStagingFree.clear();atlasChains.clear();interactionPaintKey=~0ull;interactionPrefetchSession=0;interactionPrefetchRevision=~0u;interactions.Reset();interactionstate::Cancel();
     interactionPaintRequest=0;interactionRequestedKey=~0ull;interactionPaintValid=false;interactionPaintContext={};interactionRequestedContext={};interactionPaintAt=0;
     allyAtlasPending=allyPaintValid=false;allyPaintRequest=allyPaintAt=0;allyPainted={};allyRequested={};

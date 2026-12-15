@@ -69,6 +69,41 @@ int main() {
         int place[2];
         assert(Assign(kinds,2,12,place)==0&&place[0]==11&&place[1]==8);   // the one A place left, then the first free B
     }
+    // The full-resolution blood visor and wheel both require the sole D
+    // place. Transport suppresses visor effects while menus own that place.
+    {
+        assert(ClassFor(1024,1024)==Kind::D&&ClassFor(768,768)==Kind::D);
+        const Kind competing[]={Kind::Eye,Kind::D,Kind::D};int positions[3];
+        assert(Assign(competing,3,16,positions)==1&&positions[2]==-1);
+        const Kind menuOnly[]={Kind::Eye,Kind::D};
+        assert(Assign(menuOnly,2,16,positions)==0&&positions[1]==1);
+    }
+    // Three acquired images each receive blood once; a dried visor adds no
+    // copies. Drips/fades update all three, and other content invalidates it.
+    {
+        std::array<CopyStamp,3> images{};
+        CopyStamp blood{123,1,0,500,768,768,256,128};
+        int copies=0;
+        auto draw=[&](int image,CopyStamp picture,bool success=true){
+            if(!images[image].Same(picture)) {
+                ++copies;
+                images[image]=success?picture:CopyStamp{};
+            }
+        };
+        for(int frame=0;frame<90;++frame)draw(frame%3,blood);
+        assert(copies==3);
+        ++blood.revision;
+        for(int frame=0;frame<90;++frame)draw(frame%3,blood);
+        assert(copies==6);
+        auto other=blood;other.revision=0;
+        draw(0,other);draw(0,blood);assert(copies==8);
+        ++blood.revision;draw(0,blood,false);draw(0,blood);assert(copies==10);
+        auto moved=blood;++moved.dx;assert(!blood.Same(moved));
+        auto recreated=blood;++recreated.source;assert(!blood.Same(recreated));
+        auto crop=blood;++crop.sx;assert(!blood.Same(crop));
+        assert(!CopyStamp{}.Same(CopyStamp{}));
+        images={};draw(0,blood);assert(copies==11);
+    }
     std::puts("layer slots: ok");
     return 0;
 }

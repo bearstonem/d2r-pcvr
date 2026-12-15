@@ -24,6 +24,17 @@ namespace framevr::layerslots {
 enum class Kind : uint8_t {Eye,D,Hide,Ui,Map,C,B,A,None};
 struct Size {int w=0,h=0;};
 struct Cell {int x=0,y=0,w=0,h=0;};
+// A known, unchanged atlas picture can stay in an acquired swapchain image.
+// Track each image separately; zero revision means dynamic/unknown and must copy.
+struct CopyStamp {
+    uintptr_t source=0;
+    uint64_t revision=0;
+    int sx=0,sy=0,w=0,h=0,dx=0,dy=0;
+    bool Same(const CopyStamp& b) const {
+        return revision&&revision==b.revision&&source==b.source&&sx==b.sx&&sy==b.sy&&
+            w==b.w&&h==b.h&&dx==b.dx&&dy==b.dy;
+    }
+};
 // The copy classes' cell sizes (D: VR Settings' canvas, the largest picture), and the map's place.
 constexpr Size ClassSize(Kind k){
     switch(k){

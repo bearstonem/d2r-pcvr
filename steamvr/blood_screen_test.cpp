@@ -51,7 +51,7 @@ struct Sim {
     blood::Engine e;blood::Input in;blood::Output out;
     float lowest=1;
     Sim(float yaw=0){
-        in.time=1;in.session=7;in.epoch=1;in.enabled=in.active=in.fresh=in.vitalsKnown=true;
+        in.time=1;in.session=7;in.epoch=1;in.enabled=in.active=in.fresh=in.vitalsKnown=in.world=true;
         in.health=in.maxHealth=100;in.head={2,1.6f,-3};in.headRotation=math::Yaw(yaw);
         in.tracked[0]=in.tracked[1]=true;Rest();
     }
@@ -128,6 +128,15 @@ int main(){
     {Sim s;s.in.health=10;s.Step(60);s.in.session=0;s.Step(30);Check(s.out.coverage==1,"loading screens keep the stain");
      s.in.session=7;s.Step();Check(s.out.coverage==1,"same hero returning keeps the stain");
      s.in.session=8;s.in.health=100;s.Step(30);Check(s.out.coverage==0&&s.out.visible==0,"a new game starts clean");}
+    {Sim s;s.in.health=10;s.Step(60);s.in.world=false;s.Step(180);
+     Check(s.out.visible==0&&!s.out.block[0]&&!s.out.block[1],"frontend never shows blood or captures gestures");
+     s.in.world=true;s.Step();Check(s.out.visible!=0,"loading can resume the existing stain");
+     s.in.session=8;s.in.health=100;s.Step(30);Check(s.out.visible==0,"another game starts clean");}
+    {std::vector<uint8_t> linear{200,80,40,128,255,255,255,0,100,50,25,255};
+     blood::Premultiply(linear,false);
+     Check(linear==std::vector<uint8_t>({100,40,20,128,0,0,0,0,100,50,25,255}),"linear alpha converted once including transparent pixels");
+     std::vector<uint8_t> srgb{255,0,0,128,200,80,40,255};blood::Premultiply(srgb,true);
+     Check(srgb[0]>=187&&srgb[0]<=189&&srgb[3]==128&&srgb[4]==200&&srgb[5]==80,"sRGB alpha multiplies decoded color without darkening edges");}
     {Sim s;s.in.health=10;s.Step(60);s.in.health=0;s.Step(30);Check(s.out.coverage==1,"death holds the blood");
      s.in.health=100;s.Step(120);Check(s.out.visible==0,"a full-life resurrection fades it");}
     {Sim s;s.in.health=50;s.Step(60);Check(s.out.coverage==.35f,"setup: 50% life");
