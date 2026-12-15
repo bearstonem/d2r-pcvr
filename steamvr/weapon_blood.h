@@ -23,12 +23,14 @@ struct Stain {
     int saved=-1;
     bool restored=false;
 };
-inline constexpr float HitsToSaturate=120.f;
+inline constexpr float HitsToSaturate=300.f;
+// Half-hit margin accommodates rounding when restoring the saved fraction.
+inline constexpr float VisibleAt=14.5f/HitsToSaturate;
 // A shield beside the striking weapon catches some of the spray; a shield bash
 // drives its own face into the body. In hits, as Hit's share.
 inline constexpr float SpatterShare=.35f,BashShare=3.f;
-// Even a light deposit needs multiple passes. A full coating needs 32.
-inline constexpr float RubShare=1.f/32.f;
+// Eight counted strokes for light stains, ten for a full coating.
+inline constexpr float RubShare=1.f/10.f;
 inline std::atomic<bool> enabled{true},rubSound{false};
 inline std::mutex guard;
 inline std::array<Stain,16> stains{};
@@ -99,7 +101,7 @@ inline void Hit(uint64_t session,uint32_t item,uint64_t now,float share=1.f){
 inline bool Dirty(uint64_t session,uint32_t item){
     std::lock_guard lock(guard);
     if(!session||owner!=session||!item)return false;
-    for(const auto& s:stains)if(s.item==item&&s.amount>0)return true;
+    for(const auto& s:stains)if(s.item==item&&s.amount>=VisibleAt)return true;
     return false;
 }
 // Work in the weapon's moving axes, in metres. Include the whole mesh:
@@ -172,8 +174,13 @@ inline float Sample(uint64_t session,uint32_t item,uint64_t now,const math::Vec*
         // Prime with an outward and return pass before removing anything.
         if(++s.passes>=3&&now-s.began>=300&&now-s.rub>=220){
             s.rub=now;
-            if(!s.removal)s.removal=std::min(RubShare,s.amount/10.f);
-            s.amount=s.amount<=s.removal*1.001f?0.f:s.amount-s.removal;
+            // Keep the last visible specks until the final pass, then clear
+            // the hidden buildup too so the next hit starts from clean.
+            if(!s.removal){
+                const float passes=8.f+std::round(2.f*s.amount);
+                s.removal=(s.amount-VisibleAt)/passes;
+            }
+            s.amount=s.amount-VisibleAt<=s.removal*1.001f?0.f:s.amount-s.removal;
             if(stroke)*stroke=s.direction;
             rubSound.store(true,std::memory_order_relaxed);
         }

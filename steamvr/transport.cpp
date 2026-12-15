@@ -8601,8 +8601,10 @@ bool KeepDepth(ID3D12GraphicsCommandList* list,int eye) {
 std::atomic<bool> stainedWeaponVisible{false};
 bool DirtyWeapon(){
     const bool leather=leatherOn.load()&&gamestate::LeatherMenuOpen();
+    // Grabbing a bottle blocks combat globally but only stows one hand.
+    const bool bottle=interactionInput.active&&interactionOutput.BottleMask()!=0;
     if(!weaponblood::enabled.load(std::memory_order_relaxed)||InShapeForm()||
-       (!leather&&(!motionInput.active||gamestate::MenuOpen())))return false;
+       (!leather&&((!motionInput.active&&!bottle)||gamestate::MenuOpen())))return false;
     const auto gear=gamestate::MeleeEquipment();
     const auto session=gamestate::LocalPlayer();
     return weaponblood::Dirty(session,weaponblood::Item(gear,0))||weaponblood::Dirty(session,weaponblood::OffItem(gear));
@@ -8634,6 +8636,7 @@ void PaintBlades(ID3D12GraphicsCommandList* list,ID3D12Resource* src,unsigned ey
             const auto right=base-in.stage.World(in.hand[0].p),left=base-in.stage.World(in.hand[1].p);
             hand=math::Dot(left,left)<math::Dot(right,right);
         }
+        if(interactionOutput.BottleMask()&(1u<<hand))continue;
         const uint32_t item=part.offhand?weaponblood::ShieldItem(gear):weaponblood::Item(gear,hand);
         if(!weaponblood::Dirty(session,item))continue;
         const int other=hand^1;
