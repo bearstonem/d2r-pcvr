@@ -6525,6 +6525,9 @@ bool SewerInteractionLayoutReady() {
     return found;
 }
 bool GameDrawNow(uint32_t* serial);
+// Extra native grid reach for the one-cell (or empty) red portal footprints
+// (Objects.txt 60, 565, 566) against the blue town portal's 4x4 (59).
+constexpr int RedPortalExtraReach=3;
 uintptr_t NearbyEntranceInteraction() {
     if(!g_enabled.load()||!g_inWorld.load()||!g_eyeOk.load()||!FullBody()||gamestate::MenuOpen())return 0;
     // Once a game draw: the game's panels ask for Interact's target in every eye pass, several times, and nothing
@@ -6551,13 +6554,22 @@ uintptr_t NearbyEntranceInteraction() {
         [](uintptr_t local,uintptr_t tile){
             // Existing native reach AND collision line test. Do not select
             // stairs through walls, enlarge interaction reach or issue travel.
-            return reinterpret_cast<int(*)(uintptr_t,uintptr_t,int,void*)>(d2rsig::Addr(0x348650))(local,tile,0,nullptr)!=0;
+            // A red portal (object 60, Tyrael's 565/566 after Baal) has a
+            // one-cell or empty footprint, so the native grid
+            // reach with no extra range needs the hero right beside it: give
+            // it the extra reach a 4x4 blue portal's footprint has. Walls
+            // still refuse it and the game walks the hero in as for any portal.
+            uint32_t h[2]{};
+            const int extra=SafeRead(h,reinterpret_cast<const void*>(tile),sizeof h)&&
+                framevr::sewerinteraction::RedPortalClass(h[0],h[1])?RedPortalExtraReach:0;
+            return reinterpret_cast<int(*)(uintptr_t,uintptr_t,int,void*)>(d2rsig::Addr(0x348650))(local,tile,extra,nullptr)!=0;
         },true);
     static thread_local ULONGLONG reported=0;
     if(now-reported>=1000) {
         reported=now;
-        LogF("Frame entrance interaction: level=%d nearby=%u facing=%u selected=%p id=%u range=%.2f cells visited=%u tiles=%u first_class=%u",
-            level,result.warps,result.facing,reinterpret_cast<void*>(result.unit),result.id,result.distance,result.visited,result.tiles,result.firstTileClass);
+        LogF("Frame entrance interaction: level=%d nearby=%u facing=%u selected=%p id=%u range=%.2f cells visited=%u tiles=%u first_class=%u red_portals=%u%s",
+            level,result.warps,result.facing,reinterpret_cast<void*>(result.unit),result.id,result.distance,result.visited,result.tiles,result.firstTileClass,
+            result.portals,result.portal?" (red portal)":"");
     }
     if(inDraw)cached={serial,result.unit,true};
     return result.unit;

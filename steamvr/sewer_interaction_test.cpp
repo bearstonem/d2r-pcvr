@@ -68,6 +68,38 @@ int main() {
         auto object=m;const uint32_t h[]={type,57,20};object.Put(Exit,h);
         assert(!entrance(object,1,0).unit);
     }
+    // The red permanent portal (object 60: Act IV and Worldstone Chamber to
+    // Harrogath) is selected like an entrance once open (mode 2), in any area.
+    {
+        auto red=m;const uint32_t h[]={2,60,30};red.Put(Exit,h);red.Put(Exit+0x0c,2u);
+        auto found=entrance(red,1,0);
+        assert(found.unit==Exit&&found.id==30&&found.portal&&found.portals==1&&found.distance==3);
+        assert(entrance(red,1,1).unit==Exit);
+        assert(!entrance(red,-1,0).unit); // Behind the player.
+        assert(!entrance(red,1,0,false).unit); // Wall or native reach refusal.
+        assert(!Query(red).unit); // Kurast-only sewer mode keeps warp 57 only.
+        for(uint32_t mode:{0u,1u,3u}) {
+            auto closed=red;closed.Put(Exit+0x0c,mode);assert(!entrance(closed,1,0).unit);
+        }
+        auto unread=red;unread.blocks.erase(Exit+0x0c);assert(!entrance(unread,1,0).unit);
+        // Blue town portals, the Hellgate and other objects stay native.
+        for(uint32_t classId:{59u,342u,61u,563u,564u,567u,569u}) {
+            auto other=red;const uint32_t o[]={2,classId,30};other.Put(Exit,o);assert(!entrance(other,1,0).unit);
+        }
+        for(uint32_t type:{0u,1u,4u,5u}) { // Only an object 60; a warp tile 60 is a warp anyway.
+            auto other=red;const uint32_t o[]={type,60,30};other.Put(Exit,o);
+            assert(entrance(other,1,0).portal==false);
+        }
+        auto far=red;const uint32_t away[]={109,100};far.Put(ExitPath+0x10,away);assert(!entrance(far,1,0).unit);
+        // End of Destruction: Tyrael's portals after Baal are selectable while
+        // opening (1) or open (2), as Objects.txt allows.
+        for(uint32_t classId:{565u,566u}) {
+            auto baal=red;const uint32_t o[]={2,classId,31};baal.Put(Exit,o);
+            for(uint32_t mode:{1u,2u}){baal.Put(Exit+0x0c,mode);auto f=entrance(baal,1,0);assert(f.unit==Exit&&f.portal&&f.id==31);}
+            for(uint32_t mode:{0u,3u}){baal.Put(Exit+0x0c,mode);assert(!entrance(baal,1,0).unit);}
+        }
+        red.Put(Exit+0x0c,1u);assert(!entrance(red,1,0).unit); // Object 60 only once open.
+    }
     assert(!Query(m,80,-1,0).unit); // Behind the player.
     assert(!Query(m,80,0,1).unit); // Beside the player.
     assert(!Query(m,80,0,0).unit);
