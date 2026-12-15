@@ -7102,6 +7102,8 @@ void Input() {
     // Consume commands once, then use the same checked native dispatch as glyphs.
     {
         const auto at=GetTickCount64();
+        if(quickFresh&&quickSnapshot.voiceCharacter[0])
+            weaponblood::Character(interactionInput.session,quickSnapshot.voiceCharacter.data(),quickSnapshot.skillClass,quickSnapshot.voiceBank);
         if((quickFresh&&quickSnapshot.voiceCharacter[0])||!gamestate::LocalPlayer())vrsettings::SelectLootCharacter(quickFresh?quickSnapshot.voiceCharacter.data():"",
             quickFresh?quickSnapshot.skillClass:-1,quickFresh?quickSnapshot.voiceBank:0);
         if(voiceRuntime.SelectCharacter(settingsModel.voice,quickFresh?quickSnapshot.voiceCharacter.data():"",
@@ -8637,10 +8639,10 @@ void PaintBlades(ID3D12GraphicsCommandList* list,ID3D12Resource* src,unsigned ey
         const int other=hand^1;
         const auto palm=in.stage.World(in.hand[other].p);
         math::Vec point{};
-        const bool touching=motionInput.active&&!gamestate::MenuOpen()&&in.stage.known&&in.tracked[other]&&!interactionOutput.Holding(other)&&
+        const bool touching=motionInput.active&&!gamestate::MenuOpen()&&in.stage.known&&in.tracked[hand]&&in.tracked[other]&&!interactionOutput.Holding(other)&&
             weaponblood::Contact(part,unit,palm,point);
         math::Vec stroke{0,0,0};
-        const auto amount=weaponblood::Sample(session,item,now,touching?&point:nullptr,&stroke);
+        const auto amount=weaponblood::Sample(session,item,now,touching?&point:nullptr,&stroke,in.hand[hand].p,&in.hand[other].p);
         if(math::Dot(stroke,stroke)>0){
             // A counted stroke: flakes and grime off where the wiping hand is, flung on along its way
             // (the weapon's axes to the room).

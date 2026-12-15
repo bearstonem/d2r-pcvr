@@ -33,7 +33,7 @@ void PollStains(const wchar_t* path){
     for(size_t i=0;i<snapshot.size();++i){
         auto& s=snapshot[i];
         if(!s.identity)continue;
-        auto units=[](float amount){return int(amount*10000.f+.5f);};
+        auto units=[](float amount){return amount>0?std::max(1,int(amount*10000.f+.5f)):0;};
         if(s.restored&&units(s.amount)==s.saved)continue;
         const auto file=std::wstring(path)+L".blood.ini";
         const auto key=std::to_wstring(s.identity);
@@ -139,6 +139,12 @@ Result Save(const wchar_t* path,const Request& r){
     WritePrivateProfileStringW(nullptr,nullptr,nullptr,path);
     return (Changed(Load(path),r.values)&r.changed)==0?Result::Saved:Result::Failed;
 }
+}
+void FlushStains(const wchar_t* path){
+    if(!path||!*path)return;
+    PollStains(path);
+    const auto file=std::wstring(path)+L".blood.ini";
+    WritePrivateProfileStringW(nullptr,nullptr,nullptr,file.c_str());
 }
 framevr::settings::Snapshot Read(){std::lock_guard lock(mutex);return published;}
 void SetReShadeDepth(bool active){depthActive.store(active);}

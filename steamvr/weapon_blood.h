@@ -14,7 +14,10 @@ struct Stain {
     uint32_t item=0;
     float amount=0;
     uint64_t hit=0,touch=0,rub=0,seen=0;
-    math::Vec start{},last{},direction{};
+    math::Vec start{},last{},direction{},holderStart{},wiperStart{};
+    uint64_t began=0;
+    unsigned passes=0;
+    float removal=0;
     int durability=-1;
     uint64_t identity=0;
     int saved=-1;
@@ -24,11 +27,22 @@ inline constexpr float HitsToSaturate=120.f;
 // A shield beside the striking weapon catches some of the spray; a shield bash
 // drives its own face into the body. In hits, as Hit's share.
 inline constexpr float SpatterShare=.35f,BashShare=3.f;
-inline constexpr float RubShare=.0625f;   // one counted stroke takes this much off
+// Even a light deposit needs multiple passes. A full coating needs 32.
+inline constexpr float RubShare=1.f/32.f;
 inline std::atomic<bool> enabled{true},rubSound{false};
 inline std::mutex guard;
 inline std::array<Stain,16> stains{};
 inline uint64_t owner=0,sequence=0;
+inline uint64_t profileSession=0,profileHash=0;
+inline void Character(uint64_t session,const char* name,int cls,int bank){
+    if(!session||!name||!*name||cls<0||bank<=0)return;
+    uint64_t hash=14695981039346656037ull;
+    for(int i=0;i<16&&name[i];++i)hash=(hash^uint8_t(name[i]))*1099511628211ull;
+    hash=(hash^uint32_t(cls))*1099511628211ull;
+    hash=(hash^uint32_t(bank))*1099511628211ull;
+    std::lock_guard lock(guard);
+    profileSession=session;profileHash=hash;
+}
 inline uint32_t Item(const dualwield::Equipment& gear,int hand) {
     if(gear.displayed[hand])return gear.displayed[hand];
     if(hand)return 0;
@@ -59,15 +73,17 @@ inline Stain& Entry(uint64_t session,uint32_t item){
     *entry={item};
     return *entry;
 }
-inline void Condition(uint64_t session,uint32_t item,int current,int maximum,uint64_t identity=0){
-    if(!session||!item||(!identity&&maximum<=0))return;
+inline void Condition(uint64_t session,uint32_t item,int current,int maximum,uint64_t identity=0,uint64_t fingerprint=0){
+    if(!session||!item||(!identity&&!fingerprint&&maximum<=0))return;
     std::lock_guard lock(guard);
     auto& s=Entry(session,item);
+    if(!identity&&fingerprint&&profileSession==session)
+        identity=(profileHash^fingerprint)*1099511628211ull;
     if(identity&&s.identity&&identity!=s.identity)s={item};
     if(identity)s.identity=identity;
     if(maximum>0&&current>=0&&current<=maximum){
         if(current==maximum&&s.durability>=0&&s.durability<current){
-            s.amount=0;s.touch=0;s.restored=true;
+            s.amount=0;s.touch=0;s.removal=0;s.restored=true;
         }
         s.durability=current;
     }
@@ -78,7 +94,7 @@ inline void Hit(uint64_t session,uint32_t item,uint64_t now,float share=1.f){
     std::lock_guard lock(guard);
     auto* entry=&Entry(session,item);
     entry->amount=std::min(1.f,entry->amount+std::min(share,HitsToSaturate)/HitsToSaturate);
-    entry->seen=++sequence;entry->hit=now;entry->touch=0;entry->direction={};
+    entry->seen=++sequence;entry->hit=now;entry->touch=0;entry->removal=0;entry->direction={};
 }
 inline bool Dirty(uint64_t session,uint32_t item){
     std::lock_guard lock(guard);
@@ -124,26 +140,40 @@ inline bool Contact(const Surface& part,float unit,math::Vec palm,math::Vec& poi
 }
 // stroke: on a counted stroke, its way in the weapon's axes (unit length);
 // left as it was otherwise.
-inline float Sample(uint64_t session,uint32_t item,uint64_t now,const math::Vec* point,math::Vec* stroke=nullptr){
+inline float Sample(uint64_t session,uint32_t item,uint64_t now,const math::Vec* point,math::Vec* stroke=nullptr,
+                    math::Vec holder={},const math::Vec* wipingHand=nullptr){
     std::lock_guard lock(guard);
     if(!session||owner!=session||!item)return 0;
     for(auto& s:stains)if(s.item==item&&s.amount>0){
-        if(!point||now<s.hit||now-s.hit<250)return s.amount;
         using namespace math;
+        if(!point||now<s.hit||now-s.hit<350)return s.amount;
+        const Vec wiper=wipingHand?*wipingHand:*point;
         const auto jump=*point-s.last;
-        if(!s.touch||now-s.touch>180||Dot(jump,jump)>.20f*.20f){
-            s.start=*point;s.direction={};
+        auto anchor=[&]{s.start=*point;s.holderStart=holder;s.wiperStart=wiper;};
+        if(!s.touch||now-s.touch>90||Dot(jump,jump)>.14f*.14f){
+            anchor();s.direction={};s.began=now;s.passes=0;
         }
         s.last=*point;s.touch=now;
-        // Count a pass in any direction, then require a return stroke.
-        // Slide the endpoint forward until the hand actually turns back.
         const auto travel=*point-s.start;
         const float along=Dot(travel,s.direction);
-        if(along>0)s.start=*point;
-        else if(now-s.rub>=140&&Dot(travel,travel)>=.07f*.07f&&
-                (Dot(s.direction,s.direction)<.5f||along<-.03f)){
-            s.direction=Normalized(travel);s.start=*point;s.rub=now;
-            s.amount=std::max(0.f,s.amount-RubShare);
+        if(along>0){anchor();return s.amount;}
+        if(Dot(travel,travel)<.075f*.075f||(s.passes&&along>-.055f))return s.amount;
+
+        // Relative movement is symmetric. Compare both controllers in the
+        // same room frame so only the steadier item's surface is scrubbed.
+        const auto moving=wiper-s.wiperStart,held=holder-s.holderStart;
+        const float motion=Dot(moving,moving);
+        anchor();
+        if(motion<.05f*.05f||motion<1.6f*Dot(held,held)){
+            s.direction={};s.began=now;s.passes=0;
+            return s.amount;
+        }
+        s.direction=Normalized(travel);
+        // Prime with an outward and return pass before removing anything.
+        if(++s.passes>=3&&now-s.began>=300&&now-s.rub>=220){
+            s.rub=now;
+            if(!s.removal)s.removal=std::min(RubShare,s.amount/10.f);
+            s.amount=s.amount<=s.removal*1.001f?0.f:s.amount-s.removal;
             if(stroke)*stroke=s.direction;
             rubSound.store(true,std::memory_order_relaxed);
         }

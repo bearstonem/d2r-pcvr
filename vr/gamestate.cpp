@@ -835,8 +835,21 @@ void __cdecl ReadItems(const PluginContext* ctx, void* token) noexcept {
             if(prefix)shieldVariant[i]=uint32_t(prefix)|(('A'+row/26)<<8)|(('A'+row%26)<<16);
         }
         // Observe both weapon sets, including repairs made while swapped.
+        // Some items expose no saved seed. Never persist their runtime ID:
+        // it is reassigned at load. Scope the fallback to the character and
+        // the item's own equipment slot, excluding wear and stack quantity.
+        const auto seed=info.itemSeed?info.itemSeed:info.generationSeed;
+        uint64_t fingerprint=0;
+        if(!seed){
+            fingerprint=14695981039346656037ull;
+            auto mix=[&](uint32_t value){fingerprint=(fingerprint^value)*1099511628211ull;};
+            mix(info.code);mix(uint32_t(info.quality));mix(info.qualityRecordId);
+            mix(info.itemLevel);mix(info.bodyLocation);mix(info.socketCount);
+            for(auto affix:info.prefixIds)mix(affix);
+            for(auto affix:info.suffixIds)mix(affix);
+        }
         framevr::weaponblood::Condition(player,id[i],info.durability,info.maximumDurability,
-            info.itemSeed ? (uint64_t(info.itemSeed)<<32)|info.code : 0);
+            seed ? (uint64_t(seed)<<32)|info.code : 0,fingerprint);
         if(i<2)g_etherealId[i].store((info.stateFlags&Items::ItemStateEthereal)?id[i]:0);
         if (i < 2) { code[i] = CodeText(info.code); ownLoc[i] = info.bodyLocation; }
         else other[i - 2] = CodeText(info.code);
