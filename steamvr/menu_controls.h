@@ -59,21 +59,45 @@ struct LaserClick {
     bool Right() const{return held&&context;}
 };
 
+// NPC choices: an A pressed while the laser leads (and points at the dialog) is
+// the laser's own click on the choice under it, held for as long as A is held.
+// Navigation stays with the laser, so A confirms and the ray keeps working. An A
+// already held when this starts (or carried over a reset) must be released first.
+class ConfirmClick {
+    bool held=false,was=true;
+public:
+    void Reset(){held=false;was=true;}
+    bool Held() const{return held;}
+    bool Step(bool laserOnChoices,bool a) {
+        if(!a)held=false;
+        else if(!was&&laserOnChoices)held=true;
+        was=a;
+        return held;
+    }
+};
+
 // Sticks/face buttons select native navigation. A deliberate change in aim
 // returns to the laser after native controls are released. Tracking jitter
 // cannot steal focus; a drag keeps its pointer even outside the canvas.
 // A or X started from laser aim temporarily owns input, retaining the visible ray
 // and restoring laser control on release without requiring hand movement.
 class Navigation {
-    bool native=false,anchor=false,confirmHold=false;
+    bool native=false,anchor=false,confirmHold=false,preferred=false,initialAim=false;
     float u=0,v=0;
     ReleaseGate nativeGate;
 public:
-    void Reset(){native=anchor=confirmHold=false;nativeGate.Suspend();}
+    void Reset(){native=anchor=confirmHold=preferred=initialAim=false;nativeGate.Suspend();}
     bool Native() const{return native;}
     bool LaserVisible() const{return !native||confirmHold;}
-    Pad Step(bool active,Pad p,bool hit,float x,float y,bool dragging) {
+    Pad Step(bool active,Pad p,bool hit,float x,float y,bool dragging,bool preferController=false) {
         if(!active){Reset();return {};}
+        // NPC choices already highlight an initial controller selection. Do not
+        // replace it with a synthetic mouse hover before the first A press.
+        if(preferController&&!preferred) {
+            native=true;confirmHold=false;anchor=false;initialAim=true;nativeGate.Suspend();
+        }
+        preferred=preferController;
+        if(initialAim&&hit){anchor=true;u=x;v=y;initialAim=false;}
         const bool intent=(p.buttons&~(LeftBumper|RightBumper))||Tilted(p.lx,p.ly)||Tilted(p.rx,p.ry);
         const bool confirmOnly=(p.buttons&(A|X))&&!(p.buttons&~(A|X|LeftBumper|RightBumper))&&
             !Tilted(p.lx,p.ly)&&!Tilted(p.rx,p.ry);
