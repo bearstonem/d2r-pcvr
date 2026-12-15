@@ -29,6 +29,7 @@
 #endif
 #include "pcvr_mod_layout.h"
 #include "../steamvr/profile.h"
+#include "../steamvr/setup_generation.h"
 #include "../steamvr/resource_descriptions.h"
 #include "../steamvr/vr_settings.h"
 #include "../steamvr/biome_list.h"
@@ -46,14 +47,17 @@
 #include "../steamvr/arm_pointing.h"
 #include "../steamvr/aim_reach.h"
 #include "../steamvr/grip_aim.h"
+#include "../steamvr/grip_surface_readback.h"
 #include "../steamvr/gaze_aim.h"
 #include "../steamvr/torch_light.h"
 #include "../steamvr/light_radius.h"
 #include "../steamvr/effect_passes.h"
 #include "../steamvr/elemental_hands.h"
 #include "../steamvr/leather_menu.h"
+#include "../steamvr/identify_cursor.h"
 #include "../steamvr/head_shadow.h"
 #include "../steamvr/head_skip.h"
+#include "../steamvr/gpu_crash_report.h"   // [debug] gpu_crash_report: D3D12 DRED, what the GPU was doing when it was lost
 #include "../steamvr/whirl_steer.h"   // Whirlwind aimed along the walk stick; walkdir::OnGround for the walk too
 #include <tlhelp32.h>
 #include <intrin.h>
@@ -118,10 +122,13 @@ namespace hud { void SetWorkspaceBand(float top, float bottom); void SetBoardCle
 namespace gamecmd { void Init(const D2RL::PluginContext* ctx); void Tick(); }   // the game's key commands from BodyWalk (gamecmd.cpp)
 namespace spatialaudio { void SetLogger(void (*log)(const char*)); void SetViewYaw(float (*yaw)()); void Configure(bool headFollow, bool listenerTurn, float forwardSign, float depthScale); void Poll(); }   // head-relative sound (spatial_audio.cpp)
 namespace worldsound { void SetLogger(void (*log)(const char*)); void Init(const D2RL::PluginContext* ctx, bool soundLog, float echo, bool headset); void Poll(); }   // the game's reverb raised, sounds counted by channel (world_sound.cpp)
+namespace gamestate { bool StashButtonsShown(); }   // the stash panel is up (stash_buttons.h); the affinity sweep waits for it
+#include "collection_store.h"
 namespace nativeui { uint32_t DesktopPoseUnit(uint64_t session); }
 namespace gamestate { bool ToggleMenus(); }
 namespace gamestate { uint32_t MenuEpoch(); }
 namespace gamestate { void Init(const D2RL::PluginContext* ctx); void Tick(); uint32_t WeaponClass(); uint32_t WeaponSet(); uint32_t WeaponType(); uint32_t HandsHeld(); uint32_t TwoHanded(); uint32_t WeaponHand(); uint32_t HandsKey(); bool MenuOpen(); int ObjectLight(uint32_t txt, uint32_t mode, float rgb[3]); uint64_t LocalPlayer(); void SetViewMode(uint32_t mode); bool AutoMapOpen(); bool SetAutoMap(bool open); void PollPlate(); bool PlateRect(int32_t out[4]); }
+namespace gamestate { void KeepNpcBoxOnCanvas(); }   // d2rcam::SetBeforePanels
 namespace gamestate {bool LeftShield();}
 #ifdef D2RVR_NATIVE_OPENXR
 #include "dual_wield.h"
@@ -146,6 +153,7 @@ namespace gamestate {bool RunOnUi(D2RL::Threads::Callback callback);}
 #include "depth_barrier_compare.h"
 #endif
 #include "light_bounds.h"
+#include "ground_stencil.h"
 #include "game_device_only.h"
 #include "menu_controls.h"
 #include "xinput_rumble.h"
@@ -175,6 +183,11 @@ namespace gamestate {bool RunOnUi(D2RL::Threads::Callback callback);}
 #include "../steamvr/client_attack_timing.h"
 
 #include "monster_immunity.h"
+#include "death_camera.h"
+#include "journal_ui.h"
+#include "collection_scan.h"
+#include "collection_tab.h"
+#include "collection_tooltip_provider.h"
 #include "monster_position_signatures.h"
 #include "../steamvr/monster_position.h"
 
@@ -280,6 +293,7 @@ struct Settings {
     std::atomic<float> modelRadius{framevr::settings::Definitions[framevr::settings::ObjectDistance].defaultValue};
     std::atomic<float> bigRadius{framevr::settings::Definitions[framevr::settings::BigObjectDistance].defaultValue};
     std::atomic<bool>  roomStitch{true};    // [render] room_stitch: rooms built to meet the way toward the hero (roomstitchvr)
+    std::atomic<bool>  roomPieces{true};    // [render] room_stitch_pieces: every room of a premade piece at the piece's height (roomstitchvr::Preset)
     std::atomic<int>   hudMap{0};           // [hud] map: 0 in the picture, 1 out of it, into its own texture
     // Per view since the Home page (2026-10-05): [hud_top], [hud_third], [hud_floor], [hud_inside]
     // - the Interface tab of each view - falling back to [hud] where unset.
@@ -392,6 +406,15 @@ struct Settings {
     std::atomic<bool>  campfirePointerFit{true}; // [campfire] pointer_fit: the scene's picture fitted in the window (CampfirePointer)
     std::atomic<bool>  campfireMenuBoard{true}; // [campfire] menu_board: the menu's lower strip as a board in the scene, not over the eyes
     std::atomic<float> campfireMenuWidth{1.1f}, campfireMenuDistance{1.0f}, campfireMenuDrop{0.9f};   // [campfire] menu_width, menu_distance, menu_drop (metres)
+    std::atomic<float> stashScale{2.0f};   // [interaction] stash_scale: the stash window's own scale (isolated to it)
+    std::atomic<float> stashDrop{0.0f};    // [interaction] stash_drop: extra metres to lower the stash window
+    std::atomic<float> stashDistance{0.25f}; // [interaction] stash_distance: extra metres to push the stash away
+    std::atomic<bool> uiShotGrips{false};     // [dev] ui_shot_grips
+    std::atomic<bool> collectionLog{false};   // [dev] collection_log
+    std::atomic<bool> tooltipHole{true};      // [collection] tooltip_hole
+    std::atomic<bool> collectionGameTooltips{false};   // [collection] game_tooltips
+    std::atomic<bool> collectionInUi{true};   // [collection] in_ui: the Collection page drawn into the game's UI image
+    std::atomic<bool> stashWorld{false};    // [interaction] stash_world: keep the world behind the stash (experimental)
     std::atomic<bool>  campfireCaption{true};   // [campfire] caption: the picked hero's class and words on a board over the heroes
     std::atomic<float> campfireCaptionRect[4]{{0.25f},{0.0f},{0.75f},{0.33f}};   // [campfire] caption_left/top/right/bottom: shares of the menu band
     std::atomic<float> campfireCaptionWidth{3.0f}, campfireCaptionDistance{6.5f}, campfireCaptionRise{2.0f};   // [campfire] caption_width/distance/rise (metres)
@@ -410,7 +433,7 @@ struct Settings {
     std::atomic<float> campfireSnowChance{0.3f}, campfireSnowDensity{0.25f};
     std::atomic<float> campfireSnowTurn{40.0f};   // snow_turn: after this many seconds in the scene the snow begins or ends (0: never)
     std::atomic<bool>  campfirePano{false};      // [campfire] panorama: one picture round the scene (pano_file), in the void
-    std::atomic<float> campfirePanoYaw{0.0f}, campfirePanoLow{-90.0f}, campfirePanoHigh{90.0f}, campfirePanoBright{1.0f};   // [campfire] pano_yaw/low/high/brightness
+    std::atomic<float> campfirePanoYaw{0.0f}, campfirePanoLow{-60.0f}, campfirePanoHigh{90.0f}, campfirePanoBright{1.0f};   // [campfire] pano_yaw/low/high/brightness
     std::atomic<float> campfireMenuTop{0.78f};  // [campfire] menu_top: where the strip begins, a share of the game's menu band from its top
     std::atomic<float> campfirePickDist{22.0f};// [campfire] pick_distance: how far along the hand's ray the pointer is put, world units
     // [frontend] enabled: the main menu's act scenes (character select, biome act*_frontend_biome; one preset,
@@ -1192,7 +1215,11 @@ void LoadSettings() {
     framevr::profile::ConfigureGpu(IniB(L"debug",L"profile_gpu",true));
     framevr::profile::ConfigureHooks(IniB(L"debug",L"profile_hooks",true));
     framevr::ConfigureDeferredWait(IniB(L"render",L"defer_gpu_wait",false));
+    framevr::ConfigureSlowFrameLog(IniB(L"debug",L"log_slow_frames",false));   // VR Settings > Graphics > Diagnostics
+    // What the next start reads (as gpucrash::Enable reads it below), for Diagnostics' "logging after a restart".
+    framevr::gpucrash::NoteSetting(GetPrivateProfileIntW(L"debug",L"gpu_crash_report",0,g_iniPath)!=0);
     framevr::ConfigureSymmetricProjection(IniB(L"render",L"symmetric_projection",true));
+    framevr::ConfigureSteadyPlaces(IniB(L"render",L"steady_places",true));
     framevr::ConfigureFrameGeneration(IniF(L"render",L"frame_generation",0),IniF(L"render",L"frame_generation_preset",1),IniF(L"render",L"frame_generation_scale",2));
     // A trial, off unless set (steamvr/late_wait.h): with frame generation making frames on SteamVR, the pair's xrWaitFrame after its first eye's draw.
     framevr::ConfigureFrameGenerationLateWait(IniB(L"render",L"frame_generation_late_wait",true));
@@ -1314,6 +1341,7 @@ void LoadSettings() {
     // Parry at hit: the stagger waits for the blow to land on the shield (1),
     // or fires the moment the downstroke swing is made (0, cuts the blow off).
     melee::ConfigureParryAtHit(IniB(L"gameplay",L"parry_at_hit",true));
+    // Directional hit indicator (hit_indicator.h): an arrow toward a monster that hits you from the side or behind.
     // Guard strain light: % of the guard each block strains, lowered reset time,
     // % of the view left clear at full swell, the broken guard's breathing period,
     // the width of the shadow's inner blend (% of the visor radius) and opacity (% peak;
@@ -1388,6 +1416,7 @@ void LoadSettings() {
     // ordinary_mob_bars (1 All, 0 Bosses and elites). Read as saved, never rewritten.
     d2rcam::SetMonsterNames(int(d2rcam::monsterbars::FromIni(IniF(L"hud",L"monster_names",-1),IniF(L"hud",L"ordinary_mob_bars",-1))));
     d2rcam::SetMonsterDrawOrder(IniB(L"hud",L"monster_draw_order",true));
+    d2rcam::SetBeforePanels(&gamestate::KeepNpcBoxOnCanvas);   // the Talk / Trade box whole on the canvas, every frame
     // Remote debugging can request the same one-shot capture without stealing
     // keyboard focus from SteamVR. Change the positive counter while running.
     static bool captureInitialized=false;
@@ -1470,6 +1499,10 @@ void LoadSettings() {
     g_set.rings.store(std::clamp((int)IniF(L"render", L"rings", framevr::settings::Definitions[framevr::settings::DrawDistance].defaultValue), 1, 8));
     g_set.modelRadius.store(std::clamp(IniF(L"render", L"model_radius", framevr::settings::Definitions[framevr::settings::ObjectDistance].defaultValue), 10.0f, 10000.0f));
     g_set.roomStitch.store(IniB(L"render", L"room_stitch", true));
+    g_set.roomPieces.store(IniB(L"render", L"room_stitch_pieces", true));
+#ifdef D2RVR_NATIVE_OPENXR
+    framevr::groundstencil::SetEnabled(IniB(L"render", L"ground_hides_units", true));   // the ground hides units behind it (ground_stencil.h)
+#endif
     g_set.bigRadius.store(farobjects::Normalize(IniF(L"render", L"big_radius", framevr::settings::Definitions[framevr::settings::BigObjectDistance].defaultValue)));
     g_set.mouseLook.store(IniB(L"input", L"mouse_look", false));
     g_set.hudHide.store(std::clamp((int)IniF(L"hud", L"hide", 0.0f), 0, 2));
@@ -1626,6 +1659,12 @@ void LoadSettings() {
         patches.cullOnce = IniB(L"game_patches", L"cull_once", true);
         patches.presentOnce = IniB(L"game_patches", L"present_once", false);   // off: to be measured (PERFORMANCE.md "One present a pair")
         patches.effectListenerGuard = IniB(L"game_patches", L"effect_listener_guard", true);   // a crash guard, not a render change (game_patches.h)
+        patches.uploadPoolKeep = IniB(L"game_patches", L"upload_pool_keep", true);   // particle upload pages kept through fights (PERFORMANCE.md)
+        patches.uploadPoolAhead = IniB(L"game_patches", L"upload_pool_ahead", true);   // ... and made ahead, one an advance
+        patches.paletteOnce = IniB(L"game_patches", L"palette_once", true);   // the second eye takes the first's bone blocks (PERFORMANCE.md)
+        patches.particleMeshGuard = IniB(L"game_patches", L"particle_mesh_guard", true);   // a crash guard (game_patches.h)
+        patches.popcornSimOnce = IniB(L"game_patches", L"popcorn_sim_once", true);         // the particle simulation once a pair
+        patches.popcornUpdateOnce = IniB(L"game_patches", L"popcorn_update_once", true);   // ... and its update from the entities
         gamepatches::Configure(patches);
     }
     g_set.gameHeightFog.store(IniB(L"render", L"game_height_fog", false));
@@ -1725,6 +1764,15 @@ void LoadSettings() {
         g_set.campfireMenuWidth.store(std::clamp(IniF(L"campfire", L"menu_width", 1.1f), 0.3f, 3.0f));
         g_set.campfireMenuDistance.store(std::clamp(IniF(L"campfire", L"menu_distance", 1.0f), 0.4f, 3.0f));
         g_set.campfireMenuDrop.store(std::clamp(IniF(L"campfire", L"menu_drop", 0.9f), -0.5f, 1.5f));
+        g_set.stashScale.store(std::clamp(IniF(L"interactions", L"stash_scale", 2.0f), 0.5f, 4.0f));
+        g_set.stashDrop.store(std::clamp(IniF(L"interactions", L"stash_drop", 0.0f), -1.5f, 1.5f));
+        g_set.stashDistance.store(std::clamp(IniF(L"interactions", L"stash_distance", 0.25f), -0.5f, 1.5f));
+        g_set.stashWorld.store(IniB(L"interactions", L"stash_world", false));
+        g_set.collectionInUi.store(IniB(L"collection", L"in_ui", true));   // the page drawn into the game's UI image (variant B)
+        g_set.uiShotGrips.store(IniB(L"dev", L"ui_shot_grips", false));     // both grips: a UI shot (developer's tool)
+        g_set.collectionLog.store(IniB(L"dev", L"collection_log", false));  // the stash's timed diagnostic lines
+        g_set.tooltipHole.store(IniB(L"collection", L"tooltip_hole", true)); // the game's tooltip shows through the page
+        g_set.collectionGameTooltips.store(IniB(L"collection", L"game_tooltips", false));   // 0: the game's tooltips held back over the page
         g_set.campfireMenuTop.store(std::clamp(IniF(L"campfire", L"menu_top", 0.78f), 0.0f, 0.98f));
         {   // [frontend]
             const bool front = IniB(L"frontend", L"scene", true);   // the menu in 3D: on by default (2026-11-17)
@@ -1853,12 +1901,13 @@ void LoadSettings() {
         g_set.campfireLogsRadius.store(std::clamp(IniF(L"campfire", L"fire_logs_radius", 0.0f), 0.0f, 10.0f));
         g_set.campfireLogsHeight.store(std::clamp(IniF(L"campfire", L"fire_logs_height", 1.5f), 0.0f, 10.0f));
         g_set.campfirePanoYaw.store(std::clamp(IniF(L"campfire", L"pano_yaw", 0.0f), -360.0f, 360.0f));
-        {   // The campfire's panorama from photographs (#568) lies -90..90; the earlier template shipped -60 / 120 for the
-            // old picture, and an update keeps a player's saved ini - so exactly that old pair is read as the new one,
-            // and every updated install shows the panorama at its height with no setting to change. Any other pair is
-            // the player's own and is kept.
-            float low = IniF(L"campfire", L"pano_low", -90.0f), high = IniF(L"campfire", L"pano_high", 90.0f);
-            if (low == -60.0f && high == 120.0f) { low = -90.0f; high = 90.0f; }
+        {   // The campfire's panorama: its peaks stand round the picture's middle row, which -60 / 90 lifts to about
+            // 15 degrees over the horizon, over the scene's walls (owner 2026-11-23: at -90 / 90, the 1.0 template,
+            // they sank behind the walls, only one peak left in sight). Both pairs an earlier template shipped
+            // (-60 / 120, its 120 clamped to 90 anyway, and -90 / 90) are read as this one, so an update kept with a
+            // player's saved ini shows it right with nothing to set; any other pair is the player's own and is kept.
+            float low = IniF(L"campfire", L"pano_low", -60.0f), high = IniF(L"campfire", L"pano_high", 90.0f);
+            if ((low == -60.0f && high == 120.0f) || (low == -90.0f && high == 90.0f)) { low = -60.0f; high = 90.0f; }
             g_set.campfirePanoLow.store(std::clamp(low, -90.0f, 89.0f));
             g_set.campfirePanoHigh.store(std::clamp(high, -89.0f, 90.0f));
         }
@@ -1881,7 +1930,7 @@ void LoadSettings() {
         gamestate::SetCinemaEnabled(IniB(L"cinema", L"enabled", true));
 #ifdef D2RVR_NATIVE_OPENXR
         const auto screen = framevr::cinema::Clamped(IniF(L"cinema", L"distance", 5.0f), IniF(L"cinema", L"width", 6.0f));
-        framevr::SetCinemaScreen(screen.distance, screen.width);
+        framevr::SetCinemaScreen(screen.distance, screen.width, IniB(L"cinema", L"curved", true));
 #endif
     }
     g_set.skyHidePanels.store(IniB(L"sky", L"hide_with_panels", true));
@@ -3484,6 +3533,7 @@ bool VrView(const d2rcam::WorldView& in, float out[16]) {
     return ours;
 }
 void AlignAreaEntry(float cameraHeading);
+namespace fx {float DeathCameraCeiling(float floor,float standing,float upm);}
 bool VrViewInner(const d2rcam::WorldView& in, float out[16]) {
     AcquireSRWLockExclusive(&g_lookLock);
     memcpy(g_lookAt, in.lookAt, sizeof g_lookAt);
@@ -3496,7 +3546,7 @@ bool VrViewInner(const d2rcam::WorldView& in, float out[16]) {
     if (g_campfire.load()) return CampfireView(in, out);
     if(gamestate::MenuOpen()&&!framevr::SpatialMenu())return false; // ordinary flat UI panel
 #endif
-    if (TopStereoOn()) return TopStereoView(in, out);
+    if (TopStereoOn()&&!gamestate::DeathMenuOpen()) return TopStereoView(in, out);
     if (!g_enabled.load() || !in.lookAtValid) return false;
     const float* G = in.gameView;   // row-major, v * M: column i is the game camera's axis i in the world
     const float* L = in.lookAt;
@@ -3563,7 +3613,7 @@ bool VrViewInner(const d2rcam::WorldView& in, float out[16]) {
     float view[16];
     d2rcam::m4::LookTo(eye, fwd, up, view);
 #ifdef D2RVR_NATIVE_OPENXR
-    const bool nativeFirst = !ThirdPerson() && !Overhead() && framevr::Active();
+    const bool nativeFirst = ((!ThirdPerson() && !Overhead())||gamestate::DeathMenuOpen()) && framevr::Active();
     if (nativeFirst) {
         const V3 gf = {-G[2], -G[6], -G[10]};
         const float mapNorth = atan2f(-gf.x, -gf.z);
@@ -3573,14 +3623,21 @@ bool VrViewInner(const d2rcam::WorldView& in, float out[16]) {
         float center[16];
         // The world's scale is the standing one in mid-air (ScaleHeight, no JumpLift): taken with the jump, Leap's
         // ~10-unit arc more than doubled it - the eyes' gap and the head's offset in the room with it.
-        framevr::View(center, A, ViewHeight() + JumpLift(rise), UserEyeHeightM(), baseHeading, recenter, -1, mapNorth, ScaleHeight());
+        const bool death=gamestate::DeathMenuOpen();
+        const float upm=std::max(1.f,ScaleHeight())/UserEyeHeightM();
+        const float roof=death?fx::DeathCameraCeiling(L[1],ViewHeight(),upm):0;
+        const auto build=[&](float* matrix,int e) {
+            if(death&&framevr::DeathView(matrix,L,ViewHeight(),upm,baseHeading-recenter,roof,e))return;
+            framevr::View(matrix,A,ViewHeight()+JumpLift(rise),UserEyeHeightM(),baseHeading,recenter,e,mapNorth,ScaleHeight());
+        };
+        build(center,-1);
         eye = {-center[12]*center[0]-center[13]*center[1]-center[14]*center[2],
                -center[12]*center[4]-center[13]*center[5]-center[14]*center[6],
                -center[12]*center[8]-center[13]*center[9]-center[14]*center[10]};
         hang = eye;
         const float centerPosition[3]={eye.x,eye.y,eye.z};
         billboards::SetCenter(centerPosition);
-        framevr::View(view, A, ViewHeight() + JumpLift(rise), UserEyeHeightM(), baseHeading, recenter, g_eye.load(), mapNorth, ScaleHeight());
+        build(view,g_eye.load());
         if ((g_eye.load() & 1) == 0) stereoreplay::SetLeftView(view, framevr::ReplayShift());   // the replay's right eye: this one moved along its x
         fwd = {-center[2], -center[6], -center[10]};
         const float horizontal = std::hypot(fwd.x, fwd.z);
@@ -5339,6 +5396,17 @@ bool TeleportGripPoint(float playerX,float playerY,float& x,float& y) {
     }
     o[1]+=scale*origin[1];d[1]+=direction[1];
     AcquireSRWLockShared(&g_lookLock);memcpy(L,g_lookAt,sizeof L);ReleaseSRWLockShared(&g_lookLock);
+    const float len=std::sqrt(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]);
+    if(!std::isfinite(len)||len<.001f)return false;
+    const framevr::gripsurface::Ray ray{{o[0],o[1],o[2]},{d[0]/len,d[1]/len,d[2]/len},gamestate::LocalPlayer(),GetTickCount64(),hand};
+    framevr::gripsurface::Request(ray);
+    framevr::math::Vec hit;
+    if(framevr::gripsurface::Point(ray,hit)){
+        const auto grid=framevr::coordinates::GridPlane(hit);
+        x=grid.x*.5f;y=grid.z*.5f;
+        if(framevr::aimreach::Within(x-playerX,y-playerY)&&std::hypot(x-playerX,y-playerY)>=framevr::spellaim::GroundMinDistance)
+            return ga::Cell(x,y);
+    }
     float dx=0,dy=0;
     if(!ga::Delta({o[0],o[1],o[2]},{d[0],d[1],d[2]},L[1],playerX,playerY,dx,dy))return false;
     x=playerX+dx;y=playerY+dy;return ga::Cell(x,y);
@@ -5504,7 +5572,7 @@ void AlignAreaEntry(float cameraHeading) {
     LogF("Frame area entry: first destination view level=%d entrance=%p warp=%u player=%.3f,%.3f tile=%.0f,%.0f distance=%.2f facing=%.1f turn=%.1f",level,reinterpret_cast<void*>(tile),warp,px,py,tx,ty,best,heading,delta);
 }
 
-uintptr_t NearbySewerInteraction();
+uintptr_t NearbyEntranceInteraction();
 namespace lootaimvr { uintptr_t Selected(); bool PickInReach(); bool IsItem(uintptr_t unit); }
 // 0x18DDE0 (controller manager, skill) is the controller's own target for a
 // skill. A on an item casts Interact (357: the A press at 0x14A6F7 swaps it in
@@ -5527,9 +5595,17 @@ uintptr_t HookSpellControllerTarget(uintptr_t manager,int id) {
     if(id==370&&!lootaimvr::IsItem(target))return 0; // cube pickup never opens doors or talks
     // Interact's common query feeds BOTH the native prompt and its action.
     // Other skills and every target already selected by the game keep priority.
-    return !target&&id==kInteractSkill?NearbySewerInteraction():target;
+    return !target&&id==kInteractSkill?NearbyEntranceInteraction():target;
 }
 uintptr_t HookSpellHoverTarget(int player) {
+    if(g_enabled.load()&&gamestate::DeathMenuOpen()) {
+        const auto now=GetTickCount64(),following=deathcamera::followingAt.load();
+        if(following&&now>=following&&now-following<=250) {
+            const auto killer=deathcamera::Latest(now);
+            if(killer.id!=UINT32_MAX)
+                if(const auto unit=worldobj::ClientMonster(killer.id)){d2rcam::SetDeathPlateUnit(unit);return unit;}   // its plate over it in each eye
+        }
+    }
     if(g_spellCast.directed&&uintptr_t(_ReturnAddress())==d2rsig::Addr(spellaimabi::HoverCallRva+5))return 0;
     // Only just after a hand-off: no transport lock on every hover query (#159 review).
     if(g_unitSkill.load()>=0&&GetTickCount64()-g_unitAt.load()<=500)
@@ -6476,11 +6552,25 @@ bool SewerInteractionLayoutReady() {
     else if(!told.exchange(true))Log("Frame sewer interaction: layout unavailable; keeping native selection");
     return found;
 }
-uintptr_t NearbySewerInteraction() {
+bool GameDrawNow(uint32_t* serial);
+// Extra native grid reach for the one-cell (or empty) red portal footprints
+// (Objects.txt 60, 565, 566) against the blue town portal's 4x4 (59).
+constexpr int RedPortalExtraReach=3;
+uintptr_t NearbyEntranceInteraction() {
     if(!g_enabled.load()||!g_inWorld.load()||!g_eyeOk.load()||!FullBody()||gamestate::MenuOpen())return 0;
+    // Once a game draw: the game's panels ask for Interact's target in every eye pass, several times, and nothing
+    // the search looks at changes inside one game frame. Each search walks the hero's rooms with a guarded read per
+    // field (up to 417 cells; about 1 ms a pair in a busy fight, December 3). A query outside a game draw - the
+    // cast of an A press - searches afresh.
+    struct Cached {uint32_t serial=0;uintptr_t unit=0;bool valid=false;};
+    static thread_local Cached cached;
+    uint32_t serial=0;
+    const bool inDraw=GameDrawNow(&serial);
+    if(inDraw&&cached.valid&&cached.serial==serial)return cached.unit;
+    cached.valid=false;
     const auto now=GetTickCount64(),session=gamestate::LocalPlayer();
     const int level=interactionstate::CurrentLevel(session,now);
-    if(level!=80&&level!=81)return 0;
+    if(level<=0)return 0;
     uintptr_t player=0;if(!combat::LocalPlayerUnit(player)||!SewerInteractionLayoutReady())return 0;
     float fx=0,fy=0;
     AcquireSRWLockShared(&g_skyLock);
@@ -6492,14 +6582,24 @@ uintptr_t NearbySewerInteraction() {
         [](uintptr_t local,uintptr_t tile){
             // Existing native reach AND collision line test. Do not select
             // stairs through walls, enlarge interaction reach or issue travel.
-            return reinterpret_cast<int(*)(uintptr_t,uintptr_t,int,void*)>(d2rsig::Addr(0x348650))(local,tile,0,nullptr)!=0;
-        });
+            // A red portal (object 60, Tyrael's 565/566 after Baal) has a
+            // one-cell or empty footprint, so the native grid
+            // reach with no extra range needs the hero right beside it: give
+            // it the extra reach a 4x4 blue portal's footprint has. Walls
+            // still refuse it and the game walks the hero in as for any portal.
+            uint32_t h[2]{};
+            const int extra=SafeRead(h,reinterpret_cast<const void*>(tile),sizeof h)&&
+                framevr::sewerinteraction::RedPortalClass(h[0],h[1])?RedPortalExtraReach:0;
+            return reinterpret_cast<int(*)(uintptr_t,uintptr_t,int,void*)>(d2rsig::Addr(0x348650))(local,tile,extra,nullptr)!=0;
+        },true);
     static thread_local ULONGLONG reported=0;
     if(now-reported>=1000) {
         reported=now;
-        LogF("Frame sewer interaction: level=%d nearby=%u facing=%u selected=%p id=%u range=%.2f cells visited=%u tiles=%u first_class=%u",
-            level,result.warps,result.facing,reinterpret_cast<void*>(result.unit),result.id,result.distance,result.visited,result.tiles,result.firstTileClass);
+        LogF("Frame entrance interaction: level=%d nearby=%u facing=%u selected=%p id=%u range=%.2f cells visited=%u tiles=%u first_class=%u red_portals=%u%s",
+            level,result.warps,result.facing,reinterpret_cast<void*>(result.unit),result.id,result.distance,result.visited,result.tiles,result.firstTileClass,
+            result.portals,result.portal?" (red portal)":"");
     }
+    if(inDraw)cached={serial,result.unit,true};
     return result.unit;
 }
 void UpdateSewerPrompt(uintptr_t target) {
@@ -6515,6 +6615,16 @@ void UpdateSewerPrompt(uintptr_t target) {
             prompt={session,now,level,h[2],float(xy[0]),float(xy[1])};
     }
     framevr::PublishSewerPrompt(prompt);
+}
+// The NPC A is offered (unit type 1, which as an interact target is an NPC; TalkHoldA): its path
+// position, for the menu of the conversation it opens (npc_menu_clearance.h). Another target, or
+// none, leaves the last NPC in place: the conversation opens after A lands on it.
+void UpdateNpcTarget(uintptr_t target) {
+    uint32_t h[3]{};uintptr_t path=0;uint16_t p[4]{};
+    if(!target||!SafeRead(h,reinterpret_cast<const void*>(target),sizeof h)||h[0]!=1)return;
+    if(!SafeRead(&path,reinterpret_cast<const void*>(target+0x38),sizeof path)||path<0x10000||path>UINTPTR_MAX-sizeof p||
+       !SafeRead(p,reinterpret_cast<const void*>(path),sizeof p))return;
+    framevr::PublishNpcTarget({gamestate::LocalPlayer(),GetTickCount64(),h[2],p[1]+p[0]/65536.f,p[3]+p[2]/65536.f});
 }
 #endif
 
@@ -6549,6 +6659,7 @@ uintptr_t HookInteractTarget(uintptr_t mgr, uint32_t player) {
     g_interactTargetAt.store(GetTickCount64());
 #ifdef D2RVR_NATIVE_OPENXR
     UpdateSewerPrompt(t);
+    UpdateNpcTarget(t);
 #endif
 #if defined(D2RVR_DEV_TOOLS) && defined(D2RVR_NATIVE_OPENXR)
     // Read-only trace while inspecting an entrance in isolated DEV mode.
@@ -6849,7 +6960,7 @@ void InstallStickHook() {
 }
 
 // 0xFE3B0(unit, type, x, y, flags) - the game's click on the map (move_recon.md
-// §5): type 0/1 the left button pressed/held, 3/4 the right; the 5th argument
+// Â§5): type 0/1 the left button pressed/held, 3/4 the right; the 5th argument
 // is 0x8AFD0's word, its low byte "Stand Still" (-> 0x20, attack in place),
 // the high byte Run. Inside, the target is 0xF1900(0x9A820(unit)) - the unit
 // under the pointer, null on bare ground - and a click with no target and no
@@ -6972,19 +7083,30 @@ void __cdecl Click(const D2RL::PluginContext*, void*) noexcept {
     if (!post || g_mapClick.load() != 1 || !OrigMapClick || !g_inWorld.load()) return;
     const auto kind = sw::Kind((post >> 40) & 0xFF);
     const bool held = ((post >> 32) & 1) != 0;
-    const int x = int((post >> 16) & 0xFFFF), y = int(post & 0xFFFF);
-    // A walk only under the held menu; a stop also just after it closed (let go as it shut).
-    if (kind == sw::Kind::Walk && (!gamestate::MenuOpen() || !framevr::LeatherMenuWorld())) return;
+    int x = int((post >> 16) & 0xFFFF), y = int(post & 0xFFFF);
+    // A queued walk must not arrive after release; a queued stop must not
+    // cancel a new push. Read current input on the dispatching thread.
+    BWPadMirror pad{};
+    const bool pushed=PadMirrorRead(&pad)&&
+        float(pad.thumb_lx)*pad.thumb_lx+float(pad.thumb_ly)*pad.thumb_ly>10349.f*10349.f;
+    if(!sw::Dispatch(kind,g_enabled.load()&&g_inWorld.load(),
+                    gamestate::MenuOpen()&&framevr::LeatherMenuWorld(),pushed))return;
     uintptr_t hero = 0;
     if (!combat::LocalPlayerUnit(hero) || !hero) return;
     const int idx = ((ClientIndexFn)d2rsig::Addr(RVA_CLIENT_INDEX))(reinterpret_cast<void*>(hero));
     if (idx < 0 || idx >= 8) return;
-    if (((HoverUnitFn)d2rsig::Addr(RVA_HOVER_UNIT))(idx)) {   // a unit there: no attack, no talk
+    if (kind == sw::Kind::Walk && ((HoverUnitFn)d2rsig::Addr(RVA_HOVER_UNIT))(idx)) {   // no attack, no talk; never suppress release
         if (g_refused.fetch_add(1) == 0)
             LogF("vrcam: walking with the tabbed menu on the leather: a unit is under the game's pointer - no %s click", kind == sw::Kind::Stop ? "stop" : "walk");
         return;
     }
-    OrigMapClick(reinterpret_cast<void*>(hero), held ? 1 : 0, x, y, 0x100);   // high byte: run
+    if(kind==sw::Kind::Stop) {
+        // Same command as native controller release, using the current position
+        // rather than the position when this UI callback was queued.
+        float px=0,py=0;
+        if(!SpellPlayerPosition(reinterpret_cast<void*>(hero),px,py)||!sw::StopCell(px,py,x,y))return;
+    }
+    OrigMapClick(reinterpret_cast<void*>(hero), sw::MapClickType(kind,held), x, y, 0x100);   // high byte: run
     float px = 0, py = 0;
     if (kind == sw::Kind::Walk && g_sent.fetch_add(1) == 0 && SpellPlayerPosition(reinterpret_cast<void*>(hero), px, py))
         LogF("vrcam: walking with the tabbed menu on the leather: walk click %d,%d (hero %.1f,%.1f)", x, y, px, py);
@@ -7037,7 +7159,7 @@ namespace rs = framevr::roomstitch;
 using HeightFn = float(__fastcall*)(void* layer, void* room, const float* edges);
 HeightFn volatile o_height = nullptr;
 std::atomic<bool> g_in{false};
-ULONGLONG g_tryAt = 0, g_reportAt = 0;
+ULONGLONG g_tryAt = 0, g_reportAt = 0, g_presetTryAt = 0;
 std::atomic<uintptr_t> g_heroRoom{0};
 std::atomic<int> g_hx{0}, g_hy{0};
 std::atomic<bool> g_heroKnown{false};
@@ -7055,10 +7177,59 @@ bool HighestFloor(uintptr_t level, float& top) {
     ReleaseSRWLockShared(&g_floorsLock);
     return ok;
 }
-float Pick(void* layer, void* room, const float* edges);
+float Pick(void* layer, void* room, const float* edges, bool piece);
+
+// Premade pieces ([render] room_stitch_pieces; owner, December 4: sections of the Bloody Foothills stood 6 above
+// the ground next to them and the hero stepped up onto them). Outdoor levels are built of premade pieces (rs::PieceOf).
+// LevelTranslationLayer::ActivateTranslatedPreset (0x6A0E20) places a piece as one model at the height
+// CalculateHeightOffset (0x6A2A40, hooked below) gives the room it is placed from; rooms of the piece built later
+// copy the first of its rooms in the table. When the hero enters a room whose border with a neighbour does not
+// meet, the game builds that neighbour again (0x6AF860 -> 0x6B0200): its piece is placed again at a new height,
+// and only that room's entry gets it. The others kept the old one, and the next border checks, room stitch's
+// picks and the rooms copied later went by it: the ground under the hero jumped 6 at those borders (a trace that
+// day). Now the piece placed, every room of it in the table gets the height it was placed at, and its height is
+// picked from neighbours of other pieces only (its own rooms carry its old height).
+using PresetFn = bool(__fastcall*)(void* layer, void* level, void* region, void* room, float* edgesOut, float* heightOut);
+PresetFn volatile o_preset = nullptr;
+std::atomic<bool> g_presetIn{false};
+thread_local bool t_placing = false;   // inside 0x6A0E20 on this thread
+thread_local bool t_placed = false;    // ... and it asked 0x6A2A40 for the piece's height: placed now (not copied)
+std::atomic<uint32_t> g_piecesPlaced{0}, g_pieceRoomsSet{0}, g_samePieceSkipped{0};
+uintptr_t PieceOf(uintptr_t room) { return rs::PieceOf(room, [](uintptr_t a, auto& v) { return Rd(a, v); }); }
+// rs::SetPieceHeight on the game's own thread, inside its placing of the piece: the table does not change under
+// us, so plain reads and writes, guarded as a whole.
+int SetPieceRooms(uintptr_t layer, uintptr_t piece, float h) {
+    int set = 0;
+    __try {
+        set = rs::SetPieceHeight(layer, piece, h, [](uintptr_t a, auto& v) { memcpy(&v, reinterpret_cast<const void*>(a), sizeof v); return true; },
+                                 [](uintptr_t a, float v) { *reinterpret_cast<float*>(a) = v; return true; });
+    } __except (EXCEPTION_EXECUTE_HANDLER) { set = 0; }
+    return set;
+}
+bool __fastcall Preset(void* layer, void* level, void* region, void* room, float* edgesOut, float* heightOut) {
+    PresetFn original = o_preset;
+    for (int i = 0; !original && i < (1 << 20); ++i) { YieldProcessor(); original = o_preset; }
+    if (!original) return false;
+    const bool wasPlacing = t_placing, wasPlaced = t_placed;
+    t_placing = true; t_placed = false;
+    const bool ok = original(layer, level, region, room, edgesOut, heightOut);
+    const bool placed = t_placed;
+    t_placing = wasPlacing; t_placed = wasPlaced;
+    float h = 0;
+    if (!ok || !placed || !heightOut || !region || !g_set.roomStitch.load() || !g_set.roomPieces.load() || !Rd((uintptr_t)heightOut, h) ||
+        !std::isfinite(h))
+        return ok;
+    g_piecesPlaced.fetch_add(1);
+    g_pieceRoomsSet.fetch_add((uint32_t)SetPieceRooms((uintptr_t)layer, (uintptr_t)region, h));
+    return ok;
+}
+
 // The game's room-height pick, hooked: the stitch's pick, and the built room's floors kept for the ceiling.
 float __fastcall Height(void* layer, void* room, const float* edges) {
-    const float h = Pick(layer, room, edges);
+    static const uintptr_t base = (uintptr_t)GetModuleHandleW(nullptr);
+    const bool piece = t_placing && (uintptr_t)__builtin_return_address(0) == base + rs::PresetHeightReturn;   // a premade piece's height
+    if (piece) t_placed = true;
+    const float h = Pick(layer, room, edges, piece);
     uintptr_t level = 0;
     if (edges && Rd((uintptr_t)room + 0x90, level) && level >= 0x10000) {   // DRLG room -> its level (game_layout drlgroom::Level)
         AcquireSRWLockExclusive(&g_floorsLock);
@@ -7067,20 +7238,30 @@ float __fastcall Height(void* layer, void* room, const float* edges) {
     }
     return h;
 }
-float Pick(void* layer, void* room, const float* edges) {
+// piece: asked for a premade piece's height while it is placed (Preset).
+float Pick(void* layer, void* room, const float* edges, bool piece) {
     HeightFn original = o_height;
     for (int i = 0; !original && i < (1 << 20); ++i) { YieldProcessor(); original = o_height; }   // the trampoline lands after the detour
     const float game = original ? original(layer, room, edges) : 0.0f;
     if (!original || !g_set.roomStitch.load() || !edges) return game;
     rs::Candidate c[4];
     const auto read = [](uintptr_t a, auto& v) { return Rd(a, v); };
-    if (!rs::Candidates((uintptr_t)layer, (uintptr_t)room, edges, read, c)) return game;
+    int found = rs::Candidates((uintptr_t)layer, (uintptr_t)room, edges, read, c);
+    if (!found) return game;
     const uintptr_t hero = g_heroRoom.load();
     const int theirs = rs::GameChoice(c, hero);
     if (std::fabs(rs::HeightOf(c, theirs) - game) > 0.01f) {   // our copy of the game's pick is off (a stale hero room, a layout change)
         if (g_disagree.fetch_add(1) == 0)
             LogF("vrcam: room stitch - the game picked height %.2f, our copy of its pick %.2f; the game's stands where they differ", game, rs::HeightOf(c, theirs));
         return game;
+    }
+    // A premade piece placed (again): its own rooms in the table carry its old height, not a floor to meet.
+    if (piece && g_set.roomPieces.load()) {
+        if (const uintptr_t mine = PieceOf((uintptr_t)room)) {
+            for (int d = 0; d < 4; ++d)
+                if (c[d].have && PieceOf(c[d].room) == mine) { c[d] = {}; --found; g_samePieceSkipped.fetch_add(1); }
+            if (!found) return game;
+        }
     }
     const int ours = rs::Choice(c, hero, g_heroKnown.load(), g_hx.load(), g_hy.load());
     const float h = rs::HeightOf(c, ours);
@@ -7112,15 +7293,27 @@ void Tick(ULONGLONG now) {
             Log("vrcam: room stitch - in: each room built meets the built neighbour nearest the hero's room ([render] room_stitch)");
         }
     }
+    if (g_in.load() && !g_presetIn.load() && now - g_presetTryAt >= 500) {   // after the height pick's: it marks the piece's height
+        g_presetTryAt = now;
+        if (Matches(rs::PresetRva, rs::PresetSig, sizeof rs::PresetSig) &&
+            d2rsig::Hook(rs::PresetRva, rs::PresetSig, sizeof rs::PresetSig, reinterpret_cast<void*>(&Preset),
+                         reinterpret_cast<void**>(const_cast<PresetFn*>(&o_preset)))) {
+            g_presetIn.store(true);
+            Log("vrcam: room stitch - premade pieces in: a piece placed again brings all its rooms to its height ([render] room_stitch_pieces)");
+        }
+    }
     uintptr_t hero = 0, path = 0, room = 0, drlg = 0; int32_t x = 0, y = 0;
     const bool known = g_inWorld.load() && SewerInteractionLayoutReady() && combat::LocalPlayerUnit(hero) && Rd(hero + 0x38, path) &&
                        Rd(path + 0x20, room) && Rd(room + 0x18, drlg) && drlg >= 0x10000 && Rd(drlg + rs::PosX, x) && Rd(drlg + rs::PosY, y);
     uintptr_t level = 0;
     if (known) { g_heroRoom.store(drlg); g_hx.store(x); g_hy.store(y); if (Rd(drlg + 0x90, level)) g_heroLevel.store(level); }
     g_heroKnown.store(known);
-    if (now - g_reportAt >= 60000 && g_moved.load()) {
+    if (now - g_reportAt >= 60000 && (g_moved.load() || g_pieceRoomsSet.load())) {
         g_reportAt = now;
         LogF("vrcam: room stitch - %u of %u rooms built met the way toward the hero instead of the game's pick", g_moved.load(), g_built.load());
+        if (g_presetIn.load())
+            LogF("vrcam: room stitch - premade pieces: %u placed, %u of their rooms built before brought to the height placed at, "
+                 "%u neighbours of a piece's own left out of its pick", g_piecesPlaced.load(), g_pieceRoomsSet.load(), g_samePieceSkipped.load());
     }
 }
 }  // namespace roomstitchvr
@@ -7229,7 +7422,7 @@ void SequenceSkillPad(XINPUT_STATE* state,bool active) {
 template <int I> DWORD WINAPI XDetour(DWORD idx, XINPUT_STATE* s) {
     g_xhooks[I].calls++;
     // Flat without a pad: no controller anywhere, so no pad event ever asks
-    // the game for its controller UI (docs/move_recon.md §6).
+    // the game for its controller UI (docs/move_recon.md Â§6).
     if (FlatNoPad()) {
         if(idx==0)InteractButton(false,ActionsHeld());
         if (s) memset(s, 0, sizeof *s);
@@ -7540,20 +7733,93 @@ HCURSOR Crosshair() {
     return g_cross[CrosshairSizeIndex()].load();
 }
 
+// Identify's cursor at the laser's tip (steamvr/identify_cursor.h). Cursor.cpp's pointer state is
+// one int, 5 while a scroll or tome of identify waits for its target. Its address is the one the
+// store in 0x14f440 (SetTargetCursor: item ? 5 : 6) writes, read from that instruction itself, so
+// no data address is assumed. Resolved on the frame thread (IdentifyState), only read elsewhere.
+constexpr uint64_t kCursorStateStoreRva = 0x14f48a;
+constexpr uint8_t kCursorStateStoreSig[] = {0x89, 0x35, 0x7c, 0x92, 0x93, 0x02,   // mov [state+4], esi
+    0x1b, 0xc0, 0x83, 0xc0, 0x06,                                              // sbb eax, eax; add eax, 6
+    0x89, 0x05, 0x6d, 0x92, 0x93, 0x02};                                        // mov [state], eax
+std::atomic<uintptr_t> g_cursorStateAt{0};
+std::atomic<HCURSOR> g_identifyCursor{nullptr};   // the cursor the game set last while identifying
+std::atomic<uint32_t> g_identifyCursorSerial{0};
+
+// The state's address once the store is verified; retried once a second until then (the code may still be encrypted).
+uintptr_t CursorStateAddress() {
+    if (const uintptr_t at = g_cursorStateAt.load(std::memory_order_acquire)) return at;
+    static uint64_t retry = 0;
+    const uint64_t now = GetTickCount64();
+    if (now < retry) return 0;
+    retry = now + 1000;
+    if (!Matches(kCursorStateStoreRva, kCursorStateStoreSig, sizeof kCursorStateStoreSig)) return 0;
+    const uintptr_t store = d2rsig::Addr(kCursorStateStoreRva);
+    int32_t disp = 0;
+    if (!store || !SafeRead(&disp, (const void*)(store + 13), sizeof disp)) return 0;
+    const uintptr_t at = store + sizeof kCursorStateStoreSig + (intptr_t)disp;
+    g_cursorStateAt.store(at, std::memory_order_release);
+    return at;
+}
+bool CursorTargeting(uintptr_t at) {
+    int32_t state = 0;
+    return at && SafeRead(&state, (const void*)at, sizeof state) && state == framevr::identifycursor::Targeting;
+}
+
 HCURSOR WINAPI HookSetCursor(HCURSOR c) {
+    // The game's own cursor while it identifies (never ours: ours replace it below).
+    if (c && CursorTargeting(g_cursorStateAt.load(std::memory_order_acquire)) && g_identifyCursor.exchange(c) != c)
+        g_identifyCursorSerial.fetch_add(1);
     if (c && CrosshairNow())
         if (HCURSOR x = Crosshair()) c = x;
     return OrigSetCursor(c);
 }
 
-// Only in flat mode; once (user32 is there from the start).
+// Once (user32 is there from the start). Flat and VR F2's mouse look swap in the crosshair;
+// VR keeps the game's identify cursor for the laser's tip.
 void HookCursor() {
-    if (g_crossHooked.load() || (g_set.platform.load() != 0 && !g_set.vrKeyWalk.load())) return;   // flat, or VR F2's mouse look
+    if (g_crossHooked.load()) return;
     g_crossHooked.store(true);
     void* fn = (void*)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetCursor");
     const bool ok = fn && MH_CreateHook(fn, (void*)&HookSetCursor, (void**)&OrigSetCursor) == MH_OK && MH_EnableHook(fn) == MH_OK;
-    Log(ok ? "vrcam: flat: user32!SetCursor hooked - the crosshair in place of the gauntlet while the mouse looks"
-           : "vrcam: flat: user32!SetCursor hook FAILED - the game's own pointer stays");
+    Log(ok ? "vrcam: user32!SetCursor hooked - the crosshair in place of the gauntlet while the mouse looks, identify's cursor for the laser"
+           : "vrcam: user32!SetCursor hook FAILED - the game's own pointer stays");
+}
+
+// A cursor's picture as straight RGBA: its colour bitmap's alpha, or its mask where it has none.
+bool ReadCursorPicture(HCURSOR c, framevr::identifycursor::Raw& out) {
+    ICONINFO ii{};
+    if (!c || !GetIconInfo(c, &ii)) return false;
+    bool ok = false;
+    BITMAP bm{};
+    if (ii.hbmColor && GetObjectW(ii.hbmColor, sizeof bm, &bm) && bm.bmWidth > 0 && bm.bmHeight > 0 && bm.bmWidth <= 512 && bm.bmHeight <= 512) {
+        const int w = bm.bmWidth, h = bm.bmHeight;
+        BITMAPINFO bi{};
+        bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = w; bi.bmiHeader.biHeight = -h;
+        bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
+        std::vector<uint8_t> bgra((size_t)w * h * 4), mask;
+        if (HDC dc = GetDC(nullptr)) {
+            ok = GetDIBits(dc, ii.hbmColor, 0, (UINT)h, bgra.data(), &bi, DIB_RGB_COLORS) == h;
+            bool alpha = false;
+            for (size_t i = 3; ok && i < bgra.size() && !alpha; i += 4) alpha = bgra[i] != 0;
+            if (ok && !alpha) {   // no alpha at all: the AND mask decides (0 = drawn)
+                BITMAPINFO mi = bi;
+                mask.resize(bgra.size());
+                ok = ii.hbmMask && GetDIBits(dc, ii.hbmMask, 0, (UINT)h, mask.data(), &mi, DIB_RGB_COLORS) == h;
+            }
+            ReleaseDC(nullptr, dc);
+        }
+        if (ok) {
+            out.width = w; out.height = h; out.hotX = (int)ii.xHotspot; out.hotY = (int)ii.yHotspot;
+            out.rgba.resize(bgra.size());
+            for (size_t i = 0; i < bgra.size(); i += 4) {
+                out.rgba[i] = bgra[i + 2]; out.rgba[i + 1] = bgra[i + 1]; out.rgba[i + 2] = bgra[i];
+                out.rgba[i + 3] = mask.empty() ? bgra[i + 3] : (mask[i] ? 0 : 255);
+            }
+        }
+    }
+    if (ii.hbmColor) DeleteObject(ii.hbmColor);
+    if (ii.hbmMask) DeleteObject(ii.hbmMask);
+    return ok && framevr::identifycursor::Valid(out);
 }
 
 // W A S D are ours while the shooter controls are on (the game has skills
@@ -7785,12 +8051,14 @@ uintptr_t HookSetBiome(const char* name) {
 void ApplyBackgroundSleep() {
     static const uint64_t kSites[2] = {0xB6C32, 0xB6C92};
     static const uint8_t kTen[5] = {0xB9, 0x0A, 0x00, 0x00, 0x00}, kZero[5] = {0xB9, 0x00, 0x00, 0x00, 0x00};   // mov ecx, 10 / 0
+    // D2RLoader 1.4.0 has already taken the first site's argument out (NOPs there): nothing of ours to do at it.
+    static const uint8_t kNops[5] = {0x90, 0x90, 0x90, 0x90, 0x90};
     static int told = -1;
     if (!g_ctx) return;
     const bool want = g_set.bgFullSpeed.load();
     int done = 0;
     for (uint64_t rva : kSites) {
-        if (Matches(rva, want ? kZero : kTen, 5)) { ++done; continue; }
+        if (Matches(rva, want ? kZero : kTen, 5) || Matches(rva, kNops, 5)) { ++done; continue; }
         if (Matches(rva, want ? kTen : kZero, 5) && d2rsig::Patch(rva, want ? kTen : kZero, 5, want ? kZero : kTen, 5)) ++done;
     }
     const int state = done == 2 ? (want ? 1 : 0) : 2;
@@ -8079,6 +8347,17 @@ void CampfireTick() {
         framevr::SetCampfireMenu(g_set.frontendMenuWidth.load(), g_set.frontendMenuDistance.load(), g_set.frontendMenuDrop.load());
     else
         framevr::SetCampfireMenu(g_set.campfireMenuWidth.load(), g_set.campfireMenuDistance.load(), g_set.campfireMenuDrop.load());
+    framevr::SetStashScale(g_set.stashScale.load());   // the stash window's own scale (isolated to the stash)
+    framevr::SetStashDrop(g_set.stashDrop.load());     // and its extra lowering ([interaction] stash_drop)
+    framevr::SetStashDistance(g_set.stashDistance.load());   // and how far it is pushed away ([interaction] stash_distance)
+    framevr::SetStashWorld(g_set.stashWorld.load());         // and whether the world stays behind it ([interaction] stash_world)
+    framevr::SetCollectionInUi(g_set.collectionInUi.load()); // the Collection page in the game's UI image ([collection] in_ui)
+    framevr::SetUiShotGrips(g_set.uiShotGrips.load());       // [dev] ui_shot_grips
+    framevr::SetCollectionLog(g_set.collectionLog.load());   // [dev] collection_log
+    framevr::SetTooltipHole(g_set.tooltipHole.load());       // [collection] tooltip_hole
+    // The game's tooltips held back while the page covers the stash ([collection] game_tooltips=0): the mod draws them.
+    d2rcam::SetHideGameTooltips(!g_set.collectionGameTooltips.load() && framevr::collection::tooltip::ItemTextAvailable() &&
+                                framevr::CollectionCoversStash());
     {   // the caption over the heroes ([campfire] caption...)
         const float rect[4] = { g_set.campfireCaptionRect[0].load(), g_set.campfireCaptionRect[1].load(), g_set.campfireCaptionRect[2].load(), g_set.campfireCaptionRect[3].load() };
         framevr::SetCampfireCaption(g_campfire.load() && !g_frontend3d.load() && g_set.campfireMenuBoard.load() && g_set.campfireCaption.load(), rect,
@@ -9946,7 +10225,7 @@ void DesktopTick();
 void PushArms() {
     // Only in a game area: on the main menu's character screen the hero stood
     // headless, his arms on the controllers (2026-10-05) - there he is the game's.
-    const bool on = g_enabled.load() && g_inWorld.load();
+    const bool on = g_enabled.load() && g_inWorld.load() && !gamestate::DeathMenuOpen();
     const D2RVR_Shared* sh = g_shared;
     skel::Input in;
 #ifdef D2RVR_NATIVE_OPENXR
@@ -11320,7 +11599,9 @@ bool WorldMenuBlocksEffects() {
     // The leather keeps the world round it (leather_world), so its effects too.
     // A cinematic: no sky, fog or ceiling over the movie (the game draws no world under it).
     if(gamestate::CinemaPlaying())return true;
-    return framevr::panels::BlockWorldEffects(gamestate::MenuOpen(),framevr::SpatialMenu(),gamestate::OpaqueMenuOpen()&&!framevr::LeatherMenuWorld());
+    if(gamestate::DeathMenuOpen()&&framevr::SpatialMenu())return false;
+    return framevr::panels::BlockWorldEffects(gamestate::MenuOpen(),framevr::SpatialMenu(),
+        gamestate::OpaqueMenuOpen()&&!framevr::LeatherMenuWorld()&&!framevr::StashMenuWorld());
 #else
     return gamestate::MenuOpen();
 #endif
@@ -11600,7 +11881,8 @@ void CheckUniforms(reshade::api::effect_runtime* rt) {
     if (rt->find_uniform_variable("D2R_DepthFog.fx", "OwnDepth").handle != kept->second.handle) g_uniforms.clear();
 }
 
-void Forget(reshade::api::effect_runtime*) {
+void Forget(reshade::api::effect_runtime* rt) {
+    framevr::gripsurface::readback.Reset(rt);
     for (auto& size : g_tech) size[0] = size[1] = {0};
     g_pieceBound[0] = g_pieceBound[1] = g_pieceBound[2] = 0;
     g_uniforms.clear();
@@ -11668,7 +11950,7 @@ bool RingWanted() {
             const auto now=GetTickCount64();
             framevr::telegraph::Current().Place(x,y,now,250,5,1.2f,0,0,0,framevr::telegraph::GripRightMark);
         }
-        else framevr::telegraph::Current().ClearSkill(framevr::telegraph::GripRightMark);
+        else {framevr::telegraph::Current().ClearSkill(framevr::telegraph::GripRightMark);framevr::gripsurface::Request({});}
         framevr::telegraph::Current().ClearSkill(framevr::telegraph::GripLeftMark);
     }
     const bool tacticalActive = companionai::IsTacticalCommandsEnabled() &&
@@ -11793,6 +12075,22 @@ void GameCeilingInputs(engineunits::CeilingIn* c) {
     c->reach = gameceiling::WallReach(c->height, g_set.ceilFloor.load());
 }
 
+// No guessed upward ray through unloaded meshes. Unknown indoor geometry keeps
+// the existing standing clearance; known generated roofs use their lowest rock.
+float DeathCameraCeiling(float floor,float standing,float upm) {
+    float ceiling=g_underground.load()?floor+standing:floor+4.5f*upm;
+    if(GameCeilingByGame()) {
+        engineunits::CeilingIn c;GameCeilingInputs(&c);
+        if(c.kind>=0&&c.kind<gameceiling::kKindCount&&c.height>0)
+            ceiling=std::min(floor+4.5f*upm,c.floorY+c.height-
+                gameceiling::kKinds[c.kind].relief*c.tileWorld/gameceiling::kTile-.2f*upm);
+    } else if(CeilWanted()) {
+        float height,bright,light,relief;CeilingNow(&height,&bright,&light,&relief);
+        ceiling=std::min(floor+4.5f*upm,AreaFloor(floor)+height+CeilingLift(floor)-std::max(0.f,relief)-.2f*upm);
+    }
+    return ceiling;
+}
+
 // The pictures of each act as the shader's preprocessor definitions; only what
 // differs is set, since every change recompiles the effect. True if it did.
 // Done here, after the effect pass, like the technique switch below.
@@ -11908,8 +12206,12 @@ bool ApplySkyPictures(reshade::api::effect_runtime* rt) {
 // turned on from reshade_begin_effects, ReShade went on to draw an effect whose
 // resources it had not created yet, and the game died in D3D12 (null+0x19C).
 // From here it takes effect on the next frame, with everything in place.
-void OnFinishEffects(reshade::api::effect_runtime* rt, reshade::api::command_list*, reshade::api::resource_view, reshade::api::resource_view) {
+void OnFinishEffects(reshade::api::effect_runtime* rt, reshade::api::command_list* cl, reshade::api::resource_view, reshade::api::resource_view) {
     FRAME_PROFILE(EffectsFinish);
+#ifdef D2RVR_NATIVE_OPENXR
+    framevr::gpucrash::Marker(reinterpret_cast<ID3D12GraphicsCommandList*>(cl->get_native()), L"d2rvr ReShade effects end");   // GPU crash report on only
+#endif
+    framevr::gripsurface::readback.End(rt,cl);
     if (const double b = pairtime::g_effBegin.exchange(0.0); b > 0.0) pairtime::g_effSum.store(pairtime::g_effSum.load() + pairtime::UsNow() - b);
     if (ApplySkyPictures(rt)) return;   // the effect reloads with the new pictures
     for (int s = 0; s < fxp::SizeCount; ++s)
@@ -12205,6 +12507,9 @@ void Take(reshade::api::effect_runtime* rt) {
 
 void OnReshadePresent(reshade::api::effect_runtime* rt) {
     shot::Take(rt);
+#ifdef D2RVR_NATIVE_OPENXR
+    framevr::gpucrash::Watch(reinterpret_cast<ID3D12Device*>(rt->get_device()->get_native()));   // once a device
+#endif
     const double t = pairtime::UsNow();
     pairtime::g_presentAt.store(t);
     // Any mode (mono, stereo, menus): the presents a second and the game's busiest
@@ -12255,6 +12560,10 @@ void OnReshadePresent(reshade::api::effect_runtime* rt) {
 
 void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list* cl, reshade::api::resource_view, reshade::api::resource_view) {
     FRAME_PROFILE(EffectsSetup);
+#ifdef D2RVR_NATIVE_OPENXR
+    // GPU crash report on: the eye's world is drawn; ReShade's effects (fog, sky) follow in the same list.
+    framevr::gpucrash::Marker(reinterpret_cast<ID3D12GraphicsCommandList*>(cl->get_native()), L"d2rvr ReShade effects begin");
+#endif
     pairtime::g_effBegin.store(pairtime::UsNow());
     g_usesDrawn = 0;
     CheckUniforms(rt);
@@ -12930,6 +13239,14 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
                 snprintf(n, sizeof n, "CamBack%d", e); SetFloats(rt, n, s.axes + 6, 3);
             }
         }
+        {
+            auto ray=framevr::gripsurface::Requested();
+            if(!rings||GetTickCount64()-ray.stamp>=100)ray={};
+            framevr::gripsurface::readback.Begin(rt,ray,{sv[0].hero[0],sv[0].hero[1],sv[0].hero[2]});
+            const float origin[4]={ray.origin.x-sv[0].hero[0],ray.origin.y-sv[0].hero[1],ray.origin.z-sv[0].hero[2],ray.session?1.f:0.f};
+            const float direction[3]={ray.direction.x,ray.direction.y,ray.direction.z};
+            SetFloats(rt,"GripRayOrigin",origin,4);SetFloats(rt,"GripRayDirection",direction,3);
+        }
         if (rings) {   // landing circles: each one's cell, put on the floor the hero stood on when it was cast
             using namespace framevr::telegraph;
             static uint32_t anchored[MaxMarks] = {};
@@ -12942,6 +13259,14 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
                 const auto& mark = marks[k];
                 const auto draw = Sample(mark, now);
                 if (draw.on && mark.sequence != anchored[k]) { anchored[k] = mark.sequence; floorY[k] = sv[0].hero[1]; }
+                if(framevr::telegraph::GripMark(mark.skill)){
+                    framevr::math::Vec hit;
+                    floorY[k]=sv[0].hero[1];
+                    if(framevr::gripsurface::Point(framevr::gripsurface::Requested(),hit)){
+                        const auto grid=framevr::coordinates::GridPlane(hit);
+                        if(int(grid.x*.5f)==int(mark.x)&&int(grid.z*.5f)==int(mark.y))floorY[k]=hit.y;
+                    }
+                }
                 // xyz: centre relative to the hero; w: alpha (0 = not drawn)
                 const float ring[4] = {mark.x * 2.0f + floorY[k] * shear - sv[0].hero[0], floorY[k] - sv[0].hero[1],
                                        mark.y * 2.0f + floorY[k] * shear - sv[0].hero[2], draw.on ? draw.alpha * (framevr::telegraph::GripMark(mark.skill) ? .9f : 1.f) : 0.0f};
@@ -12988,6 +13313,7 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
             uint32_t nextIds[lb::MaxBeams] = {};
             uint64_t nextSince[lb::MaxBeams] = {};
             const uint64_t now = GetTickCount64();
+            const auto beamSettings=vrsettings::Read().values;
             for (size_t k = 0; k < lb::MaxBeams; ++k) {
                 float pos[4] = {}, col[4] = {1.0f, 1.0f, 1.0f, 0.0f};
                 if (k < loot.count) {
@@ -13001,6 +13327,8 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
                     pos[1] = floor - sv[0].hero[1];
                     pos[2] = float(item.y) * 2.0f + floor * shear - sv[0].hero[2];
                     pos[3] = std::min(1.0f, float(now - start) / 400.0f);
+                    if(item.beam==lb::Beam::Magic)pos[3]*=lb::Strength(beamSettings[framevr::settings::LootBeamMagicBrightness]);
+                    if(item.beam==lb::Beam::Base)pos[3]*=lb::Strength(beamSettings[framevr::settings::LootBeamBaseBrightness]);
                     const auto rgb = lb::Colour(item.beam);
                     col[0] = rgb.r / 255.0f; col[1] = rgb.g / 255.0f; col[2] = rgb.b / 255.0f;
                     col[3] = float(item.id % 97u) * 0.37f;   // each its own shimmer phase
@@ -13012,7 +13340,7 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
             std::copy(std::begin(nextIds), std::end(nextIds), ids);
             std::copy(std::begin(nextSince), std::end(nextSince), since);
             // core radius 0.18 m, 12 m tall, a floor glow of 0.7 m; painted within 0.3 m of the floor;
-            // w the brightness slider (VR Settings > Interface > Labels > Loot beams, 10% to 100%)
+            // w the brightness slider (VR Settings > Interface > Loot beams, 10% to 100%)
             const float shape[4] = {0.18f * upm, 12.0f * upm, 0.7f * upm, loot.strength};
             SetFloats(rt, "BeamShape", shape, 4);
             SetFloat(rt, "BeamFloorTol", 0.3f * upm);
@@ -13231,6 +13559,7 @@ void TryRegister() {
     // registered: its resource, list and present hooks ran in every mode.)
     framevr::scenedepth::Register(&Log);
     framevr::lightbounds::Register(&Log);
+    framevr::groundstencil::Register(&Log);
 #endif
 #ifdef D2RVR_NATIVE_OPENXR
     reshade::register_event<reshade::addon_event::reshade_begin_effects>(&d2rvr::D3D12Only<&OnBeginEffects>::Call);
@@ -13379,6 +13708,7 @@ DWORD WINAPI UpdateThread(void*) {
     Key f12{VK_F12}, f11{VK_F11}, f10{VK_F10}, f9{VK_F9};
 #ifdef D2RVR_NATIVE_OPENXR
     Key f8{VK_F8}, f13{VK_F13};
+    Key f7{VK_F7};   // the Collection panel (the stash's own page), opened and closed
 #endif
     Key fView[5] = {{VK_F1}, {VK_F2}, {VK_F3}, {VK_F4}, {VK_F5}};   // the views, as on the Home page
     ULONGLONG nextState = 0, nextSlow = 0;
@@ -13414,6 +13744,22 @@ DWORD WINAPI UpdateThread(void*) {
 #endif
         const bool focus = GameFocused();
         if (f12.Pressed(focus)) Toggle();
+#ifdef D2RVR_NATIVE_OPENXR
+        // F7 (a test shortcut) only at the stash: anywhere else the page would dock on another menu
+        // (bearstonem's review of #608, point 2). The game keeps getting the key either way.
+        if (f7.Pressed(focus) && gamestate::StashButtonsShown()) {
+            framevr::collection::TabSetWanted(!framevr::collection::TabWanted());   // the Collection panel
+            LogF("vrcam: collection panel %s (F7)", framevr::collection::TabWanted() ? "asked for" : "put away");
+        }
+#endif
+        {   // the collection's affinity sweep: an item dropped in the stash goes to
+            // its collection tab, while the stash is open (collection_store.h)
+            static ULONGLONG nextCollection = 0;
+            if (nowMs >= nextCollection) {
+                nextCollection = nowMs + 250;
+                framevr::collection::TickStore(gamestate::StashButtonsShown());
+            }
+        }
         {   // the same from BodyWalk's mapping: the bridge's view actions, at the press
             static uint32_t was = 0;
             const uint32_t held = ActionsHeld(), pressed = held & ~was;
@@ -13515,6 +13861,7 @@ DWORD WINAPI UpdateThread(void*) {
 #endif
         lootscan::Tick(nowMs);      // loot beams: the beam-worthy items lying near the hero
         roomstitchvr::Tick(nowMs);  // rooms built to meet the way toward the hero: the hero's room, the hook
+        deathcamera::Tick(nowMs,g_enabled.load()&&g_inWorld.load()&&gamestate::DeathMenuOpen());
         monsterimmunity::Tick(nowMs, g_enabled.load() && g_inWorld.load() && !gamestate::MenuOpen());
 #endif
 #ifdef D2RVR_NATIVE_OPENXR
@@ -13905,8 +14252,29 @@ D2RL_PLUGIN_EXPORT bool D2RLoaderLoadPlugin(const PluginContext* ctx) noexcept {
     FrontendPresetSwitch();   // [frontend] enabled: the menu's headset scene in or out, before the game reads it
     g_mouseLookOn.store(MouseLookForView());
     LogF("vrcam: " D2RPCVR_NAME " %s (plugin " D2RPCVR_PLUGIN_ID ", " D2RPCVR_PLUGIN_FILE "): game build %s (%s), "
-         "made for D2R 3.3.93787 under D2RLoader 1.3.1", g_info_version,
+         "made for D2R 3.3.93787 under D2RLoader 1.4.0-beta", g_info_version,
          ctx->buildVersion ? ctx->buildVersion : "?", ctx->buildName ? ctx->buildName : "?");
+    // Setup's generation (steamvr/setup_generation.h): a game folder set up by an older Setup misses what only Setup
+    // puts there (owner 2026-12-03: developers who sync main and copy the DLL never run Setup). The record sits in the
+    // game folder, beside D2RLoader.exe, the process this runs in. Said in the log, and on the card once a start.
+    {
+        wchar_t exe[MAX_PATH]{};std::wstring record;
+        if(GetModuleFileNameW(nullptr,exe,MAX_PATH)){record=exe;record=record.substr(0,record.find_last_of(L"\\/")+1)+L"d2rloader\\pcvr-install.json";}
+        std::string text;bool exists=false;
+        if(FILE* in=record.empty()?nullptr:_wfopen(record.c_str(),L"rb")) {
+            exists=true;char chunk[4096];size_t got=0;
+            while(text.size()<(1u<<20)&&(got=std::fread(chunk,1,sizeof chunk,in))>0)text.append(chunk,got);
+            std::fclose(in);
+        }
+        const int recorded=framevr::setupgen::Recorded(text,exists),current=framevr::setupgen::Current;
+        if(recorded<current) {
+            LogF("vrcam: WARNING this game folder has %s; this build needs setup generation %d (%s) - run Setup again, or Sync-Dev.cmd --apply from the checkout",
+                 recorded<0?"no Setup record":recorded==0?"a Setup from before setup generations":"an older setup generation",current,framevr::setupgen::Needs);
+            char notice[240];std::snprintf(notice,sizeof notice,"Setup is out of date for this build (generation %d of %d): run Setup again, or Sync-Dev.cmd --apply.",
+                                           recorded<0?0:recorded,current);
+            framevr::QueuePlayerNotice(notice);
+        } else LogF("vrcam: setup generation %d (current)",recorded);
+    }
     // Every game address this build has, before any hook rewrites the bytes it is found by.
     d2rsig::SetShiftTest(GetPrivateProfileIntW(L"debug", L"sig_shift_test", 0, g_iniPath));
     d2rsig::Resolve(ctx);
@@ -13916,6 +14284,10 @@ D2RL_PLUGIN_EXPORT bool D2RLoaderLoadPlugin(const PluginContext* ctx) noexcept {
     roofmaterials::Install(&Log, +[]() { return g_set.platform.load() == 1; });
 #endif
 
+#ifdef D2RVR_NATIVE_OPENXR
+    // Before ReShade and the game make the D3D12 device: DRED is read when a device is made.
+    framevr::gpucrash::Enable(GetPrivateProfileIntW(L"debug", L"gpu_crash_report", 0, g_iniPath) != 0, g_self, &Log);
+#endif
     LoadReShade();
 #ifdef D2RVR_NATIVE_OPENXR
     // Observe the engine's initial compute pipeline creation. Waiting for the
@@ -13944,6 +14316,12 @@ D2RL_PLUGIN_EXPORT bool D2RLoaderLoadPlugin(const PluginContext* ctx) noexcept {
     OpenAfrBlock();
     gamestate::Init(ctx);
     gamecmd::Init(ctx);
+    framevr::collection::Init(ctx);        // collection tabs: the read-only catalog report (`collection scan`)
+    framevr::collection::InitTab(ctx);     // collection tabs: the catalog and what the shared stash holds
+    framevr::collection::tooltip::InitProvider(ctx);   // collection tabs: the pointed entry's game item text
+    framevr::collection::InitStore(ctx, IniB(L"collection", L"affinity", false),
+                                   int(IniF(L"collection", L"first_tab", 5.0f)),
+                                   int(IniF(L"collection", L"tabs", 40.0f)));   // collection tabs: affinity
 #ifdef D2RVR_NATIVE_OPENXR
     enemysight::Init(ctx);
     companionai::Init(ctx);
@@ -13962,6 +14340,7 @@ D2RL_PLUGIN_EXPORT bool D2RLoaderLoadPlugin(const PluginContext* ctx) noexcept {
                                      framevr::lootbeams::FirstRune, framevr::lootbeams::LastRune + 1);   // 34 = no runes
         lootscan::Init(ctx, IniB(L"loot", L"beams", true), wanted);
         monsterimmunity::Init(ctx);
+        deathcamera::Init(ctx);
     }
 #endif
     if (HANDLE h = CreateThread(nullptr, 0, UpdateThread, nullptr, 0, &g_updateThreadId)) CloseHandle(h);
@@ -13989,6 +14368,10 @@ D2RL_PLUGIN_EXPORT void D2RLoaderUnloadPlugin() noexcept {
     summonrange::Shutdown();
     framevr::scenedepth::Shutdown();
 #endif
+    framevr::collection::Shutdown();
+    framevr::collection::ShutdownTab();
+    framevr::collection::tooltip::ShutdownProvider();
+    framevr::collection::ShutdownStore();
     g_enabled.store(false);
     d2rcam::SetEnabled(false);
 #ifdef D2RVR_NATIVE_OPENXR
@@ -14005,8 +14388,33 @@ D2RL_PLUGIN_EXPORT void D2RLoaderUnloadPlugin() noexcept {
 #endif
     g_ctx = nullptr;
 }
+// Identify's cursor for the laser's tip (steamvr/identify_cursor.h); the frame thread.
+namespace framevr::identifycursor {
+bool Active() { return CursorTargeting(CursorStateAddress()); }
+uint32_t GameCursorSerial() { return g_identifyCursorSerial.load(); }
+bool GameCursor(Raw& out) { return ReadCursorPicture(g_identifyCursor.load(), out); }
+}
 // The monster nearest a cell (transport.h): an aimed throw's sigil takes the monster under it (toss.h).
 namespace framevr {
+// A picture of the game's own frame at the next present (shot::Take), saved as a PNG in
+// pcvr_shots\ beside the plugin: the picture Ctrl+F11 / [debug] shot take, for the in-headset
+// trigger transport binds to both grips (screenshot.h).
+void RequestScreenshot() { g_shotWanted.store(true); }
+// The mod's own captured UI layer, read back by transport, saved as a PNG in pcvr_shots\:
+// the interface itself (the tabs, the stash page), which the game's frame does not carry.
+void SaveUiPicture(std::vector<uint8_t> rgba, int width, int height) {
+    if (width <= 0 || height <= 0 || rgba.size() < size_t(width) * size_t(height) * 4) return;
+    std::wstring dir(g_iniPath);
+    dir.resize(dir.find_last_of(L'\\') + 1);
+    dir += L"pcvr_shots";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    wchar_t file[64];
+    swprintf_s(file, L"\\ui_%04u%02u%02u_%02u%02u%02u_%03u.png",
+               st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
+    fx::shot::Save(std::move(rgba), uint32_t(width), uint32_t(height), dir + file);
+}
 bool MonsterNearCell(float x, float y, float within, float& monsterX, float& monsterY, uint32_t* id) {
     const auto s = targetlock::Get();
     if (!s.at || GetTickCount64() - s.at > 500) return false;

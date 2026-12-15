@@ -17,8 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = mod_identity.PLUGIN
 # This mod's plugin under its current and its old (0.3.16 and earlier) name.
 PLUGINS = mod_identity.PLUGINS
-FILE_NAMES = {'d2rloader.exe', 'd2rcore.dll', 'd2rloader.mpq', 'reshade64.dll',
-              'openxr_loader.dll', 'reshade.ini', 'd2r_frame_reshade.ini'}
+FILE_NAMES = set(mod_identity.LOADER_FILES) | {'reshade64.dll', 'openxr_loader.dll', 'reshade.ini', 'd2r_frame_reshade.ini'}
 DIRECTORIES = {'d2rloader', 'mods', 'reshade-shaders', 'd2r_sky_ours'}
 
 

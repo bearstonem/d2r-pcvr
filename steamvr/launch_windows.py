@@ -90,6 +90,40 @@ def prepare(arguments):
     return command, cwd
 
 
+def select_frontend_scene(command, cwd, arguments):
+    if not cwd or not ('--frame-vr' in arguments or DESKTOP_OPTION in arguments):
+        return
+    mods = [command[i+1].lower() for i in range(len(command)-1) if command[i].lower() == '-mod']
+    if mods != [MOD_NAME.lower()]:
+        return
+    mod = Path(cwd) / 'mods' / MOD_NAME
+    store = mod / 'pcvr-frontend-scenes'
+    if not store.is_dir():
+        return  # older installs and optional scene-generation fallback
+    from prepare_frontend_scene import PRESET
+    active = mod / (MOD_NAME + '.mpq') / PRESET
+    if not active.is_file():
+        return  # [frontend] scene=0: the plugin put the scene aside (.pcvr-off) and puts it back itself
+    desktop = DESKTOP_OPTION in arguments
+    selected, previous = ('desktop', 'vr') if desktop else ('vr', 'desktop')
+    data = (store / (selected + '.json')).read_bytes()
+    current = active.read_bytes()
+    if current == data:
+        return
+    if current != (store / (previous + '.json')).read_bytes():
+        raise SystemExit('Character-select scene was changed outside PCVR setup; not overwriting it.')
+    from install import require_game_closed
+    require_game_closed()
+    with tempfile.NamedTemporaryFile(dir=active.parent, delete=False) as tmp:
+        pending = Path(tmp.name)
+        try:
+            tmp.write(data)
+            tmp.close()
+            pending.replace(active)
+        finally:
+            pending.unlink(missing_ok=True)
+
+
 def vdxr_manifest():
     return Path(os.environ.get('ProgramFiles', 'C:/Program Files')) / 'Virtual Desktop Streamer/OpenXR/virtualdesktop-openxr.json'
 
@@ -196,6 +230,7 @@ def desktop_child(request_path):
         publish_status(status_path, state='running', pid=os.getpid())
         # This helper belongs to Explorer, not Steam's injected launcher chain.
         # Wait for exactly one game; never retry or terminate an active game.
+        select_frontend_scene(command, cwd, arguments)
         process = subprocess.Popen(command, cwd=cwd, env=environment)
         launch_log(cwd, f'Desktop handoff created loader pid={process.pid}')
         result = process.wait()
@@ -306,6 +341,7 @@ def main(arguments):
     environment = launch_environment(arguments)
     if os.name == 'nt' and ('--frame-vr' in arguments or DESKTOP_OPTION in arguments) and battlenet_game(arguments) is None:
         return launch_from_desktop(arguments, cwd, environment)
+    select_frontend_scene(command, cwd, arguments)
     return subprocess.run(command, cwd=cwd, env=environment).returncode
 
 

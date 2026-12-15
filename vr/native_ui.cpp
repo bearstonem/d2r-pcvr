@@ -9,6 +9,7 @@
 #include <map>
 #include <string>
 #include "native_ui.h"
+#include "journal_ui.h"
 #include "area_banner.h"
 #include "native_ui_signatures.h"
 #include "../steamvr/party_roster.h"
@@ -16,6 +17,7 @@
 #include "ally_health_state.h"
 #include <mutex>
 #include "sigscan.h"
+#include "unit_stats.h"
 #include "memory.h"
 #include "combat.h"
 #include "logging.h"
@@ -74,7 +76,8 @@ bool Ready() {
     using namespace abi;
 #define CHECK(x) if(!d2rsig::Check(x##Rva,x##Sig,sizeof x##Sig))return false
     CHECK(LocalIndex);CHECK(ClientPlayer);CHECK(ButtonSlot);CHECK(SlotLayout);CHECK(Binding);CHECK(BindingLayout);
-    CHECK(Owner);CHECK(Skill);CHECK(SkillLayout);CHECK(SkillList);CHECK(Stat);CHECK(StatBody);CHECK(StatLookup);
+    CHECK(Owner);CHECK(Skill);CHECK(SkillLayout);CHECK(SkillList);
+    if(!unitstats::Service()){CHECK(Stat);CHECK(StatBody);CHECK(StatLookup);}   // the game's reader only without the loader's service
     CHECK(ControllerBank);CHECK(ControllerOwner);CHECK(SkillLevelLayout);
 #undef CHECK
     ready=true;framevr::logging::Write("Frame interactions: controller-only assignments and resource readers verified (independent of mouse/keyboard mode)");return true;
@@ -381,9 +384,21 @@ void Capture(framevr::interaction::Snapshot& s) {
         }
     }
     spellvr::Feedback(s.session,player,id,!gamestate::MenuOpen()&&(h[3]==1||h[3]==2||h[3]==3));
-    auto stat=reinterpret_cast<int(*)(uintptr_t,int,int)>(d2rsig::Addr(abi::StatRva));
+    auto stat=&unitstats::GetStat;
+    gamestate::MenuPoints(s.session,stat(player,4,0),stat(player,5,0));
     s.health=stat(player,6,0)/256.f;s.maxHealth=stat(player,7,0)/256.f;
     s.mana=stat(player,8,0)/256.f;s.maxMana=stat(player,9,0)/256.f;
+    // Sample on the same UI thread and client unit as the live vitals. This
+    // works while HUDPanel is hidden; no widget visibility lease or stale draw.
+    static bool orbReady=false;
+    if(!orbReady) {
+        orbReady=d2rsig::Check(abi::OrbStateRva,abi::OrbStateSig,sizeof abi::OrbStateSig);
+        if(orbReady)framevr::logging::Write("Frame wrist orbs: native poison and potion recovery state reader verified");
+    }
+    if(orbReady) {
+        const auto state=reinterpret_cast<int(*)(uintptr_t,int)>(d2rsig::Addr(abi::OrbStateRva));
+        s.orbStatus=framevr::orbs::Read([&](int id){return state(player,id);},[&](int id){return stat(player,id,0);});
+    }
     s.vitalsKnown=s.health>=0&&s.maxHealth>0&&s.health<=s.maxHealth*2&&s.maxHealth<1000000&&
         s.mana>=0&&s.maxMana>=0&&s.mana<=std::max(1.f,s.maxMana)*2&&s.maxMana<1000000;
     if(s.vitalsKnown&&s.health<=s.maxHealth) {

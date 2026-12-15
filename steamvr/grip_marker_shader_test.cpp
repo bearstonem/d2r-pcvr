@@ -51,7 +51,29 @@ int main(int argc,char** argv) {try {
     shader+=source.substr(circleBegin,circleEnd-circleBegin);
     shader+=Function(source,"float3 TeleportSigil(")+Function(source,"float3 RingTint(");
     shader+=R"hlsl(
+static uint testIndex;
+static const float BUFFER_RCP_WIDTH=1.0/2048,BUFFER_RCP_HEIGHT=1.0/2048;
+static const float3 OutlineEye0=float3(0,8,0),OutlineEye1=float3(0,8,0);
+static const float3 CamRight0=float3(1,0,0),CamRight1=float3(1,0,0);
+static const float3 CamUp0=float3(0,1,0),CamUp1=float3(0,1,0);
+static const float3 CamBack0=float3(0,0,1),CamBack1=float3(0,0,1);
+static const float4 SkyProj0=float4(.5,.5,0,0),SkyProj1=float4(.5,.5,0,0);
+static float4 GripRayOrigin=float4(0,8,0,1);
+static float3 GripRayDirection;
+float DepthWidth(){return 2048;}
+float3 OutlineWorld(float2 uv,int eye,out float ok){
+    const float3 d=float3((uv.x*2-1)*2,(1-uv.y*2)*2,-1);
+    const float h=samples[testIndex].surface.y;
+    const float t=testIndex==12?10:(h-8)/d.y;
+    ok=t>0?1:0;
+    return OutlineEye0+d*t;
+}
+)hlsl";
+    shader+=Function(source,"float3 GripNormal(")+Function(source,"float4 GripTrace(");
+    shader+=R"hlsl(
         [numthreads(1,1,1)] void main(uint3 id:SV_DispatchThreadID) {
+            testIndex=id.x;
+            if(id.x>=9){GripRayDirection=normalize(float3(0,id.x==11?1:-1,-1));output[id.x]=GripTrace(0);return;}
             const Samples s=samples[id.x];
             output[id.x]=float4(RingTint(float3(.1,.1,.1),s.surface.xyz,s.ring,0,
                 s.colour,s.direction,s.surface.w),1);
@@ -60,11 +82,18 @@ int main(int argc,char** argv) {try {
     const auto add=[&](const char* name,Samples s){inputs.push_back(s);names.push_back(name);};
     Samples s;
     add("same floor",s);
-    s.surface={-12.2474487f,-10,-12.2474487f,1};add("lower platform",s);
-    s.surface={12.2474487f,10,12.2474487f,1};add("upper platform",s);
-    s.direction[3]=1;add("ordinary sigil stays on original floor",s);
+    s.surface={-12.2474487f,-10,-12.2474487f,1};s.ring={-12.2474487f,-10,-12.2474487f,1};add("lower platform",s);
+    s.surface={12.2474487f,10,12.2474487f,1};s.ring={12.2474487f,10,12.2474487f,1};add("upper platform",s);
+    s.ring={0,0,0,1};s.direction[3]=1;add("ordinary sigil stays on original floor",s);
     s.direction[3]=2;s.surface[3]=0;add("vertical wall",s);
     s.surface={30,10,30,1};add("different grid cell",s);
+    s.surface={0,0,0,-1};add("ceiling underside",s);
+    s.surface={0,0,0,0};add("missing surface normal",s);
+    s.surface={0,10,0,1};add("column top above landing",s);
+    s.surface={0,0,0,1};add("ray to level floor",s);
+    s.surface={0,-10,0,1};add("ray to lower floor",s);
+    s.surface={0,12,0,1};add("ray to ceiling",s);
+    s.surface={0,0,0,1};add("ray to vertical wall",s);
     ComPtr<ID3DBlob> blob,errors;
     const auto hr=D3DCompile(shader.data(),shader.size(),argv[1],nullptr,nullptr,"main","cs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&blob,&errors);
     if(FAILED(hr)&&errors) std::fprintf(stderr,"%s\n",static_cast<const char*>(errors->GetBufferPointer()));
@@ -105,7 +134,11 @@ int main(int argc,char** argv) {try {
     expect(gain(0,2)>.2f,0,"grip visible at target cell");
     expect(std::abs(gain(1,2)-gain(0,2))<.001f,1,"lower platform keeps marker brightness");
     expect(std::abs(gain(2,2)-gain(0,2))<.001f,2,"upper platform keeps marker brightness");
-    unchanged(3);unchanged(4);unchanged(5);
+    unchanged(3);unchanged(4);unchanged(5);unchanged(6);unchanged(7);unchanged(8);
+    expect(std::abs(got[9][1])<.01f&&std::abs(got[9][2]+8)<.01f,9,"ray meets level floor");
+    expect(std::abs(got[10][1]+10)<.01f&&std::abs(got[10][2]+18)<.01f,10,"ray continues below hero floor");
+    expect(got[11][0]==0&&got[11][1]==0&&got[11][2]==0,11,"ceiling is not a landing");
+    expect(got[12][0]==0&&got[12][1]==0&&got[12][2]==0,12,"wall is not a landing");
     if(!passed)throw std::runtime_error("grip marker regression");
     std::printf("Production grip marker: %zu cases passed (WARP; headset validation separate)\n",inputs.size());
     return 0;

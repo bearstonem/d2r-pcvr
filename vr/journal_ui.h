@@ -1,15 +1,21 @@
 #pragma once
 #include <cstdint>
+#include "../steamvr/menu_alerts.h"
 namespace gamestate {
+framevr::menualerts::View MenuAlerts();
+void MenuBadgeArtReady(bool ready);
+bool AdvancedStatsRect(int32_t out[4]);
+void MenuPoints(uint64_t session,int stats,int skills); // UI thread, native unspent points
 bool JournalOnly();
 bool CinemaPlaying();     // a cinematic plays, for the cinema screen ([cinema] enabled): steamvr/cinema_screen.h
 bool OpaqueMenuOpen();
 bool UpperBandMenuOpen();
+bool DeathMenuOpen();
 bool LeatherMenuOpen();   // the tabbed menu (or a cube from it) with no world-opened panel: leather_menu.h
 bool CursorItemHeld();    // an item on the game's cursor, read in the last 600 ms (a drop outside the menu)
 uint64_t CursorItemReadAt();   // when CursorItemHeld's value was read (GetTickCount64)
 bool StashButtonsShown(); // VR previous/next stash tabs, stash_buttons.h
-bool StatsButtonShown();  // the tabbed menu alone (not a cube or world panel): its Advanced Stats button, stats_button.h
+bool StatsButtonShown();  // Character / Advanced Stats pages only, stats_button.h
 bool RespecButtonShown(); // the tabbed menu's Character page alone: Reset Skills & Stats, respec_button.h
 uint32_t PanelChanges();  // counts every panel opened or closed (leather::Back)
 bool KeyboardShown();     // a text box on screen, so the VR keyboard (vr_keyboard.h): character creation with a hero
@@ -19,9 +25,13 @@ uint32_t KeyboardEpoch(); // changes each time a box comes up anew (a closed key
 void MultiplayerField(int x,int y);
 int MultiplayerFocus(); // -1 none, -2 older loader
 uint32_t MultiplayerFocusEpoch();
+bool CollectionTabOnBar();   // the prepared layout's sixth (Collection) tab is on the stash bar
+bool GoldBoxShown();      // the game's box for an amount of gold (drop / deposit / withdraw): the gold pad
 bool CloseLeatherMenu();  // queue: close the tabbed menu if only it and its pages are open, the cursor empty
 bool StowLeatherMenu();   // queue: the held menu put away over the left shoulder (any page or dialog; not with an item on the cursor)
 bool NpcChoicesOnly();
+bool VendorPromptOpen(); // a prompt (confirmation, quantity, dialog) over a merchant's trade, repair or gamble window
+bool LaserConfirmMenu(); // NPC choices or a VendorPromptOpen prompt: A clicks the laser's button, else confirms the highlighted one
 bool NpcChoicesRect(int32_t out[4]);
 void ReadNpcChoicesRect(); // UI thread only
 bool JournalRect(int32_t out[4]);

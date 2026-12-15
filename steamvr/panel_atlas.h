@@ -1,12 +1,17 @@
 #pragma once
+#include "active_effects.h"
+#include "ally_health.h"
 #include "arcane_decay.h"
 #include "blood_screen.h"
 #include "bow_laser.h"
 #include "glyph_trail.h"
 #include "grab_hint.h"
 #include "guard_strain.h"
+#include "hit_indicator.h"
+#include "identify_cursor.h"
 #include "notice_card.h"
 #include "stash_buttons.h"
+#include "stash_tab_highlight.h"
 #include "vr_keyboard.h"
 #include "vr_settings_draw.h"
 #include "vr_settings_help.h"
@@ -20,7 +25,8 @@
 // panels repainted as they change - VR Settings, the quest card, the blood
 // visor, the guard strain light and the bow laser - one dynamic image, each in
 // its own region with Gap texels round it, so filtering never reaches into a
-// neighbour. Five swapchains fewer.
+// neighbour. Five swapchains fewer; the wrist's three pictures joined the
+// dynamic image on 2026-12-02, three fewer again.
 namespace framevr::panelatlas {
 struct Region {int x,y,w,h;};
 constexpr int Gap=8;
@@ -31,6 +37,10 @@ constexpr int Gap=8;
 // beside it.
 constexpr Region Gameplay{0,0,1024,1024};
 constexpr Region Pointer{Gameplay.w+Gap,0,64,96};
+// Inside the gameplay art's top left, which no quad showed (PaintGameplay): the hit indicator's glow
+// (hit_indicator.h) at each of its strengths, three to a row, clear of the sewer prompts at (512, 384).
+constexpr Region HitGlow(int step){return {Gameplay.x+(step%3)*(hitdir::CellWidth+Gap),Gameplay.y+(step/3)*(hitdir::CellHeight+Gap),hitdir::CellWidth,hitdir::CellHeight};}
+static_assert(3*(hitdir::CellWidth+Gap)<=512&&((hitdir::Steps+2)/3)*(hitdir::CellHeight+Gap)<=384,"the hit glows stay in the gameplay art's unused corner");
 constexpr Region Compass{0,Gameplay.h+Gap,compass::Width,compass::Height};
 constexpr Region Leather{0,Compass.y+Compass.h+Gap,1024,800};
 // Beside the leather: the tabbed menu's Advanced Stats button (stats_button.h), and lit
@@ -39,6 +49,8 @@ constexpr Region Leather{0,Compass.y+Compass.h+Gap,1024,800};
 constexpr int StatsSize=64;
 constexpr Region Stats{Leather.w+Gap,Leather.y,StatsSize,StatsSize};
 constexpr Region StatsLit{Stats.x,Stats.y+Stats.h+Gap,StatsSize,StatsSize};
+constexpr Region MenuAlert{Stats.x,StatsLit.y+StatsLit.h+Gap,StatsSize,StatsSize};
+constexpr Region StatsPage(int i){return {MenuAlert.x,MenuAlert.y+(i+1)*(StatsSize+Gap),StatsSize,StatsSize};}
 // Beside those: Reset Skills & Stats (respec_button.h), one picture per face
 // (Reset, Confirm?, Resetting..., done, no room, not available), then Reset and
 // Confirm? lit under the laser. 320 x 64: its quad is five times the Advanced
@@ -63,14 +75,28 @@ constexpr Region KeyboardPicture(bool text,bool capitals,bool lit) {
     return text?(capitals?(lit?TextKeyboardCapsLit:TextKeyboardCaps):(lit?TextKeyboardLit:TextKeyboard)):
                 (capitals?(lit?KeyboardCapsLit:KeyboardCaps):(lit?KeyboardLit:Keyboard));
 }
+// Under the chat keyboard: the gold pad (keyboard::Gold), plain and lit - placed after ChatKeyboard below.
 // Stash navigation plaques (stash_buttons.h): right of the lit keyboard, from where the respec
 // faces' column ends down (that column is wider than the gap the keyboard leaves beside it).
+// One region per face: the two tab buttons and the Collection button, plain then lit.
 constexpr Region Stash(int i){return {KeyboardLit.x+KeyboardLit.w+Gap,Leather.y+RespecPictures*(RespecHeight+Gap)+i*(stashbuttons::Height+Gap),stashbuttons::Width,stashbuttons::Height};}
+constexpr int StashRegions=stashbuttons::ButtonCount*2;
+// The active-tab mark (stash_tab_highlight.h): a bronze frame and a blue diamond,
+// under the plaques in their column.
+constexpr Region TabHighlight{Stash(0).x,Stash(StashRegions-1).y+stashbuttons::Height+Gap,tabhighlight::Width,tabhighlight::Height};
 // Under the keyboards and the stash plaques: the wrist chat's keyboard (wrist_chat.h; the name layout), its six pictures
 // small, capitals and symbols, each plain then lit.
 constexpr int ChatKeyboardY=(TextKeyboardCaps.y+TextKeyboardCaps.h>Stash(3).y+Stash(3).h?TextKeyboardCaps.y+TextKeyboardCaps.h:Stash(3).y+Stash(3).h)+Gap;
 constexpr Region ChatKeyboard(int picture){return {(picture%2)*(keyboard::TexelWidth+Gap),ChatKeyboardY+(picture/2)*(keyboard::TexelHeight(keyboard::Name)+Gap),keyboard::TexelWidth,keyboard::TexelHeight(keyboard::Name)};}
-constexpr int StaticWidth=1536,StaticHeight=ChatKeyboard(5).y+ChatKeyboard(5).h;
+constexpr Region Digits{0,ChatKeyboard(5).y+ChatKeyboard(5).h+Gap,keyboard::TexelWidth,keyboard::TexelHeight(keyboard::Gold)};
+constexpr Region DigitsLit{KeyboardLit.x,Digits.y,keyboard::TexelWidth,keyboard::TexelHeight(keyboard::Gold)};
+constexpr int StaticWidth=1536,StaticHeight=[]{
+    int h=Digits.y+Digits.h;
+    const int stash=Stash(StashRegions-1).y+Stash(StashRegions-1).h+Gap;
+    if(stash>h)h=stash;
+    const int mark=TabHighlight.y+TabHighlight.h+Gap;
+    return mark>h?mark:h;
+}();
 // Right of the pointer, above the compass: the floating map's grab hint (grab_hint.h), its sign's frames, the glow
 // reaching out and the border's strips, so the hint needs no swapchain of its own.
 constexpr Region GrabHint{Pointer.x+Pointer.w+Gap,0,grabhint::AtlasWidth,grabhint::AtlasHeight};
@@ -83,13 +109,27 @@ constexpr Region Settings{0,0,settings::Width,settings::Height};
 static_assert(Settings.w==settings::draw::CanvasWidth&&Settings.h==settings::draw::CanvasHeight,
     "VR Settings' painted canvas must equal its shared-atlas region");
 constexpr Region Glyph{Settings.x+Settings.w+Gap,0,glyphtrail::Size,glyphtrail::Size};   // glyph casting's trail
+// Right of the trail: identify's cursor for the laser's tip (identify_cursor.h), repainted when the game's changes.
+constexpr Region Cursor{Glyph.x+Glyph.w+Gap,0,identifycursor::Side,identifycursor::Side};
 constexpr Region Blood{0,Settings.h+Gap,blood::Size,blood::Size};
 constexpr Region Strain{Blood.x+Blood.w+Gap,Blood.y,strain::Size,strain::Size};
 constexpr Region Notice{Strain.x+Strain.w+Gap,Blood.y,notice::Width,notice::Height};
 constexpr Region BowLaser{Notice.x+Notice.w+Gap,Blood.y,bowlaser::AtlasWidth,bowlaser::AtlasHeight};
 constexpr Region ArcaneDecay{Strain.x,Strain.y+Strain.h+Gap,arcane::Size,arcane::Size};
 constexpr Region Chat{0,Blood.y+Blood.h+Gap,768,512};
-constexpr int SharedWidth=2048,SharedHeight=Chat.y+Chat.h;
+// The Collection panel (collection_draw.h): its own 1280 x 1024 canvas in the
+// shared atlas, under the strain light's column so no region the frame already
+// uses moves. The stash's own page, opened from the stash panel.
+constexpr Region Collection{0,(Chat.y+Chat.h>ArcaneDecay.y+ArcaneDecay.h?Chat.y+Chat.h:ArcaneDecay.y+ArcaneDecay.h)+Gap,settings::Width,settings::Height};
+// The wrist's pictures, which had a swapchain each (#645): the party's health bars (ally_health.h)
+// beside the Collection page, then the interaction palette (its painter's 1024 x 1024) under it and
+// the companions' and effects' card (active_effects.h wriststatus) beside that. (Dev build: #608's
+// Collection page and #645 together.)
+constexpr int InteractionSize=1024;
+constexpr Region Allies{Collection.x+Collection.w+Gap,Collection.y,allyhealth::Width,allyhealth::Height};
+constexpr Region Interaction{0,Collection.y+Collection.h+Gap,InteractionSize,InteractionSize};
+constexpr Region Companions{Interaction.x+Interaction.w+Gap,Interaction.y,wriststatus::Width,wriststatus::Height};
+constexpr int SharedWidth=2048,SharedHeight=Interaction.y+Interaction.h;
 
 constexpr bool Inside(Region r,int width,int height){return r.x>=0&&r.y>=0&&r.w>0&&r.h>0&&r.x+r.w<=width&&r.y+r.h<=height;}
 // Apart by at least Gap texels on one axis.

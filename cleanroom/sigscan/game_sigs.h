@@ -116,10 +116,13 @@ inline constexpr Sig kSigs[] = {
     {"ComputeSelfWorldPose", 0xF78740, Kind::Code, "48 8B C4 53 56 57 48 81 EC A0 00 00 00 48 89 68 10 4C 89 60 E0", 0xF78740, 0, 0, 0, 0, "48 8B C4 53 56 57 48 81 EC A0 00 00 00 48 89 68 10", nullptr, "first-person body", "Body, sky, frame"},
     // biome change, hooked
     {"SetBiome", 0xE68C20, Kind::Code, "4C 8B DC 49 89 5B 20 56 57 41 57 48 81 EC C0 00 00 00 48 8B 05 ?? ?? ?? ??", 0xE68C20, 0, 0, 0, 0, "4C 8B DC 49 89 5B 20 56 57 41 57 48 81 EC C0 00 00 00", nullptr, "sky knows the area", "Body, sky, frame"},
-    // mov ecx, 10 before the background Sleep
-    {"BgSleep1", 0xB6C32, Kind::Code, "B9 ?? ?? ?? ?? 48 89 46 28 E8 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 80 20 01 00 00 49 3B C6", 0xB6C32, 0, 0, 0, 0, "B9 0A 00 00 00 48 89 46 28", nullptr, "full speed behind other windows", "Body, sky, frame"},
-    // mov ecx, 10 before the background Sleep
-    {"BgSleep2", 0xB6C92, Kind::Code, "B9 ?? ?? ?? ?? E8 ?? ?? ?? ?? E8 ?? ?? ?? ?? 0F B6 80 18 01 00 00 84 C0", 0xB6C92, 0, 0, 0, 0, "B9 0A 00 00 00 E8 ?? ?? ?? ??", nullptr, "full speed behind other windows", "Body, sky, frame"},
+    // The background Sleep's first site. D2RLoader 1.4.0 took its argument out with the profiler zones around it:
+    // NOPs, then the call, xor eax, eax and NOPs before cmp rax, r14 / jne (edited by hand, December 4: the 1.3.1
+    // pattern matched nowhere, so both entries were missing and the background sleep stayed in; unique in 3.4.95041)
+    {"BgSleep1", 0xB6C32, Kind::Code, "90 90 90 90 90 90 90 90 90 E8 ?? ?? ?? ?? 33 C0 90 90 90 90 90 90 90 90 90 90 49 3B C6 75 4B", 0xB6C32, 0, 0, 0, 0, "90 90 90 90 90", nullptr, "full speed behind other windows", "Body, sky, frame"},
+    // mov ecx, 10 before the background Sleep, its second site: the call, then xor eax, eax, NOPs and test al, al
+    // under D2RLoader 1.4.0 (the profiler call after it taken out; edited by hand, December 4; unique in 3.4.95041)
+    {"BgSleep2", 0xB6C92, Kind::Code, "B9 ?? ?? ?? ?? E8 ?? ?? ?? ?? 33 C0 90 90 90 90 90 90 90 90 90 90 84 C0 E9", 0xB6C92, 0, 0, 0, 0, "B9 0A 00 00 00 E8 ?? ?? ?? ??", nullptr, "full speed behind other windows", "Body, sky, frame"},
     // sDrawGameScreen, hooked
     {"DrawGameScreen", 0x93B40, Kind::Code, "4C 8B DC 49 89 5B 18 56 57 41 56 48 83 EC 60 48 8B 05 ?? ?? ?? ?? 48 33 C4", 0x93B40, 0, 0, 0, 0, "4C 8B DC 49 89 5B 18 56 57 41 56 48 83 EC 60 48 8B 05 ?? ?? ?? ??", nullptr, "stereo pair per game frame", "Body, sky, frame"},
     // GetFrameTime()
@@ -166,8 +169,10 @@ inline constexpr Sig kSigs[] = {
     {"TlsfFree", 0x1215C30, Kind::Code, "48 85 D2 0F 84 ?? ?? ?? ?? 56 48 83 EC 20 48 89 5C 24 30 48 8B F1 48 8D 5A F0 48 89 7C 24 38 48 8B 43 08 48 8D 7B 08 48 83 E0 FC 48 83 4C 18 10 02 48 89 5C 18 08 48 83 0F 01 F6 07 02 74 27 48 8B 1B", 0x1215C30, 0, 0, 0, 0, "48 85 D2 0F 84 ?? ?? ?? ?? 56 48 83 EC 20 48 89 5C 24 30 48 8B F1 48 8D 5A F0 48 89 7C 24 38 48 8B 43 08 48 8D 7B 08 48 83 E0 FC 48 83 4C 18 10 02 48 89 5C 18 08 48 83 0F 01 F6 07 02 74 27", nullptr, "bigger memory pools", "Memory pools"},
     // Added by hand (2026-10-23, Map view = Full map, steamvr/wrist_full_map.h; patterns checked unique
     // in an in-memory image of 3.3.93847, whose addresses match 3.3.93787 here). The map panel's draw
-    // method (vtable slot 3), hooked
-    {"MapPanelDraw", 0x14E3480, Kind::Code, "4C 8B DC 55 53 56 57 41 54 49 8D 6B A1 48 81 EC E0 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 FF 4D 89 7B 18 48 8B F9 41 0F 29 73 C8 41 0F 29 7B B8 E8 ?? ?? ?? ?? 0F B6 88 18 01 00 00", 0x14E3480, 0, 0, 0, 0, "4C 8B DC 55 53 56 57 41 54 49 8D 6B A1", nullptr, "the wrist's full map zoom", "Map"},
+    // method (vtable slot 3), hooked. The pattern ends at +0x33: D2RLoader 1.4.0's automap details
+    // ([d2rcore.automap]) rewrite the 12 bytes there (a call and a flag read become xor ecx,ecx and
+    // nops) and its jump; both forms are unique in 3.4.95041.
+    {"MapPanelDraw", 0x14E3480, Kind::Code, "4C 8B DC 55 53 56 57 41 54 49 8D 6B A1 48 81 EC E0 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 FF 4D 89 7B 18 48 8B F9 41 0F 29 73 C8 41 0F 29 7B B8", 0x14E3480, 0, 0, 0, 0, "4C 8B DC 55 53 56 57 41 54 49 8D 6B A1", nullptr, "the wrist's full map zoom", "Map"},
     // the automap scale function (out, rect, extra, float zoom), hooked
     {"AutomapScale", 0xD1940, Kind::Code, "4C 89 44 24 18 53 55 56 57 41 54 41 56 41 57 48 83 EC 50 0F 10 02 33 C0 49 8B F8 F3 0F 59 1D ?? ?? ?? ?? 4C 8B FA", 0xD1940, 0, 0, 0, 0, "4C 89 44 24 18 53 55 56 57 41 54 41 56 41 57", nullptr, "the wrist's full map zoom", "Map"},
     // the map panel's vtable, from its constructor's lea rax, [vtable]; mov [rbx], rax

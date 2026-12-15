@@ -31,11 +31,14 @@
 #include "transport.h"
 #include "../vr/bow.h"
 #include "../vr/crossbow.h"
+#include "../vr/death_camera.h"
 #include "../vr/melee.h"
 #include "../vr/billboards.h"
 #include "frame_math.h"
+#include "death_look.h"
 #include "armor_graft.h"
 #include "composition_layers.h"
+#include "layer_slots.h"
 #include "swapchain_format.h"
 #include "input.h"
 #include "dropped_item_labels.h"
@@ -60,6 +63,7 @@
 
 #include "strike_skills.h"
 #include "bow_laser.h"
+#include "identify_cursor.h"
 #include "hand_controls.h"
 #include "hand_role.h"
 #include "interaction_ui.h"
@@ -126,9 +130,24 @@
 #include "journal.h"
 #include "leather_menu.h"
 #include "stats_button.h"
+#include "stats_scroll.h"
 #include "menu_drop.h"
 #include "respec_button.h"
 #include "stash_buttons.h"
+#include "collection_tab_button.h"
+#include "collection_draw.h"
+#include "collection_ui_image.h"
+#include "collection_art.h"
+#include "collection_pointer.h"
+#include "stash_nav.h"
+#include "stash_plaque_art.h"
+#include "stash_slots.h"
+#include "stash_stick_art.h"
+#include "stash_tab_hover_art.h"
+#include "../vr/collection_tab.h"
+#include "../vr/collection_store.h"
+#include "../vr/collection_tooltip_provider.h"
+#include "../vr/screenshot.h"
 #include "vr_keyboard.h"
 #include "wrist_chat.h"
 #include "wrist_chat_ui.h"
@@ -139,6 +158,7 @@
 #include "npc_dialogue.h"
 #include "native_hud.h"
 #include "light_bounds.h"
+#include "ground_stencil.h"
 #include "render_resolution.h"
 #include "menu_controls.h"
 #include "ui_blit.h"
@@ -168,9 +188,13 @@
 #include "aim_reach.h"
 #include "weapon_heft.h"
 #include "hit_reactions.h"
+#include "gpu_crash_report.h"            // Diagnostics: graphics memory and the GPU crash report's state
+#include "slow_frame_log.h"              // Log slow frames: d2r-slow-frames.log, its own file
+#include "../cleanroom/pools/pools.h"    // Diagnostics: the game's renderer and entity pools in use
+namespace gamepatches { std::string UploadPoolsLine(); }   // vr/game_patches.cpp: the upload pools' last 10 s
 
 namespace gamestate {bool CinemaPlaying();}
-namespace gamestate {bool FrontSettingsOpen();bool FrontOverlayOpen();bool CloseFrontSettings();bool FrontMultiplayerOpen();bool CloseFrontMultiplayer();}
+namespace gamestate {bool FrontOptionsOpen();bool CloseFrontOptions();bool StoneMenuOpen();bool FrontSettingsOpen();bool FrontOverlayOpen();bool CloseFrontSettings();bool FrontMultiplayerOpen();bool CloseFrontMultiplayer();}
 namespace gamestate {bool MenuOpen();uint32_t WeaponType();uint32_t HandsKey();uint32_t WeaponSet();uint32_t WeaponClass();uint32_t TwoHanded();uint64_t LocalPlayer();uint32_t MenuEpoch();int AttackWsm(int hand);}
 namespace gamecmd {void RequestPotion(int slot);void CancelPotion();}
 namespace gamestate {void MenuMap(bool wanted);uint32_t QuestNotices();bool NoticePanelOpen();bool NoticeText(int kind,char* out,uint32_t size);}
@@ -246,6 +270,8 @@ FrameTiming timing,lastTiming;
 std::atomic<uint32_t> pipelineCreates{0};
 std::atomic<double> maxPipelineMs{0};
 std::atomic<bool> deferredWait{false};
+std::atomic<bool> slowFrameLog{false};   // [debug] log_slow_frames: ConfigureSlowFrameLog, NoteFrame
+constexpr double SlowFrameMs=50;         // over four 90 Hz frames: a freeze the player feels
 // [render] frame_generation_late_wait (late_wait.h): the frame's xrWaitFrame after the first eye's draw.
 std::atomic<bool> lateWaitWanted{false};
 // [render] frame_generation_bridge_log: OFXR Bridge's own flight log, from its next start.
@@ -288,7 +314,7 @@ interaction::Input interactionInput;
 interaction::Output interactionOutput;
 // The panels' atlases store B, G, R, A (the eye format; set as a session starts, before any picture is asked for).
 bool Bgra(DXGI_FORMAT f){return f==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB||f==DXGI_FORMAT_B8G8R8A8_UNORM||f==DXGI_FORMAT_B8G8R8A8_TYPELESS;}
-std::atomic<bool> atlasBgra{false};
+std::atomic<bool> atlasBgra{false},atlasSrgb{false};
 // A painter's work finished for its atlas on the painter's own thread (atlas_dirty.h): the picture in the
 // channel order the atlas stores, and which of its tiles changed since the picture before. The draw thread
 // then copies rows as they are, and only the changed ones. The picture type carries `pixels` and `change`.
@@ -311,7 +337,9 @@ LatestWorker<BloodJob,BloodImage> bloodPainter(ForAtlas([](const BloodJob& job) 
         const auto strip=interaction::BloodArt(blood::StripWidth,blood::StripHeight);
         return blood::Prepare(strip.empty()?blood::FallbackStrip():strip);
     }();
-    return BloodImage{blood::Compose(patches,job.visible,job.age,job.opacity),job.visible};
+    auto pixels=blood::Compose(patches,job.visible,job.age,job.opacity);
+    blood::Premultiply(pixels,atlasSrgb.load(std::memory_order_relaxed));
+    return BloodImage{std::move(pixels),job.visible};
 },blood::Size,blood::Size));
 uint64_t bloodPaintKey=~0ull,bloodRequestedKey=~0ull,bloodPaintRequest=0;
 uint32_t bloodShown=0; // splats in the uploaded image
@@ -417,6 +445,7 @@ panels::Placement noticePlacement{};
 uint64_t noticePaintRequest=0,noticeRequestedSequence=0,noticePaintedSequence=0;
 char noticeMessage[256]{};   // a notice::Message card's text (the mod's own words)
 // The mod's own message on the notice card, e.g. a VR Settings paint failure.
+std::mutex pendingNoticeMutex;std::string pendingNotice;   // QueuePlayerNotice: shown by the next EndPair
 void TellPlayer(const std::string& text) {
     std::snprintf(noticeMessage,sizeof noticeMessage,"%s",text.c_str());
     noticeCards.Push(notice::Message,GetTickCount64());
@@ -440,6 +469,9 @@ bool noticeAtlasPending=false,noticeImageReady=false;
 strain::Engine guardStrain;
 strain::Output strainOutput;
 std::mutex strainTuningMutex;strain::Tuning strainTuning;
+// Directional hit indicator (hit_indicator.h): the game thread notes each monster or missile that takes the
+// player's life (HitFrom); the frame shows a red glow toward each latest attacker, from the static atlas.
+std::mutex hitMutex;hitdir::Board hitBoard;
 std::atomic<float> strainRecoverSeconds{1.5f};   // [gameplay] guard_strain_recover_ms; 0 = only lowering drains
 std::atomic<unsigned> guardBlockEvents{0},guardParryEvents{0},guardBlockWeight{0}; // weight in 1/1000ths
 std::atomic<bool> guardBroken{false};   // the game thread's chip check
@@ -452,6 +484,12 @@ bool strainAtlasPending=false,strainImageReady=false,strainSlotReported=false;
 // Bow path laser: its own small atlas, repainted only when its color changes.
 float bowLaserHue=-1;
 bool bowLaserAtlasPending=false,bowLaserImageReady=false;
+// Identify's cursor at the laser's tip (identify_cursor.h): the picture in panelatlas::Cursor, its source
+// (the game's cursor by serial, or IdentifyScrollArt for the Scroll of Identify's icon; 0 none), and whether it shows.
+constexpr uint64_t IdentifyScrollArt=~0ull;
+uint64_t identifyArt=0;
+uint32_t identifyTried=0;   // the game's cursor last read (GameCursorSerial), so an unreadable one is not read every frame
+bool identifyAtlasPending=false,identifyImageReady=false,identifyShown=false;
 // Low-life heartbeat: its own waveOut stream, since PlaySound plays one sound
 // per process and would cut off the riposte. Frame thread only. Each buffer is
 // one beat period; the next is queued just before the current one ends, so
@@ -547,9 +585,8 @@ void PlayGuardBreak() {
 // stream, kept ~150 ms ahead, a short buffer at a time so the click is heard at once.
 HeartStream fireStream;fireaudio::Synth fireSynth;
 std::atomic<bool> fireOn{false};std::atomic<float> fireAmbient{.5f},fireBurstGain{1.f};std::atomic<uint32_t> fireBursts{0};uint32_t fireBurstsSeen=0;
-XrSwapchain interactionChain=XR_NULL_HANDLE;
-XrSwapchain companionChain=XR_NULL_HANDLE;
-XrSwapchain allyChain=XR_NULL_HANDLE;
+// The interaction palette, the companions' card and the allies' bars: regions of the shared atlas
+// (panelatlas::Interaction, Companions, Allies), no swapchains of their own (2026-12-02).
 bool allyAtlasPending=false,allyPaintValid=false;
 uint64_t allyPaintRequest=0,allyPaintAt=0;
 allyhealth::List allyPainted{},allyRequested{},allyCurrent{};
@@ -575,7 +612,20 @@ ComPtr<ID3D12GraphicsCommandList> sharedCommands;
 uint64_t sharedFence=0;bool sharedDirty=false;
 atlasdirty::Lag sharedLag;
 // The serial of each painter's picture staged for the master last (atlasdirty::Follows); 0: its next goes up whole.
-struct SharedSeen {uint64_t blood=0,arcane=0,strain=0,glyph=0;} sharedSeen;
+struct SharedSeen {uint64_t blood=0,arcane=0,strain=0,glyph=0,interaction=0;} sharedSeen;
+// Steady layer places (layer_slots.h): the copied pictures' cells in one dynamic swapchain; the static
+// atlas's pixels kept in a texture of our own to copy from (its swapchain image is the runtime's once
+// released); a transparent texture a cell's margin is cleared from. slotUiRect: what the native menus'
+// place showed last (its stand-in shows it again while they are closed).
+XrSwapchain slotChain=XR_NULL_HANDLE;
+std::vector<XrSwapchainImageD3D12KHR> slotImages;
+std::vector<std::array<layerslots::CopyStamp,layerslots::PlaceCount>> slotContents;
+uint32_t slotLastImage=UINT32_MAX;
+ComPtr<ID3D12Resource> staticMaster,slotClear;
+ComPtr<ID3D12CommandAllocator> slotAllocator;
+ComPtr<ID3D12GraphicsCommandList> slotCommands;
+uint64_t slotFence=0;bool slotsFailed=false;
+XrRect2Di slotUiRect{};
 settings::Model settingsModel;
 calibration::Flow bodyCalibration;
 calibration::ReleaseGate calibrationRelease;
@@ -675,6 +725,53 @@ LatestWorker<SettingsPaintJob,SettingsPainted> settingsPainter([](const Settings
     }
     return SettingsPainted{std::move(picture.pixels),std::move(picture.layout),double(hookmetrics::Nanos()-start)/1e6,std::move(picture.error)};
 });
+// The Collection panel (collection_draw.h): the same background-painter pattern
+// as VR Settings. It is the stash's own page, so it is opened from the stash and
+// painted while it is open.
+struct CollectionPaintJob {
+    collection::Library library;
+    collection::ViewState view;
+    std::string tooltip;         // the pointed entry's game item text (empty until fetched)
+    std::string tooltipRanges;   // the same item's possible ranges, for a found entry
+    int uiW = 0, uiH = 0;        // the page's rectangle in the game's UI image (variant B); 0: none
+    collection::draw::Carried carried;   // the item in the hand, at the laser
+    collection::draw::InventoryTip inventory;   // the inventory item under the laser (its card at the page's edge)
+};
+struct CollectionPainted {
+    std::vector<uint8_t> pixels;
+    std::string          error;
+    double               ms = 0;   // how long the paint took, for the repaint-lag report
+    std::vector<uint16_t> ui;      // the picture in the UI image's own format, uiW x uiH (collection_ui_image.h)
+    int uiW = 0, uiH = 0;
+};
+// One icon of the mod's own cache by cache key ("u122", "t0"). The picture is a
+// view into the cache's buffer, which stays alive for the whole paint.
+const collection::draw::IconPixels* CollectionIcon(const std::string& key) {
+    static thread_local std::shared_ptr<const interaction::icons::Image> held;
+    static thread_local collection::draw::IconPixels                      view;
+    held = interaction::icons::Get(key);
+    if (!held || held->rgba.empty()) return nullptr;
+    view.rgba   = held->rgba.data();
+    view.width  = int(held->width);
+    view.height = int(held->height);
+    return &view;
+}
+LatestWorker<CollectionPaintJob,CollectionPainted> collectionPainter([](const CollectionPaintJob& job) {
+    const double start=hookmetrics::Nanos();
+    thread_local std::unique_ptr<settings::draw::Painter> painter;
+    if(!painter)painter=std::make_unique<settings::draw::Painter>();
+    if(!painter->Ready())return CollectionPainted{{},painter->Error(),0.0};
+    if(!painter->Begin())return CollectionPainted{{},painter->Error(),0.0};
+    collection::draw::Paint(*painter,job.library,job.view,CollectionIcon,job.tooltip,job.tooltipRanges,job.carried,job.inventory);
+    CollectionPainted out{painter->End(),{},0.0};
+    if(job.uiW>0&&job.uiH>0&&!out.pixels.empty()) {   // variant B: ready for the UI image, off the render thread
+        out.ui=collection::uiimage::Convert(out.pixels,panelatlas::Collection.w,int(collection::panel::CanvasWidth),
+                                            int(collection::panel::CanvasHeight),job.uiW,job.uiH);
+        if(!out.ui.empty()){out.uiW=job.uiW;out.uiH=job.uiH;}
+    }
+    out.ms=(hookmetrics::Nanos()-start)/1e6;
+    return out;
+});
 // What a picture shows. Everything that changes the look is compared as is
 // (hover, pressed, the card), and the clock only through buckets: the confirm
 // row's and Undo reset's guards arming, Undo reset ending, and its drain bar
@@ -685,6 +782,7 @@ struct SettingsPicture {
     bool confirmArmed=false,undoArmed=false;int undoDrain=-1;
     bool popoverArmed=false;   // an open popover's options take presses (Model::PopoverGuardMs after it opened)
     uint64_t performance=0;settings::GameVideo gameVideo{};framegen::Readout frameGen{};   // the readout pages'
+    uint64_t diagnostics=0;   // Diagnostics' advanced stats: their serial, a new one a second while shown
     bool operator==(const SettingsPicture&)const=default;
 };
 settings::layout::Layout settingsLayout;   // the layout of the picture shown
@@ -700,6 +798,127 @@ uint64_t performanceSerial=0;ULONGLONG performanceAt=0;
 uint64_t settingsPaintRequest=0;
 XrPosef settingsPose{};
 constexpr float settingsWidth=.95f,settingsHeight=settingsWidth*settings::Height/settings::Width;
+// The Collection panel's own state: the open tab and page, the picture asked of
+// the painter and the pose it is shown at. collectionOpen follows the stash.
+collection::ViewState collectionView;
+uint64_t collectionPaintRequest=0;
+ULONGLONG collectionRequestAt=0;   // when the open page's picture was last asked for (the lag report)
+bool collectionAtlasPending=false;
+bool collectionOpen=false;
+bool collectionImageReady=false;
+collection::ViewState collectionPaintedView;   // the tab and page the picture shows
+uint64_t collectionIconRevision=~0ull;          // the icon cache's revision the picture shows
+collection::panel::Hit collectionHover{};                   // the slot or control the laser is over
+collection::panel::Hit collectionPaintedHover{};            // the hover the picture shows
+uint64_t collectionTooltipRevision=~0ull;                   // the item text's revision the picture shows
+uint64_t collectionTooltipKey=~0ull;                        // the pointed entry the card was last asked for
+collection::pointer::Filter collectionPointer;              // the laser's rules (collection_pointer.h)
+bool collectionDocked=false;                                // shown inside the stash panel, not floating
+// The Collection page's own place on the stash panel, measured in the headset
+// (owner 2026-11-19): u 0.184..0.443, v 0.101..0.349 of the stash quad. The page is
+// drawn there, over the stash's grid; the stash's own tab bar (with the Collection
+// tab) stays above it.
+// The page covers the WHOLE stash window's content, below its tab bar, so the game's own tab
+// (whatever is active under it) is neither seen nor clicked. Measured from the owner's UI shot
+// (2026-11-20): the stash window is u 0.126..0.499, v 0.026..0.462 of the surface; the tab bar
+// ends about v 0.10. The page keeps the tab bar free, so the bar still switches tabs.
+// (2026-11-20, later) The owner's accepted mock-up was drawn on that same shot with the page at
+// 393,230 - 1013,976 of its 2244 x 2352 pixels: the stash's content under its tab bar, no more.
+// The earlier .135-.495 / .105-.455 ran over the stash's frame ("the grid is too big").
+constexpr float CollectionPageLeft=(280.f+collection::panel::MockLeft)/2244.f,CollectionPageRight=(280.f+collection::panel::MockRight)/2244.f,
+                CollectionPageTop=(50.f+collection::panel::MockTop)/2352.f,CollectionPageBottom=(50.f+collection::panel::MockBottom)/2352.f;
+bool collectionTriggerDown=false;
+bool collectionTriggerWas=false;   // the previous frame's trigger, for the press-edge click
+std::atomic<bool> collectionLog{false};   // [dev] collection_log: the stash's and the Collection's timed diagnostic lines (review point 10)
+std::atomic<bool> uiShotGrips{false};    // [dev] ui_shot_grips: both grips held take a UI shot (off by default)
+std::atomic<bool> uiShotWanted{false};   // both grips held: write the captured UI layer as a PNG in pcvr_shots
+bool collectionWasOpen=false;
+XrPosef collectionPose{};
+constexpr float collectionWidth=.95f,collectionHeight=collectionWidth*collection::panel::CanvasHeight/collection::panel::CanvasWidth;
+float collectionShownWidth=collectionWidth,collectionShownHeight=collectionHeight;   // the size it is drawn at
+// Variant B ([collection] in_ui): the page drawn into the game's own UI image in CopyUi,
+// over the stash's grid, instead of on a quad of its own. collectionUiW/H: the page's
+// rectangle in that image (from the last CopyUi), asked of the painter; collectionUiPixels:
+// its last picture at that size; collectionUiSerial counts them; the upload buffer holds the
+// copy the GPU takes into the UI image (CopyCollectionIntoUi).
+int collectionUiW=0,collectionUiH=0,collectionPaintedUiW=0,collectionPaintedUiH=0;
+std::vector<uint16_t> collectionUiPixels;int collectionUiPixelsW=0,collectionUiPixelsH=0;
+uint64_t collectionUiSerial=0;
+bool collectionInUiShown=false;   // the last CopyUi put the page into the UI image
+std::atomic<bool> collectionCoversStash{false};   // the same, for the game's threads (its tooltips held back)
+std::atomic<uint64_t> collectionCoversAt{0};      // when it last did (a menu closed stops CopyUi: the flag goes stale)
+int collectionUiX=0,collectionUiY=0;   // where it went (UI image pixels), for the UI shot
+collection::draw::Carried collectionCarried,collectionPaintedCarried;   // the item in the hand at the laser, and as last painted
+struct {Microsoft::WRL::ComPtr<ID3D12Resource> upload;D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};UINT rows=0;
+        int w=0,h=0;uint64_t serial=~0ull;} collectionUiUpload;
+// The stash's tab bar with Collection as the active tab (collection_art.h, cut from the owner's
+// shot as the mock-up did), in the UI image's format, laid over the bar while the page is shown.
+struct {Microsoft::WRL::ComPtr<ID3D12Resource> upload;D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};bool tried=false;} collectionTabsUpload;
+// The same bar with the hand's item painted on it, where the laser holds it over or near the bar
+// (the bar's art otherwise covers the game's own item there). Rebuilt when the item or its spot moves.
+struct {Microsoft::WRL::ComPtr<ID3D12Resource> upload;std::string key;int x=-1,y=-1;bool ready=false;} collectionTabsCarriedUpload;
+float collectionCarriedBarU=-1,collectionCarriedBarV=-1;   // the laser in the UI image (0..1) while an item is held by the bar; -1: none
+// The inventory cells an item passes through on its way in or out of the collection: drawn
+// empty over the UI image while it does (owner 2026-11-21: the item flashed there). Packed
+// x | y<<4 | w<<8 | h<<12 (cells), and until when (GetTickCount64).
+std::atomic<uint32_t> inventoryMaskBlock{0};std::atomic<uint64_t> inventoryMaskUntil{0};
+struct {Microsoft::WRL::ComPtr<ID3D12Resource> upload;D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
+        int w=0,h=0;uint32_t block=~0u;} inventoryMaskUpload;
+// The stash's tab bar and shared page counter, read back from the game's UI image every frame
+// (stash_nav.h): a ring of three, each with its two strips, and the fence its copy waits on.
+struct StashStrip {Microsoft::WRL::ComPtr<ID3D12Resource> buffer;D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};int w=0,h=0;};
+struct StashRead {StashStrip tabs,counter,plaques,page;uint64_t fence=0;bool pending=false,pageRead=false,pageRef=false,holeOk=false;};
+// The game's tooltip over the Collection page (an inventory or equipment item's, reaching left):
+// found on the game's own picture under the page (the page's rectangle read back with the stash's
+// strips) as the block that darkened against the same rectangle read while the laser was on the
+// page (no tooltip then). The page leaves that block out, so the game's tooltip shows whole
+// (owner 2026-11-28). Page-relative pixels of the 2244 x 2352 picture; x1 <= x0: none.
+std::atomic<int> tooltipHoleX0{0},tooltipHoleY0{0},tooltipHoleX1{0},tooltipHoleY1{0};
+std::atomic<bool> pageRefNow{false};      // the frame thread: the laser on the page, the hand empty (no game tooltip)
+std::atomic<bool> tooltipHoleOn{true};    // [collection] tooltip_hole
+std::vector<uint8_t> pageRef;             // the reference, a byte of brightness per 2 x 2 pixels (render thread)
+int pageRefW=0,pageRefH=0;
+std::array<std::vector<uint8_t>,8> pageRefs;   // one per stash tab under the page (stashnav tab 0..7)
+std::atomic<bool> holeAllowed{false};          // the frame thread: the laser on the inventory / equipment side
+std::array<StashRead,3> stashReads;int stashReadNext=0,stashReadRecorded=-1;unsigned stashReadsDone=0,stashReadsRecorded=0;
+// "Page N / 5" (stash_counter_art.h) in the UI image's format, laid over the game's counter.
+struct {Microsoft::WRL::ComPtr<ID3D12Resource> upload;D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp[5]{};bool tried=false;} counterUpload;
+// The tab plaques (stash_plaque_art.h) set into the stash's two carved recesses on the game's own
+// tabs: Previous / Next, idle and lit. plaqueLit: the one under the laser, side | 2 for the upper
+// half (the shared page, on the Shared tab only); -1 none. plaqueCover: per side, the 8 x 8 cells
+// where the game's picture is not the bare carving (a tooltip, an item on the cursor) - those stay
+// the game's (owner 2026-11-22: tooltips over the plaques).
+struct {Microsoft::WRL::ComPtr<ID3D12Resource> upload;D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp[2*stashplaques::Variants]{};bool tried=false;} plaqueUpload;
+std::atomic<int> plaqueLit{-1};
+// 16 x 16 cells a side, four words of bits each (owner 2026-11-22: a comparison tooltip's last
+// line still went under the plaque with 8 x 8).
+constexpr int PlaqueCells=16,PlaqueWords=PlaqueCells*PlaqueCells/64;
+std::atomic<uint64_t> plaqueCover[2][PlaqueWords]{};
+// The shared counter's cells (11 columns x 4 rows) a tooltip covers (CollectStashReads): those
+// stay the game's.
+std::atomic<uint64_t> counterCover{0};constexpr int CounterColumns=11,CounterRows=4;
+// Whether a cell of the game's picture differs from the bare reference: a fifth of its pixels
+// off by more than 40 (RGB summed). rgba: 4 bytes a pixel; ref: refStride bytes a pixel.
+bool CellCovered(const uint8_t* rgba,int stride,const uint8_t* ref,int refStride,int refRow,int x0,int y0,int x1,int y1) {
+    int off=0,n=0;
+    for(int y=y0;y<y1;++y)for(int x=x0;x<x1;++x) {
+        const uint8_t* g=rgba+(size_t(y)*size_t(stride)+size_t(x))*4;
+        const uint8_t* b=ref+(size_t(y)*size_t(refRow)+size_t(x))*size_t(refStride);
+        off+=std::abs(int(g[0])-b[0])+std::abs(int(g[1])-b[1])+std::abs(int(g[2])-b[2])>40?1:0;++n;
+    }
+    return n>0&&off*5>n;
+}
+bool PlaquesShown();
+bool PlaquesSplit();
+// A gem, rune or material pulled on the Collection page: its code, for the frame thread to
+// take it to the game's own tab and slot (0 none).
+std::atomic<uint32_t> nativeSlotRequest{0};
+// The UI picture held still while the mod clicks the game's tabs for such an item: until when
+// (GetTickCount64), and whether to keep each finished picture meanwhile (an item in the hand).
+// uiFreezeFrom: when the freeze began; a kept picture older than that by more than a moment is
+// stale (from an earlier item) and the freeze is skipped rather than show it.
+std::atomic<uint64_t> uiFreezeUntil{0},uiFreezeFrom{0};std::atomic<bool> uiSnapshotWanted{false};
+Microsoft::WRL::ComPtr<ID3D12Resource> uiFrozen;uint32_t uiFrozenW=0,uiFrozenH=0;bool uiFrozenValid=false;uint64_t uiFrozenAt=0;
 DXGI_FORMAT atlasFormat=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
 uint32_t layerLimit=16;
 // What each place in the submitted layer list showed last (composition::StablePlaces).
@@ -712,7 +931,7 @@ LatestWorker<interaction::PaintJob,interaction::PaintedAtlas> interactionPainter
     const auto start=hookmetrics::Nanos();
     auto pixels=interaction::Paint(job.snapshot,job.output,job.selection,job.labels);
     auto companionPixels=wriststatus::Rows(job.snapshot.companions,job.snapshot.effects)?interaction::PaintWristStatus(job.snapshot.companions,job.snapshot.effects):std::vector<uint8_t>{};
-    // What changed since the atlas painted before, found here: the draw thread uploads that alone (UploadAtlas).
+    // What changed since the atlas painted before, found here: the draw thread uploads that alone (UploadShared).
     auto change=atlasdirty::Finish(pixels,1024,1024,atlasBgra.load(std::memory_order_relaxed),*differ);
     return interaction::PaintedAtlas{std::move(pixels),double(hookmetrics::Nanos()-start)/1e6,std::move(companionPixels),std::move(change)};
 });
@@ -905,6 +1124,11 @@ std::atomic<unsigned> heldClankArms{3};   // the controllers it is felt in: bit 
 XrSwapchain gameplayChain=XR_NULL_HANDLE;
 std::mutex sewerPromptMutex;
 sewerprompt::Target sewerPrompt;
+// The NPC talked to (npc_menu_clearance.h): its menu, placed nearer than its body, is brought in
+// front of it about the eyes it was placed from. 1: as placed.
+std::mutex npcTargetMutex;
+npcmenu::Npc npcTarget;
+float npcMenuPull=1;math::Vec npcMenuEyes{};math::Quat npcMenuLook{0,0,0,1};bool npcMenuChecked=true;
 XrPosef palettePose{};
 // Latched together by MotionPointer: the visible menu, hit box and map inset share the same size.
 float paletteWidth=.45f,paletteHeight=.45f;
@@ -936,19 +1160,58 @@ std::recursive_mutex mutex;
 std::atomic<bool> rightPickHeld{false};   // RightPickHeld
 std::atomic<bool> campfirePointer{false};std::atomic<float> campfirePointerM{4.f};   // SetCampfirePointer
 std::atomic<float> campfireMenuWidth{1.1f},campfireMenuDistance{1.0f},campfireMenuDrop{.9f};   // SetCampfireMenu
+// The stash window's own scale, isolated to it: the owner wants the whole stash 2x,
+// its centre at eye level ([interaction] stash_scale). Other native menus keep theirs.
+std::atomic<float> stashScale{2.0f};   // SetStashScale
+std::atomic<float> stashDrop{0.f};     // SetStashDrop: extra metres down, on top of the band centring
+std::atomic<float> stashDistance{0.25f}; // SetStashDistance: extra metres the stash is pushed away
+std::atomic<bool> stashWorld{false};   // SetStashWorld: keep the world behind the stash (experimental)
+std::atomic<bool> collectionInUi{true};   // SetCollectionInUi: the Collection page drawn into the game's UI image (CopyUi)
 std::atomic<bool> campfireCaption{false};std::atomic<float> campfireCaptionRect[4]{{0.f},{0.f},{1.f},{.2f}};   // SetCampfireCaption
 std::atomic<float> campfireCaptionWidth{3.f},campfireCaptionDistance{5.5f},campfireCaptionRise{1.f};
 std::atomic<bool> campfireMenuHit{false};   // the laser on the campfire's menu board (MenuPointer)
 // The board's capture failed at this campfire: the menu stays as the game draws it until the
 // scene is left (never the session-wide fallback below, which would take the in-game boards too).
 std::atomic<bool> campfireBoardFailed{false};
-DeferredWindowFocus windowFocus;
+// The game window to the front, for a deliberate menu action (FocusGameForUi; on the window's own thread,
+// DeferredWindowFocus). Windows refuses SetForegroundWindow to a process that is not in front, and under
+// D2RLoader 1.4.0 the loader's own start-up window closes first, so the game is never given the focus
+// (owner 2026-12-03: the laser's presses on the title screen did nothing until an Alt-Tab). Then the call
+// is made again with the front window's input shared, and last with Alt-Tab's own switch.
+BOOL WINAPI TakeForeground(HWND window) {
+    static int said=0;
+    const auto say=[](int outcome,const char* line){if(outcome!=said){said=outcome;Say(line);}};
+    if(SetForegroundWindow(window)&&GetForegroundWindow()==window)return TRUE;
+    const HWND front=GetForegroundWindow();
+    const DWORD mine=GetCurrentThreadId(),theirs=front?GetWindowThreadProcessId(front,nullptr):0;
+    const bool shared=theirs&&theirs!=mine&&AttachThreadInput(mine,theirs,TRUE);
+    BringWindowToTop(window);SetForegroundWindow(window);
+    if(shared)AttachThreadInput(mine,theirs,FALSE);
+    if(GetForegroundWindow()==window) {
+        say(1,"Frame focus: Windows refused the game window the focus; taken with the front window's input shared");
+        return TRUE;
+    }
+    using SwitchFn=void(WINAPI*)(HWND,BOOL);
+    static const auto switchTo=reinterpret_cast<SwitchFn>(GetProcAddress(GetModuleHandleW(L"user32.dll"),"SwitchToThisWindow"));
+    if(switchTo)switchTo(window,FALSE);   // not as Alt-Tab: TRUE can bring up the switcher
+    if(GetForegroundWindow()==window) {
+        say(2,"Frame focus: Windows refused the game window the focus; taken with Alt-Tab's switch");
+        return TRUE;
+    }
+    say(3,"Frame focus: Windows refused the game window the focus; the laser's menu presses wait until the game is in front (Alt-Tab to it)");
+    return FALSE;
+}
+DeferredWindowFocus windowFocus(&TakeForeground);
 XrInstance instance=XR_NULL_HANDLE;
 XrSystemId system=XR_NULL_SYSTEM_ID;
 XrSession session=XR_NULL_HANDLE;
 XrSpace space=XR_NULL_HANDLE, headSpace=XR_NULL_HANDLE;
 XrSessionState state=XR_SESSION_STATE_UNKNOWN;
 bool running=false, frame=false, valid=false, render=false, registered=false, failed=false, pairDrawing=false;
+// The game resized its swapchain (a new Render resolution): the session was shut down in the resize, and the next
+// Initialize first lets the game's queue finish every frame drawn at the old size (Prepare). Owner 2026-12-14: a
+// live change from 1536 to 2048 rebuilt the session and the game's next Present failed (D2Prism assert).
+bool rebuildFlush=false;
 XrFrameState frameState{XR_TYPE_FRAME_STATE};
 // The late wait (late_wait.h). waitOwed: the frame is open for the mod (frame), its head and hands found for
 // frameState's time, but xrWaitFrame and xrBeginFrame are still to come (SettleFrame). frameDisplayTime is the
@@ -1127,8 +1390,14 @@ struct TurnCapture {
 } turnCapture;
 std::atomic<int> turnCaptureWriting{0},turnCaptureWritten{0},turnCaptureFailed{0};
 std::atomic<bool> uiSupported{false};
-bool journalMode=false,spatialMode=false,workspacePlaced=false,opaqueMenuMode=false,upperBandMenuMode=false;
+bool journalMode=false,spatialMode=false,workspacePlaced=false,opaqueMenuMode=false,upperBandMenuMode=false,deathMenuMode=false;
 bool npcChoicesMode=false;
+deathcam::Camera deathView;uint64_t deathViewFrame=0;math::Quat deathViewBase{0,0,0,1};
+std::atomic<bool> deathCameraOn{true};
+// The death screen's look (death_look.h): [gameplay] death_drain_pct and death_spotlight_pct (ini only), 0..1; the corpse and the death's start, from DeathView.
+std::atomic<float> deathDrain{.7f},deathSpotlight{.6f};
+math::Vec deathCorpse{};float deathCorpseUpm=0;bool deathCorpseOk=false;ULONGLONG deathLookStart=0;   // VR Settings > Comfort > Moving > Death cam; Off: the death menu over the view where you fell
+float deathViewUpm=0,deathViewCeiling=0;   // DeathView's, for DeathEye
 UiBlit uiBlit;
 UiBlit mapBlit; // Own descriptors: native menu and map copies may share a frame.
 potions::Models potionModels;
@@ -1190,6 +1459,8 @@ menus::ReleaseGate menuControls;
 menus::Navigation menuNavigation;
 menus::Pad nativeMenuPad;
 menus::LaserClick laserClick;
+menus::ConfirmClick npcConfirm;   // NPC choices: A with the laser leading is the laser's click
+statsscroll::Drag statsDrag;
 panels::ScrollGate panelScroll;
 bool rightMouseDown=false,controlDown=false,shiftDown=false;
 unsigned uiMissingFrames=0;
@@ -1204,6 +1475,9 @@ std::atomic<float> leatherMenuWidth{leather::DefaultMenuWidth},leatherTilt{leath
 bool leatherMode=false;
 // The tabbed menu's Advanced Stats button (stats_button.h): painted into the static
 // image; shown and lit this frame (MenuPointer); its press sends the game one View.
+bool menuAlertReady=false;
+bool statsPagesReady=false,statsPagesShown=false,statsPageCapture=false;
+int statsPageHover=-1;
 bool statsIconReady=false,statsShown=false,statsLit=false;
 statsbutton::Press statsPress;
 // The floating map's grab hint (grab_hint.h): its glows painted into the static image this session; its sign too.
@@ -1251,9 +1525,15 @@ bool SwapHandHoldsMenu(){return interactionConfigured&&interactionConfig.dominan
 bool leatherHudVitals=false;
 // Stash navigation plaques share the Character button's art and pointer path.
 bool stashArtReady=false,stashShown=false;
+bool stashTabHighlightReady=false;   // the active-tab mark painted into the static atlas
 int stashHover=-1;
 uint16_t stashPad=0;
 stashbuttons::Input stashInput;
+// The Collection tab on the stash bar (collection_tab_button.h): the mod takes the
+// laser on the sixth tab; shown and lit this frame, a pull on it shows the page.
+bool collectionTabShown=false,collectionTabLit=false;
+collectiontab::Spot collectionTabSpot{};
+collectiontab::Press collectionTabPress;
 // Reset Skills & Stats on the Character page (respec_button.h): its faces painted
 // into the static image; shown and lit this frame (MenuPointer); two pulls on it
 // ask vr/respec.cpp for the game's own reset. No game input is sent.
@@ -1277,6 +1557,7 @@ leather::Back leatherBack;   // Right B the game leaves unanswered closes the le
 leather::Art leatherArt=leather::PlaceholderArt();
 uint32_t uiWidth=0,uiHeight=0;
 int32_t uiCrop[4]{};
+float uiCursorU=0.5f,uiCursorV=0.5f;   // the laser's place on the surface, for the held item's patch
 XrPosef uiPose{};
 float uiSize=.46f;
 
@@ -1329,6 +1610,13 @@ bool menuPlaced=false;
 // [cinema] distance ahead at eye height, [cinema] width wide, showing only the frame's movie band.
 bool cinemaMode=false;
 std::atomic<float> cinemaDistance{5.f},cinemaWidth{6.f};   // SetCinemaScreen (cinema_screen.h Screen)
+std::atomic<bool> cinemaCurved{true};                       // [cinema] curved: the screen a part of a cylinder round you
+bool cylinderExtension=false;                               // XR_KHR_composition_layer_cylinder enabled on this instance
+XrPosef cinemaCenter{};                                     // the curved screen's axis: the eyes where it was placed, upright
+bool capturedAtPresent=false;                               // this frame taken in Prepare (a cinematic), not AfterEffects
+// The curved screen is shown: asked for, the runtime has cylinder layers, and not under Wine (its layer
+// converter sizes every element from the first layer's type; kept to the layers it is known to take).
+bool CinemaCurved(){return cinemaMode&&cinemaCurved.load()&&cylinderExtension&&!wineOpenXR;}
 bool panelMode=false,pointerVisible=false,pointerHit=false,mouseDown=false,triggerWasDown=false,cancelWasDown=false;
 HWND gameWindow=nullptr;
 WORD heldKeyScan=0;
@@ -1347,7 +1635,8 @@ float beamLength=0;
 // keeps its own free grab, relative to where you face when it opens.
 panels::Grab panelGrab;
 panels::Offset menuOffset,settingsOffset;
-panels::Placement uiBase{},menuBase{},settingsBase{},captionBase{};
+panels::Offset collectionOffset;   // the Collection panel's own place, moved by its grip
+panels::Placement uiBase{},menuBase{},settingsBase{},captionBase{},collectionBase{};
 
 math::Quat Q(XrQuaternionf q) { return {q.x,q.y,q.z,q.w}; }
 math::Vec V(XrVector3f p) { return {p.x,p.y,p.z}; }
@@ -1359,8 +1648,13 @@ XrPosef PanelPose(panels::Placement p) {
 struct FlatSurface {panels::Size size;XrRect2Di rect;cinema::Crop band;};
 FlatSurface FlatPanel() {
     if(cinemaMode) {
-        const auto window=resolution::WindowClient();   // the movie is drawn at the window's own size, top left
-        const auto band=cinema::MovieBand(width,height,window.w,window.h);
+        // The size the film is fitted into, top left: the interface's band of the live VR source once fitted
+        // (panel_input.cpp; the window itself with no VR source applied), else the window's own size.
+        const auto window=resolution::MovieFitted()?resolution::MovieCanvas():resolution::WindowClient();
+        auto band=cinema::MovieBand(width,height,window.w,window.h);
+        // Only the film: the band less the bars the game leaves round a film of another shape (cinema_screen.h FilmIn).
+        if(uint32_t vw=0,vh=0;resolution::MovieFitted()&&panelinput::MovieVideoSize(vw,vh))band=cinema::FilmIn(band,vw,vh);
+        band=cinema::Inset(band,cinema::EdgeTexels);
         const auto screen=cinema::ScreenSize(band,cinemaWidth.load());
         return {{screen.width,screen.height},{{int32_t(band.x),int32_t(band.y)},{int32_t(band.w),int32_t(band.h)}},band};
     }
@@ -1399,7 +1693,43 @@ bool Check(XrResult r,const char* name) {
 }
 bool Hr(HRESULT r,const char* name) {
     if(SUCCEEDED(r)) return true;
-    char b[160];std::snprintf(b,sizeof b,"Frame D3D12: %s failed (0x%08lx)",name,(unsigned long)r);Say(b);return false;
+    char b[160];std::snprintf(b,sizeof b,"Frame D3D12: %s failed (0x%08lx)",name,(unsigned long)r);Say(b);
+    gpucrash::NoteModError(name,long(r));   // for the GPU crash report's verdict
+    return false;
+}
+// The mod's command lists by name, for the GPU crash report ([debug] gpu_crash_report, gpu_crash_report.h): D3D12
+// keeps the name with the list's breadcrumbs, so a hang in one of ours is named, not "(unnamed)". Once, at creation.
+// Always true: it sits in the creation chains.
+bool Named(ID3D12Object* object,const wchar_t* name){if(object)object->SetName(name);return true;}
+// Closing a list of the mod's own each frame, where a failure used to pass unlogged: the same result, now logged (the
+// first 8 times) and kept for the GPU crash report's verdict. name: a literal naming the list.
+bool Closed(ID3D12GraphicsCommandList* list,const char* name){
+    const HRESULT r=list->Close();
+    if(SUCCEEDED(r))return true;
+    static std::atomic<int> logged{0};
+    if(logged.fetch_add(1)<8){char b[160];std::snprintf(b,sizeof b,"Frame D3D12: %s failed (0x%08lx)",name,(unsigned long)r);Say(b);}
+    gpucrash::NoteModError(name,long(r));
+    return false;
+}
+// Graphics > Diagnostics: first whether the two logs are being written now, from what the plugin is doing, not from the
+// menu's ticks (a tick not yet applied, or a GPU crash report waiting for a restart, reads "not logging"); then, with
+// Show advanced stats, what the graphics card's memory, the game's pools and its upload pages are doing. Read once a
+// second while the page shows (the settings update below). crashTicked, slowTicked: the menu's ticks, for the hint.
+std::vector<std::string> DiagnosticsLines(bool crashTicked,bool slowTicked,bool advanced){
+    std::vector<std::string> lines;
+    const bool active=gpucrash::Active(),next=gpucrash::NextStart();
+    lines.emplace_back(active?(next?"GPU crash report: logging":"GPU crash report: logging until the game restarts"):
+                       gpucrash::Requested()?"GPU crash report: not logging, not available on this PC":
+                       next?"GPU crash report: not logging until the game restarts":
+                       crashTicked?"GPU crash report: not logging, press Apply and restart":"GPU crash report: not logging");
+    lines.emplace_back(slowFrameLog.load()?(slowframes::IsOpen()?"Log slow frames: logging to d2r-slow-frames.log":"Log slow frames: logging to d2r-vr-frame.log"):
+                       slowTicked?"Log slow frames: not logging, press Apply":"Log slow frames: not logging");
+    if(!advanced)return lines;
+    for(auto& s:gpucrash::StatsLines())lines.push_back(std::move(s));
+    char line[200];
+    for(int pool=0;pool<2;++pool)if(::d2rcam::pools::Usage(pool,line,sizeof line))lines.emplace_back(line);
+    lines.push_back(gamepatches::UploadPoolsLine());
+    return lines;
 }
 bool PrepareGpuProfile() {
     if(gpuProfile.failed)return false;
@@ -1412,7 +1742,7 @@ bool PrepareGpuProfile() {
     bool ok=SUCCEEDED(queue->GetTimestampFrequency(&p.frequency))&&p.frequency&&
         SUCCEEDED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&r,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&p.readback)));
     for(int e=0;ok&&e<2;++e)ok=SUCCEEDED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&p.allocator[e])))&&
-        SUCCEEDED(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,p.allocator[e].Get(),nullptr,IID_PPV_ARGS(&p.commands[e])))&&SUCCEEDED(p.commands[e]->Close());
+        SUCCEEDED(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,p.allocator[e].Get(),nullptr,IID_PPV_ARGS(&p.commands[e])))&&Named(p.commands[e].Get(),L"d2rvr GPU profile list")&&SUCCEEDED(p.commands[e]->Close());
     if(ok)ok=SUCCEEDED(device->CreateQueryHeap(&q,IID_PPV_ARGS(&p.heap)));
     if(!ok){p.failed=true;Say("Frame profile: GPU timestamps unavailable; CPU diagnostics remain enabled");}
     return ok;
@@ -1422,7 +1752,7 @@ void StartGpuEye(unsigned eye) {
     if(!profile::Active()||!profile::GpuEnabled()||!PrepareGpuProfile())return;
     if(FAILED(p.allocator[eye]->Reset())||FAILED(p.commands[eye]->Reset(p.allocator[eye].Get(),nullptr))){p.failed=true;return;}
     p.commands[eye]->EndQuery(p.heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,eye*5);
-    if(FAILED(p.commands[eye]->Close())){p.failed=true;return;}
+    if(!Closed(p.commands[eye].Get(),"close GPU profile list")){p.failed=true;return;}
     ID3D12CommandList* lists[]={p.commands[eye].Get()};queue->ExecuteCommandLists(1,lists);p.started|=1u<<eye;
 }
 void ProfileEffects(reshade::api::effect_runtime* rt,reshade::api::command_list* cl,reshade::api::resource_view,reshade::api::resource_view) {
@@ -1466,7 +1796,21 @@ void PanelModifier(WORD key,bool wanted,bool& held) {
     input.ki.dwFlags=KEYEVENTF_SCANCODE|(wanted?0:KEYEVENTF_KEYUP);input.ki.dwExtraInfo=panels::InjectedKeyTag;
     if(SendInput(1,&input,sizeof input)==1)held=wanted;
 }
+// The mod's own clicks on the stash (a take-out, a deposit's held button): where they are in their
+// steps, so that leaving the menu (ReleasePanelInput, VR Settings opening) never leaves the game's
+// left button down (bearstonem's review of #608, point 7).
+int handClickStep=0;          // 0 idle, 1 the cursor going, 3 resting on a control, 2 the button down
+bool depositUpOwed=false;     // a deposit holds the game's button until the item has left the cursor
+// The stash's picture is the size its fixed positions were measured at (2244 x 2352): the render
+// thread's ShotSized, kept for the frame thread (review point 3).
+std::atomic<bool> stashImageSized{false};
+bool modStashSequence=false;  // a take-out through the personal stash is under way (the picture held still)
+void ReleaseModClicks() {
+    if(handClickStep==2||depositUpOwed){INPUT up{};up.type=INPUT_MOUSE;up.mi.dwFlags=MOUSEEVENTF_LEFTUP;SendInput(1,&up,sizeof up);}
+    handClickStep=0;depositUpOwed=false;
+}
 void ReleasePanelInput() {
+    ReleaseModClicks();
     panelinput::ItemHover(false);
     if(mouseDown||rightMouseDown||controlDown||shiftDown)panelinput::OwnPointer();
     for(int i=0;i<2;++i) {
@@ -1501,9 +1845,9 @@ void ClearInput() {
     wristHeading.Reset();compassFrame=false;mapZoom.Reset();wristMapLooked=wristMapLookedOnly=false;floatMapWant=floatMapPointed=false;floatMapFrame=0;
     panelinput::WorldInput(false);
     gamestate::MenuMap(false);
-    menuControls.Suspend();menuNavigation.Reset();nativeMenuPad={};laserClick={};panelinput::UseController();
+    menuControls.Suspend();menuNavigation.Reset();nativeMenuPad={};laserClick={};npcConfirm.Reset();statsDrag.Reset();panelinput::UseController();
     stashInput.Reset();stashShown=false;stashPad=0;
-    statsPress.Reset();statsShown=statsLit=false;menuDrop.Reset();
+    statsPress.Reset();statsShown=statsLit=false;statsPagesShown=statsPageCapture=false;menuDrop.Reset();
     handControls.Suspend();
     bodyCalibration.Suspend();
     tCross.Reset();tCrossScan=false;tCrossAnswered=tCrossHostile=false;
@@ -1758,9 +2102,11 @@ bool LoadFunctions() {
     // wants them (gazeAimWanted).
     gazeExtension=supports(XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME);
     frameControllerExtension=supports(controllers::FrameExtension);
+    cylinderExtension=supports(XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME);   // the curved cinema screen
     std::vector<const char*> enabled{XR_KHR_D3D12_ENABLE_EXTENSION_NAME};
     if(gazeExtension)enabled.push_back(XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME);
     if(frameControllerExtension)enabled.push_back(controllers::FrameExtension);
+    if(cylinderExtension)enabled.push_back(XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME);
     XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};
     std::strcpy(ci.applicationInfo.applicationName,"D2R Steam Frame prototype");
     ci.applicationInfo.applicationVersion=1;ci.applicationInfo.apiVersion=XR_API_VERSION_1_0;
@@ -1967,7 +2313,7 @@ bool UploadAtlas(XrSwapchain& chain,DXGI_FORMAT eyeFormat,int atlasWidth,int atl
     if(dynamic) {
         AtlasUpload upload;upload.staging=std::move(staging);upload.fence=fenceValue;
         atlasUploads.push_back(std::move(upload));
-        if(pending)*pending=true;else interactionAtlasPending=true;
+        if(pending)*pending=true;
         return true; // Released at EndPair, after the pair's existing GPU fence.
     }
     if(!WaitGpu())return false;
@@ -2012,7 +2358,7 @@ bool StageUpload(ID3D12Resource* dest,int x,int y,const uint8_t* pixels,int stri
         staging.bytes=bytes;
         if(!Hr(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&staging.allocator)),"create static atlas allocator")||
            !Hr(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,staging.allocator.Get(),nullptr,IID_PPV_ARGS(&staging.commands)),"create static atlas list")||
-           !Hr(staging.commands->Close(),"close new static atlas list"))return false;
+           !Named(staging.commands.Get(),L"d2rvr static atlas upload list")||!Hr(staging.commands->Close(),"close new static atlas list"))return false;
         ++atlasTiming.made;
     }
     stage(atlasTiming.buffers);
@@ -2085,10 +2431,10 @@ bool MakeShared() {
     if(FAILED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&sharedMaster)))||
        FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&sharedAllocator)))||
        FAILED(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,sharedAllocator.Get(),nullptr,IID_PPV_ARGS(&sharedCommands)))||
-       FAILED(sharedCommands->Close()))return fail("Frame panels: the shared atlas's master unavailable");
+       !Named(sharedCommands.Get(),L"d2rvr shared atlas copy list")||FAILED(sharedCommands->Close()))return fail("Frame panels: the shared atlas's master unavailable");
     sharedFence=0;sharedDirty=false;
     sharedLag=atlasdirty::Lag(sharedImages.size(),panelatlas::SharedWidth,panelatlas::SharedHeight);sharedSeen={};
-    char line[200];std::snprintf(line,sizeof line,"Frame panels: one %dx%d image shared by VR Settings, the quest card, the blood visor, the strain light and the bow laser",
+    char line[200];std::snprintf(line,sizeof line,"Frame panels: one %dx%d image shared by VR Settings, the quest card, the blood visor, the strain light, the bow laser, the chat and the wrist's pictures",
         panelatlas::SharedWidth,panelatlas::SharedHeight);Say(line);
     return true;
 }
@@ -2158,7 +2504,7 @@ bool FlushShared() {
     }
     for(auto& x:b)std::swap(x.Transition.StateBefore,x.Transition.StateAfter);
     sharedCommands->ResourceBarrier(2,b);
-    bool ok=SUCCEEDED(sharedCommands->Close());
+    bool ok=Closed(sharedCommands.Get(),"close shared atlas copy list");
     if(ok){ID3D12CommandList* lists[]={sharedCommands.Get()};queue->ExecuteCommandLists(1,lists);ok=SUCCEEDED(queue->Signal(fence.Get(),++fenceValue));}
     if(ok) {
         sharedFence=fenceValue;sharedLag.Done(index);
@@ -2169,6 +2515,213 @@ bool FlushShared() {
     // Not shown: its panels are hidden until each one's next picture, which then goes up whole (the staged ones stay queued).
     else sharedSeen={};
     return ok;
+}
+// A picture for a layer place's cell (layer_slots.h): from its atlas's own texture, at (x, y) in the
+// slot image; the cell's margin cleared first.
+struct SlotCopy {ID3D12Resource* source=nullptr;XrRect2Di from{};int x=0,y=0;layerslots::Cell cell{};int place=0;uint64_t revision=0;};
+// This frame's pictures into the slot image's next image, on one command list, and the image released
+// (after the copies, on the session's queue). With none, an image is handed back as it is: the first
+// one, so stand-ins have an image to show from the start.
+bool CopySlots(const SlotCopy* copies,size_t n) {
+    auto stamp=[](const SlotCopy& c){return layerslots::CopyStamp{reinterpret_cast<uintptr_t>(c.source),c.revision,
+        c.from.offset.x,c.from.offset.y,c.from.extent.width,c.from.extent.height,c.x,c.y};};
+    // OpenXR keeps displaying the last released image until we release another.
+    // A settled visor alone needs neither a copy nor another acquire/release.
+    if(n&&slotLastImage<slotContents.size()) {
+        bool unchanged=true;
+        for(size_t i=0;i<n;++i)unchanged=unchanged&&slotContents[slotLastImage][copies[i].place].Same(stamp(copies[i]));
+        if(unchanged)return true;
+    }
+    uint32_t index=0;XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+    if(!Check(pAcquireSwapchainImage(slotChain,&ai,&index),"acquire layer places"))return false;
+    XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};wi.timeout=XR_INFINITE_DURATION;
+    XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+    if(!Check(pWaitSwapchainImage(slotChain,&wi),"wait layer places")||index>=slotImages.size()){pReleaseSwapchainImage(slotChain,&ri);return false;}
+    // Keep ownership with the runtime's acquired image, never with the last
+    // frame: each swapchain image needs its own first copy and later revisions.
+    std::array<SlotCopy,layerslots::PlaceCount> dirty{};
+    size_t dirtyCount=0;
+
+    if(slotContents.size()!=slotImages.size())slotContents.assign(slotImages.size(),{});
+    for(size_t i=0;i<n;++i)
+        if(!slotContents[index][copies[i].place].Same(stamp(copies[i])))dirty[dirtyCount++]=copies[i];
+    copies=dirty.data();n=dirtyCount;
+    bool ok=true;
+    if(n) {
+        ok=WaitGpuValue(slotFence)&&SUCCEEDED(slotAllocator->Reset())&&SUCCEEDED(slotCommands->Reset(slotAllocator.Get(),nullptr));
+        if(ok) {
+            auto* image=slotImages[index].texture;
+            // The image to be copied into, and each atlas copied from (resting as copy destinations).
+            std::array<ID3D12Resource*,2> sources{};size_t sourceCount=0;
+            for(size_t i=0;i<n;++i)
+                if(std::find(sources.begin(),sources.begin()+sourceCount,copies[i].source)==sources.begin()+sourceCount&&sourceCount<sources.size())
+                    sources[sourceCount++]=copies[i].source;
+            std::array<D3D12_RESOURCE_BARRIER,3> b{};
+            for(auto& x:b){x.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;x.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;}
+            b[0].Transition={image,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_COPY_DEST};
+            for(size_t s=0;s<sourceCount;++s)
+                b[1+s].Transition={sources[s],D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_COPY_SOURCE};
+            slotCommands->ResourceBarrier(UINT(1+sourceCount),b.data());
+            D3D12_TEXTURE_COPY_LOCATION to{};to.pResource=image;to.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            for(size_t i=0;i<n;++i) {
+                const auto& c=copies[i];
+                if(c.from.extent.width<c.cell.w||c.from.extent.height<c.cell.h) {
+                    D3D12_TEXTURE_COPY_LOCATION clear{};clear.pResource=slotClear.Get();clear.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                    const D3D12_BOX box{0,0,0,UINT(c.cell.w),UINT(c.cell.h),1};
+                    slotCommands->CopyTextureRegion(&to,UINT(c.cell.x),UINT(c.cell.y),0,&clear,&box);
+                }
+                D3D12_TEXTURE_COPY_LOCATION from{};from.pResource=c.source;from.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                const D3D12_BOX box{UINT(c.from.offset.x),UINT(c.from.offset.y),0,UINT(c.from.offset.x+c.from.extent.width),UINT(c.from.offset.y+c.from.extent.height),1};
+                slotCommands->CopyTextureRegion(&to,UINT(c.x),UINT(c.y),0,&from,&box);
+            }
+            for(size_t s=0;s<1+sourceCount;++s)std::swap(b[s].Transition.StateBefore,b[s].Transition.StateAfter);
+            slotCommands->ResourceBarrier(UINT(1+sourceCount),b.data());
+            ok=Closed(slotCommands.Get(),"close layer places copy list");
+            if(ok){ID3D12CommandList* lists[]={slotCommands.Get()};queue->ExecuteCommandLists(1,lists);ok=SUCCEEDED(queue->Signal(fence.Get(),++fenceValue));}
+            if(ok)slotFence=fenceValue;
+        }
+    }
+    ok=Check(pReleaseSwapchainImage(slotChain,&ri),"release layer places")&&ok;
+    // Publish only after a successful copy submission and release. A failed
+    // submission may have partially overwritten cells, so invalidate the image.
+    if(ok)for(size_t i=0;i<n;++i)slotContents[index][copies[i].place]=stamp(copies[i]);
+    else slotContents[index]={};
+    slotLastImage=ok?index:UINT32_MAX;
+    return ok;
+}
+// The slot image (layer_slots.h), made once a session, its first image handed back at once. False
+// (and not tried again) when it cannot be made: the places stay as before (composition::StablePlaces).
+bool MakeSlots() {
+    if(slotChain)return true;
+    if(slotsFailed||!staticMaster)return false;
+    XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+    ci.usageFlags=XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
+    ci.format=atlasFormat;ci.width=layerslots::ImageWidth;ci.height=layerslots::ImageHeight;ci.sampleCount=ci.faceCount=ci.arraySize=ci.mipCount=1;
+    XrResult r=pCreateSwapchain(session,&ci,&slotChain);
+    if(r==XR_ERROR_LIMIT_REACHED&&YieldMapSurface("the layer places"))r=pCreateSwapchain(session,&ci,&slotChain);
+    const auto fail=[&](const char* what) {
+        Say(what);if(slotChain)pDestroySwapchain(slotChain);
+        slotChain=XR_NULL_HANDLE;slotImages.clear();slotContents.clear();slotLastImage=UINT32_MAX;slotClear.Reset();slotCommands.Reset();slotAllocator.Reset();slotsFailed=true;return false;
+    };
+    if(XR_FAILED(r)){slotChain=XR_NULL_HANDLE;return fail("Frame layers: no swapchain for the steady places; places as before (SteamVR may flash as panels come and go)");}
+    uint32_t n=0;
+    if(XR_FAILED(EnumeratePanelImages(slotChain,0,&n,nullptr))||!n)return fail("Frame layers: the steady places' images unavailable; places as before");
+    slotImages.assign(n,{XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR});
+    if(XR_FAILED(EnumeratePanelImages(slotChain,n,&n,reinterpret_cast<XrSwapchainImageBaseHeader*>(slotImages.data()))))
+        return fail("Frame layers: the steady places' images unavailable; places as before");
+    // Transparent (a new committed texture is zeroed): the largest cell's size, to clear a margin from.
+    auto desc=slotImages[0].texture->GetDesc();desc.Flags=D3D12_RESOURCE_FLAG_NONE;
+    desc.Width=UINT64(layerslots::ClassSize(layerslots::Kind::D).w);desc.Height=UINT(layerslots::ClassSize(layerslots::Kind::D).h);
+    D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;
+    if(FAILED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_COPY_SOURCE,nullptr,IID_PPV_ARGS(&slotClear)))||
+       FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&slotAllocator)))||
+       FAILED(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,slotAllocator.Get(),nullptr,IID_PPV_ARGS(&slotCommands)))||
+       !Named(slotCommands.Get(),L"d2rvr layer places copy list")||FAILED(slotCommands->Close()))return fail("Frame layers: the steady places' copy resources unavailable; places as before");
+    slotFence=0;slotUiRect={};
+    if(!CopySlots(nullptr,0))return fail("Frame layers: the steady places' first image could not be handed back; places as before");
+    char line[200];std::snprintf(line,sizeof line,"Frame layers: %d steady places (layer_slots.h); the atlases' pictures copied into one %dx%d image",
+        layerslots::PlaceCount,layerslots::ImageWidth,layerslots::ImageHeight);
+    Say(line);
+    return true;
+}
+// The swapchains the native menus' and the map's places showed last, while they live: their stand-ins
+// show those again (a swapchain with an image handed back), so the place keeps its size.
+XrSwapchain slotUiChain=XR_NULL_HANDLE,slotMapChain=XR_NULL_HANDLE;
+XrRect2Di slotHideRect{};   // the hide's rect in the static atlas, for its place's stand-in (layer_slots.h Kind::Hide)
+// The frame's layers on the steady places (layer_slots.h): each picture on its place, the atlases'
+// copied into the slot image (the quad grown by the cell's margin, so it shows as before), a stand-in
+// a millimetre behind the head on each place nothing uses. layers and count are replaced; quads holds
+// the frame's changed quads and stand-ins. False when the copies failed: layers are left as they were.
+bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uint32_t& count,uint32_t capacity,
+                  std::array<XrCompositionLayerQuad,layerslots::PlaceCount>& quads,uint32_t& standIns,uint32_t optionalTail=0) {
+    using namespace layerslots;
+    const int places=int(std::min<uint32_t>(capacity,uint32_t(PlaceCount)));
+    std::array<Kind,32> kinds{};std::array<int,32> placeOf{};
+    bool eye=false;
+    for(uint32_t i=0;i<count;++i) {
+        const auto* l=layers[i];Kind k=Kind::None;
+        if(l&&l->type==XR_TYPE_COMPOSITION_LAYER_PROJECTION)k=eye?Kind::None:Kind::Eye;
+        else if(l&&l->type==XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR) {   // the curved cinema screen: the eyes' place
+            const auto chain=reinterpret_cast<const XrCompositionLayerCylinderKHR*>(l)->subImage.swapchain;
+            k=!eye&&chain&&(chain==eyes[0].chain||chain==eyes[1].chain)?Kind::Eye:Kind::None;
+        }
+        else if(l&&l->type==XR_TYPE_COMPOSITION_LAYER_QUAD) {
+            const auto& q=*reinterpret_cast<const XrCompositionLayerQuad*>(l);
+            const auto chain=q.subImage.swapchain;const auto& e=q.subImage.imageRect.extent;
+            if(!chain)k=Kind::None;
+            else if(chain==eyes[0].chain||chain==eyes[1].chain)k=eye?Kind::None:Kind::Eye;
+            else if(chain==uiEye.chain)k=Kind::Ui;
+            else if(chain==staticChain&&q.subImage.imageRect.offset.x==panelatlas::Leather.x&&q.subImage.imageRect.offset.y==panelatlas::Leather.y)k=Kind::Hide;
+            else if(chain==mapEye.chain)k=Kind::Map;
+            else if((chain==staticChain&&staticMaster)||(chain==sharedChain&&sharedMaster))k=ClassFor(e.width,e.height);
+        }
+        if(k==Kind::Eye)eye=true;
+        kinds[i]=k;
+    }
+    int left=Assign(kinds.data(),int(count),places,placeOf.data());
+    // The last optionalTail pictures (the hit indicator's glows) are the least: last in, so they take only a place
+    // nothing before them wanted, and one with no place left is simply not shown, not counted as left out.
+    for(uint32_t i=count-std::min(optionalTail,count);i<count;++i)if(placeOf[i]<0)--left;
+    std::array<const XrCompositionLayerBaseHeader*,32> placed{};
+    std::array<SlotCopy,PlaceCount> copies{};size_t copyCount=0;
+    for(uint32_t i=0;i<count;++i) {
+        const int p=placeOf[i];if(p<0)continue;
+        if(Copied(PlaceKind(p))) {
+            auto q=*reinterpret_cast<const XrCompositionLayerQuad*>(layers[i]);
+            const auto r=q.subImage.imageRect;const Cell cell=CellOf(p);const Fit fit=Centre(cell,r.extent.width,r.extent.height);
+            // Only blood currently supplies a content revision here. Other panels
+            // still copy, and overwrite/invalidate a blood entry in their cell.
+            const bool blood=q.subImage.swapchain==sharedChain&&r.offset.x==panelatlas::Blood.x&&
+                r.offset.y==panelatlas::Blood.y&&r.extent.width==panelatlas::Blood.w&&r.extent.height==panelatlas::Blood.h;
+            copies[copyCount++]={q.subImage.swapchain==staticChain?staticMaster.Get():sharedMaster.Get(),r,fit.x,fit.y,cell,p,
+                blood&&!bloodAtlasPending?sharedSeen.blood:0};
+            q.subImage.swapchain=slotChain;q.subImage.imageRect={{cell.x,cell.y},{cell.w,cell.h}};
+            q.size.width*=fit.scaleW;q.size.height*=fit.scaleH;
+            quads[size_t(p)]=q;placed[size_t(p)]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quads[size_t(p)]);
+        } else placed[size_t(p)]=layers[i];
+    }
+    if(copyCount&&!CopySlots(copies.data(),copyCount))return false;
+    for(int p=0;p<places;++p) {
+        if(!placed[size_t(p)]||PlaceKind(p)==Kind::Eye)continue;
+        const auto& q=*reinterpret_cast<const XrCompositionLayerQuad*>(placed[size_t(p)]);
+        if(PlaceKind(p)==Kind::Ui){slotUiChain=q.subImage.swapchain;slotUiRect=q.subImage.imageRect;}
+        else if(PlaceKind(p)==Kind::Map)slotMapChain=q.subImage.swapchain;
+        else if(PlaceKind(p)==Kind::Hide)slotHideRect=q.subImage.imageRect;
+    }
+    if(slotUiChain!=uiEye.chain)slotUiChain=XR_NULL_HANDLE;
+    if(slotMapChain!=mapEye.chain)slotMapChain=XR_NULL_HANDLE;
+    standIns=0;
+    for(int p=0;p<places;++p) {
+        if(placed[size_t(p)])continue;
+        auto& q=quads[size_t(p)];q={XR_TYPE_COMPOSITION_LAYER_QUAD};
+        q.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        q.space=headSpace;q.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
+        q.pose.orientation.w=1;q.pose.position.z=1;q.size={.001f,.001f};   // a millimetre, behind the head
+        const Kind k=PlaceKind(p);
+        if(k==Kind::Ui&&slotUiChain){q.subImage.swapchain=slotUiChain;q.subImage.imageRect=slotUiRect;}
+        else if(k==Kind::Hide&&staticChain) {
+            // The static atlas is always there: the hide's own rect, so the place keeps the hide's size.
+            q.subImage.swapchain=staticChain;
+            q.subImage.imageRect=slotHideRect.extent.width>0?slotHideRect:XrRect2Di{{panelatlas::Leather.x,panelatlas::Leather.y},
+                {int32_t(leatherArt.width),int32_t(leatherArt.height)}};
+        }
+        else if(k==Kind::Map&&slotMapChain){q.subImage.swapchain=slotMapChain;q.subImage.imageRect={{0,0},{int32_t(mapSide),int32_t(mapSide)}};}
+        else {
+            // A copy class's own cell; the map's a cell of its size; the eyes' and the menus' (nothing of theirs
+            // to show again) the largest cell.
+            const Cell c=Copied(k)?CellOf(p):k==Kind::Map?CellOf(6):CellOf(1);
+            q.subImage.swapchain=slotChain;q.subImage.imageRect={{c.x,c.y},{c.w,c.h}};
+        }
+        placed[size_t(p)]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);++standIns;
+    }
+    // Left out (no free place of their size): said, a line per ten seconds at most.
+    static ULONGLONG leftSaidAt=0;static int leftSince=0;leftSince+=left;
+    if(leftSince&&GetTickCount64()>=leftSaidAt) {
+        char line[320];std::snprintf(line,sizeof line,"Frame layers: %d pictures left out over ten seconds (no free place of their size, or not from an atlas, the native menus or the map: CONTRIBUTING.md, Panels in the headset; this frame %d of %u)",leftSince,left,count);
+        Say(line);leftSince=0;leftSaidAt=GetTickCount64()+10000;
+    }
+    layers=placed;count=uint32_t(places);
+    return true;
 }
 // The pointer: the beam (rows 0-31) and the dot (32-95), 64 wide.
 std::vector<uint8_t> PaintPointer() {
@@ -2265,6 +2818,14 @@ std::vector<uint8_t> PaintGameplay() {
         rgba[4*i]=b[4*i+2];rgba[4*i+1]=b[4*i+1];rgba[4*i+2]=b[4*i];
         rgba[4*i+3]=(b[4*i]||b[4*i+1]||b[4*i+2])?255:0;
     }
+    {   // The hit indicator's glows (hit_indicator.h), premultiplied, over the unused corner's dark fill.
+        using namespace panelatlas;
+        for(int y=0;y<HitGlow(hitdir::Steps-1).y+hitdir::CellHeight+Gap;++y)std::memset(&rgba[size_t(y)*1024*4],0,size_t(3*(hitdir::CellWidth+Gap))*4);
+        for(int step=0;step<hitdir::Steps;++step) {
+            const auto cell=hitdir::PaintCell(step);const auto r=HitGlow(step);
+            for(int y=0;y<r.h;++y)std::memcpy(&rgba[(size_t(r.y+y)*1024+r.x)*4],&cell[size_t(y)*r.w*4],size_t(r.w)*4);
+        }
+    }
     SelectObject(dc,oldFont);DeleteObject(font);SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);
     return rgba;
 }
@@ -2293,6 +2854,18 @@ leather::Art LoadLeather(std::vector<uint8_t>& rgba,std::wstring& from) {
     rgba=leather::PaintPlaceholder(art.width,art.height);from.clear();
     return art;
 }
+bool LoadMenuBadge(std::vector<uint8_t>& rgba,bool srgb,const wchar_t* name=L"menu-stat-add.rgba"){
+    HMODULE self=nullptr;wchar_t path[MAX_PATH]{};
+    if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        reinterpret_cast<LPCWSTR>(&LoadMenuBadge),&self))return false;
+    const DWORD n=GetModuleFileNameW(self,path,MAX_PATH);if(!n||n>=MAX_PATH)return false;
+    std::wstring file(path,n);const auto cut=file.find_last_of(L"\\/");if(cut==file.npos)return false;
+    file.resize(cut+1);file+=L"d2r_vr_icons\\";file+=name;
+    FILE* f=_wfopen(file.c_str(),L"rb");if(!f)return false;
+    std::vector<uint8_t> data(4+64*64*4);const auto got=std::fread(data.data(),1,data.size(),f);
+    const bool end=std::fgetc(f)==EOF;std::fclose(f);
+    return got==data.size()&&end&&menualerts::ParseArt(data,rgba,srgb,wcscmp(name,L"menu-stat-add.rgba")!=0);
+}
 // The painters' threads, and the pictures painted once into one static image
 // (panelatlas): false if it could not be made. The compass or the gameplay art
 // alone may be missing; their chains then stay none.
@@ -2305,6 +2878,7 @@ bool SetupStatic(DXGI_FORMAT eyeFormat) {
     if(!noticePainter.Start())Say("Frame notices: background painter unavailable; quest and level-up cards stay hidden");
     if(!strainPainter.Start())Say("Frame guard strain: background painter unavailable; the light stays hidden");
     if(!settingsPainter.Start())Say("Frame VR settings: background painter unavailable; VR Settings and calibration cannot be shown");
+    if(!collectionPainter.Start())Say("Frame collection: background painter unavailable; the panel cannot be shown");
     using namespace panelatlas;
     std::vector<uint8_t> pixels(size_t(StaticWidth)*StaticHeight*4);
     const auto put=[&](const std::vector<uint8_t>& from,Region r) {
@@ -2330,6 +2904,12 @@ bool SetupStatic(DXGI_FORMAT eyeFormat) {
     }();
     // The tabbed menu's Advanced Stats button, plain and lit (stats_button.h); premultiplied, as its quad blends.
     const bool statsPainted=put(statsbutton::Paint(StatsSize,false),Stats)&&put(statsbutton::Paint(StatsSize,true),StatsLit);
+    std::vector<uint8_t> pageUp,pageDown;
+    const bool nativeSrgb=eyeFormat==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB||eyeFormat==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+    std::vector<uint8_t> badgePixels;
+    menuAlertReady=LoadMenuBadge(badgePixels,nativeSrgb)&&put(badgePixels,MenuAlert);
+    gamestate::MenuBadgeArtReady(menuAlertReady);
+    statsPagesReady=LoadMenuBadge(pageUp,nativeSrgb,L"stats-page-up.rgba")&&LoadMenuBadge(pageDown,nativeSrgb,L"stats-page-down.rgba")&&put(pageUp,StatsPage(0))&&put(pageDown,StatsPage(1));
     // Reset Skills & Stats: each face on the stone plaque, Reset and Confirm? lit as well.
     static_assert(RespecWidth==respecbutton::TexelWidth&&RespecHeight==respecbutton::TexelHeight&&
                   RespecPictures==respecbutton::Faces+2,"one atlas picture per face, two lit");
@@ -2348,7 +2928,7 @@ bool SetupStatic(DXGI_FORMAT eyeFormat) {
         return ok;
     }();
     bool stashPainted=true;
-    for(int i=0;i<4;++i) {
+    for(int i=0;i<stashbuttons::ButtonCount*2;++i) {
         const bool lit=(i%2)!=0;
         auto px=stashbuttons::PaintFace(stashbuttons::Width,stashbuttons::Height,lit);
         const auto label=RespecLabel(stashbuttons::Labels[i/2],stashbuttons::Width,stashbuttons::Height,stashbuttons::LabelHeight);
@@ -2362,11 +2942,11 @@ bool SetupStatic(DXGI_FORMAT eyeFormat) {
         bool ok=true;
         // 0-7: the name's and the multiplayer panel's (KeyboardPicture); 8-13: the wrist chat's on the name layout
         // (wrist_chat.h, panelatlas::ChatKeyboard): small, capitals, symbols, each plain then lit.
-        for(int picture=0;picture<14&&ok;++picture) {
-            const bool chat=picture>=8,lit=(picture&1)!=0,digits=!chat&&(picture&4)!=0;
+        for(int picture=0;picture<16&&ok;++picture) {   // 14-15: the gold pad, plain / lit
+            const bool gold=picture>=14,chat=picture>=8&&!gold,lit=(picture&1)!=0,digits=!chat&&!gold&&(picture&4)!=0;
             const int chatPicture=picture-8;
-            const bool capitals=chat?(chatPicture==2||chatPicture==3):(picture&2)!=0,symbols=chat&&chatPicture>=4;
-            const auto& layout=digits?keyboard::Text:keyboard::Name;
+            const bool capitals=gold?false:chat?(chatPicture==2||chatPicture==3):(picture&2)!=0,symbols=chat&&chatPicture>=4;
+            const auto& layout=gold?keyboard::Gold:digits?keyboard::Text:keyboard::Name;
             auto board=keyboard::PaintKeys(layout,lit,capitals);
             for(int i=0;i<layout.count&&ok;++i) {
                 const auto r=keyboard::KeyTexelRect(layout,i);
@@ -2377,10 +2957,14 @@ bool SetupStatic(DXGI_FORMAT eyeFormat) {
                 respecbutton::Stamp(face,text,r.w,r.h,lit||(capitals&&layout.keys[i].action==keyboard::Action::Shift));
                 for(int y=0;y<r.h;++y)std::memcpy(&board[(size_t(r.y+y)*keyboard::TexelWidth+r.x)*4],&face[size_t(y)*r.w*4],size_t(r.w)*4);
             }
-            ok=ok&&put(board,chat?ChatKeyboard(chatPicture):KeyboardPicture(digits,capitals,lit));
+            ok=ok&&put(board,gold?(lit?DigitsLit:Digits):chat?ChatKeyboard(chatPicture):KeyboardPicture(digits,capitals,lit));
         }
         return ok;
     }();
+    // The active-tab mark for the mod's own sixth tab (the game draws its own on
+    // whichever tab it holds; the mod cannot set that, so it redraws the mark).
+    // Painted BEFORE the atlas upload, or it never reaches the texture.
+    const bool tabHighlightPainted=put(tabhighlight::Paint(),TabHighlight);
     // The floating map's grab hint (grab_hint.h): its sign's frames, the glow reaching out and the border's strips,
     // premultiplied (in linear light when the image is sRGB). Its border corners are painted for the wrist map's size.
     static_assert(grabhint::MapSideM==interaction::WristMapSize,"the grab hint's border corners fit the wrist map");
@@ -2388,10 +2972,23 @@ bool SetupStatic(DXGI_FORMAT eyeFormat) {
     const bool hintPainted=put(grabhint::Paint(hintArt.empty()?nullptr:hintArt.data(),
         eyeFormat==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB||eyeFormat==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB),GrabHint);
     if(!UploadAtlas(staticChain,eyeFormat,StaticWidth,StaticHeight,pixels))return false;
+    // The same pixels in a texture of our own, which the layer places copy from (layer_slots.h); without
+    // it the places stay as before.
+    staticMaster.Reset();
+    if(auto* images=AtlasImages(staticChain,StaticWidth,StaticHeight);images&&!images->images.empty()) {
+        auto desc=images->images[0].texture->GetDesc();desc.Flags=D3D12_RESOURCE_FLAG_NONE;
+        D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;
+        AtlasStaging staging;double at=Milliseconds();const atlasdirty::Rect all{0,0,StaticWidth,StaticHeight};
+        if(FAILED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&staticMaster)))||
+           !RecordUpload(staticMaster.Get(),0,0,pixels.data(),StaticWidth*4,false,&all,1,D3D12_RESOURCE_STATE_COPY_DEST,staging,at)||!WaitGpu()) {
+            staticMaster.Reset();Say("Frame layers: the static atlas's copy for the steady places unavailable; places as before");
+        }
+    }
     grabHintReady=hintPainted;grabHintSigns=hintPainted&&!hintArt.empty();
     if(!hintPainted)Say("Frame map hint: its pictures could not be painted; the grab hint stays hidden");
     else if(hintArt.empty())Say("Frame map hint: its sign could not be decoded; the grab hint shows its glow only");
     stashArtReady=stashPainted;
+    stashTabHighlightReady=tabHighlightPainted;
     statsIconReady=statsPainted;
     keyboardArtReady=keyboardPainted;
     if(!keyboardPainted)Say("Frame panels: the VR keyboard could not be painted; it stays hidden");
@@ -2487,6 +3084,7 @@ bool Initialize(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
         if(&e==&eyes[0])FrameGenCheckPanelImages(e.chain,e.images);
         if(!Hr(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&e.allocator)),"create eye copy allocator")||
            !Hr(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,e.allocator.Get(),nullptr,IID_PPV_ARGS(&e.commands)),"create eye copy list")||
+           !Named(e.commands.Get(),&e==&eyes[0]?L"d2rvr eye 0 copy and turn warp list":L"d2rvr eye 1 copy and turn warp list")||
            !Hr(e.commands->Close(),"close initial eye copy list"))return false;
     }
     if(!Hr(device->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&fence)),"create fence")) return false;
@@ -2494,6 +3092,7 @@ bool Initialize(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
     if(!fenceEvent) return false;
     if(!SetupStatic(eyeFormat))return false;
     atlasFormat=eyeFormat;atlasBgra.store(Bgra(eyeFormat));
+    atlasSrgb.store(eyeFormat==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB||eyeFormat==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB);
     if(!MakeShared())Say("Frame panels: the shared atlas unavailable; VR Settings, the quest card, blood, the strain light, arcane decay, glyph trails and the bow laser stay hidden");
     potionModels.Initialize(device.Get(),queue.Get(),eyeFormat,width,height,&Say);
     turnFormat=eyeFormat;
@@ -2592,21 +3191,45 @@ bool FocusGameForUi() {
 }
 // Where the native menus are: the journal's book, the leather in the left hand, or the room workspace.
 bool SurfacePlaced(){return journalMode?journalPlacement.Placed():leatherMode?leatherHolder.Placed():workspacePlaced;}
+// An NPC's conversation brought in front of the NPC (npc_menu_clearance.h); not the opaque trade or
+// gamble windows opened from it, which stand at the menu distance.
+bool NpcMenuPulled(){return npcMenuPull<1&&spatialMode&&!journalMode&&!leatherMode&&!opaqueMenuMode&&!campfirePointer.load();}
+panels::Size PlacedSurfaceSize();
 panels::Size UiSurfaceSize() {
+    auto size=PlacedSurfaceSize();
+    if(NpcMenuPulled()){size.width*=npcMenuPull;size.height*=npcMenuPull;}
+    return size;
+}
+// The surface's size where it was placed, before an NPC's menu is brought nearer.
+panels::Size PlacedSurfaceSize() {
     // The handheld journal keeps its book size; native workspaces fit in both axes.
     if(journalMode)return {uiSize,uiSize*(uiCrop[2]>0?float(uiCrop[3])/uiCrop[2]:1.3f)};
     // On the leather: its 16:9 menu band (the canvas is cropped to that band, CopyUi).
     if(leatherMode){const auto sheet=leather::Measure(leatherArt,leatherMenuWidth.load());return {sheet.menuWidth,sheet.menuHeight};}
     // The campfire's menu board: the menu's lower strip only (hud's workspace band), its own width.
     if(campfirePointer.load()&&uiCrop[2]>0&&uiCrop[3]>0){const float w=campfireMenuWidth.load();return {w,w*float(uiCrop[3])/float(uiCrop[2])};}
-    return panels::Fit(uiCrop[2]>0?unsigned(uiCrop[2]):0,uiCrop[3]>0?unsigned(uiCrop[3]):0);
+    // The stash window is scaled on its own (SetStashScale); other native menus fit Width.
+    const float maxWidth=panels::Width*(!deathMenuMode&&gamestate::StashButtonsShown()?stashScale.load():1.f);
+    return panels::Fit(uiCrop[2]>0?unsigned(uiCrop[2]):0,uiCrop[3]>0?unsigned(uiCrop[3]):0,maxWidth);
 }
 XrPosef UiSurfacePose() {
     auto pose=uiPose;
     if(upperBandMenuMode&&!journalMode&&!leatherMode) {
-        const auto p=V(pose.position)+math::Rotate(Q(pose.orientation),{0,panels::UpperBandOffset(UiSurfaceSize()),0});
+        const auto p=V(pose.position)+math::Rotate(Q(pose.orientation),{0,panels::UpperBandOffset(PlacedSurfaceSize()),0});
+        pose.position={p.x,p.y,p.z};
+    } else if(gamestate::StashButtonsShown()&&!journalMode&&!leatherMode) {
+        // The stash is the same tall inventory canvas the tabbed menu is: its window
+        // sits in the upper widescreen band over a large blank lower canvas, so centre
+        // that band on the anchor (not the blank). UiSurfaceSize already carries
+        // SetStashScale, so the centring follows the window's own size. stash_drop
+        // ([interaction], metres) nudges it further down on top of that; stash_distance
+        // pushes the whole window further away (local -z is away from the eyes).
+        const float drop=-panels::UpperBandOffset(PlacedSurfaceSize())+stashDrop.load();
+        const float back=stashDistance.load();
+        const auto p=V(pose.position)+math::Rotate(Q(pose.orientation),{0,-drop,-back});
         pose.position={p.x,p.y,p.z};
     }
+    if(NpcMenuPulled()){const auto p=npcmenu::Nearer(npcMenuEyes,V(pose.position),npcMenuPull);pose.position={p.x,p.y,p.z};}
     return pose;
 }
 // The VR keyboard's layout and board this frame, as MenuPointer aims at it and the layer draws it,
@@ -2614,8 +3237,11 @@ XrPosef UiSurfacePose() {
 // multiplayer panel's over the main menu's board in its 3D scene, which stands low and leans back
 // by its drop over its distance (keyboard::PlaceAbove). The name keyboard keeps its place under the
 // campfire's low strip.
-const keyboard::Layout& KeyboardLayout(){return keyboardText?keyboard::Text:keyboard::Name;}
+bool keyboardGold=false;   // the gold pad (keyboard::Gold) for the game's gold box, not the name's / the panel's keyboard
+float GoldPadU();float GoldPadV();
+const keyboard::Layout& KeyboardLayout(){return keyboardGold?keyboard::Gold:keyboardText?keyboard::Text:keyboard::Name;}
 keyboard::Board KeyboardBoard(const XrPosef& at,panels::Size size) {
+    if(keyboardGold)return keyboard::PlaceGoldPad(V(at.position),Q(at.orientation),size.width,size.height,GoldPadU(),GoldPadV());
     if(keyboardText&&spatialMode&&campfirePointer.load())
         return keyboard::PlaceAbove(keyboard::Text,V(at.position),Q(at.orientation),size.width,size.height,
                                     std::atan2(campfireMenuDrop.load(),std::max(.1f,campfireMenuDistance.load())));
@@ -2626,6 +3252,33 @@ keyboard::Board KeyboardBoard(const XrPosef& at,panels::Size size) {
 // scan code (the game reads keys by scan code, SendShift), Shift round it when the layout wants
 // it, all tagged KeyboardKeyTag - typing, so TypedKeys lets the game's keyboard layout in and
 // the name box takes the letter.
+// The game's gold box on the shown surface (the UI image cropped to uiCrop): the pad's top middle.
+float GoldPadU(){return uiCrop[2]>0?(keyboard::GoldBoxCentreX-float(uiCrop[0]))/float(uiCrop[2]):.5f;}
+float GoldPadV(){return uiCrop[3]>0?(keyboard::GoldBoxBottom-float(uiCrop[1]))/float(uiCrop[3]):.5f;}
+bool SendKeyboard(const keyboard::Output& out);
+// The gold pad's All (and Max before its digits): Ctrl+A in the game's box.
+bool SendSelectAll() {
+    const HKL layout=GetKeyboardLayout(gameWindow?GetWindowThreadProcessId(gameWindow,nullptr):0);
+    const WORD ctrl=WORD(MapVirtualKeyExW(VK_LCONTROL,MAPVK_VK_TO_VSC,layout)),a=WORD(MapVirtualKeyExW('A',MAPVK_VK_TO_VSC,layout));
+    if(!ctrl||!a)return false;
+    INPUT in[4]{};
+    const WORD codes[4]={ctrl,a,a,ctrl};const bool ups[4]={false,false,true,true};
+    for(int i=0;i<4;++i){in[i].type=INPUT_KEYBOARD;in[i].ki.wScan=codes[i];
+        in[i].ki.dwFlags=KEYEVENTF_SCANCODE|(ups[i]?KEYEVENTF_KEYUP:0);in[i].ki.dwExtraInfo=panels::KeyboardKeyTag;}
+    return SendInput(4,in,sizeof(INPUT))==4;
+}
+// A press as the game should get it: Ctrl+A first when asked, then the key, or each
+// character of a Text key's text.
+bool SendTyped(const keyboard::Output& out) {
+    bool ok=true;
+    if(out.selectAll)ok=SendSelectAll();
+    if(out.send==keyboard::Send::Text) {
+        for(const wchar_t ch:out.text){keyboard::Output one;one.send=keyboard::Send::Char;one.ch=ch;ok=SendKeyboard(one)&&ok;}
+        return ok;
+    }
+    if(out.send!=keyboard::Send::None)ok=SendKeyboard(out)&&ok;
+    return ok;
+}
 bool SendKeyboard(const keyboard::Output& out) {
     const HKL layout=GetKeyboardLayout(gameWindow?GetWindowThreadProcessId(gameWindow,nullptr):0);
     WORD vk=0;bool shift=false;
@@ -2766,7 +3419,7 @@ void ChatStep(){
 void MenuPointer(const menus::Pad& controls) {
     nativeMenuPad={};
     pointerVisible=pointerHit=keyboardPointer=false;
-    if(settingsModel.open||bodyCalibration.Active()||calibrationRelease.blocked){panelinput::ItemHover(false);menuDrop.Reset();stashInput.Reset();stashShown=false;stashPad=0;respecShown=false;respecButton.Hide();keyboardShown=false;keyboardLit=-1;return;}
+    if(settingsModel.open||bodyCalibration.Active()||calibrationRelease.blocked){ReleaseModClicks();panelinput::ItemHover(false);menuDrop.Reset();stashInput.Reset();stashShown=false;stashPad=0;respecShown=false;respecButton.Hide();keyboardShown=false;keyboardLit=-1;return;}
     const bool spatialReady=spatialMode&&SurfacePlaced()&&uiCrop[2]>0;
     const bool uiActive=(panelMode&&menuPlaced)||spatialReady;
     const auto surfacePose=spatialMode?UiSurfacePose():menuPose;
@@ -2782,14 +3435,25 @@ void MenuPointer(const menus::Pad& controls) {
     math::PanelHit hit{};
     if(aimTracked) {
         const auto ray=V(aim.pose.position),direction=math::Rotate(Q(aim.pose.orientation),{0,0,-1});
-        pointerHit=math::IntersectPanel(ray,direction,V(surfacePose.position),Q(surfacePose.orientation),surface.width,surface.height,hit);
+        const bool curvedScreen=!spatialMode&&CinemaCurved();
+        if(curvedScreen) {   // the curved cinema screen: the ray against its cylinder, in the screen's own frame
+            const auto inverse=math::Conjugate(Q(cinemaCenter.orientation));
+            const auto o=math::Rotate(inverse,ray-V(cinemaCenter.position)),d=math::Rotate(inverse,direction);
+            cinema::CurveHit c{};
+            pointerHit=cinema::IntersectCurve(o.x,o.y,o.z,d.x,d.y,d.z,cinema::Curved({surface.width,surface.height},cinemaDistance.load()),c);
+            if(pointerHit)hit={c.u,c.v,c.t,ray+direction*c.t};
+        } else pointerHit=math::IntersectPanel(ray,direction,V(surfacePose.position),Q(surfacePose.orientation),surface.width,surface.height,hit);
+        if(pointerHit){uiCursorU=hit.u;uiCursorV=hit.v;}
         beamLength=pointerHit?hit.distance:panelDistance*1.8f;
         const auto mid=ray+direction*(beamLength*.5f);
         const auto rot=math::BeamOrientation(direction,V(head.position)-mid);
         beamPose.position={mid.x,mid.y,mid.z};beamPose.orientation={rot.x,rot.y,rot.z,rot.w};pointerVisible=true;
         if(pointerHit) {
-            const auto point=hit.point+math::Rotate(Q(surfacePose.orientation),{0,0,.006f});
-            dotPose=surfacePose;dotPose.position={point.x,point.y,point.z};
+            // On the curve the dot faces the axis: the screen's turn plus the hit's angle round it.
+            const auto facing=curvedScreen?math::Multiply(Q(cinemaCenter.orientation),
+                math::Yaw(-(hit.u-.5f)*cinema::Curved({surface.width,surface.height},cinemaDistance.load()).angle)):Q(surfacePose.orientation);
+            const auto point=hit.point+math::Rotate(facing,{0,0,.006f});
+            dotPose=surfacePose;dotPose.orientation={facing.x,facing.y,facing.z,facing.w};dotPose.position={point.x,point.y,point.z};
         }
         // The cinema screen: no beam across the film unless it is pointed at it.
         if(cinemaMode&&!spatialMode&&!pointerHit)pointerVisible=false;
@@ -2819,10 +3483,18 @@ void MenuPointer(const menus::Pad& controls) {
     // The multiplayer panel's keyboard: up while one of its boxes has the game's focus (the game window's
     // input method on, panels::TextKeyboardUp; owner 2026-11-17: "keyboard is always up anyway"), or with the
     // panel while the game has said nothing of it this session.
-    keyboardShown=keyboardArtReady&&uiActive&&!journalMode&&!leatherMode&&gamestate::KeyboardShown()&&!keyboardClosed&&
+    // The gold pad (owner 2026-11-22): while the game's box for an amount of gold is up. Decided before
+    // the change check, or the check reset the pad's press every frame and no key took (2026-11-23).
+    const bool goldWas=keyboardGold;
+    // At the stash only (GoldBoxShown), not on the hand-held leather, and only where its fixed place
+    // over the game's gold box is known (the 2244 x 2352 picture) - review of #608, point 4.
+    keyboardGold=keyboardArtReady&&uiActive&&!journalMode&&!leatherMode&&stashImageSized.load()&&gamestate::GoldBoxShown();
+    if(keyboardGold!=goldWas)Say(keyboardGold?"Frame panels: gold pad shown (the game's gold box is up)":"Frame panels: gold pad hidden");
+    keyboardShown=keyboardGold||(keyboardArtReady&&uiActive&&!journalMode&&!leatherMode&&gamestate::KeyboardShown()&&!keyboardClosed&&
         (!campfirePointer.load()||campfireKeyboardOpen||keyboardText)&&
-        (!keyboardText||field>=0||(field==-2&&panels::TextFocus(panelinput::TextFocusState())==panels::TextFocus::On));
-    if(keyboardShown!=keyboardWas||(keyboardShown&&keyboardText!=keyboardTextWas)) {
+        (!keyboardText||field>=0||(field==-2&&panels::TextFocus(panelinput::TextFocusState())==panels::TextFocus::On)));
+    if(keyboardGold!=goldWas){keyboardTypist.Reset();keyboardPress.Reset();}
+    else if(!keyboardGold&&(keyboardShown!=keyboardWas||(keyboardShown&&keyboardText!=keyboardTextWas))) {
         keyboardTypist.Reset();keyboardPress.Reset();
         Say(!keyboardShown?"Frame panels: VR keyboard hidden":
             !keyboardText?"Frame panels: VR keyboard shown (the name box is up)":
@@ -2881,12 +3553,70 @@ void MenuPointer(const menus::Pad& controls) {
             if(!respec::Request()){respecButton.Refused();Say("Frame panels: Reset Skills & Stats refused (not an offline game, or a reset already running)");}
         } else if(respecButton.Confirming())Say("Frame panels: Reset Skills & Stats - Confirm? shown");
     }
-    stashShown=stashArtReady&&spatialReady&&!journalMode&&gamestate::StashButtonsShown();
+    // The old tab plaques stay away: back in for a test (2026-11-20) they pulsed the bumpers,
+    // which turn the shared pages, not the tabs, covered the page's filters and left the page
+    // unable to take or give items (owner 2026-11-21). The mod's own tab plaques replace them.
+    // Where the mod's own plaques cannot show (a picture not 2244 x 2352: the tab is not read off
+    // it), main's Previous / Next plaques stay as they were (review of #608, point 3).
+    stashShown=stashArtReady&&spatialReady&&!journalMode&&gamestate::StashButtonsShown()&&!stashImageSized.load();
     stashHover=-1;
     if(stashShown&&focused&&aimTracked&&pointerHit&&!(mouseDown||rightMouseDown))
-        for(int i=0;i<2;++i)
+        for(int i=0;i<stashbuttons::TabButtonCount;++i)
             if(respecbutton::Hit(stashbuttons::Place(surface.width,surface.height,i),surface.width,surface.height,hit.u,hit.v))stashHover=i;
-    stashPad=stashInput.Step(stashShown&&uiActive&&focused,stashHover,pressed,respecNow);
+    const auto stashAction=stashInput.Step(stashShown&&uiActive&&focused,stashHover,pressed,respecNow);
+    stashPad=stashAction==stashbuttons::Action::Previous?menus::LeftBumper:
+             stashAction==stashbuttons::Action::Next?menus::RightBumper:0;
+    // With the Collection page up, a plaque takes it away: the game's own tab under it shows
+    // again, and the bumper the plaque sends moves on from there.
+    if((stashAction==stashbuttons::Action::Previous||stashAction==stashbuttons::Action::Next)&&collection::TabWanted()) {
+        collection::TabSetWanted(false);
+        Say("Frame panels: a tab plaque was pulled; the Collection page goes");
+    }
+    // The Collection tab on the stash bar (collection_tab_button.h): the mod takes the
+    // laser on the sixth tab itself, so choosing it shows the Collection page without
+    // closing the stash. A pull on it is never the game's.
+    // Only where the prepared layout put the sixth tab on the bar (review of #608, point 8).
+    collectionTabShown=spatialReady&&!journalMode&&gamestate::StashButtonsShown()&&gamestate::CollectionTabOnBar();
+    collectionTabSpot=collectionTabShown?collectiontab::Place(surface.width,surface.height):collectiontab::Spot{};
+    // The tab bar ends where the Collection page begins (the bar's measured rects reached 30 UI
+    // pixels down over the page's top, so a pull on Uniques / Sets / Runewords there read as
+    // "another tab" and closed the page - owner 2026-11-20).
+    const bool onTabBar=hit.v<CollectionPageTop;
+    const bool onCollectionTab=collectionTabShown&&stashHover<0&&aimTracked&&pointerHit&&!(mouseDown||rightMouseDown)&&onTabBar&&
+        collectiontab::Hit(collectionTabSpot,surface.width,surface.height,hit.u,hit.v);
+    collectionTabLit=onCollectionTab;
+    if(collectionTabPress.Step(onCollectionTab&&uiActive,pressed,respecNow)) {
+        collection::TabSetWanted(true);
+        Say("Frame panels: the Collection tab on the stash bar was chosen");
+    }
+    // A click on one of the game's own five tabs closes the page: the bar carries no
+    // index, and this loader has no widget API to read the chosen tab.
+    static bool otherTabWasDown=false;
+    const bool onOtherTab=collectionTabShown&&aimTracked&&pointerHit&&!(mouseDown||rightMouseDown)&&onTabBar&&
+        collectiontab::HitOthers(collectionTabSpot,surface.width,surface.height,hit.u,hit.v);
+    if(onOtherTab&&pressed&&!otherTabWasDown&&collection::TabWanted()) {
+        collection::TabSetWanted(false);
+        Say("Frame panels: another stash tab was chosen; the Collection page goes");
+    }
+    otherTabWasDown=pressed;
+    {   // diagnostic: where the stash surface sits, to centre the window
+        static ULONGLONG reportAt=0;const auto now=GetTickCount64();
+        if(collectionLog.load()&&collectionTabShown&&now>=reportAt) {
+            const auto sp=UiSurfacePose();const auto ss=UiSurfaceSize();
+            char line[200];std::snprintf(line,sizeof line,"Frame panels: stash surface y=%.2f size %.2f x %.2f, head y=%.2f, upper=%d",
+                sp.position.y,ss.width,ss.height,head.position.y,int(upperBandMenuMode));
+            Say(line);reportAt=now+2000;
+        }
+    }
+    {   // diagnostic: log where the laser sits on the stash panel at each trigger pull,
+        // so the tab's rect is calibrated by clicking its four corners
+        static bool wasDown=false;
+        if(collectionTabShown&&aimTracked&&pointerHit&&pressed&&!wasDown) {
+            char line[160];std::snprintf(line,sizeof line,"Frame panels: stash click u=%.3f v=%.3f onTab=%d",hit.u,hit.v,int(onCollectionTab));
+            Say(line);
+        }
+        wasDown=pressed;
+    }
     // A pull on a VR keyboard key (the board under the menu, above).
     if(keyboardPress.Step(onKeyboard&&uiActive,pressed,GetTickCount64())&&keyboardLit>=0) {
         const auto typed=keyboardTypist.Press(KeyboardLayout(),keyboardLit);
@@ -2894,9 +3624,9 @@ void MenuPointer(const menus::Pad& controls) {
             keyboardClosed=true;keyboardClosedEpoch=keyboardEpoch;
             Say(keyboardText?"Frame panels: VR keyboard closed until a box takes the focus again, the panel's next view or its reopening":
                              "Frame panels: VR keyboard closed until the name box comes up anew");
-        } else if(typed.send!=keyboard::Send::None) {
+        } else if(typed.send!=keyboard::Send::None||typed.selectAll) {
             if(!focused)Say("Frame panels: VR keyboard key not sent - the game window is not focused");
-            else if(!SendKeyboard(typed))Say("Frame panels: VR keyboard key could not be sent (not on this keyboard layout, or SendInput refused)");
+            else if(!SendTyped(typed))Say("Frame panels: VR keyboard key could not be sent (not on this keyboard layout, or SendInput refused)");
             else {
                 static bool told=false;
                 if(!told){told=true;Say("Frame panels: VR keyboard typing into the game");}
@@ -2904,9 +3634,166 @@ void MenuPointer(const menus::Pad& controls) {
             }
         }
     }
+    // The page covers the whole stash content, and is NOT clickable to the game there: the game's
+    // cursor and click are withheld over the whole rect (the game would otherwise act on whatever
+    // tab is active underneath - Runes, Gems, a personal tab - and the deposit would go wrong).
+    // The click is the mod's: CollectionPress stores the held item in the collection.
+    // The hand's item on its way in or out of the collection (collection_store.h): the game's own
+    // click on an inventory cell puts it down there or lifts it up. While that click is made the
+    // game's cursor is the click's, not the laser's.
+    static ULONGLONG handClickAt=0;static collection::InventoryClick handClick;   // handClickStep: file scope (ReleaseModClicks)
+    // The same click for the stash's own controls (a tab, a page arrow) when the pad turns them
+    // with the laser in charge: the game takes no pad then (owner 2026-11-21: "still A first").
+    static bool uiClickPending=false,handIsUi=false;static float uiClickU=0,uiClickV=0;
+    const bool handClicking=handClickStep!=0;
+    const bool overCollectionPage=collection::TabWanted()&&spatialReady&&pointerHit&&
+        hit.u>=CollectionPageLeft&&hit.u<=CollectionPageRight&&hit.v>=CollectionPageTop&&hit.v<=CollectionPageBottom;
+    const bool onCollectionPage=overCollectionPage;
+    {   // The laser onto the page with the hand empty: the game's cursor, which the page withholds,
+        // leaves the item it was on (owner 2026-11-28: the gloves' tooltip stayed up while the laser
+        // roamed the page) - once, to the stash's title over the tab bar, where no item is.
+        static bool wasOnPage=false;
+        if(onCollectionPage&&!wasOnPage&&!gamestate::CursorItemHeld()) {
+            RECT client{};math::Vec native{};POINT pixel{};
+            const float u=(CollectionPageLeft+CollectionPageRight)*.5f,v=120.f/2352.f;
+            if(GetClientRect(gameWindow,&client)&&journal::Pixel({uiCrop[0],uiCrop[1],uiCrop[2],uiCrop[3]},u,v,uiWidth,uiHeight,native)) {
+                pixel=POINT{LONG(native.x*(client.right-1)),LONG(native.y*(client.bottom-1))};
+                if(ClientToScreen(gameWindow,&pixel))SetCursorPos(pixel.x,pixel.y);
+            }
+        }
+        wasOnPage=onCollectionPage;
+    }
+    // The shared page arrows (the LB / RB marks either side of the counter) stop at the player's
+    // five pages: past them the collection keeps its items (stash_nav.h). A pull there is then
+    // nobody's - no game cursor, no click.
+    bool onBlockedArrow=false;
+    {
+        const auto& read=stashnav::Last();
+        const int page=read.page.load();
+        if(pointerHit&&spatialReady&&gamestate::StashButtonsShown()&&read.tab.load()==stashnav::Shared&&
+           GetTickCount64()-read.at.load()<400&&page!=stashnav::PageUnknown) {
+            const float px=hit.u*2244.f,py=hit.v*2352.f;
+            const bool row=py>=838.f&&py<=884.f;
+            const bool left=row&&px>=564.f&&px<=604.f,right=row&&px>=791.f&&px<=830.f;
+            onBlockedArrow=(left&&page==1)||(right&&page>=stashnav::PlayerPages);
+        }
+    }
+    // The tab plaques set into the stash's carved recesses (CopyPlaqueArt): a pull turns the tab
+    // the way the pad does, the Collection in the cycle (owner 2026-11-21).
+    int plaqueHover=-1;
+    if(pointerHit&&spatialReady&&aimTracked&&!(mouseDown||rightMouseDown)&&PlaquesShown()) {
+        const float px=hit.u*2244.f,py=hit.v*2352.f;
+        if(py>=float(stashplaques::Y)&&py<float(stashplaques::Y+stashplaques::Height)) {
+            if(px>=float(stashplaques::PreviousX)&&px<float(stashplaques::PreviousX+stashplaques::Width))plaqueHover=0;
+            else if(px>=float(stashplaques::NextX)&&px<float(stashplaques::NextX+stashplaques::Width))plaqueHover=1;
+            // on the Shared tab the upper half turns the shared page (owner 2026-11-22)
+            if(plaqueHover>=0&&PlaquesSplit()&&py<float(stashplaques::Y+stashplaques::Half))plaqueHover|=2;
+        }
+    }
+    plaqueLit.store(plaqueHover);
+    static bool plaqueWasDown=false;
+    const int plaquePull=plaqueHover>=0&&uiActive&&focused&&pressed&&!plaqueWasDown?plaqueHover:-1;
+    plaqueWasDown=pressed;
+    // A gem, rune or material in the hand over the Gems / Materials / Runes slots: a pull puts it
+    // in its own slot, on its own tab (owner 2026-11-21) - the mod clicks the game's tab first when
+    // the item is another tab's, then the slot. The loader writes nothing into these tabs, so the
+    // game's own click does it.
+    bool onNativeSlots=false;
+    {
+        static float slotU=0,slotV=0;static ULONGLONG slotAt=0;static bool slotQueued=false;
+        const ULONGLONG now=GetTickCount64();
+        const auto& read=stashnav::Last();
+        // The read drops to -1 for a frame or two while the laser lights a tab (the log): the last
+        // good one holds for a second.
+        static int goodTab=-1;static ULONGLONG goodAt=0;
+        const int fresh=now-read.at.load()<400?read.tab.load():-1;
+        if(fresh>=0){goodTab=fresh;goodAt=now;}
+        const int tab=fresh>=0?fresh:(now-goodAt<1000?goodTab:-1);
+        const auto* slot=stashslots::Find(collection::CarriedCode());
+        if(slot&&pointerHit&&spatialReady&&aimTracked&&!(mouseDown||rightMouseDown)&&gamestate::StashButtonsShown()&&
+           !collection::TabWanted()&&gamestate::CursorItemHeld()&&tab>=stashnav::Gems&&tab<=stashnav::Runes) {
+            const float px=hit.u*2244.f,py=hit.v*2352.f;
+            onNativeSlots=plaqueHover<0&&stashslots::InArea(px,py);
+        }
+        // The way in: a pull over the stash page, or one on the Collection page (CollectionPress).
+        static int returnTab=-1;static bool returnOwed=false;static ULONGLONG returnAt=0;
+        static bool slotWasDown=false;
+        const stashslots::Slot* start=nullptr;
+        if(onNativeSlots&&uiActive&&focused&&pressed&&!slotWasDown&&!handClicking&&!uiClickPending)start=slot;
+        slotWasDown=pressed;
+        if(!start&&!handClicking&&!uiClickPending)if(const uint32_t asked=nativeSlotRequest.exchange(0))start=stashslots::Find(asked);
+        if(start&&!slotQueued&&!returnOwed) {
+            slotU=float(start->x)/2244.f;slotV=float(start->y)/2352.f;
+            // The picture holds still from the frame before the first click (owner 2026-11-22:
+            // the screen must not change), and the Collection page stays up and unmoved.
+            uiFreezeUntil.store(now+400);uiFreezeFrom.store(now);
+            if(collection::TabWanted())collection::TabKeepUntil(now+2500);
+            if(tab==start->tab){uiClickU=slotU;uiClickV=slotV;uiClickPending=true;returnTab=-1;}
+            else {
+                returnTab=tab;
+                uiClickU=(float(stashnav::TabsX+stashnav::TabStep*start->tab)+stashnav::TabStep*.5f)/2244.f;uiClickV=200.f/2352.f;
+                uiClickPending=true;slotQueued=true;slotAt=now+350;
+            }
+            char line[128];std::snprintf(line,sizeof line,"Frame stash: the hand's %.3s to its own slot (tab %d, from tab %d)",start->code,start->tab,tab);
+            Say(line);
+        }
+        // The slot's click once the game shows the item's tab (or give up after a second).
+        if(slotQueued&&now>=slotAt&&!uiClickPending&&!handClicking) {
+            const auto* held=stashslots::Find(collection::CarriedCode());
+            if(held&&tab==held->tab){
+                uiClickU=slotU;uiClickV=slotV;uiClickPending=true;slotQueued=false;
+                if(returnTab>=0){returnOwed=true;returnAt=now+250;}
+            }
+            else if(now>slotAt+1000){slotQueued=false;returnOwed=returnTab>=0;returnAt=now;Say("Frame stash: the item's tab did not come up; its slot was not clicked");}
+        }
+        // Then the game's own tab goes back to what it was.
+        if(returnOwed&&now>=returnAt&&!uiClickPending&&!handClicking) {
+            returnOwed=false;
+            if(returnTab>=0&&returnTab<stashnav::Collection) {
+                if(collection::TabWanted())collection::TabKeepUntil(now+1500);
+                uiClickU=(float(stashnav::TabsX+stashnav::TabStep*returnTab)+stashnav::TabStep*.5f)/2244.f;uiClickV=200.f/2352.f;
+                uiClickPending=true;
+            }
+            returnTab=-1;
+        }
+        const bool busy=slotQueued||returnOwed||returnTab>=0;
+        if(busy||(start&&uiClickPending))uiFreezeUntil.store(std::max(uiFreezeUntil.load(),now+300));
+        // The picture is kept while a freeze may come: a gem, rune or material in the hand, or the
+        // laser on a card of the Collection page with the hand empty (a take-out may go through
+        // the personal stash).
+        uiSnapshotWanted.store(gamestate::StashButtonsShown()&&!busy&&
+            (slot!=nullptr||(collection::TabWanted()&&collectionHover.kind==collection::panel::HitKind::Slot&&!gamestate::CursorItemHeld())));
+        // While the item is on its way the game gets no click of the laser's (the trigger still
+        // held would drop it on whatever tab shows meanwhile).
+        if(slotQueued)onNativeSlots=true;
+    }
+    // Over the slots the game's cursor still follows the laser with the item (owner 2026-11-21:
+    // "it must reach everywhere"); only the game's click is the mod's there (gamePointer below).
     // The multiplayer panel's box lengths a moment after a key (gamestate logs a change only): did it land?
 
-    const bool onButton=onStats||onRespec||stashHover>=0||onKeyboard;   // a stamped button: no game cursor, no game trigger
+    int32_t pageBounds[4]{};
+    statsPagesShown=statsPagesReady&&spatialReady&&!journalMode&&gamestate::AdvancedStatsRect(pageBounds);
+    statsPageHover=-1;
+    if(statsPagesShown&&aimTracked&&pointerHit&&!mouseDown&&!rightMouseDown){
+        for(int i=0;i<2;++i)if(statsbutton::Hit(statsbutton::PagePlace(surface.width,surface.height,i),surface.width,surface.height,hit.u,hit.v))statsPageHover=i;
+    }
+    if(!pressed)statsPageCapture=false;
+    const bool pageClick=uiActive&&focused&&statsPageHover>=0&&pressed&&!triggerWasDown;
+    if(pageClick){
+        statsPageCapture=true;
+        // Put the native wheel over the list, never over the external arrow.
+        RECT client{};
+        if(GetClientRect(gameWindow,&client)&&uiWidth&&uiHeight){
+            POINT point{LONG((pageBounds[0]+pageBounds[2]/2.f)*(client.right-1)/uiWidth),LONG((pageBounds[1]+pageBounds[3]/2.f)*(client.bottom-1)/uiHeight)};
+            if(ClientToScreen(gameWindow,&point)&&SetCursorPos(point.x,point.y)){
+                INPUT wheel{};wheel.type=INPUT_MOUSE;wheel.mi.dwFlags=MOUSEEVENTF_WHEEL;
+                wheel.mi.mouseData=DWORD((statsPageHover? -1:1)*8*WHEEL_DELTA);
+                SendInput(1,&wheel,sizeof wheel);
+            }
+        }
+    }
+    const bool onButton=onStats||onRespec||stashHover>=0||onKeyboard||onCollectionTab||onCollectionPage||onBlockedArrow||plaqueHover>=0||
+                        statsPageHover>=0||statsPageCapture;   // a stamped button: no game cursor, no game trigger
     // An item on the game's cursor and a trigger pull begun off the menu's art (past or on the
     // hide, or the band's see-through margins): the pad's X, the controller menu's own Drop for
     // the item held (menu_drop.h). The tabbed menu (and its cube) only; never without an item on
@@ -2937,17 +3824,52 @@ void MenuPointer(const menus::Pad& controls) {
     // navigation" / "laser navigation" every second while walking and turning), hiding it.
     menus::Pad navigation=controls;
     if(leatherMode&&leatherShown.load())navigation.lx=navigation.ly=navigation.rx=navigation.ry=0;
-    if(onButton||statsPress.Held()||respecPress.Held()||stashInput.Held()||keyboardPress.Held()||dropOwns)navigation.rt=0;   // a button's or the drop's trigger is never the game's RT
-    nativeMenuPad=menuNavigation.Step(uiActive&&focused,navigation,pointerHit&&!onButton,hit.u,hit.v,mouseDown||rightMouseDown);
+    if(onButton||onNativeSlots||statsPress.Held()||respecPress.Held()||stashInput.Held()||keyboardPress.Held()||dropOwns)navigation.rt=0;   // a button's or the drop's trigger is never the game's RT
+    // At the stash a stick pushed left or right turns the tab (below), so it does not take the
+    // laser's place either (owner 2026-11-21).
+    // Only with the laser: once navigation is the game's own (A / B / X / Y), its sticks, triggers
+    // and bumpers stay the game's, so its focus moves and LT / RT turn its tabs as on main
+    // (bearstonem's review of #608, point 1).
+    // And only where the stash's tab and page are read off its picture (2244 x 2352, review point 3):
+    // at any other size the pad stays as on main.
+    const bool stashControls=spatialReady&&!journalMode&&gamestate::StashButtonsShown()&&!wasNative&&stashImageSized.load();
+    // At the stash the sticks are the tabs' and nothing else's, laser or no laser (owner
+    // 2026-11-22: no stick walking the inventory's or the stash's items).
+    if(stashControls)navigation.lx=navigation.ly=navigation.rx=navigation.ry=0;
+    // NPC choices (owner 2026-12-11: "A confirms current selection, laser pointer still works"):
+    // with the laser leading and on a choice, A is the laser's own click on that choice - a
+    // native A did nothing there until up / down picked a choice again. A is kept from
+    // navigation, so the laser stays in charge. Anywhere else (the laser off every choice: a
+    // click there lands on the dialog's full-screen catcher and dismisses it), and with the
+    // controller leading (the dialog's opening focus, or after up / down), A stays the game's own
+    // and confirms the choice it shows highlighted (panelinput keeps that focus in NPC choices).
+    static bool npcAWas=true;
+    const bool npcA=(controls.buttons&menus::A)!=0;
+    const bool npcOnChoice=pointerHit&&!onButton&&panelinput::PointerOnControl();
+    // The same in a prompt over a merchant's trade, repair or gamble window (gamestate::VendorPromptOpen).
+    const bool confirmMenu=gamestate::LaserConfirmMenu();
+    const bool npcLaserA=npcConfirm.Step(confirmMenu&&uiActive&&focused&&aimTracked&&!wasNative&&
+        npcOnChoice&&!(mouseDown||rightMouseDown),npcA);
+    if(npcConfirm.Held())navigation.buttons&=uint16_t(~menus::A);
+    if(confirmMenu&&uiActive&&focused&&npcA&&!npcAWas)   // [dev] which A it was, once a press
+        Say(npcLaserA?"Frame NPC choices / vendor prompt: A - the laser's click on the choice it points at":
+            wasNative?"Frame NPC choices / vendor prompt: A - the game's own, on its highlighted choice (controller leading)":
+            "Frame NPC choices / vendor prompt: A - the game's own, on its highlighted choice (the laser on no choice)");
+    npcAWas=npcA;
+    nativeMenuPad=menuNavigation.Step(uiActive&&focused,navigation,pointerHit&&!onButton,hit.u,hit.v,mouseDown||rightMouseDown||statsDrag.Held(),gamestate::NpcChoicesOnly());
     nativeMenuPad.buttons|=stashPad;
     if(statsPress.Held())nativeMenuPad.buttons|=menus::Back;   // View: Advanced Stats (Start closes the menu)
     if(menuDrop.Down())nativeMenuPad.buttons|=menus::X;   // X: the controller menu's Drop for the item on the cursor
+    // The game's own navigation works its own focus, which is hidden under the Collection page:
+    // the page gives way to the stash tab under it (review point 6).
+    if(!wasNative&&menuNavigation.Native()&&collection::TabWanted()){collection::TabSetWanted(false);Say("Frame stash: controller navigation - the Collection page closed");}
     if(wasNative!=menuNavigation.Native()&&uiActive&&focused)
         Say(menuNavigation.Native()?"Frame panels: native controller navigation":"Frame panels: laser navigation");
     const bool laser=!menuNavigation.Native();
     if(!laser){
         panelinput::UseController();
-        // A's native hold action owns input, but does not hide the aiming ray.
+        if(gamestate::NpcChoicesOnly())panelinput::ControllerReady(); // establish layout before the first confirm
+        // A/X native hold actions own input, but do not hide the aiming ray.
         // No mouse movement/click is dispatched until laser control resumes.
         if(!menuNavigation.LaserVisible())pointerVisible=pointerHit=keyboardPointer=false;
     }
@@ -2956,6 +3878,144 @@ void MenuPointer(const menus::Pad& controls) {
     const bool grabbing=GrabPanel(spatialMode?uiPose:menuPose,spatialMode?uiBase:menuBase,menuOffset,
         grip,pointerHit,pressed||mouseDown||rightMouseDown,aim.pose,
         panels::MenuDistance(int(vrsettings::Read().values[settings::MenuDistance]),!spatialMode));
+    // The stash's tabs and shared pages from the pad, with no A first (owner 2026-11-21). The
+    // mod takes the four buttons and the sticks while the stash is up and sends the game short
+    // pulses of its own, so it can (stash_nav.h, the tab and page read off the UI image):
+    //  - put the Collection between Runes and Personal (the game's own cycle skips it);
+    //  - keep the shared pages at the player's five;
+    //  - leave the laser its trigger: RT / LT turn the tab only where the laser points at nothing
+    //    (the trigger is the laser's click everywhere else) and no item is in the hand; a bumper
+    //    turns the page on a short press of its own (not with the trigger, not a grip's drag, not
+    //    on an item - the bumper is the grip and the right-click there).
+    {
+        static bool rtWas=true,ltWas=true,lbWas=true,rbWas=true,lbSpoiled=false,rbSpoiled=false;
+        static int stickWas=0;
+        static ULONGLONG lbAt=0,rbAt=0,pulseUntil=0,nextPulseAt=0;
+        static stashnav::Pulse pulse;
+        static int queued=0;static bool queuedNext=true;
+        const ULONGLONG now=GetTickCount64();
+        const auto& read=stashnav::Last();
+        const bool fresh=now-read.at.load()<400;
+        const int tab=fresh?read.tab.load():-1,page=fresh?read.page.load():stashnav::PageUnknown;
+        const bool native=menuNavigation.Native();
+        const bool up=stashControls&&uiActive&&focused;
+        const bool rt=controls.rt>140,lt=controls.lt>140;
+        const bool lb=(controls.buttons&menus::LeftBumper)!=0,rb=(controls.buttons&menus::RightBumper)!=0;
+        bool tabNext=false,tabPrev=false,pageNext=false,pagePrev=false;
+        if(up) {
+            // Owner 2026-11-22: the sticks turn the tabs and the bumpers the shared pages, and
+            // nothing else does (no RT / LT), wherever the laser is or whether it shows at all.
+            // A bumper held with the trigger (a right-click) or for a grip's drag is not a page.
+            if(lb&&!lbWas){lbAt=now;lbSpoiled=false;}
+            if(rb&&!rbWas){rbAt=now;rbSpoiled=false;}
+            if(lb&&(pressed||mouseDown||rightMouseDown))lbSpoiled=true;
+            if(rb&&(pressed||grabbing||mouseDown||rightMouseDown))rbSpoiled=true;
+            if(!lb&&lbWas&&!lbSpoiled&&now-lbAt<400)pagePrev=true;
+            if(!rb&&rbWas&&!rbSpoiled&&now-rbAt<400)pageNext=true;
+            {
+                const int x=std::abs(int(controls.lx))>std::abs(int(controls.rx))?controls.lx:controls.rx;
+                const int y=std::abs(int(controls.lx))>std::abs(int(controls.rx))?controls.ly:controls.ry;
+                const int dir=std::abs(x)>20000&&std::abs(x)*2>std::abs(y)*3?(x>0?1:-1):std::abs(x)<8000?0:stickWas;
+                if(dir!=0&&stickWas==0){if(dir>0)tabNext=true;else tabPrev=true;}
+                stickWas=dir;
+            }
+            {   // On the Collection page a stick up / down scrolls its grid a page, again while held
+                // (owner 2026-11-22).
+                static int scrollWas=0,scrollSteps=0;static ULONGLONG scrollAt=0;
+                const int y=std::abs(int(controls.ly))>std::abs(int(controls.ry))?controls.ly:controls.ry;
+                const int x=std::abs(int(controls.ly))>std::abs(int(controls.ry))?controls.lx:controls.rx;
+                const int dir=!collection::TabWanted()?0:
+                    std::abs(y)>20000&&std::abs(y)*2>std::abs(x)*3?(y>0?-1:1):std::abs(y)<8000?0:scrollWas;
+                if(dir!=scrollWas)scrollSteps=0;
+                if(dir!=0&&(scrollSteps==0||now-scrollAt>=(scrollSteps==1?450u:250u))) {
+                    collection::TabStep(dir);
+                    scrollAt=now;++scrollSteps;
+                }
+                scrollWas=dir;
+            }
+        } else {
+            lbSpoiled=rbSpoiled=true;stickWas=0;queued=0;
+            static ULONGLONG toldAt=0;
+            const int x=std::abs(int(controls.lx))>std::abs(int(controls.rx))?controls.lx:controls.rx;
+            if(gamestate::StashButtonsShown()&&std::abs(x)>20000&&now-toldAt>1000) {
+                toldAt=now;char line[200];
+                std::snprintf(line,sizeof line,"Frame stash: a stick push turns no tab - controls %d (spatial %d journal %d native %d image %d), menu %d, focused %d",
+                    int(stashControls),int(spatialReady),int(journalMode),int(wasNative),int(stashImageSized.load()),int(uiActive),int(focused));
+                Say(line);
+            }
+        }
+        rtWas=rt;ltWas=lt;lbWas=lb;rbWas=rb;
+        if(plaquePull==0)tabPrev=true;
+        else if(plaquePull==1)tabNext=true;
+        else if(plaquePull==2)pagePrev=true;
+        else if(plaquePull==3)pageNext=true;
+        // With controller navigation the game takes the pad: a pulse. With the laser it takes no
+        // pad (the "A first" the owner met), so the mod clicks the game's own tab or page arrow.
+        const auto send=[&](bool next,bool isTab){
+            pulse={};
+            if(isTab){if(next)pulse.rt=255;else pulse.lt=255;}
+            else pulse.buttons=next?menus::RightBumper:menus::LeftBumper;
+            pulseUntil=now+80;nextPulseAt=now+170;
+        };
+        const auto clickTab=[&](int to){
+            uiClickU=(float(stashnav::TabsX+stashnav::TabStep*to)+stashnav::TabStep*.5f)/2244.f;uiClickV=200.f/2352.f;uiClickPending=true;
+        };
+        // The shared pages: the stash's controller layout has no arrows to click (LB / RB are
+        // only legends - bankexpansionlayouthd's controller file), so the game gets a bumper of
+        // the mod's. With the laser up the game's first pad press only wakes its controller mode
+        // (the "A first" the owner met), so the page is read back and the bumper sent once more
+        // if it did not turn (owner 2026-11-22: LB / RB and the upper plaques did nothing).
+        static int pageWant=0;static bool pageNextWant=true;static int pageTries=0;static ULONGLONG pageCheckAt=0;
+        const auto turnPage=[&](bool next){
+            if(page<1||page>stashnav::PlayerPages){send(next,false);return;}
+            pageWant=page+(next?1:-1);pageNextWant=next;pageTries=1;pageCheckAt=now+300;send(next,false);
+            Say(next?"Frame stash: the next shared page (a bumper sent)":"Frame stash: the previous shared page (a bumper sent)");
+        };
+        if(pageWant>0&&now>=pageCheckAt) {
+            if(tab!=stashnav::Shared||page==pageWant)pageWant=0;
+            else if(pageTries<3){++pageTries;pageCheckAt=now+300;send(pageNextWant,false);}
+            else {pageWant=0;Say("Frame stash: the shared page did not turn for the bumper");}
+        }
+        if(tabNext||tabPrev) {
+            const bool next=tabNext;
+            const int under=tab>=0&&tab<stashnav::Collection?tab:-1;
+            if(collection::TabWanted()) {
+                // Out of the Collection: to Personal going on, to Runes going back.
+                collection::TabSetWanted(false);
+                const int to=next?stashnav::Personal:stashnav::Runes;
+                if(native){const int from=under>=0?under:(next?stashnav::Runes:stashnav::Personal);queued=next?(5-from)%5:(from+1)%5;queuedNext=next;}
+                else if(under!=to)clickTab(to);
+                Say(next?"Frame stash: on from the Collection":"Frame stash: back from the Collection");
+            } else if((next&&under==stashnav::Runes)||(!next&&under==stashnav::Personal)) {
+                collection::TabSetWanted(true);   // the Collection is the sixth tab, between Runes and Personal
+                Say("Frame stash: the Collection, by the pad");
+            } else if(native) {queued=1;queuedNext=next;}
+            else if(under>=0)clickTab(next?under+1:under-1);
+            else Say("Frame stash: the chosen tab is not read off the image; the pad cannot turn it");
+        }
+        if(pageNext||pagePrev) {
+            const bool allowed=tab!=stashnav::Shared||page==stashnav::PageUnknown||
+                (pageNext&&page<stashnav::PlayerPages)||(pagePrev&&page>1);
+            if(allowed&&!collection::TabWanted()&&pageWant==0){if(native)send(pageNext,false);else if(tab==stashnav::Shared)turnPage(pageNext);}
+            else if(!allowed)Say("Frame stash: the shared pages stop at the player's five");
+        }
+        if(queued>0&&now>=nextPulseAt){send(queuedNext,true);--queued;}
+        // The game's own bumpers and triggers stay out while the stash is up: the pulses above
+        // stand for them. With controller navigation none of this runs (stashControls): the sticks,
+        // triggers and bumpers stay the game's.
+        if(up) {
+            nativeMenuPad.lt=nativeMenuPad.rt=0;
+            nativeMenuPad.buttons&=uint16_t(~(menus::LeftBumper|menus::RightBumper));
+        }
+        // On the Collection page (the laser's) A does not reach the game: it acted on the controller
+        // focus hidden under the page (bearstonem's review of #608, point 6). B stays the game's and
+        // closes the stash (owner 2026-11-28).
+        if(up&&collection::TabWanted())nativeMenuPad.buttons&=uint16_t(~menus::A);
+        if(now<pulseUntil) {
+            nativeMenuPad.buttons|=pulse.buttons;
+            nativeMenuPad.lt=std::max(nativeMenuPad.lt,pulse.lt);nativeMenuPad.rt=std::max(nativeMenuPad.rt,pulse.rt);
+        }
+    }
     const bool active=uiActive&&focused&&aimTracked&&laser;
     // The campfire: the board owns the game's pointer only while the laser is on it - owned, a
     // pointer event no menu takes never reaches the scene, and the heroes could not be picked.
@@ -2970,7 +4030,7 @@ void MenuPointer(const menus::Pad& controls) {
     static bool pointerParkTold=false;
     if(parkPointer&&!pointerParkTold){pointerParkTold=true;Say("Frame panels: multiplayer panel - the game's pointer stays where the laser last clicked (passing over a button would take a box's focus)");}
     int fieldX=-1,fieldY=-1;
-    if(active&&pointerHit&&!onButton&&!dropOwns) {
+    if(active&&pointerHit&&!onButton&&!dropOwns&&!handClicking) {
         RECT client{};
         if(GetClientRect(gameWindow,&client)) {
             math::Vec native{hit.u,hit.v,0};
@@ -2983,23 +4043,175 @@ void MenuPointer(const menus::Pad& controls) {
             else pointerHit=false;
         } else pointerHit=false;
     }
+    // Over the Collection page the game's own cursor may not stay where the laser left the
+    // stash: frozen at the page's edge it held a carried item stuck there in sight, and over
+    // an item of the game's tab underneath it showed that item's tooltip past the page (owner
+    // 2026-11-20). With an item in the hand it follows the laser under the page, which hides
+    // it (the page draws the item itself); empty-handed it rests on the stash's title bar,
+    // where nothing is pointed at. The game's click stays withheld either way (onButton).
+    // The same on the mod's own controls at the stash (the tab bar, the plaques, the gold pad): the
+    // cursor off the last item, and the game told it is the pointer's (ItemHover below), or it went
+    // back to its controller focus and kept that item's tooltip up (owner 2026-11-28).
+    const bool parkOnTitle=active&&!dropOwns&&!handClicking&&
+        (overCollectionPage||(onButton&&pointerHit&&gamestate::StashButtonsShown()&&!gamestate::CursorItemHeld()));
+    if(parkOnTitle) {
+        RECT client{};
+        if(GetClientRect(gameWindow,&client)) {
+            const bool holding=gamestate::CursorItemHeld();
+            const float u=holding?hit.u:.370f,v=holding?hit.v:.059f;   // the title "Stash": 830,138 of the 2244 x 2352 image
+            math::Vec native{u,v,0};
+            if(journal::Pixel({uiCrop[0],uiCrop[1],uiCrop[2],uiCrop[3]},u,v,uiWidth,uiHeight,native)) {
+                POINT pixel{LONG(native.x*(client.right-1)),LONG(native.y*(client.bottom-1))};
+                if(ClientToScreen(gameWindow,&pixel))SetCursorPos(pixel.x,pixel.y);
+            }
+        }
+    }
+    // The click itself: the cursor onto the block's middle, the game's left button down, up, and
+    // the store told, a few frames apart so the game sees each step. The inventory grid sits at
+    // 1244,668 of the 2244 x 2352 UI image, 10 x 4 cells of 57.2 px (ui_20261120_201146_378.png).
+    // The point is 0.15 of a cell past the block's middle, so an even-sized item rounds onto the
+    // block whichever way the game rounds.
+    {   // the cells it passes through drawn empty (CopyInventoryMask) until a moment after it left
+        collection::InventoryClick passing;
+        if(collection::PassingBlock(passing)&&passing.grid==0) {
+            inventoryMaskBlock.store(uint32_t(passing.x&15)|uint32_t(passing.y&15)<<4|uint32_t(passing.w&15)<<8|uint32_t(passing.h&15)<<12);
+            inventoryMaskUntil.store(GetTickCount64()+200);
+        }
+    }
+    // A take-out with a full inventory comes through the personal stash (collection_store): the
+    // game's Personal tab under the Collection page first, then the item's cell, then the tab
+    // that was up - the picture held still meanwhile.
+    {
+        static bool stashLift=false,stashReturn=false;static int stashFrom=-1;static ULONGLONG stashAt=0;
+        static collection::InventoryClick stashCell;
+        const ULONGLONG now=GetTickCount64();
+        const auto& read=stashnav::Last();
+        const int tabNow=now-read.at.load()<400?read.tab.load():-1;
+        if(handClickStep==0&&!stashLift&&!stashReturn&&collection::TakeInventoryClick(handClick)) {
+            if(handClick.grid==1) {
+                stashLift=true;stashCell=handClick;stashAt=now;stashFrom=tabNow;
+                if(collection::TabWanted())collection::TabKeepUntil(now+3000);
+                uiFreezeUntil.store(now+500);uiFreezeFrom.store(now);
+                if(tabNow!=stashnav::Personal) {
+                    uiClickU=(float(stashnav::TabsX)+stashnav::TabStep*.5f)/2244.f;uiClickV=200.f/2352.f;uiClickPending=true;
+                }
+            } else {handClickStep=1;handIsUi=false;handClickAt=now;}
+        }
+        if(stashLift) {
+            uiFreezeUntil.store(std::max(uiFreezeUntil.load(),now+300));
+            if(handClickStep==0&&!uiClickPending&&tabNow==stashnav::Personal&&now-stashAt>=150) {
+                handClick=stashCell;handClickStep=1;handIsUi=false;handClickAt=now;
+                stashLift=false;stashReturn=stashFrom>=0&&stashFrom!=stashnav::Personal;stashAt=now;
+            } else if(now-stashAt>1500) {
+                stashLift=false;stashReturn=stashFrom>=0&&stashFrom!=stashnav::Personal;stashAt=now;
+                Say("Frame collection: the Personal tab did not come up; the item stays in the personal stash");
+            }
+        }
+        modStashSequence=stashLift||stashReturn;   // the laser's own clicks wait meanwhile (review point 7)
+        if(stashReturn) {
+            uiFreezeUntil.store(std::max(uiFreezeUntil.load(),now+300));
+            if(handClickStep==0&&!uiClickPending&&now-stashAt>=200) {
+                if(collection::TabWanted())collection::TabKeepUntil(now+1500);
+                uiClickU=(float(stashnav::TabsX+stashnav::TabStep*stashFrom)+stashnav::TabStep*.5f)/2244.f;uiClickV=200.f/2352.f;
+                uiClickPending=true;stashReturn=false;
+            }
+        }
+    }
+    if(handClickStep==0&&uiClickPending){uiClickPending=false;handClickStep=1;handIsUi=true;handClickAt=GetTickCount64();}
+    if(handClickStep!=0) {
+        const ULONGLONG now=GetTickCount64();
+        // the inventory's cells from 1244,668, the personal stash's from 414,242, 57.2 apart
+        const float gx=handClick.grid==1?414.f:1244.f,gy=handClick.grid==1?242.f:668.f;
+        const float u=handIsUi?uiClickU:(gx+(float(handClick.x)+float(handClick.w)*.5f+.15f)*57.2f)/2244.f;
+        const float v=handIsUi?uiClickV:(gy+(float(handClick.y)+float(handClick.h)*.5f+.15f)*57.2f)/2352.f;
+        RECT client{};math::Vec native{u,v,0};POINT pixel{};
+        // Only at the size the cells and tabs were measured at: elsewhere the point could be another
+        // item's cell (review of #608, point 3).
+        const bool placed=stashImageSized.load()&&GetClientRect(gameWindow,&client)&&
+            journal::Pixel({uiCrop[0],uiCrop[1],uiCrop[2],uiCrop[3]},u,v,uiWidth,uiHeight,native)&&
+            ((pixel=POINT{LONG(native.x*(client.right-1)),LONG(native.y*(client.bottom-1))}),ClientToScreen(gameWindow,&pixel))&&
+            SetCursorPos(pixel.x,pixel.y);
+        // As quick as the game takes it (owner 2026-11-20: the item showed in the inventory for
+        // half a second): the down in the frame the cursor gets there, the up a frame or two later,
+        // and the store told at once - it moves the item on as soon as the game has landed it.
+        if(!placed&&handClickStep==1) {
+            Say("Frame collection: the inventory cell could not be pointed at; the hand's item stays where it is");
+            handClickStep=0;
+        } else if(handClickStep==1&&handIsUi) {
+            // A control of the stash's own (a page arrow, a tab, a slot): the cursor rests on it a
+            // moment first - the page arrows took no click that came with no hover (owner
+            // 2026-11-22: LB / RB and the plaques' upper halves did nothing).
+            handClickStep=3;handClickAt=now;
+        } else if(handClickStep==1||(handClickStep==3&&now-handClickAt>=60)) {
+            INPUT button{};button.type=INPUT_MOUSE;button.mi.dwFlags=MOUSEEVENTF_LEFTDOWN;SendInput(1,&button,sizeof button);
+            handClickStep=2;handClickAt=now;
+        } else if(handClickStep==2&&now-handClickAt>=25) {
+            INPUT button{};button.type=INPUT_MOUSE;button.mi.dwFlags=MOUSEEVENTF_LEFTUP;SendInput(1,&button,sizeof button);
+            if(!handIsUi)collection::InventoryClickDone();
+            handClickStep=0;
+        }
+    }
     // On a button, or off the art with an item to drop, the dot shows and no game click is made there.
-    const bool gamePointer=pointerHit&&!onButton&&!dropOwns&&!(offArt&&cursorItem);
+    // While the mod clicks for itself (or holds the picture still for a take-out) the laser makes no
+    // click of its own: it would land on a tab the player cannot see (review of #608, point 7).
+    const bool modClicking=handClickStep!=0||uiClickPending||modStashSequence||depositUpOwed;
+    const bool gamePointer=pointerHit&&!onButton&&!onNativeSlots&&!dropOwns&&!(offArt&&cursorItem)&&!modClicking;
+    int32_t statsBounds[4]{};const bool statsContent=gamestate::AdvancedStatsRect(statsBounds);
+    const statsscroll::Rect statsArea{statsBounds[0],statsBounds[1],statsBounds[2],statsBounds[3]};
+    const bool insideStats=gamePointer&&statsContent&&statsscroll::Hit(statsArea,fieldX,fieldY);
+    const bool statsGrip=leatherMode&&(controls.buttons&menus::RightBumper);
     const bool modifiers=active&&(gamePointer||mouseDown||rightMouseDown);
     PanelModifier(VK_CONTROL,modifiers&&controls.lt>140,controlDown);
-    PanelModifier(VK_SHIFT,modifiers&&!grabbing&&(controls.buttons&menus::RightBumper),shiftDown);
-    laserClick.Step(pressed&&!grabbing&&!parkJump,(controls.buttons&menus::LeftBumper)!=0);   // a Jump's click the frame after
-    const auto edges=panelMouse.Step(active,gamePointer,laserClick.Left(),laserClick.Right());
-    panelinput::ItemHover(active,gamePointer,panelMouse.down[0]||panelMouse.down[1]);
+    PanelModifier(VK_SHIFT,modifiers&&!grabbing&&!(statsGrip&&(insideStats||statsDrag.Held()))&&(controls.buttons&menus::RightBumper),shiftDown);
+    // NPC choices: A held from the laser clicks as the trigger does (always a left click).
+    laserClick.Step((pressed||npcLaserA)&&!grabbing&&!parkJump,(controls.buttons&menus::LeftBumper)!=0&&pressed);   // a Jump's click the frame after
+    const auto scroll=statsDrag.Step(active&&statsContent&&!grabbing&&!onButton&&!mouseDown&&!rightMouseDown,
+        insideStats||(statsDrag.Held()&&gamePointer),laserClick.Left()||statsGrip,float(fieldY),statsscroll::DragStep(statsArea.h));
+    if(scroll.wheel){INPUT wheel{};wheel.type=INPUT_MOUSE;wheel.mi.dwFlags=MOUSEEVENTF_WHEEL;
+        wheel.mi.mouseData=DWORD(scroll.wheel);
+        if(SendInput(1,&wheel,sizeof wheel)!=1)Say("Frame stats drag: scroll input refused");}
+    const auto edges=panelMouse.Step(active,gamePointer,laserClick.Left()&&!scroll.consume,laserClick.Right());
+    panelinput::ItemHover(active,gamePointer||parkOnTitle,panelMouse.down[0]||panelMouse.down[1]);
+    if(collectionLog.load()&&gamestate::StashButtonsShown()) {   // [dev] the stuck inventory tooltip (2026-11-28)
+        static ULONGLONG hoverLogAt=0;const ULONGLONG nowLog=GetTickCount64();
+        if(nowLog>=hoverLogAt) {
+            hoverLogAt=nowLog+500;POINT cursor{};GetCursorPos(&cursor);
+            char stats[200];panelinput::HoverStats(stats,sizeof stats);
+            char line[400];std::snprintf(line,sizeof line,"Frame collection hover: active=%d hit=%d onButton=%d page=%d park=%d gamePointer=%d uv=%.3f,%.3f cursor=%ld,%ld %s",
+                int(active),int(pointerHit),int(onButton),int(overCollectionPage),int(parkOnTitle),int(gamePointer),
+                hit.u,hit.v,cursor.x,cursor.y,stats);
+            Say(line);
+        }
+    }
+    // A held item released over the Collection page: the page takes it (DepositCarried), not
+    // the stash cell under it. The game's button is left down for a moment - the item has to
+    // leave the cursor first - and the up follows below, once the move has had its moment.
+    static ULONGLONG depositUpAt=0;   // depositUpOwed: file scope (ReleaseModClicks)
     for(int i=0;i<2;++i) {
         bool& held=i?rightMouseDown:mouseDown;
-        if(edges.release[i]&&held) {INPUT up{};up.type=INPUT_MOUSE;up.mi.dwFlags=i?MOUSEEVENTF_RIGHTUP:MOUSEEVENTF_LEFTUP;SendInput(1,&up,sizeof up);held=false;}
+        if(edges.release[i]&&held) {
+            if(i==0&&overCollectionPage&&gamestate::CursorItemHeld()) {
+                collection::DepositCarried();
+                depositUpOwed=true;depositUpAt=GetTickCount64();
+            } else {
+                INPUT up{};up.type=INPUT_MOUSE;up.mi.dwFlags=i?MOUSEEVENTF_RIGHTUP:MOUSEEVENTF_LEFTUP;SendInput(1,&up,sizeof up);
+            }
+            held=false;
+        }
         if(edges.press[i]) {
             INPUT down{};down.type=INPUT_MOUSE;down.mi.dwFlags=i?MOUSEEVENTF_RIGHTDOWN:MOUSEEVENTF_LEFTDOWN;
             held=SendInput(1,&down,sizeof down)==1;
             if(held&&!i&&keyboardDigits&&fieldX>=0)gamestate::MultiplayerField(fieldX,fieldY);
             if(!held)panelMouse.down[i]=false;
         }
+    }
+    // The game's button is released once the item has left the cursor (the store put it away) or
+    // after a second, whichever comes first: releasing it earlier would drop the item into the
+    // stash tab under the page.
+    if(depositUpOwed&&(!gamestate::CursorItemHeld()||GetTickCount64()-depositUpAt>1000)) {
+        INPUT up{};up.type=INPUT_MOUSE;up.mi.dwFlags=MOUSEEVENTF_LEFTUP;SendInput(1,&up,sizeof up);
+        depositUpOwed=false;
+        Say("Frame collection: the game's click released");
     }
     if(drop.press)Say(focused?"Frame panels: item let go outside the menu - X (the menu's Drop) sent to the game":
                               "Frame panels: item let go outside the menu - X sent (game window not focused)");
@@ -3306,6 +4518,305 @@ int TakeSettingsPicture() {
     }
     return uploaded?1:0;
 }
+// The Collection panel's picture, taken like the settings page's: the painter's
+// finished picture is uploaded into the shared atlas region once.
+int TakeCollectionPicture() {
+    CollectionPainted painted;
+    if(!collectionPaintRequest||collectionAtlasPending||atlasUploads.size()>=3||!collectionPainter.Take(collectionPaintRequest,painted))return 0;
+    collectionPaintRequest=0;
+    if(painted.pixels.empty()){
+        static ULONGLONG failedAt=0;const auto now=GetTickCount64();
+        if(now>=failedAt){Say(("Frame collection: the panel could not be painted: "+(painted.error.empty()?std::string("unknown error"):painted.error)).c_str());failedAt=now+5000;}
+        collectionImageReady=false;
+        collectionOpen=false;
+        return -1;
+    }
+    if(!painted.ui.empty()) {   // variant B: the picture for the UI image (CopyCollectionIntoUi)
+        collectionUiPixels=std::move(painted.ui);collectionUiPixelsW=painted.uiW;collectionUiPixelsH=painted.uiH;++collectionUiSerial;
+    }
+    const bool uploaded=UploadShared(panelatlas::Collection,painted.pixels,&collectionAtlasPending);
+    if(uploaded)collectionImageReady=true;
+    if(uploaded){   // the owner sees a lag from a click to the repaint; report both the paint and the whole trip
+        static ULONGLONG at=0;const auto now=GetTickCount64();
+        if(collectionLog.load()&&now>=at&&painted.ms>=1.0){at=now+1000;char b[128];
+            std::snprintf(b,sizeof b,"Frame collection: the page painted in %.0f ms, %llu ms after the change",
+                painted.ms,collectionRequestAt?(unsigned long long)(now-collectionRequestAt):0ull);Say(b);}
+    }
+    else {
+        static ULONGLONG reportAt=0;const auto now=GetTickCount64();
+        if(now>=reportAt){Say("Frame collection: the panel's picture did not reach the shared atlas");reportAt=now+5000;}
+    }
+    return uploaded?1:0;
+}
+// Paints the panel again when nothing is outstanding and the picture would
+// change: another tab or page, or an icon that finished decoding since.
+// The inventory item's card for the page: its block from the 10 x 4 grid (1244,668 of the
+// 2244 x 2352 UI image, 57.2 px a cell) in canvas pixels, and its name in its quality's colour.
+collection::draw::InventoryTip InventoryTipOf(const collection::tooltip::InventoryAnswer& a) {
+    collection::draw::InventoryTip tip;
+    if(a.text.empty()||a.w<=0||a.h<=0)return tip;
+    tip.text=a.text;
+    const float sx=(CollectionPageRight-CollectionPageLeft)*2244.f,sy=(CollectionPageBottom-CollectionPageTop)*2352.f;   // the page in shot pixels
+    const float x0=1244.f+float(a.x)*57.2f-CollectionPageLeft*2244.f,y0=668.f+float(a.y)*57.2f-CollectionPageTop*2352.f;
+    tip.x=x0/sx*collection::panel::CanvasWidth;tip.y=y0/sy*collection::panel::CanvasHeight;
+    tip.w=float(a.w)*57.2f/sx*collection::panel::CanvasWidth;tip.h=float(a.h)*57.2f/sy*collection::panel::CanvasHeight;
+    switch(a.quality){   // D2RL::Items::Quality: the game's name colours
+        case 4:tip.nameRgb=0x6969FF;break;   // magic
+        case 5:tip.nameRgb=0x4ED24E;break;   // set
+        case 6:tip.nameRgb=0xFFFF64;break;   // rare
+        case 7:tip.nameRgb=0xC7B377;break;   // unique
+        case 8:tip.nameRgb=0xFFA800;break;   // crafted
+        default:tip.nameRgb=0xFFFFFF;break;
+    }
+    return tip;
+}
+void RequestCollectionPaint(bool force=false) {
+    if(collectionPaintRequest)return;
+    const uint64_t revision=interaction::icons::Revision();
+    const collection::tooltip::Answer answer=collection::tooltip::Current();   // the pointed entry's text and ranges
+    const auto inventoryAnswer=collection::tooltip::CurrentInventory();   // the inventory item under the laser
+    static uint64_t paintedInventory=0;
+    if(inventoryAnswer.revision!=paintedInventory){paintedInventory=inventoryAnswer.revision;force=true;}
+    // What is found: an item stored or taken out lights or greys its card at once, not only
+    // when the laser next moves to another card (owner 2026-11-20).
+    static uint64_t collectionPaintedFound=~0ull;
+    const auto& foundLibrary=collection::TabLibrary();
+    const uint64_t found=uint64_t(foundLibrary.Found(collection::Category::Uniques))|
+        uint64_t(foundLibrary.Found(collection::Category::Sets))<<16|uint64_t(foundLibrary.Found(collection::Category::Runewords))<<32|
+        uint64_t(foundLibrary.Found(collection::Category::Materials))<<48;
+    if(found!=collectionPaintedFound){collectionPaintedFound=found;force=true;}
+    // A take-out with a full inventory is refused; the card says why for 3 s (owner 2026-11-21).
+    static bool paintedNoRoom=false;
+    const bool noRoom=collection::NoRoomRecently();
+    if(noRoom!=paintedNoRoom){paintedNoRoom=noRoom;force=true;}
+    if(!force&&collectionImageReady&&collectionPaintedView.category==collectionView.category&&
+       collectionPaintedView.page==collectionView.page&&collectionPaintedView.size==collectionView.size&&
+       collectionIconRevision==revision&&collectionPaintedHover.kind==collectionHover.kind&&
+       collectionPaintedHover.index==collectionHover.index&&collectionTooltipRevision==answer.revision&&
+       collectionPaintedUiW==collectionUiW&&collectionPaintedUiH==collectionUiH&&
+       collectionPaintedView.show==collectionView.show&&collectionPaintedView.sort==collectionView.sort&&
+       collectionPaintedView.group==collectionView.group&&collectionPaintedView.band==collectionView.band&&
+       collectionPaintedView.kind==collectionView.kind&&
+       collectionPaintedView.open==collectionView.open&&
+       collectionPaintedCarried.key==collectionCarried.key&&
+       (collectionCarried.key.empty()||(std::fabs(collectionPaintedCarried.x-collectionCarried.x)<4.f&&
+                                        std::fabs(collectionPaintedCarried.y-collectionCarried.y)<4.f)))return;
+    collectionPaintedCarried=collectionCarried;
+    collectionPaintedUiW=collectionUiW;collectionPaintedUiH=collectionUiH;
+    collectionPaintedView=collectionView;
+    collectionPaintedHover=collectionHover;
+    collectionIconRevision=revision;
+    collectionTooltipRevision=answer.revision;
+    collectionRequestAt=GetTickCount64();   // for the "reached the atlas N ms after the click" report
+    collectionPaintRequest=collectionPainter.Submit({collection::TabLibrary(),collection::TabView(),
+        noRoom?std::string("No room in your inventory\n")+answer.text:answer.text,answer.ranges,
+        collectionInUi.load()?collectionUiW:0,collectionInUi.load()?collectionUiH:0,collectionCarried,InventoryTipOf(inventoryAnswer)});
+    if(!collectionPaintRequest){
+        static ULONGLONG reportAt=0;const auto now=GetTickCount64();
+        if(now>=reportAt){Say("Frame collection: the background painter did not take the request");reportAt=now+5000;}
+    } else {
+        static ULONGLONG reportAt=0;const auto now=GetTickCount64();
+        if(now>=reportAt){
+            char message[160];
+            std::snprintf(message,sizeof message,"Frame collection: repainting (page %d, %s, size %d, hover %d/%d, text %u B, ranges %u B)",
+                collectionView.page,collection::CategoryName(collectionView.category),int(collectionView.size),
+                int(collectionHover.kind),collectionHover.index,unsigned(answer.text.size()),unsigned(answer.ranges.size()));
+            if(collectionLog.load())Say(message);
+            reportAt=now+3000;
+        }
+    }
+}
+// What a click on the panel does: another tab, another page, another slot size,
+// or a slot. The slot's entry is reported until deposit and withdraw land.
+void CollectionPress(const collection::panel::Hit& hit) {
+    using collection::panel::HitKind;
+    // An item in the hand: the click stores it in the collection (its own slot, by the
+    // item's identity) wherever on the page it was clicked. A click on a real control,
+    // empty-handed, works the control. The click path is the one the log proved runs.
+    // The page's own controls work with an item in the hand too, as on the game's tabs (owner
+    // 2026-11-22): only a pull on a card or on no control puts the item away.
+    const bool control=hit.kind!=HitKind::None&&hit.kind!=HitKind::Slot;
+    if(gamestate::CursorItemHeld()&&!control&&stashslots::Find(collection::CarriedCode())) {
+        // A gem, rune or material is never the collection's (owner 2026-11-21): it goes to its
+        // own slot on the game's tab under the page, and the page stays up and where it was.
+        nativeSlotRequest.store(collection::CarriedCode());
+        Say("Frame collection: a gem, rune or material pulled on the page - to its own tab's slot");
+        return;
+    }
+    if(gamestate::CursorItemHeld()&&!control) {
+        Say("Frame collection: a pull on the page with an item in the hand - storing it");
+        collection::DepositCarried();
+        return;
+    }
+    // An open Sort / Show list: a pull on one of its options chooses it, on its box closes
+    // it, anywhere else only closes it (as the game's own lists do).
+    if(collection::TabView().open!=collection::panel::Drop::None&&hit.kind!=HitKind::Sort&&hit.kind!=HitKind::Show&&
+       hit.kind!=HitKind::SortBox&&hit.kind!=HitKind::ShowBox) {
+        collection::TabToggleDrop(collection::TabView().open);
+        return;
+    }
+    switch(hit.kind) {
+    case HitKind::SortBox:  collection::TabToggleDrop(collection::panel::Drop::Sort); break;
+    case HitKind::ShowBox:  collection::TabToggleDrop(collection::panel::Drop::Show); break;
+    case HitKind::Tab:      collection::TabSelectCategory(static_cast<collection::Category>(hit.index)); break;
+    case HitKind::Page:     collection::TabSetPage(hit.index); break;
+    case HitKind::Previous: collection::TabStep(-1); break;
+    case HitKind::Next:     collection::TabStep(1); break;
+    case HitKind::Size:     collection::TabSetSize(static_cast<collection::panel::Size>(hit.index)); break;
+    case HitKind::Show:     collection::TabSetShow(static_cast<collection::panel::Show>(hit.index)); break;
+    case HitKind::Sort:     collection::TabSetSort(static_cast<collection::panel::Sort>(hit.index)); break;
+    case HitKind::Group:    collection::TabToggleGroup(hit.index); break;
+    case HitKind::Band:     collection::TabSelectBand(hit.index); break;
+    case HitKind::Kind:     collection::TabToggleKind(hit.index); break;
+    case HitKind::Slot: {
+        const auto& library=collection::TabLibrary();const auto& view=collection::TabView();
+        const auto visible=collection::VisibleSlots(library,view);
+        const collection::Entry* entry=collection::SlotEntry(library,view,visible,hit.index);
+        if(entry==nullptr)break;
+        char message[224];
+        std::snprintf(message,sizeof message,"Frame collection: slot %d is %s (%s, id %u), %s",hit.index,
+            entry->name.c_str(),collection::CategoryName(view.category),entry->recordId,
+            collection::SlotFound(library,view,visible,hit.index)?"in the stash":"still missing");
+        Say(message);
+        // An empty hand on a lit card lifts the stored copy into the hand (collection_store.h).
+        // A grey card does nothing: only the hand stores (owner 2026-11-20).
+        if(!collection::SlotFound(library,view,visible,hit.index))break;
+        const uint32_t identity=view.category==collection::Category::Materials?entry->code:entry->recordId;
+        collection::RequestSlotAction(view.category,identity);
+        break;
+    }
+    default: break;
+    }
+}
+// The panel's own laser: the aim ray onto its quad, the pointer the headset
+// shows, and a click through collection_pointer.h. The shared pointer visuals
+// belong to VR Settings while that is open.
+void CollectionPointer(bool grip) {
+    if(!collectionOpen){collectionHover={};return;}
+    if(settingsModel.open||bodyCalibration.Active())return;
+    // Right B puts the panel away, like every other panel the mod draws.
+    if(Bool(secondary,0)){collection::TabSetWanted(false);collectionHover={};pointerVisible=pointerHit=false;return;}
+    // The page owns the laser only where the page is. Over it the mod's pointer and
+    // click take over (and MenuPointer withholds the game cursor, onCollectionPage);
+    // off it, MenuPointer's beam, cursor and click are left untouched, so the inventory
+    // and the stash's own tabs keep working while the page is open.
+    float canvasX=-1,canvasY=-1;
+    if(collectionDocked&&collectionInUiShown) {
+        // Variant B: the page is part of the stash's own picture, so the menu's own laser
+        // (MenuPointer, this frame) is the page's too - its beam and dot stay as they are;
+        // only where it points is read, as a point of the page's canvas.
+        if(pointerHit&&!keyboardPointer&&uiCursorU>=CollectionPageLeft&&uiCursorU<=CollectionPageRight&&
+           uiCursorV>=CollectionPageTop&&uiCursorV<=CollectionPageBottom) {
+            canvasX=(uiCursorU-CollectionPageLeft)/(CollectionPageRight-CollectionPageLeft)*collection::panel::CanvasWidth;
+            canvasY=(uiCursorV-CollectionPageTop)/(CollectionPageBottom-CollectionPageTop)*collection::panel::CanvasHeight;
+        }
+    } else {
+    XrSpaceLocation aim{XR_TYPE_SPACE_LOCATION};
+    const auto needed=XR_SPACE_LOCATION_POSITION_VALID_BIT|XR_SPACE_LOCATION_ORIENTATION_VALID_BIT|
+                      XR_SPACE_LOCATION_POSITION_TRACKED_BIT|XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
+    if(motionHeadTracked&&XR_SUCCEEDED(pLocateSpace(UiAimSpace(),space,frameState.predictedDisplayTime,&aim))&&(aim.locationFlags&needed)==needed){
+        const auto ray=V(aim.pose.position),direction=math::Rotate(Q(aim.pose.orientation),{0,0,-1});math::PanelHit hit;
+        const bool onPanel=math::IntersectPanel(ray,direction,V(collectionPose.position),Q(collectionPose.orientation),collectionShownWidth,collectionShownHeight,hit);
+        const bool grabbing=!collectionDocked&&GrabPanel(collectionPose,collectionBase,collectionOffset,grip,onPanel,UiFloat(trigger,0)>.2f,aim.pose);
+        if(grabbing){collectionTriggerDown=UiFloat(trigger,0)>.2f;collectionHover={};return;}
+        if(onPanel){
+            pointerHit=pointerVisible=true;
+            canvasX=hit.u*collection::panel::CanvasWidth;canvasY=hit.v*collection::panel::CanvasHeight;
+            beamLength=hit.distance;const auto mid=ray+direction*(beamLength*.5f);
+            beamPose=XrPose({mid,math::BeamOrientation(direction,V(head.position)-mid)});
+            dotPose=collectionPose;
+            const auto p=hit.point+math::Rotate(Q(collectionPose.orientation),{0,0,.004f});dotPose.position={p.x,p.y,p.z};
+        }
+    }
+    }   // the page's own laser (a floating page, or in_ui=0)
+    const uint64_t ms=MenuMs();
+    collectionTriggerDown=UiFloat(trigger,0)>(collectionTriggerDown?.20f:.55f);
+    collection::panel::Layout layout=collection::panel::Build(collectionView.page,
+        collectionView.Pages(collection::TabLibrary()),
+        int(collection::TabCategoryCount),collectionView.size,collectionView.open);
+    if(collectionView.category==collection::Category::Sets)collection::panel::AddBands(layout);
+    if(collectionView.category==collection::Category::Runewords)collection::panel::UseKindRows(layout);
+    collectionPointer.Step(canvasX,canvasY,layout,collectionTriggerDown,ms);   // hover, hysteresis, the pre-trigger lock
+    collectionHover=collectionPointer.Hover();
+    // A menu of buttons answers on the PRESS, not the release: waiting for the trigger
+    // to come back up made every size/filter click feel late. The pointed control acts
+    // at once. With an item in the hand, CollectionPress stores it (its own slot) rather
+    // than working the control - see CollectionPress.
+    // With an item in the hand a pull anywhere on the page stores it (not only on a card or
+    // a control: the owner's pulls between the cards did nothing - 2026-11-20).
+    // The tab plaques on the page's bare bottom are the plaques' (MenuPointer), not the page's.
+    const bool holding=canvasX>=0&&gamestate::CursorItemHeld()&&plaqueLit.load()<0;
+    if(collectionTriggerDown&&!collectionTriggerWas&&(collectionHover.kind!=collection::panel::HitKind::None||holding))
+        CollectionPress(collectionHover);
+    // What the hand holds, drawn by the page at the laser (the game's own cursor is hidden under
+    // the page there - MenuPointer).
+    collectionCarried.key=canvasX>=0&&collectionDocked&&collectionInUiShown?collection::CarriedIconKey():std::string();
+    collectionCarried.x=canvasX;collectionCarried.y=canvasY;
+    // Held by the tab bar (on it, or close enough for the item to reach it): the bar's art takes the
+    // item painted on it (CopyCollectionIntoUi), and the page the part reaching down onto it -
+    // canvas coordinates off the page's top or sides, which only the carried item uses.
+    collectionCarriedBarU=collectionCarriedBarV=-1;
+    if(collectionDocked&&collectionInUiShown&&pointerHit&&!keyboardPointer&&gamestate::CursorItemHeld()&&uiCursorV<CollectionPageTop) {
+        using namespace collection::art;
+        constexpr float reach=130.f;   // shot pixels: half a 4-cell item at the stash's scale, and some
+        const float sx=uiCursorU*float(ShotWidth),sy=uiCursorV*float(ShotHeight);
+        if(sx>=float(TabsX)-reach&&sx<=float(TabsX+TabsWidth)+reach&&sy>=float(TabsY)-reach) {
+            collectionCarriedBarU=uiCursorU;collectionCarriedBarV=uiCursorV;
+            collectionCarried.key=collection::CarriedIconKey();
+            collectionCarried.x=(uiCursorU-CollectionPageLeft)/(CollectionPageRight-CollectionPageLeft)*collection::panel::CanvasWidth;
+            collectionCarried.y=(uiCursorV-CollectionPageTop)/(CollectionPageBottom-CollectionPageTop)*collection::panel::CanvasHeight;
+        }
+    }
+    {   // The inventory item under the laser while the page covers the stash and the game's own
+        // tooltips are held back ([collection] game_tooltips=0): its text is fetched, and the page
+        // draws its card (InventoryTipOf). The grid: 10 x 4 cells from 1244,668, 57.2 px apart.
+        static int askedX=-1,askedY=-1;
+        int cx=-1,cy=-1;
+        if(collectionDocked&&collectionInUiShown&&pointerHit&&!keyboardPointer&&stashImageSized.load()&&
+           !gamestate::CursorItemHeld()&&canvasX<0) {
+            const float gx=(uiCursorU*2244.f-1244.f)/57.2f,gy=(uiCursorV*2352.f-668.f)/57.2f;
+            if(gx>=0&&gx<10&&gy>=0&&gy<4){cx=int(gx);cy=int(gy);}
+        }
+        if(cx!=askedX||cy!=askedY){askedX=cx;askedY=cy;collection::tooltip::RequestInventory(cx,cy);}
+    }
+    {   // The picture under the page: the laser on the stash side (page, tab bar) for 300 ms, nothing in
+        // hand and no item tooltip let through for 400 ms. The game keeps drawing a tooltip between its
+        // calls (owner 2026-11-28 14:19: the picture was taken with it, the hole only 58x24), so the
+        // calls alone do not say none is drawn. The hole: the laser on the inventory / equipment side.
+        static ULONGLONG stashSideSince=0;
+        const ULONGLONG now=GetTickCount64();
+        const bool inventorySide=pointerHit&&!keyboardPointer&&uiCursorU>CollectionPageRight+.01f;
+        const bool stashSide=(canvasX>=0||(pointerHit&&!keyboardPointer&&!inventorySide))&&!gamestate::CursorItemHeld();
+        if(!stashSide)stashSideSince=0;else if(stashSideSince==0)stashSideSince=now;
+        pageRefNow.store(stashSide&&now-stashSideSince>=300&&panelinput::TooltipShownAgo()>=400);
+        holeAllowed.store(inventorySide);
+    }
+    collectionTriggerWas=collectionTriggerDown;
+    collection::TabSetHover(collectionHover);   // the picture lights what the laser is over
+    // The pointed slot's card: ask the UI thread for the game's own item text
+    // when the pointed entry changes, and queue it once a frame.
+    if(collectionHover.kind==collection::panel::HitKind::Slot) {
+        const auto& library=collection::TabLibrary();const auto& view=collection::TabView();
+        const auto visible=collection::VisibleSlots(library,view);
+        if(const collection::Entry* entry=collection::SlotEntry(library,view,visible,collectionHover.index)) {
+            const uint64_t key=(uint64_t(view.category)<<32)|
+                (view.category==collection::Category::Materials?entry->code:entry->recordId);
+            if(key!=collectionTooltipKey){collectionTooltipKey=key;collection::tooltip::Request(*entry);}
+        }
+    }
+    collection::tooltip::Tick();
+    if(collectionLog.load()){   // one line a second while the panel is open: a laser that never hits, or a
+        // trigger that never rises, says so here
+        static ULONGLONG reportAt=0;const auto now=GetTickCount64();
+        if(now>=reportAt){
+            char message[208];
+            std::snprintf(message,sizeof message,"Frame collection: pointer hit=%d hover=%d/%d trigger=%d canvas=%.0f,%.0f panel=%.2f,%.2f,%.2f",
+                int(pointerHit),int(collectionHover.kind),collectionHover.index,int(collectionTriggerDown),canvasX,canvasY,
+                collectionPose.position.x,collectionPose.position.y,collectionPose.position.z);
+            Say(message);reportAt=now+1000;
+        }
+    }
+}
 // One frame of the T cross (body_calibration_gesture.h). Runs where the first-load prompt
 // opens, so the prompt owns this frame's input the same way. The hands are last frame's
 // (motionInput fills further down Input). Hands too close for a T cross, or switched off, it
@@ -3429,6 +4940,7 @@ void SettingsPress(const settings::Hit& hit,uint64_t ms,const char* how=nullptr)
         MotionPattern(category,haptics::Preview(category,hit.delta-1,settingsModel.Get()[settings::HapticShortMelee]>.5f),&levels);
         return;
     }
+    if(settingsModel.voice.help&&hit.kind==settings::Kind::Close){settingsModel.voice.help=false;++settingsModel.revision;return;}
     if(settingsModel.voice.picker&&hit.kind==settings::Kind::Close){settingsModel.voice.picker=false;++settingsModel.revision;return;}
     if(hit.kind==settings::Kind::Close&&settingsModel.voice.dirty){settingsModel.view=settings::View::Voice;settingsModel.voice.status="Unsaved voice changes. Save or Discard before closing.";++settingsModel.revision;return;}
     const int popoverBefore=settingsModel.popoverKey;
@@ -3533,7 +5045,15 @@ void SettingsPointer(bool grip) {
     // Each picture is shown when done, even if the pointer moved on meanwhile:
     // the painted state names what it shows, and the next request catches up.
     // The readout pages repaint with each second's numbers; the others never for them.
-    const bool readoutView=settings::layout::HasReadout(settingsModel.view);
+    const bool readoutView=settings::layout::HasReadout(settingsModel.view,settingsModel.Get());
+    // Diagnostics: the logs' state, and the advanced stats when ticked; read once a second while the page shows, never otherwise.
+    const bool statsView=settings::layout::ShowsStats(settingsModel.view,settingsModel.Get());
+    static std::vector<std::string> diagnosticsLines;static ULONGLONG diagnosticsAt=0;static uint64_t diagnosticsSerial=0;
+    if(statsView&&(!diagnosticsSerial||now-diagnosticsAt>=1000)){
+        const auto& ticks=settingsModel.Get();
+        diagnosticsLines=DiagnosticsLines(ticks[settings::GpuCrashReport]>=.5f,ticks[settings::LogSlowFrames]>=.5f,ticks[settings::AdvancedStats]>=.5f);
+        diagnosticsAt=now;++diagnosticsSerial;
+    }
     const bool fresh=performance.valid&&now-performanceAt<=2000;
     SettingsPicture wanted;
     wanted.revision=settingsModel.revision;wanted.hover=settingsHover;wanted.pressed=settingsPressed;
@@ -3547,12 +5067,14 @@ void SettingsPointer(bool grip) {
     wanted.performance=readoutView&&fresh?performanceSerial:0;
     wanted.gameVideo=readoutView?game:settings::GameVideo{};
     wanted.frameGen=readoutView?FrameGenNow(now):framegen::Readout{};   // what OFXR Bridge is doing, under the frame times
+    wanted.diagnostics=statsView?diagnosticsSerial:0;
     if(!(wanted==settingsPainted)&&now>=settingsPaintAt&&!settingsPaintRequest&&settingsPaintGuard.CanRequest()){
         char resolutionStatus[160];resolution::Describe(resolutionStatus,sizeof resolutionStatus,{width,height});
         SettingsPaintJob job;job.model=settingsModel;
         auto& in=job.input;
         in.hover=settingsHover;in.pressed=settingsPressed;in.card=wanted.card;in.cardArmed=wanted.cardArmed;in.nowMs=ms;
         in.monoAudio=monoAudio;in.game=game;in.performance=fresh?performance:settings::PerformanceReadout{};in.frameGen=wanted.frameGen;
+        if(statsView)in.diagnostics=diagnosticsLines;
         in.runtimeStatus=readoutView?resolutionStatus:descriptions[status];in.detected=detectedControllers;
         settingsPaintRequest=settingsPainter.Submit(std::move(job));
         settingsRequested=wanted;settingsPaintAt=now+100;
@@ -4395,6 +5917,21 @@ void Input() {
     const auto axis=[](float value){return int16_t(std::clamp(value,-1.f,1.f)*32767.f);};
     physical.lx=axis(physicalLeft.x);physical.ly=axis(physicalLeft.y);
     physical.rx=axis(physicalRight.x);physical.ry=axis(physicalRight.y);
+    // An in-headset screenshot: both grips held together for half a second take a picture
+    // of the game's own frame (RequestScreenshot), saved as a PNG in pcvr_shots\ beside the
+    // plugin. A single grip stays the pad's bumper (native tab switching); only the pair,
+    // held, counts, so an ordinary grip press is untouched.
+    {
+        static uint64_t bothSince=0;static bool taken=false;
+        // A developer's tool, off unless [dev] ui_shot_grips=1: both grips are the class motions'
+        // (CONTROLS.md), and the shot waits on the GPU (bearstonem's review of #608, point 5).
+        const bool both=uiShotGrips.load(std::memory_order_relaxed)&&
+            (physical.buttons&(menus::LeftBumper|menus::RightBumper))==(menus::LeftBumper|menus::RightBumper);
+        const uint64_t now=GetTickCount64();
+        if(!both){bothSince=0;taken=false;}
+        else if(bothSince==0)bothSince=now;
+        else if(!taken&&now-bothSince>=500){taken=true;uiShotWanted.store(true);Say("Frame panels: UI screenshot requested (both grips held)");}
+    }
     const bool modUi=settingsModel.open||bodyCalibration.Active()||calibrationRelease.blocked;
     auto controls=menuControls.Step(modUi?menus::Mode::Blocked:nativeUi?menus::Mode::Native:menus::Mode::World,inputEpoch,physical);
     // The laser's pad (MenuPointer, SettingsPointer): RT and RB are the laser hand's own trigger and grip
@@ -4474,7 +6011,9 @@ void Input() {
         // menu, nothing: Escape there is Quit.
         const bool nameKeyboard=gamestate::KeyboardShown()&&!gamestate::KeyboardText();
         if(campfirePointer.load()&&down&&!boardBackWas&&!settingsOwned&&!settingsChord&&!nameKeyboard) {
-            if(gamestate::FrontSettingsOpen()) {
+            if(gamestate::FrontOptionsOpen()) {
+                Say(gamestate::CloseFrontOptions()?"Frame campfire: Right B - Options check changes and close":"Frame campfire: Options close unavailable");
+            } else if(gamestate::FrontSettingsOpen()) {
                 Say(gamestate::CloseFrontSettings()?"Frame campfire: Right B - closing the cog's panel (D2RLoaderSettingsPanel)":
                                                      "Frame campfire: Right B - the cog's panel could not be asked to close");
             } else if(gamestate::FrontMultiplayerOpen()) {
@@ -4533,12 +6072,13 @@ void Input() {
         }
     } else leatherStow.Reset();
     if(!settingsOwned&&!settingsChord)MenuPointer(laserPad(controls));
-    else {stashInput.Reset();stashShown=false;stashPad=0;menuDrop.Reset();nativeMenuPad={};menuNavigation.Reset();panelinput::UseController();pointerVisible=pointerHit=false;triggerWasDown=UiFloat(trigger,0)>.2f;cancelWasDown=Bool(secondary,0);}
+    else {stashInput.Reset();stashShown=false;stashPad=0;menuDrop.Reset();statsDrag.Reset();nativeMenuPad={};menuNavigation.Reset();npcConfirm.Reset();panelinput::UseController();pointerVisible=pointerHit=false;triggerWasDown=UiFloat(trigger,0)>.2f;cancelWasDown=Bool(secondary,0);}
     // The native Back went to the game above; one it leaves unanswered closes the menu (leather::Back).
     if(leatherBack.Step(leatherMode&&!settingsOwned&&!settingsChord,(controls.buttons&menus::B)!=0,mouseDown||rightMouseDown,
                         gamestate::PanelChanges(),GetTickCount64())&&gamestate::CloseLeatherMenu())
         Say("Frame leather: Right B left the menu open; asking the game to close it");
     SettingsPointer((laserPad(controls).buttons&menus::RightBumper)!=0);
+    CollectionPointer((laserPad(controls).buttons&menus::RightBumper)!=0);
     settingsOwned=settingsOwned||bodyCalibration.Active();
     auto& s=*tracking.data;s.version=D2RVR_SHARED_VERSION;s.headValid=1;
     const auto q=Q(head.orientation);
@@ -4749,6 +6289,8 @@ void Input() {
     // (below, off by default). The push is owned either way, so it never snap-turns.
     interactionInput.reservedLeft=(controls.buttons&OwnStickClick(1))!=0;interactionInput.trigger=handOutput.wheel==0?controls.lt/255.f:controls.rt/255.f;interactionInput.hover=motionInput.hover;
     const auto hudSettings=vrsettings::Read();
+    deathCameraOn.store(hudSettings.values[settings::DeathCamera]>.5f);
+    deathDrain.store(hudSettings.values[settings::DeathDrain]*.01f);deathSpotlight.store(hudSettings.values[settings::DeathSpotlight]*.01f);
     interactionInput.clickToDrink=hudSettings.values[settings::ClickToDrink]>.5f;
     // Drinking owns the raw pull even if a previously armed mercenary chord
     // withheld it from the game's controls before this frame's bottle update.
@@ -4885,7 +6427,7 @@ void Input() {
     }
     if(interactionOutput.toggleLeftStrikes) {
         const auto current=vrsettings::Read();
-        settings::Request request{current.values,current.values,0,current.sequence+1};
+        settings::Request request{current.values,current.values,0,current.sequence+1,current.lootProfile};
         request.values[settings::LeftHandStrikes]=float(interactionInput.leftStrikes==1?0:1);
         request.changed=settings::Changed(request.base,request.values);
         if(!leftStrikesSequence&&current.ready&&request.changed&&vrsettings::Submit(request)) {
@@ -4928,6 +6470,8 @@ void Input() {
         blood::Input in;
         in.time=interactionInput.time;in.session=interactionInput.session;in.epoch=interactionInput.epoch;
         in.enabled=hudSettings.values[settings::BloodVisor]>.5f;
+        // The character-selection campfire also renders a world, but has no player.
+        in.world=inWorld&&inWorld()&&gamestate::LocalPlayer()&&!campfirePointer.load();
         in.wipe=hudSettings.values[settings::BloodWipe]>.5f;
         in.active=interactionInput.active&&!interactionOutput.wheel&&!interactionOutput.settings;
         in.fresh=interaction::Fresh(interactionInput.snapshot,interactionInput.session,interactionInput.at);
@@ -5023,6 +6567,24 @@ void Input() {
                     }
                 }
             }
+        }
+    }
+    // Identify's cursor (identify_cursor.h): while a scroll or tome of identify waits for its target the laser
+    // ends in the game's own identify cursor, or until the game has set one, the scroll's inventory art.
+    identifyShown=identifycursor::Active();
+    if(identifyShown&&!identifyAtlasPending&&atlasUploads.size()<3) {
+        identifycursor::Raw art;uint64_t source=0;
+        const uint32_t serial=identifycursor::GameCursorSerial();
+        if(serial&&serial!=identifyTried){identifyTried=serial;if(identifycursor::GameCursor(art))source=serial;}
+        if(!source&&!identifyArt)
+            if(const auto icon=interaction::icons::Get(identifycursor::ScrollIconKey)) {
+                art.width=int(icon->width);art.height=int(icon->height);art.hotX=art.width/2;art.hotY=art.height/2;art.rgba=icon->rgba;
+                source=IdentifyScrollArt;
+            }
+        if(source) {
+            const auto pixels=identifycursor::Compose(art);
+            if(!pixels.empty()&&UploadShared(panelatlas::Cursor,pixels,&identifyAtlasPending))identifyArt=source;
+            else if(source!=IdentifyScrollArt)identifyTried=0;
         }
     }
     // Arrow path line color (VR Settings > Gameplay > Targeting > Arrow path line); Off keeps the last.
@@ -5253,7 +6815,7 @@ void Input() {
     auto saveGlyphs=[&](settings::Key key,float value) {
         const auto current=vrsettings::Read();
         if(!current.ready||glyphSaveSequence)return false;
-        settings::Request save{current.values,current.values,0,current.sequence+1};
+        settings::Request save{current.values,current.values,0,current.sequence+1,current.lootProfile};
         save.values[key]=value;save.changed=settings::Changed(save.base,save.values);
         if(!save.changed)return true;
         if(!vrsettings::Submit(save))return false;
@@ -5768,6 +7330,8 @@ void Input() {
     // Consume commands once, then use the same checked native dispatch as glyphs.
     {
         const auto at=GetTickCount64();
+        if((quickFresh&&quickSnapshot.voiceCharacter[0])||!gamestate::LocalPlayer())vrsettings::SelectLootCharacter(quickFresh?quickSnapshot.voiceCharacter.data():"",
+            quickFresh?quickSnapshot.skillClass:-1,quickFresh?quickSnapshot.voiceBank:0);
         if(voiceRuntime.SelectCharacter(settingsModel.voice,quickFresh?quickSnapshot.voiceCharacter.data():"",
                                        quickFresh?quickSnapshot.skillClass:-1,quickFresh?quickSnapshot.voiceBank:0)){
             voiceCatalogAt=0;++settingsModel.revision;
@@ -6568,7 +8132,7 @@ void Input() {
             if(allyPaintRequest&&!allyAtlasPending&&atlasUploads.size()<2&&allyPainter.Take(allyPaintRequest,painted)) {
                 allyPaintRequest=0;
                 if(painted.source.SameImage(allyCurrent)&&!painted.pixels.empty()) {
-                    allyPaintValid=UploadAtlas(allyChain,atlasFormat,allyhealth::Width,allyhealth::Height,painted.pixels,true,&allyAtlasPending);
+                    allyPaintValid=UploadShared(panelatlas::Allies,painted.pixels,&allyAtlasPending);
                     if(allyPaintValid)allyPainted=painted.source;
                 }
             }
@@ -6604,11 +8168,11 @@ void Input() {
                 const auto uploadStart=Milliseconds();atlasTiming={};
                 // Only the tiles that changed since the atlas uploaded before (painted.change); none: no upload.
                 double share=0;bool taken=false;
-                if(!painted.pixels.empty()&&UploadAtlas(interactionChain,atlasFormat,1024,1024,painted.pixels,true,nullptr,&painted.change)) {
+                if(!painted.pixels.empty()&&UploadShared(panelatlas::Interaction,painted.pixels,&interactionAtlasPending,&painted.change,&sharedSeen.interaction)) {
                     share=double(atlasTiming.texels)/(1024.0*1024.0);taken=true;
                     interactionPaintKey=key;interactionPaintContext=context;interactionPaintValid=true;
-                    companionPaintValid=!painted.companions.empty()&&UploadAtlas(companionChain,atlasFormat,
-                        wriststatus::Width,wriststatus::Height,painted.companions,true,&companionAtlasPending);
+                    companionPaintValid=!painted.companions.empty()&&UploadShared(panelatlas::Companions,
+                        painted.companions,&companionAtlasPending);
                     if(companionPaintValid)companionPaintContext=context;
                 }
                 interactionPaintRequest=0;
@@ -6950,15 +8514,38 @@ void Input() {
     p.reserved[1]=inputEpoch;
     ++p.counter;++a.counter;
 }
+// The NPC's menu, once its surface is placed (the eyes and look it was placed from): when the NPC
+// stands nearer than it, it is brought in front of the NPC's body (npc_menu_clearance.h). Without
+// the NPC or a fresh view it stays as placed, as before.
+void PlaceNpcMenu() {
+    npcMenuPull=1;
+    npcmenu::Npc target;
+    {std::lock_guard lock(npcTargetMutex);target=npcTarget;}
+    const auto now=GetTickCount64();
+    const auto eyes=npcMenuEyes;
+    const bool spaceFresh=stageWorld.valid&&now>=stageWorld.at&&now-stageWorld.at<=1000;
+    math::Vec npc{};
+    if(!npcmenu::Fresh(target,gamestate::LocalPlayer(),now)||!spaceFresh||
+       !npcmenu::Room(target,stageWorld.origin,stageWorld.hero,stageWorld.base,stageWorld.upm,stageWorld.eyeHeight,npc))return;
+    const auto look=npcMenuLook;
+    const auto ahead=math::Rotate(math::Yaw(math::Heading(look)),{0,0,-1});
+    const float distance=math::Dot(V(uiPose.position)-eyes,ahead);
+    npcMenuPull=npcmenu::Pull(eyes,look,distance,PlacedSurfaceSize().width,npc);
+}
 void PlaceMainMenu() {
     if(!panels::CanAnchor(menuPlaced,render&&valid,state==XR_SESSION_STATE_FOCUSED,motionHeadTracked))return;
     if(cinemaMode) {   // straight ahead at eye height, upright, never moved by a grab's offset
         const float distance=cinemaDistance.load();
         menuBase=panels::AtEyeLevel(V(head.position),Q(head.orientation),distance);
         menuPose=PanelPose(menuBase);menuPlaced=true;   // not Placed: its grab limits (1.5 m) would pull the screen in
+        cinemaCenter=PanelPose(panels::AtEyeLevel(V(head.position),Q(head.orientation),0));   // the curve's axis: here, upright
         const auto flat=FlatPanel();
-        char b[240];std::snprintf(b,sizeof b,"Frame cinema: screen placed %.1f m ahead at eye height %.3f m, %.2f x %.2f m, showing the frame's %ux%u band of %ux%u",
-            distance,head.position.y,flat.size.width,flat.size.height,flat.band.w,flat.band.h,width,height);
+        const bool curved=CinemaCurved();
+        uint32_t vw=0,vh=0;const bool video=panelinput::MovieVideoSize(vw,vh);
+        char b[340];std::snprintf(b,sizeof b,"Frame cinema: %s screen placed %.1f m ahead at eye height %.3f m, %.2f x %.2f m%s, showing the film's %ux%u at %u,%u of %ux%u (video %ux%u)%s",
+            curved?"curved":"flat",distance,head.position.y,flat.size.width,flat.size.height,curved?" (arc)":"",flat.band.w,flat.band.h,flat.band.x,flat.band.y,width,height,
+            video?vw:0,video?vh:0,
+            curved?"":cinemaCurved.load()?(wineOpenXR?" (curved asked for: flat under Wine)":" (curved asked for: the runtime has no cylinder layers)"):"");
         Say(b);
         return;
     }
@@ -7080,13 +8667,24 @@ bool Begin(bool pair=false) {
     // A cinematic: the world is not drawn (cinema_screen.h) - its frame on the cinema screen, never the spatial menus.
     const bool cinema=gamestate::CinemaPlaying();
     const bool spatial=!cinema&&SpatialMenu();
-    const bool book=spatial&&gamestate::JournalOnly();
+    const bool death=spatial&&gamestate::DeathMenuOpen();
+    const bool book=spatial&&!death&&gamestate::JournalOnly();
     const bool npc=spatial&&gamestate::NpcChoicesOnly();
     // The tabbed menu (any page) and a cube opened from it: on the leather in the left hand.
-    const bool sheet=spatial&&!book&&leatherOn.load()&&gamestate::LeatherMenuOpen();
-    const bool surfaceChanged=spatial!=spatialMode||book!=journalMode||sheet!=leatherMode;
+    const bool sheet=spatial&&!death&&!book&&leatherOn.load()&&gamestate::LeatherMenuOpen();
+    const bool surfaceChanged=spatial!=spatialMode||book!=journalMode||sheet!=leatherMode||death!=deathMenuMode;
+    static panels::Offset beforeDeathOffset{};
+    if(death!=deathMenuMode) {
+        deathView.Reset();deathViewFrame=0;deathcamera::followingAt.store(0);
+        deathCorpseOk=false;deathLookStart=GetTickCount64();
+        // A death never inherits a grabbed inventory position or tilt. Return
+        // the ordinary menus to their previous offset after dismissal.
+        if(death){beforeDeathOffset=menuOffset;menuOffset={};}
+        else menuOffset=beforeDeathOffset;
+    }
+    deathMenuMode=death;
     if(surfaceChanged) {
-        workspacePlaced=false;uiMissingFrames=0;std::fill_n(uiCrop,4,0);
+        workspacePlaced=false;uiMissingFrames=0;std::fill_n(uiCrop,4,0);npcMenuPull=1;
         if(book)journalPlacement.Open();
         if(sheet)leatherHolder.Open();
         if(sheet) {
@@ -7103,12 +8701,12 @@ bool Begin(bool pair=false) {
     // Rearm pointer input when story/choices change, keeping the same anchored
     // canvas. A trigger that dismisses speech must not also choose an option.
     if(surfaceChanged||npc!=npcChoicesMode){ReleasePanelInput();panelMouse.Suspend();}
-    const bool opaque=spatial&&gamestate::OpaqueMenuOpen()&&!sheet;
+    const bool opaque=spatial&&!death&&gamestate::OpaqueMenuOpen()&&!sheet;
     if(opaque!=opaqueMenuMode)Say(opaque?"Frame panels: shared black menu background":"Frame panels: spatial background restored");
     leatherMode=sheet;leatherShown=sheet&&leatherWorld.load();
     // The game's stencil hole behind its menu, filled - on the leather, and at the campfire: its
     // menu's boxes cut dark holes into the scene there (where the board's strip is drawn by the game).
-    uiworld::ShowWorldBehindMenu(leatherShown.load()||campfirePointer.load());
+    uiworld::ShowWorldBehindMenu(death||leatherShown.load()||campfirePointer.load()||StashMenuWorld());
     spatialMode=spatial;journalMode=book;npcChoicesMode=npc;opaqueMenuMode=opaque;upperBandMenuMode=spatial&&gamestate::UpperBandMenuOpen();uiEye.copied=false;
     mapEye.copied=false;hud::MapFrame();hud::ChatFrame(chatSourceRequested||chatShown||wristchatnative::Ready(),chatModel.editing&&wristchatnative::Typing(),chatShown,chatModel.session);
     // The campfire draws no pair (no BeginEye): this frame begins at the present, after the menu
@@ -7160,7 +8758,7 @@ bool Begin(bool pair=false) {
         }
         const int distancePreset=int(vrsettings::Read().values[settings::MenuDistance]);
         static int previousDistance=-1;
-        if(distancePreset!=previousDistance){workspacePlaced=menuPlaced=false;previousDistance=distancePreset;menuOffset={};}
+        if(distancePreset!=previousDistance){workspacePlaced=menuPlaced=false;previousDistance=distancePreset;menuOffset={};npcMenuPull=1;}
         if(spatialMode&&!journalMode&&!leatherMode&&panels::CanAnchor(workspacePlaced,render,state==XR_SESSION_STATE_FOCUSED,motionHeadTracked)) {
             uiBase=panels::AtEyeLevel(V(head.position),Q(head.orientation),panels::MenuDistance(distancePreset));
             if(campfirePointer.load()) {   // the campfire: low before you, between you and the heroes, tilted up to the eyes
@@ -7175,6 +8773,11 @@ bool Begin(bool pair=false) {
             }
             uiPose=Placed(uiBase,menuOffset);
             uiSize=panels::Width;workspacePlaced=true;
+            npcMenuEyes=V(head.position);npcMenuLook=Q(head.orientation);npcMenuPull=1;npcMenuChecked=false;
+        }
+        // The NPC's Talk / Trade menu on that surface (as it opens, or once speech gives way to it).
+        if(spatialMode&&workspacePlaced&&!npcMenuChecked&&npcChoicesMode&&!journalMode&&!leatherMode&&!campfirePointer.load()) {
+            npcMenuChecked=true;PlaceNpcMenu();
         }
         if(panelMode)PlaceMainMenu();
     }
@@ -7347,6 +8950,10 @@ bool TurnTarget(ID3D12Resource* image) {
 // world. Hands and weapons sit within the first; the ground at the feet,
 // even looking straight down, past the second.
 constexpr float CarriedNear=1.0f,CarriedFar=1.6f;
+bool DeathPlateWanted();
+bool LayDeathPlate(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state);
+bool DeathLookWanted();
+bool LayDeathLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state);
 bool TurnEye(int i) {
     auto& e=eyes[i];
     // All of a swapchain's images are alike: checked before one is acquired,
@@ -7409,7 +9016,9 @@ bool TurnEye(int i) {
     // is turned into turnTarget, its interface laid over it there as the game
     // blends it (UNORM), and then it goes to its swapchain image.
     ID3D12Resource* image=e.images[e.index].texture;
-    const bool layered=layerKept[i]&&TurnTarget(image);
+    const bool plate=DeathPlateWanted();   // the killer's plate goes over the turned eye too
+    const bool look=DeathLookWanted();     // and the death screen's look under it
+    const bool layered=(layerKept[i]||plate||look)&&TurnTarget(image);
     turnWarp.Sharpen(turnsSharp.load());turnWarp.Fill(turnsFill.load());turnWarp.Rims(turnsRims.load());
     const bool turned=turnWarp.Render(device.Get(),e.commands.Get(),turnImages[i].Get(),layered?turnTarget.Get():image,h,i,moving,fromDrawn);
     if(turnCapture.left>0){auto& c=turnCapture;c.noted=true;c.fromDrawn=fromDrawn;c.moved=moving;c.other=other;c.own=depth;c.turn=h;}
@@ -7419,7 +9028,9 @@ bool TurnEye(int i) {
         // Its own interface as its pass drew it, turned as its picture was:
         // each label where this eye last saw it, at its own depth, never moved
         // with the scene behind it or cut along a monster's edge.
-        LayInterface(e.commands.Get(),turnLayers[i].Get(),turnTarget.Get(),h,i*2,D3D12_RESOURCE_STATE_RENDER_TARGET);
+        if(look)LayDeathLook(e.commands.Get(),turnTarget.Get(),i,D3D12_RESOURCE_STATE_RENDER_TARGET);
+        if(layerKept[i])LayInterface(e.commands.Get(),turnLayers[i].Get(),turnTarget.Get(),h,i*2,D3D12_RESOURCE_STATE_RENDER_TARGET);
+        if(plate)LayDeathPlate(e.commands.Get(),turnTarget.Get(),i,D3D12_RESOURCE_STATE_RENDER_TARGET);
         D3D12_RESOURCE_BARRIER c[2]{};
         for(auto& x:c){x.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;x.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;}
         c[0].Transition.pResource=turnTarget.Get();c[0].Transition.StateBefore=D3D12_RESOURCE_STATE_RENDER_TARGET;c[0].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE;
@@ -7555,7 +9166,7 @@ void CaptureTurn(int turned) {
     }
     if(!c.list&&(!Hr(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&c.allocator)),"create turn capture allocator")||
                  !Hr(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,c.allocator.Get(),nullptr,IID_PPV_ARGS(&c.list)),"create turn capture list")||
-                 !Hr(c.list->Close(),"close new turn capture list"))){c.list.Reset();skip("no command list");return;}
+                 !Named(c.list.Get(),L"d2rvr turn capture list")||!Hr(c.list->Close(),"close new turn capture list"))){c.list.Reset();skip("no command list");return;}
     if(!Hr(c.allocator->Reset(),"reset turn capture allocator")||!Hr(c.list->Reset(c.allocator.Get(),nullptr),"reset turn capture list")){skip("no command list");return;}
     std::vector<D3D12_RESOURCE_BARRIER> b(n);
     for(size_t k=0;k<n;++k){b[k].Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;b[k].Transition={sources[k].resource,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,sources[k].state,D3D12_RESOURCE_STATE_COPY_SOURCE};}
@@ -7618,6 +9229,183 @@ void CaptureTurn(int turned) {
     ++turnCaptureWriting;
     try{std::thread(WriteTurnCapture,std::move(job)).detach();}catch(...){--turnCaptureWriting;skip("no thread to write it");}
 }
+// Where DeathView puts an eye (eye<0: the head) this frame: the camera's
+// point, headset orientation and the physical eye separation live on top of
+// it. Room walking cannot push the observer through a roof. False before
+// DeathView ran in this death.
+bool DeathEye(int eye,math::Vec& at,math::Quat& turn) {
+    if(deathMenuMode&&!deathCameraOn.load()&&eye>=0&&viewWorld[eye&1].ok) {   // no death camera: the eye where View drew it
+        at=viewWorld[eye&1].at;turn=viewWorld[eye&1].turn;
+        return true;
+    }
+    if(!deathMenuMode||!deathView.active||deathViewUpm<=0)return false;
+    const auto& pose=eye<0?head:views[eye&1].pose;
+    at=deathView.Eye()+math::Rotate(deathViewBase,V(pose.position)-V(head.position))*deathViewUpm;
+    at.y=std::min(at.y,deathViewCeiling);
+    turn=math::Multiply(deathViewBase,Q(pose.orientation));
+    return true;
+}
+// The death camera's killer plate (d2rcam::SetDeathPlateUnit). The left eye's
+// UI pass draws it parked under the death menu's 16:9 band, which the menu
+// panel never shows. The box round that point goes over each eye's picture
+// with the parked point at the killer's head as that eye sees it: at the
+// monster's own depth in both eyes, the plate's own size as in play, and still
+// while the menu panel and the head move. The head point is smoothed a little
+// (DeathPlateFollow), so a step's bob does not shake the plate.
+constexpr int PlateBoxW=1024,PlateBoxH=480,PlateAbove=260;   // UI pixels round the parked point: room for the plate and its immunity lines whichever way the game hangs them
+ComPtr<ID3D12Resource> deathPlate;
+TurnWarp plateWarp;   // its own descriptors: never one an eye's interface or the turned eye uses this frame
+bool plateWarpTried=false;
+struct DeathPlateFollow {math::Vec at{};ULONGLONG time=0;unsigned frame=~0u;bool ok=false;} plateFollow;
+// The plate's and the look's own TurnWarp, built at the first death.
+bool PlateWarpReady() {
+    if(!plateWarpTried) {
+        plateWarpTried=true;
+        if(!plateWarp.Initialize(device.Get(),turnFormat,nullptr)||!plateWarp.InterfaceReady())
+            Say("Frame death camera: the killer's plate cannot be laid over the eyes (no interface pipeline); it is left off the menu");
+        if(plateWarp.Ready()&&!plateWarp.LookReady())Say("Frame death camera: no death screen look (its shader did not build); the death screen stays as the game draws it");
+    }
+    return plateWarp.Ready();
+}
+// A world point in this eye's picture as DeathEye places it: uv (down from
+// the top) and its distance along the view. False behind the eye.
+bool DeathEyeUv(int eye,math::Vec world,float& u,float& v,float& depth) {
+    math::Vec at{};math::Quat turn{0,0,0,1};
+    if(!DeathEye(eye,at,turn))return false;
+    const auto d=math::Rotate(math::Conjugate(turn),world-at);
+    const auto& f=views[eye&1].fov;
+    const float l=std::tan(f.angleLeft),r=std::tan(f.angleRight),down=std::tan(f.angleDown),up=std::tan(f.angleUp);
+    if(!(r>l&&up>down)||d.z>-1e-3f)return false;
+    depth=-d.z;u=(d.x/depth-l)/(r-l);v=(up-d.y/depth)/(up-down);
+    return true;
+}
+std::array<ComPtr<ID3D12Resource>,2> deathLookCopy;   // each eye's picture, read while the look is drawn over it
+bool DeathLookWanted() {return deathMenuMode&&deathCorpseOk&&deathCorpseUpm>0;}
+// target in `state` (and left so): an eye's picture, UNORM-compatible. The
+// world drained and darkened round the killer's pool.
+bool LayDeathLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state) {
+    if(!DeathLookWanted()||!PlateWarpReady()||!plateWarp.LookReady())return false;
+    const auto now=GetTickCount64();
+    const float seconds=float(now>=deathLookStart?now-deathLookStart:0)*.001f,ramp=deathlook::Ramp(seconds),upm=deathCorpseUpm;
+    std::array<float,TurnWarp::LookConstants> k{};
+    k[0]=std::clamp(deathDrain.load(),0.f,1.f)*ramp;k[1]=std::clamp(deathSpotlight.load(),0.f,1.f)*ramp;k[3]=deathlook::Darken;k[7]=deathlook::Lift;
+    const auto& f=views[eye&1].fov;
+    k[8]=std::tan(f.angleRight)-std::tan(f.angleLeft);k[9]=std::tan(f.angleUp)-std::tan(f.angleDown);
+    if(!(k[8]>0&&k[9]>0))return false;
+    float u=0,v=0,depth=0;
+    const auto killer=deathcamera::Latest(now);
+    if(deathcam::Fresh(killer,gamestate::LocalPlayer(),now)&&
+       DeathEyeUv(eye,killer.position+math::Vec{0,deathlook::PoolUpM*upm,0},u,v,depth)){k[2]=1;k[4]=u;k[5]=v;k[6]=deathlook::PoolM*upm/depth;}
+    if(!(k[0]>0||k[1]*k[2]>0))return false;
+    const auto desc=target->GetDesc();
+    auto& copy=deathLookCopy[eye&1];
+    if(copy) {
+        const auto c=copy->GetDesc();
+        if(c.Width!=desc.Width||c.Height!=desc.Height||c.Format!=desc.Format){if(!WaitGpu())return false;copy.Reset();}
+    }
+    if(!copy) {
+        D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;
+        auto d=desc;d.Alignment=0;d.Flags=D3D12_RESOURCE_FLAG_NONE;d.MipLevels=1;d.DepthOrArraySize=1;
+        if(!Hr(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&d,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,nullptr,IID_PPV_ARGS(&copy)),"create death screen look copy"))return false;
+    }
+    D3D12_RESOURCE_BARRIER b[2]{};
+    for(auto& x:b){x.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;x.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;}
+    b[0].Transition.pResource=copy.Get();b[0].Transition.StateBefore=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_DEST;
+    b[1].Transition.pResource=target;b[1].Transition.StateBefore=state;b[1].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE;
+    const UINT toCopy=state==D3D12_RESOURCE_STATE_COPY_SOURCE?1:2;
+    list->ResourceBarrier(toCopy,b);
+    list->CopyResource(copy.Get(),target);
+    b[0].Transition.StateBefore=D3D12_RESOURCE_STATE_COPY_DEST;b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    b[1].Transition.StateBefore=D3D12_RESOURCE_STATE_COPY_SOURCE;b[1].Transition.StateAfter=D3D12_RESOURCE_STATE_RENDER_TARGET;
+    list->ResourceBarrier(2,b);
+    const bool drawn=plateWarp.Look(device.Get(),list,copy.Get(),target,k,(eye&1)*2+int(frameSerial&1));
+    if(state!=D3D12_RESOURCE_STATE_RENDER_TARGET) {
+        b[1].Transition.StateBefore=D3D12_RESOURCE_STATE_RENDER_TARGET;b[1].Transition.StateAfter=state;
+        list->ResourceBarrier(1,&b[1]);
+    }
+    static bool told=false;
+    if(drawn&&!told){told=true;Say("Frame death camera: the death screen's look drawn over each eye (first frame)");}
+    return drawn;
+}
+bool DeathPlateWanted() {
+    d2rcam::DeathPlate p;
+    return deathMenuMode&&d2rcam::LatestDeathPlate(p)&&GetTickCount64()-p.at<=d2rcam::DeathPlateFreshMs;
+}
+// target in `state` (and left so): an eye's picture, UNORM-compatible, as LayInterface takes it.
+bool LayDeathPlate(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state) {
+    d2rcam::DeathPlate p;const auto now=GetTickCount64();
+    if(!deathMenuMode||!d2rcam::LatestDeathPlate(p)||now-p.at>d2rcam::DeathPlateFreshMs||!(p.canvas[0]>0&&p.canvas[1]>0)){plateFollow.ok=false;return false;}
+    if(!RenderTargetCompatible(target->GetDesc().Format,UnormView(turnFormat)))return false;
+    if(!PlateWarpReady()||!plateWarp.InterfaceReady())return false;
+    uint32_t w=0,h=0;int32_t crop[4]{};
+    auto* ui=reinterpret_cast<ID3D12Resource*>(hud::UiTexture(w,h,crop));
+    if(!ui||w<64||h<64)return false;
+    // Once a headset frame: the head point, eased (a step or a death throe's bob
+    // stays out of the plate; a jump of more than a few metres is taken at once).
+    const math::Vec anchor{p.world[0],p.world[1],p.world[2]};
+    if(plateFollow.frame!=frameSerial) {
+        const float dt=plateFollow.ok?float(std::min<ULONGLONG>(now-plateFollow.time,100))*.001f:0.f;
+        const auto gap=anchor-plateFollow.at;
+        if(!plateFollow.ok||math::Dot(gap,gap)>40.f*40.f)plateFollow.at=anchor;
+        else {
+            const float across=1-std::exp(-24*dt),up=1-std::exp(-10*dt);
+            plateFollow.at=plateFollow.at+math::Vec{gap.x*across,gap.y*up,gap.z*across};
+        }
+        plateFollow.time=now;plateFollow.frame=frameSerial;plateFollow.ok=true;
+    }
+    math::Vec at{};math::Quat turn{0,0,0,1};
+    if(!DeathEye(eye,at,turn))return false;
+    // The head point in this eye's picture (uv, down from the top), as Projection draws it.
+    const auto d=math::Rotate(math::Conjugate(turn),plateFollow.at-at);
+    if(d.z>-1e-3f)return false;   // behind this eye
+    const auto& f=views[eye&1].fov;
+    const float l=std::tan(f.angleLeft),r=std::tan(f.angleRight),down=std::tan(f.angleDown),up=std::tan(f.angleUp);
+    if(!(r>l&&up>down))return false;
+    const float eu=(d.x/-d.z-l)/(r-l),ev=(up-d.y/-d.z)/(up-down);
+    if(eu<-.5f||eu>1.5f||ev<-.5f||ev>1.5f)return false;   // the plate could not reach the picture
+    // The parked point in the UI image, and the box round it: under the band the
+    // menu panel shows (crop), so none of the menu comes along.
+    const float px=p.park[0]*float(w)/p.canvas[0],py=p.park[1]*float(h)/p.canvas[1];
+    const int bw=std::min<int>(PlateBoxW,int(w)),bh=std::min<int>(PlateBoxH,int(h));
+    const int bandBottom=crop[3]>0?std::clamp(int(crop[1]+crop[3]),0,int(h)):0;
+    const int bx=std::clamp(int(px)-bw/2,0,int(w)-bw),by=std::clamp(std::max(int(py)-PlateAbove,bandBottom),0,int(h)-bh);
+    if(deathPlate) {
+        const auto k=deathPlate->GetDesc();
+        if(k.Width!=UINT64(bw)||k.Height!=UINT(bh)||k.Format!=ui->GetDesc().Format){if(!WaitGpu())return false;deathPlate.Reset();}
+    }
+    if(!deathPlate) {
+        D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;
+        auto desc=ui->GetDesc();desc.Alignment=0;desc.Width=UINT64(bw);desc.Height=UINT(bh);desc.Flags=D3D12_RESOURCE_FLAG_NONE;desc.MipLevels=1;desc.DepthOrArraySize=1;
+        if(!Hr(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,nullptr,IID_PPV_ARGS(&deathPlate)),"create death camera plate"))return false;
+    }
+    constexpr auto readable=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE|D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    D3D12_RESOURCE_BARRIER b[2]{};
+    for(auto& x:b){x.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;x.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;}
+    b[0].Transition.pResource=ui;b[0].Transition.StateBefore=readable;b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE;
+    b[1].Transition.pResource=deathPlate.Get();b[1].Transition.StateBefore=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;b[1].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_DEST;
+    list->ResourceBarrier(2,b);
+    D3D12_TEXTURE_COPY_LOCATION to{},from{};
+    to.pResource=deathPlate.Get();to.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;to.SubresourceIndex=0;
+    from.pResource=ui;from.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;from.SubresourceIndex=0;
+    const D3D12_BOX box{UINT(bx),UINT(by),0,UINT(bx+bw),UINT(by+bh),1};
+    list->CopyTextureRegion(&to,0,0,0,&from,&box);
+    for(auto& x:b)std::swap(x.Transition.StateBefore,x.Transition.StateAfter);
+    list->ResourceBarrier(2,b);
+    // This picture's uv to the box's: the UI image lies over the picture uv for
+    // uv (as the game lays it in play), moved so the parked point is the head point.
+    const float fw=float(w),fh=float(h);
+    const std::array<float,9> homography{fw/bw,0,(px-eu*fw-bx)/bw, 0,fh/bh,(py-ev*fh-by)/bh, 0,0,1};
+    D3D12_RESOURCE_BARRIER t{};t.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    t.Transition={target,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,state,D3D12_RESOURCE_STATE_RENDER_TARGET};
+    const bool moved=state!=D3D12_RESOURCE_STATE_RENDER_TARGET;
+    if(moved)list->ResourceBarrier(1,&t);
+    const bool laid=plateWarp.Interface(device.Get(),list,deathPlate.Get(),target,homography,(eye&1)*2+int(frameSerial&1),true);   // the death dim round it lifted out: the plate alone
+    std::swap(t.Transition.StateBefore,t.Transition.StateAfter);
+    if(moved)list->ResourceBarrier(1,&t);
+    static bool told=false;
+    if(laid&&!told){told=true;Say("Frame death camera: the killer's plate laid over each eye at its head (first frame)");}
+    return laid;
+}
 bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     // The runtime orders images on our bound D3D12 queue. Our allocator has a
     // separate lifetime: never reset it until its own previous copy completed.
@@ -7647,6 +9435,8 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     turnDepths[eye].ok=((keepDepth&&turnKept[eye])||IceArmorDepthWanted())&&KeepDepth(e.commands.Get(),int(eye));
     // and where the game's effects were in it (TurnDepth::keepEffects)
     if(keepDepth&&turnDepths[eye].ok)KeepEffects(e.commands.Get(),int(eye));else turnWarp.ForgetEffects(int(eye));
+    // The death screen's look, on the world only: under the game's interface and the killer's plate.
+    if(deathMenuMode)LayDeathLook(e.commands.Get(),src,int(eye),D3D12_RESOURCE_STATE_COPY_SOURCE);
     // By turns the game's interface was taken out of its picture: laid back as
     // the game lays it, before the headset and the window get the picture.
     uint32_t layerWidth=0,layerHeight=0;
@@ -7656,6 +9446,7 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
         layersFailed=true;layerKept={};
         Say("Frame OpenXR: by turns - the game's interface could not be laid back; from the next frame it stays in the picture");
     }
+    if(deathMenuMode)LayDeathPlate(e.commands.Get(),src,int(eye),D3D12_RESOURCE_STATE_COPY_SOURCE);
     e.commands->CopyResource(dest,src);
     const bool pairLeft=!turnFrame&&mirrorSupported&&eyes[0].acquired&&eyes[0].copied;
     if(eye==1&&mirrorMono&&(pairLeft||(turnFrame&&turnKept[0]))) {
@@ -7762,6 +9553,7 @@ bool CopyMap(reshade::api::command_queue* rq) {
         if(const XrResult got=list(e.chain,n,&n,reinterpret_cast<XrSwapchainImageBaseHeader*>(e.images.data()));XR_FAILED(got))return failed("listing its images",long(got));
         if(const HRESULT hr=device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&e.allocator));FAILED(hr))return failed("its command allocator",long(hr));
         if(const HRESULT hr=device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,e.allocator.Get(),nullptr,IID_PPV_ARGS(&e.commands));FAILED(hr))return failed("its command list",long(hr));
+        Named(e.commands.Get(),L"d2rvr map copy list");
         if(const HRESULT hr=e.commands->Close();FAILED(hr))return failed("closing its command list",long(hr));
         Say(mapFailures?"Frame menu map: 512x512 GPU surface ready after a failed try; native explored map shared by both eyes":
                         "Frame menu map: 512x512 GPU surface ready; native explored map shared by both eyes");
@@ -7810,13 +9602,654 @@ bool CopyMap(reshade::api::command_queue* rq) {
     }
     if(!mapBlit.Render(device.Get(),e.commands.Get(),src,e.images[e.index].texture,true,true,flags,float(wristHeading.bearing),1.f,
                        fullMap?1.f:std::min(mapZoom.Zoom(),mapzoom::Max),span,search.reach,search.right,search.down,nullptr,
-                       own?mapCopyTop:0,back,frame,floatmap::Grounded()?mapGroundTop:0,groundBearing,fullMap?fullmap::Span(w,h,true,topDown,mapZoom.Zoom(),drawnZoom):0.f)) {
+                       own?mapCopyTop:0,back,frame,floatmap::Grounded()?mapGroundTop:0,groundBearing,fullMap?fullmap::Span(w,h,false,topDown,mapZoom.Zoom(),drawnZoom):0.f)) {
         e.commands->Close();return false;
     }
-    if(FAILED(e.commands->Close()))return false;
+    if(!Closed(e.commands.Get(),"close map copy list"))return false;
     ID3D12CommandList* lists[]={e.commands.Get()};queue->ExecuteCommandLists(1,lists);
     if(FAILED(queue->Signal(fence.Get(),++fenceValue)))return false;
     e.copyFence=fenceValue;e.copied=true;mapCopyOwn=own;return true;
+}
+// Variant B: the Collection page copied into the game's UI image (dest, w x h, the quad shows
+// crop of it) over the stash's grid, after UiBlit wrote it this frame. The painter's picture is
+// already in the image's format at the page's size (collection_ui_image.h); here the page's
+// rectangle is measured for the next paint, the picture staged in an upload buffer when it is
+// new, and one CopyTextureRegion records it. The swapchain image is in the render-target state
+// (as UiBlit leaves it), so it goes to copy-dest and back. Returns whether the page went in.
+bool CopyCollectionIntoUi(ID3D12GraphicsCommandList* list,ID3D12Resource* dest,uint32_t w,uint32_t h,const int32_t crop[4]) {
+    const int cx=crop[2]>0?crop[0]:0,cy=crop[3]>0?crop[1]:0,cw=crop[2]>0?crop[2]:int(w),ch=crop[3]>0?crop[3]:int(h);
+    const int x0=std::clamp(cx+int(CollectionPageLeft*float(cw)+.5f),0,int(w)),x1=std::clamp(cx+int(CollectionPageRight*float(cw)+.5f),0,int(w));
+    const int y0=std::clamp(cy+int(CollectionPageTop*float(ch)+.5f),0,int(h)),y1=std::clamp(cy+int(CollectionPageBottom*float(ch)+.5f),0,int(h));
+    collectionUiW=x1-x0;collectionUiH=y1-y0;   // what the next paint is sized to
+    if(!collectionInUi.load()||!collectionOpen||!collectionDocked||collectionUiW<8||collectionUiH<8)return false;
+    if(collectionUiPixels.empty()||collectionUiPixelsW!=collectionUiW||collectionUiPixelsH!=collectionUiH)return false;   // a picture at this size is coming
+    auto& u=collectionUiUpload;
+    if(!u.upload||u.w!=collectionUiW||u.h!=collectionUiH) {
+        u={};
+        D3D12_RESOURCE_DESC td{};td.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;td.Width=UINT64(collectionUiW);td.Height=UINT(collectionUiH);
+        td.DepthOrArraySize=td.MipLevels=1;td.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;td.SampleDesc.Count=1;
+        UINT64 rowBytes=0,total=0;
+        device->GetCopyableFootprints(&td,0,1,0,&u.footprint,&u.rows,&rowBytes,&total);
+        D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_UPLOAD;
+        D3D12_RESOURCE_DESC bd{};bd.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;bd.Width=total;bd.Height=bd.DepthOrArraySize=bd.MipLevels=1;
+        bd.SampleDesc.Count=1;bd.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        if(FAILED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&bd,D3D12_RESOURCE_STATE_GENERIC_READ,nullptr,IID_PPV_ARGS(&u.upload)))) {
+            u={};static bool told=false;if(!told){told=true;Say("Frame collection: no upload buffer for the page in the UI image");}
+            return false;
+        }
+        u.w=collectionUiW;u.h=collectionUiH;u.serial=~0ull;
+        char b[160];std::snprintf(b,sizeof b,"Frame collection: the page goes into the UI image at %d,%d %dx%d (of %ux%u)",x0,y0,u.w,u.h,w,h);Say(b);
+    }
+    if(u.serial!=collectionUiSerial) {   // a new picture: its rows into the buffer (the copy before it finished: CopyUi waited for it)
+        uint8_t* mapped=nullptr;const D3D12_RANGE none{0,0};
+        if(FAILED(u.upload->Map(0,&none,reinterpret_cast<void**>(&mapped)))||!mapped)return false;
+        const size_t row=size_t(u.w)*8;
+        for(int y=0;y<u.h;++y)std::memcpy(mapped+u.footprint.Offset+size_t(y)*u.footprint.Footprint.RowPitch,
+                                         reinterpret_cast<const uint8_t*>(collectionUiPixels.data())+size_t(y)*row,row);
+        u.upload->Unmap(0,nullptr);
+        u.serial=collectionUiSerial;
+    }
+    D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;b.Transition.pResource=dest;
+    b.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    b.Transition.StateBefore=D3D12_RESOURCE_STATE_RENDER_TARGET;b.Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_DEST;
+    list->ResourceBarrier(1,&b);
+    D3D12_TEXTURE_COPY_LOCATION to{};to.pResource=dest;to.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;to.SubresourceIndex=0;
+    D3D12_TEXTURE_COPY_LOCATION from{};from.pResource=u.upload.Get();from.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;from.PlacedFootprint=u.footprint;
+    {   // round the game's tooltip, when one reaches over the page (tooltipHole*): up to four pieces
+        int hx0=std::clamp(tooltipHoleX0.load(),0,u.w),hx1=std::clamp(tooltipHoleX1.load(),0,u.w);
+        int hy0=std::clamp(tooltipHoleY0.load(),0,u.h),hy1=std::clamp(tooltipHoleY1.load(),0,u.h);
+        if(!(tooltipHoleOn.load()&&stashImageSized.load()&&hx1>hx0&&hy1>hy0))list->CopyTextureRegion(&to,UINT(x0),UINT(y0),0,&from,nullptr);
+        else {
+            const auto piece=[&](int a0,int b0,int a1,int b1){
+                if(a1<=a0||b1<=b0)return;
+                const D3D12_BOX box{UINT(a0),UINT(b0),0,UINT(a1),UINT(b1),1};
+                list->CopyTextureRegion(&to,UINT(x0+a0),UINT(y0+b0),0,&from,&box);
+            };
+            piece(0,0,u.w,hy0);          // above
+            piece(0,hy1,u.w,u.h);        // below
+            piece(0,hy0,hx0,hy1);        // left
+            piece(hx1,hy0,u.w,hy1);      // right
+        }
+    }
+    // The tab bar: Collection lit, the game's tabs idle (only at the shot's own size, where the
+    // art's place is known).
+    auto& t=collectionTabsUpload;
+    if(!t.tried) {
+        t.tried=true;
+        using namespace collection::art;
+        D3D12_RESOURCE_DESC td{};td.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;td.Width=UINT64(TabsWidth);td.Height=UINT(TabsHeight);
+        td.DepthOrArraySize=td.MipLevels=1;td.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;td.SampleDesc.Count=1;
+        UINT rows=0;UINT64 rowBytes=0,total=0;
+        device->GetCopyableFootprints(&td,0,1,0,&t.footprint,&rows,&rowBytes,&total);
+        D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_UPLOAD;
+        D3D12_RESOURCE_DESC bd{};bd.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;bd.Width=total;bd.Height=bd.DepthOrArraySize=bd.MipLevels=1;
+        bd.SampleDesc.Count=1;bd.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        uint8_t* mapped=nullptr;const D3D12_RANGE none{0,0};
+        if(SUCCEEDED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&bd,D3D12_RESOURCE_STATE_GENERIC_READ,nullptr,IID_PPV_ARGS(&t.upload)))&&
+           SUCCEEDED(t.upload->Map(0,&none,reinterpret_cast<void**>(&mapped)))&&mapped) {
+            const std::vector<uint8_t> art(Tabs,Tabs+sizeof Tabs);
+            const auto half=collection::uiimage::Convert(art,TabsWidth,TabsWidth,TabsHeight,TabsWidth,TabsHeight);
+            for(int y=0;y<TabsHeight;++y)std::memcpy(mapped+t.footprint.Offset+size_t(y)*t.footprint.Footprint.RowPitch,
+                                                    reinterpret_cast<const uint8_t*>(half.data())+size_t(y)*TabsWidth*8,size_t(TabsWidth)*8);
+            t.upload->Unmap(0,nullptr);
+            Say("Frame collection: the tab bar with Collection lit is ready");
+        } else {t.upload.Reset();Say("Frame collection: no upload buffer for the tab bar");}
+    }
+    if(t.upload&&w==uint32_t(collection::art::ShotWidth)&&h==uint32_t(collection::art::ShotHeight)) {
+        ID3D12Resource* tabsSource=t.upload.Get();
+        if(collectionCarriedBarU>=0&&!collectionCarried.key.empty()) {   // the hand's item on the bar
+            auto& c=collectionTabsCarriedUpload;
+            using namespace collection::art;
+            const int px=int(collectionCarriedBarU*float(ShotWidth)+.5f)-TabsX,py=int(collectionCarriedBarV*float(ShotHeight)+.5f)-TabsY;
+            if(!c.upload) {
+                D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_UPLOAD;
+                D3D12_RESOURCE_DESC bd{};bd.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;
+                bd.Width=t.footprint.Offset+UINT64(t.footprint.Footprint.RowPitch)*UINT64(TabsHeight);
+                bd.Height=bd.DepthOrArraySize=bd.MipLevels=1;bd.SampleDesc.Count=1;bd.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+                if(FAILED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&bd,D3D12_RESOURCE_STATE_GENERIC_READ,nullptr,IID_PPV_ARGS(&c.upload)))) {
+                    c.upload.Reset();static bool told=false;if(!told){told=true;Say("Frame collection: no upload buffer for the tab bar with the hand's item");}
+                }
+            }
+            if(c.upload&&(c.key!=collectionCarried.key||c.x!=px||c.y!=py)) {   // rebuilt only when the item or its spot moves
+                c.ready=false;
+                const auto icon=interaction::icons::Get(collectionCarried.key);
+                std::vector<uint8_t> art(Tabs,Tabs+sizeof Tabs);   // straight RGBA, TabsWidth a row
+                if(icon&&!icon->rgba.empty()&&icon->width>0&&icon->height>0) {
+                    // the stash's scale: an inventory cell is 57 UI pixels, the icons 98 a cell (collection_draw.cpp)
+                    const float s=57.f/98.f,iw=float(icon->width)*s,ih=float(icon->height)*s;
+                    const float left=float(px)-iw*.5f,top=float(py)-ih*.5f;
+                    const int x0=std::max(0,int(std::floor(left))),x1=std::min(TabsWidth,int(std::ceil(left+iw)));
+                    const int y0=std::max(0,int(std::floor(top))),y1=std::min(TabsHeight,int(std::ceil(top+ih)));
+                    const int W=int(icon->width),H=int(icon->height);const uint8_t* src=icon->rgba.data();
+                    for(int y=y0;y<y1;++y)for(int x=x0;x<x1;++x) {
+                        // the icon pixels under this bar pixel, averaged (a box: the icon is ~1.7x larger)
+                        const int sx0=std::clamp(int((float(x)-left)/s),0,W-1),sx1=std::clamp(int((float(x+1)-left)/s),sx0+1,W);
+                        const int sy0=std::clamp(int((float(y)-top)/s),0,H-1),sy1=std::clamp(int((float(y+1)-top)/s),sy0+1,H);
+                        float a=0,c3[3]={0,0,0};int n=0;
+                        for(int v=sy0;v<sy1;++v)for(int u=sx0;u<sx1;++u,++n) {
+                            const uint8_t* q=src+(size_t(v)*size_t(W)+size_t(u))*4;const float qa=q[3]/255.f;
+                            a+=qa;for(int k=0;k<3;++k)c3[k]+=q[k]*qa;
+                        }
+                        if(n==0||a<=0)continue;
+                        uint8_t* d=art.data()+(size_t(y)*size_t(TabsWidth)+size_t(x))*4;
+                        const float ia=a/float(n),da=d[3]/255.f,oa=ia+da*(1-ia);
+                        if(oa<=0)continue;
+                        for(int k=0;k<3;++k)d[k]=uint8_t(std::clamp((c3[k]/a*ia+d[k]*da*(1-ia))/oa,0.f,255.f)+.5f);
+                        d[3]=uint8_t(std::clamp(oa*255.f+.5f,0.f,255.f));
+                    }
+                }
+                const auto half=collection::uiimage::Convert(art,TabsWidth,TabsWidth,TabsHeight,TabsWidth,TabsHeight);
+                uint8_t* mapped=nullptr;const D3D12_RANGE none{0,0};
+                if(!half.empty()&&SUCCEEDED(c.upload->Map(0,&none,reinterpret_cast<void**>(&mapped)))&&mapped) {
+                    for(int y=0;y<TabsHeight;++y)std::memcpy(mapped+t.footprint.Offset+size_t(y)*t.footprint.Footprint.RowPitch,
+                                                            reinterpret_cast<const uint8_t*>(half.data())+size_t(y)*TabsWidth*8,size_t(TabsWidth)*8);
+                    c.upload->Unmap(0,nullptr);
+                    c.key=collectionCarried.key;c.x=px;c.y=py;c.ready=icon!=nullptr;
+                }
+            }
+            if(c.upload&&c.ready)tabsSource=c.upload.Get();
+        }
+        D3D12_TEXTURE_COPY_LOCATION tabsFrom{};tabsFrom.pResource=tabsSource;tabsFrom.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;tabsFrom.PlacedFootprint=t.footprint;
+        list->CopyTextureRegion(&to,UINT(collection::art::TabsX),UINT(collection::art::TabsY),0,&tabsFrom,nullptr);
+    } else {
+        static bool told=false;
+        if(!told){told=true;char line[160];std::snprintf(line,sizeof line,"Frame collection: UI image %ux%u is not the shot's %dx%d; the tab bar is left as the game draws it",
+            w,h,collection::art::ShotWidth,collection::art::ShotHeight);Say(line);}
+    }
+    std::swap(b.Transition.StateBefore,b.Transition.StateAfter);
+    list->ResourceBarrier(1,&b);
+    collectionUiX=x0;collectionUiY=y0;
+    return true;
+}
+// Empty inventory cells over the block an item is passing through (inventoryMaskBlock). The
+// grid in the 2244 x 2352 UI image: cell interiors from 1245,670, 53 px, every 57 px; between
+// them 4 px rules in the frame's browns (read off ui_20261120_201146_378.png).
+void CopyInventoryMask(ID3D12GraphicsCommandList* list,ID3D12Resource* dest,uint32_t w,uint32_t h,const int32_t crop[4]) {
+    if(GetTickCount64()>=inventoryMaskUntil.load())return;
+    const uint32_t block=inventoryMaskBlock.load();
+    const int bx=int(block&15),by=int((block>>4)&15),bw=std::max(1,int((block>>8)&15)),bh=std::max(1,int((block>>12)&15));
+    const int cx=crop[2]>0?crop[0]:0,cy=crop[3]>0?crop[1]:0,cw=crop[2]>0?crop[2]:int(w),ch=crop[3]>0?crop[3]:int(h);
+    const float sx0=1245.f+57.f*float(bx),sy0=670.f+57.f*float(by),sx1=1245.f+57.f*float(bx+bw)-4.f,sy1=670.f+57.f*float(by+bh)-4.f;
+    const int x0=std::clamp(cx+int(sx0/2244.f*float(cw)+.5f),0,int(w)),x1=std::clamp(cx+int(sx1/2244.f*float(cw)+.5f),0,int(w));
+    const int y0=std::clamp(cy+int(sy0/2352.f*float(ch)+.5f),0,int(h)),y1=std::clamp(cy+int(sy1/2352.f*float(ch)+.5f),0,int(h));
+    const int tw=x1-x0,th=y1-y0;
+    if(tw<4||th<4)return;
+    auto& m=inventoryMaskUpload;
+    if(!m.upload||m.w!=tw||m.h!=th||m.block!=block) {
+        m={};
+        D3D12_RESOURCE_DESC td{};td.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;td.Width=UINT64(tw);td.Height=UINT(th);
+        td.DepthOrArraySize=td.MipLevels=1;td.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;td.SampleDesc.Count=1;
+        UINT rows=0;UINT64 rowBytes=0,total=0;
+        device->GetCopyableFootprints(&td,0,1,0,&m.footprint,&rows,&rowBytes,&total);
+        D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_UPLOAD;
+        D3D12_RESOURCE_DESC bd{};bd.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;bd.Width=total;bd.Height=bd.DepthOrArraySize=bd.MipLevels=1;
+        bd.SampleDesc.Count=1;bd.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        uint8_t* mapped=nullptr;const D3D12_RANGE none{0,0};
+        if(FAILED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&bd,D3D12_RESOURCE_STATE_GENERIC_READ,nullptr,IID_PPV_ARGS(&m.upload)))||
+           FAILED(m.upload->Map(0,&none,reinterpret_cast<void**>(&mapped)))||!mapped){m={};return;}
+        static const uint8_t ruleX[4][3]={{86,72,65},{66,56,47},{46,39,34},{98,84,77}},ruleY[4][3]={{114,99,79},{112,96,81},{70,60,47},{162,146,136}};
+        for(int y=0;y<th;++y) {
+            uint16_t* row=reinterpret_cast<uint16_t*>(mapped+m.footprint.Offset+size_t(y)*m.footprint.Footprint.RowPitch);
+            const float sy=sy0+(float(y)+.5f)*(sy1-sy0)/float(th);
+            const int py=int(sy-670.f)%57;
+            for(int x=0;x<tw;++x) {
+                const float sx=sx0+(float(x)+.5f)*(sx1-sx0)/float(tw);
+                const int px=int(sx-1245.f)%57;
+                float rgb[3];
+                if(px>=53&&py>=53){for(int k=0;k<3;++k)rgb[k]=(ruleX[px-53][k]+ruleY[py-53][k])*.5f;}
+                else if(px>=53){for(int k=0;k<3;++k)rgb[k]=ruleX[px-53][k];}
+                else if(py>=53){for(int k=0;k<3;++k)rgb[k]=ruleY[py-53][k];}
+                else {   // the cell's own black, a shade darker at its edges
+                    const int edge=std::min({px,py,52-px,52-py});
+                    const float v=edge<1?3.f:edge<3?5.f:edge<6?7.f:8.f;
+                    rgb[0]=rgb[1]=rgb[2]=v;
+                }
+                for(int k=0;k<3;++k)row[x*4+k]=collection::uiimage::Half(collection::uiimage::Linear(rgb[k]/255.f));
+                row[x*4+3]=collection::uiimage::Half(1.f);
+            }
+        }
+        m.upload->Unmap(0,nullptr);
+        m.w=tw;m.h=th;m.block=block;
+    }
+    D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;b.Transition.pResource=dest;
+    b.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    b.Transition.StateBefore=D3D12_RESOURCE_STATE_RENDER_TARGET;b.Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_DEST;
+    list->ResourceBarrier(1,&b);
+    D3D12_TEXTURE_COPY_LOCATION to{};to.pResource=dest;to.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;to.SubresourceIndex=0;
+    D3D12_TEXTURE_COPY_LOCATION from{};from.pResource=m.upload.Get();from.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;from.PlacedFootprint=m.footprint;
+    list->CopyTextureRegion(&to,UINT(x0),UINT(y0),0,&from,nullptr);
+    std::swap(b.Transition.StateBefore,b.Transition.StateAfter);
+    list->ResourceBarrier(1,&b);
+}
+// The UI image is the owner's shots' size (2244 x 2352 inside the crop): the strips and the
+// counter art are measured there, pixel for pixel.
+bool ShotSized(uint32_t w,uint32_t h,const int32_t crop[4]) {
+    const int cw=crop[2]>0?crop[2]:int(w),ch=crop[3]>0?crop[3]:int(h);
+    return cw==collection::art::ShotWidth&&ch==collection::art::ShotHeight;
+}
+// Stash strips whose copies have finished: read (stash_nav.h) and published. CopyUi, before
+// recording this frame's.
+void CollectStashReads() {
+    for(auto& r:stashReads) {
+        if(!r.pending||fence->GetCompletedValue()<r.fence)continue;
+        r.pending=false;
+        const auto read=[](StashStrip& s,std::vector<uint8_t>& out)->bool{
+            // The whole buffer: its last row is only as long as the strip, so a range of full row
+            // pitches ran past its end and every Map failed (owner's test 2026-11-21: no reading).
+            void* mapped=nullptr;
+            const HRESULT hr=s.buffer->Map(0,nullptr,&mapped);
+            if(FAILED(hr)||!mapped) {
+                static ULONGLONG toldAt=0;
+                if(GetTickCount64()-toldAt>3000){toldAt=GetTickCount64();char line[96];std::snprintf(line,sizeof line,"Frame stash: a strip did not map (0x%08lx)",long(hr));Say(line);}
+                return false;
+            }
+            out.resize(size_t(s.w)*size_t(s.h)*4);
+            for(int y=0;y<s.h;++y) {
+                const auto* row=reinterpret_cast<const uint16_t*>(static_cast<const uint8_t*>(mapped)+s.fp.Offset+size_t(y)*s.fp.Footprint.RowPitch);
+                for(int x=0;x<s.w;++x)for(int c=0;c<4;++c)out[(size_t(y)*s.w+x)*4+c]=stashnav::HalfToByte(row[x*4+c]);
+            }
+            const D3D12_RANGE none{0,0};s.buffer->Unmap(0,&none);
+            return true;
+        };
+        std::vector<uint8_t> tabs,counter,plaques;
+        if(!read(r.tabs,tabs)||!read(r.counter,counter))continue;
+        if(r.pageRead) {
+            std::vector<uint8_t> page;
+            if(read(r.page,page)) {
+                const int W=r.page.w/2,H=r.page.h/2;
+                std::vector<uint8_t> lum(size_t(W)*size_t(H));
+                for(int y=0;y<H;++y)for(int x=0;x<W;++x) {
+                    int sum=0;
+                    for(int dy=0;dy<2;++dy)for(int dx=0;dx<2;++dx) {
+                        const uint8_t* p=page.data()+((size_t(y*2+dy)*size_t(r.page.w))+size_t(x*2+dx))*4;
+                        sum+=p[0]*3+p[1]*6+p[2];
+                    }
+                    lum[size_t(y)*W+x]=uint8_t(sum/40);
+                }
+                const int under=stashnav::Last().tab.load();
+                auto* ref=under>=0&&under<int(pageRefs.size())?&pageRefs[size_t(under)]:nullptr;
+                pageRefW=W;pageRefH=H;
+                bool found=false;int hx0=0,hy0=0,hx1=0,hy1=0;
+                // No game tooltip drawn: the picture under the page, taken fresh each look (an item moved
+                // in the stash under it is in the next one).
+                if(r.pageRef){if(ref)*ref=std::move(lum);}
+                else if(r.holeOk&&ref&&ref->size()==lum.size()) {
+                    // The first search (owner 2026-11-28: "it cut the hole well"): a cell counts where it
+                    // darkened by 24 or more; the box is the rows and columns holding at least 6 such cells.
+                    std::vector<int> rows(static_cast<size_t>(H)),cols(static_cast<size_t>(W));
+                    for(int y=0;y<H;++y)for(int x=0;x<W;++x)
+                        if(int((*ref)[size_t(y)*W+x])-int(lum[size_t(y)*W+x])>=24){++rows[size_t(y)];++cols[size_t(x)];}
+                    int x0=W,x1=-1,y0=H,y1=-1;
+                    for(int y=0;y<H;++y)if(rows[size_t(y)]>=6){y0=std::min(y0,y);y1=y;}
+                    for(int x=0;x<W;++x)if(cols[size_t(x)]>=6){x0=std::min(x0,x);x1=x;}
+                    const bool box=x1>=x0&&y1>=y0&&(x1-x0)>=10&&(y1-y0)>=6;
+                    found=box&&(x1-x0+1)*(y1-y0+1)*100<=W*H*45;
+                    if(found){hx0=x0*2-4;hy0=y0*2-4;hx1=x1*2+6;hy1=y1*2+6;}
+                    else if(box)ref->clear();   // most of the page changed: the picture under it is another now
+                } else if(r.holeOk&&collectionLog.load()) {
+                    static ULONGLONG toldAt=0;
+                    if(GetTickCount64()-toldAt>2000){toldAt=GetTickCount64();char line[120];
+                        std::snprintf(line,sizeof line,"Frame collection: no picture of tab %d under the page yet (taken with the laser on the stash side)",under);Say(line);}
+                }
+                {
+                    // Held a moment: the search misses the box on some reads (owner 2026-11-28: the hole came
+                    // and went within 100 ms), so a found box stays left out until 450 ms without one, or
+                    // until the laser leaves the inventory side.
+                    static ULONGLONG lastFound=0;
+                    const ULONGLONG nowMs=GetTickCount64();
+                    if(found)lastFound=nowMs;
+                    else if(false&&nowMs-lastFound<450) {
+                        hx0=tooltipHoleX0.load();hy0=tooltipHoleY0.load();hx1=tooltipHoleX1.load();hy1=tooltipHoleY1.load();found=true;
+                    }
+                    if(hx0!=tooltipHoleX0.load()||hy0!=tooltipHoleY0.load()||hx1!=tooltipHoleX1.load()||hy1!=tooltipHoleY1.load()) {
+                        tooltipHoleX0.store(hx0);tooltipHoleY0.store(hy0);tooltipHoleX1.store(hx1);tooltipHoleY1.store(hy1);
+                        char line[160];
+                        if(found)std::snprintf(line,sizeof line,"Frame collection: the game's tooltip over the page at %d,%d %dx%d (page pixels); the page leaves it out",
+                                               hx0,hy0,hx1-hx0,hy1-hy0);
+                        else std::snprintf(line,sizeof line,"Frame collection: no game tooltip over the page");
+                        if(collectionLog.load())Say(line);
+                    }
+                }
+            }
+        } else if(!collectionInUiShown){tooltipHoleX0.store(0);tooltipHoleX1.store(0);}
+        if(read(r.plaques,plaques)) {   // where the game draws something over the bare carving
+            using namespace stashplaques;
+            const auto bits=[](uint64_t v){int n=0;while(v){v&=v-1;++n;}return n;};
+            int counts[2]{};
+            for(int side=0;side<2;++side) {
+                uint64_t cover[PlaqueWords]{};
+                const int ox=side?NextX-PreviousX:0;
+                for(int cy=0;cy<PlaqueCells;++cy)for(int cx=0;cx<PlaqueCells;++cx) {
+                    const int x0=cx*Width/PlaqueCells,x1=(cx+1)*Width/PlaqueCells,y0=cy*Height/PlaqueCells,y1=(cy+1)*Height/PlaqueCells;
+                    if(CellCovered(plaques.data()+size_t(ox)*4,r.plaques.w,Background[side],3,Width,x0,y0,x1,y1)) {
+                        const int bit=cy*PlaqueCells+cx;cover[bit/64]|=uint64_t(1)<<(bit%64);
+                    }
+                }
+                for(int w=0;w<PlaqueWords;++w){plaqueCover[side][w].store(cover[w]);counts[side]+=bits(cover[w]);}
+            }
+            static int toldCounts[2]{};
+            if(toldCounts[0]!=counts[0]||toldCounts[1]!=counts[1]) {
+                toldCounts[0]=counts[0];toldCounts[1]=counts[1];
+                char line[120];std::snprintf(line,sizeof line,"Frame stash: the game draws over %d / %d plaque cells (left / right); those stay the game's",
+                    counts[0],counts[1]);Say(line);
+            }
+        }
+        auto& last=stashnav::Last();
+        float means[stashnav::TabCount]{};
+        int tab=stashnav::ActiveTab(tabs.data(),r.tabs.w,r.tabs.h,r.tabs.w,means);
+        // An item's tooltip over the tab bar hides which tab is up (owner 2026-11-22: the counter
+        // showed "/ 29" whenever a tooltip reached the bar - the log read tab -1 then). The tab
+        // cannot change while the bar is covered, so the last good read holds.
+        static int heldTab=-1;static ULONGLONG heldAt=0;
+        const ULONGLONG readAt=GetTickCount64();
+        if(tab>=0){heldTab=tab;heldAt=readAt;}
+        else if(heldTab>=0&&readAt-last.at.load()<2000)tab=heldTab;
+        int page=tab==stashnav::Shared?stashnav::SharedPage(counter.data(),r.counter.w,r.counter.h,r.counter.w):stashnav::PageUnknown;
+        // The counter as the game drew it at the last good read: where it still looks so, the
+        // tooltip leaves it bare and "Page N / 5" goes there; where it does not, the tooltip is
+        // over it and stays on top (counterCover, 11 columns of 15 px).
+        // A tooltip's see-through black still lets the digits read, so the page alone does not
+        // say the counter is bare (owner 2026-11-22: comparison tooltips went under it): each
+        // page's counter is kept at its brightest (the bare one - a tooltip only darkens) and
+        // the cells that differ from it are the tooltip's.
+        static std::vector<uint8_t> counterRefs[stashnav::PlayerPages+1];static long refLight[stashnav::PlayerPages+1]{};
+        static int refPage=stashnav::PageUnknown;
+        if(page>=1&&page<=stashnav::PlayerPages) {
+            long light=0;for(size_t i=0;i<counter.size();i+=4)light+=counter[i]+counter[i+1]+counter[i+2];
+            if(counterRefs[page].size()!=counter.size()||light>=refLight[page]){counterRefs[page]=counter;refLight[page]=light;}
+            refPage=page;
+        }
+        if(tab==stashnav::Shared&&page==stashnav::PageUnknown&&refPage>=1)page=refPage;   // read on from the bare cells below
+        if(tab==stashnav::Shared&&page>=1&&page<=stashnav::PlayerPages&&counterRefs[page].size()==counter.size()) {
+            uint64_t cover=0;
+            for(int cy=0;cy<CounterRows;++cy)for(int c=0;c<CounterColumns;++c)
+                if(CellCovered(counter.data(),r.counter.w,counterRefs[page].data(),4,r.counter.w,
+                               c*r.counter.w/CounterColumns,cy*r.counter.h/CounterRows,(c+1)*r.counter.w/CounterColumns,(cy+1)*r.counter.h/CounterRows))
+                    cover|=uint64_t(1)<<(cy*CounterColumns+c);
+            counterCover.store(cover);
+            if(cover==(uint64_t(1)<<(CounterRows*CounterColumns))-1)page=stashnav::PageUnknown;   // all of it under a tooltip
+        } else counterCover.store(0);
+        ++stashReadsDone;
+        static ULONGLONG toldAt=0;
+        if(tab!=last.tab.load()||page!=last.page.load()||(collectionLog.load()&&GetTickCount64()-toldAt>3000)) {
+            toldAt=GetTickCount64();
+            const uint8_t* c=counter.data()+(size_t(14)*size_t(r.counter.w)+70)*4;   // a pixel in the counter's digit
+            char line[260];std::snprintf(line,sizeof line,"Frame stash: tab %d, shared page %d (read off the UI image; %u read, %u recorded; plates %.0f %.0f %.0f %.0f %.0f %.0f; counter pixel %u,%u,%u)",
+                tab,page,stashReadsDone,stashReadsRecorded,means[0],means[1],means[2],means[3],means[4],means[5],c[0],c[1],c[2]);Say(line);
+        }
+        last.tab=tab;last.page=page;last.at=GetTickCount64();
+    }
+}
+// This frame's strips: copied out of the game's own UI image (src) into the next free slot.
+void RecordStashReads(ID3D12GraphicsCommandList* list,ID3D12Resource* src,uint32_t w,uint32_t h,const int32_t crop[4]) {
+    stashReadRecorded=-1;
+    static ULONGLONG toldAt=0;
+    const auto skip=[&](const char* why){
+        if(!collectionLog.load()||GetTickCount64()-toldAt<3000)return;
+        toldAt=GetTickCount64();
+        char line[200];std::snprintf(line,sizeof line,"Frame stash: no strip read this frame - %s (image %ux%u, crop %d,%d %dx%d)",why,w,h,crop[0],crop[1],crop[2],crop[3]);Say(line);
+    };
+    {   // diagnostic (owner's test 2026-11-21 read nothing and logged nothing): every 3 s, the gate
+        static ULONGLONG heardAt=0;
+        if(collectionLog.load()&&GetTickCount64()-heardAt>3000) {
+            heardAt=GetTickCount64();
+            char line[200];std::snprintf(line,sizeof line,"Frame stash: copy step - stash %d, %u recorded, %u read, slots pending %d%d%d",
+                int(gamestate::StashButtonsShown()),stashReadsRecorded,stashReadsDone,
+                int(stashReads[0].pending),int(stashReads[1].pending),int(stashReads[2].pending));
+            Say(line);
+        }
+    }
+    if(!gamestate::StashButtonsShown())return;
+    if(!ShotSized(w,h,crop)){skip("the image is not the shots' size");return;}
+    auto& r=stashReads[size_t(stashReadNext)];
+    if(r.pending){skip("the slot still waits for the GPU");return;}
+    const int cx=crop[2]>0?crop[0]:0,cy=crop[3]>0?crop[1]:0;
+    const auto make=[&](StashStrip& s,int sw,int sh)->bool{
+        if(s.buffer)return true;
+        D3D12_RESOURCE_DESC td=src->GetDesc();td.Width=UINT64(sw);td.Height=UINT(sh);td.DepthOrArraySize=td.MipLevels=1;
+        UINT rows=0;UINT64 rowBytes=0,total=0;
+        device->GetCopyableFootprints(&td,0,1,0,&s.fp,&rows,&rowBytes,&total);
+        D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_READBACK;
+        D3D12_RESOURCE_DESC bd{};bd.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;bd.Width=total;bd.Height=bd.DepthOrArraySize=bd.MipLevels=1;
+        bd.SampleDesc.Count=1;bd.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        if(FAILED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&bd,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&s.buffer)))){s={};return false;}
+        s.w=sw;s.h=sh;return true;
+    };
+    if(src->GetDesc().Format!=DXGI_FORMAT_R16G16B16A16_FLOAT){skip("the image is not R16G16B16A16_FLOAT");return;}
+    if(!make(r.tabs,stashnav::TabsW,stashnav::TabsH)||!make(r.counter,stashnav::CounterW,stashnav::CounterH)||
+       !make(r.plaques,stashplaques::NextX+stashplaques::Width-stashplaques::PreviousX,stashplaques::Height)){skip("no readback buffer");return;}
+    ++stashReadsRecorded;
+    D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    b.Transition={src,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_SOURCE};
+    list->ResourceBarrier(1,&b);
+    const auto copy=[&](StashStrip& s,int x,int y){
+        D3D12_TEXTURE_COPY_LOCATION to{};to.pResource=s.buffer.Get();to.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;to.PlacedFootprint=s.fp;
+        D3D12_TEXTURE_COPY_LOCATION from{};from.pResource=src;from.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;from.SubresourceIndex=0;
+        const D3D12_BOX box{UINT(cx+x),UINT(cy+y),0,UINT(cx+x+s.w),UINT(cy+y+s.h),1};
+        list->CopyTextureRegion(&to,0,0,0,&from,&box);
+    };
+    copy(r.tabs,stashnav::TabsX,stashnav::TabsY);
+    copy(r.counter,stashnav::CounterX,stashnav::CounterY);
+    copy(r.plaques,stashplaques::PreviousX,stashplaques::Y);
+    r.pageRead=false;
+    if(collectionInUiShown&&tooltipHoleOn.load()) {
+        const int px0=int(CollectionPageLeft*2244.f+.5f),px1=int(CollectionPageRight*2244.f+.5f);
+        const int py0=int(CollectionPageTop*2352.f+.5f),py1=int(CollectionPageBottom*2352.f+.5f);
+        if(make(r.page,px1-px0,py1-py0)){copy(r.page,px0,py0);r.pageRead=true;r.pageRef=pageRefNow.load();r.holeOk=holeAllowed.load();}
+    }
+    std::swap(b.Transition.StateBefore,b.Transition.StateAfter);
+    list->ResourceBarrier(1,&b);
+    stashReadRecorded=stashReadNext;
+    stashReadNext=(stashReadNext+1)%int(stashReads.size());
+}
+// The plaques show on the game's own five tabs and on the Collection page (owner 2026-11-22: the
+// page was made small enough for them).
+bool PlaquesShown() {
+    const auto& last=stashnav::Last();
+    const int tab=last.tab.load();
+    return gamestate::StashButtonsShown()&&GetTickCount64()-last.at.load()<400&&
+           tab>=stashnav::Personal&&tab<=stashnav::Runes;
+}
+// On the Shared tab each plaque is two: the upper half turns the shared page.
+bool PlaquesSplit() {return PlaquesShown()&&!collection::TabWanted()&&stashnav::Last().tab.load()==stashnav::Shared;}
+// Previous / Next set into the carved recesses (stash_plaque_art.h), the lit face under the laser.
+// Where the game draws over the carving (plaqueCover: a tooltip, an item on the cursor) the
+// game's picture stays on top.
+void CopyPlaqueArt(ID3D12GraphicsCommandList* list,ID3D12Resource* dest,uint32_t w,uint32_t h,const int32_t crop[4]) {
+    if(!PlaquesShown()||!ShotSized(w,h,crop))return;
+    using namespace stashplaques;
+    auto& u=plaqueUpload;
+    if(!u.tried) {
+        u.tried=true;
+        D3D12_RESOURCE_DESC td{};td.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;td.Width=UINT64(Width);td.Height=UINT(Height);
+        td.DepthOrArraySize=td.MipLevels=1;td.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;td.SampleDesc.Count=1;
+        UINT rows=0;UINT64 rowBytes=0,one=0;
+        device->GetCopyableFootprints(&td,0,1,0,&u.fp[0],&rows,&rowBytes,&one);
+        one=(one+D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT-1)/D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT*D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;
+        constexpr int Faces2=2*Variants;
+        for(int i=1;i<Faces2;++i){u.fp[i]=u.fp[0];u.fp[i].Offset=u.fp[0].Offset+one*UINT64(i);}
+        D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_UPLOAD;
+        D3D12_RESOURCE_DESC bd{};bd.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;bd.Width=one*Faces2;bd.Height=bd.DepthOrArraySize=bd.MipLevels=1;
+        bd.SampleDesc.Count=1;bd.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        uint8_t* mapped=nullptr;const D3D12_RANGE none{0,0};
+        if(SUCCEEDED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&bd,D3D12_RESOURCE_STATE_GENERIC_READ,nullptr,IID_PPV_ARGS(&u.upload)))&&
+           SUCCEEDED(u.upload->Map(0,&none,reinterpret_cast<void**>(&mapped)))&&mapped) {
+            for(int i=0;i<Faces2;++i) {
+                const uint8_t* face=Faces[i/Variants][i%Variants];
+                const std::vector<uint8_t> art(face,face+size_t(Width)*Height*4);
+                const auto half=collection::uiimage::Convert(art,Width,Width,Height,Width,Height);
+                for(int y=0;y<Height;++y)std::memcpy(mapped+u.fp[i].Offset+size_t(y)*u.fp[i].Footprint.RowPitch,
+                                                    reinterpret_cast<const uint8_t*>(half.data())+size_t(y)*Width*8,size_t(Width)*8);
+            }
+            u.upload->Unmap(0,nullptr);
+            Say("Frame stash: the tab plaques are ready");
+        } else {u.upload.Reset();Say("Frame stash: no upload buffer for the tab plaques");}
+    }
+    if(!u.upload)return;
+    const int cx=crop[2]>0?crop[0]:0,cy=crop[3]>0?crop[1]:0;
+    const int lit=plaqueLit.load();
+    const bool split=PlaquesSplit(),onPage=collection::TabWanted();
+    D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;b.Transition.pResource=dest;
+    b.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    b.Transition.StateBefore=D3D12_RESOURCE_STATE_RENDER_TARGET;b.Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_DEST;
+    list->ResourceBarrier(1,&b);
+    D3D12_TEXTURE_COPY_LOCATION to{};to.pResource=dest;to.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;to.SubresourceIndex=0;
+    for(int side=0;side<2;++side) {
+        const bool here=lit>=0&&(lit&1)==side,upper=(lit&2)!=0;
+        const int variant=split?(here?(upper?4:3):2):(here?1:0);
+        D3D12_TEXTURE_COPY_LOCATION from{};from.pResource=u.upload.Get();from.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        from.PlacedFootprint=u.fp[side*Variants+variant];
+        const UINT x=UINT(cx+(side==0?PreviousX:NextX)),y=UINT(cy+Y);
+        uint64_t cover[PlaqueWords]{};bool any=false;
+        if(!onPage)for(int w=0;w<PlaqueWords;++w){cover[w]=plaqueCover[side][w].load();any=any||cover[w]!=0;}
+        if(!any){list->CopyTextureRegion(&to,x,y,0,&from,nullptr);continue;}
+        // row by row, each run of bare cells in one copy
+        for(int gy=0;gy<PlaqueCells;++gy)for(int gx=0;gx<PlaqueCells;) {
+            const auto covered=[&](int cx){const int bit=gy*PlaqueCells+cx;return (cover[bit/64]>>(bit%64))&1;};
+            if(covered(gx)){++gx;continue;}
+            int end=gx;while(end<PlaqueCells&&!covered(end))++end;
+            const UINT x0=UINT(gx*Width/PlaqueCells),x1=UINT(end*Width/PlaqueCells),y0=UINT(gy*Height/PlaqueCells),y1=UINT((gy+1)*Height/PlaqueCells);
+            const D3D12_BOX box{x0,y0,0,x1,y1,1};
+            list->CopyTextureRegion(&to,x+x0,y+y0,0,&from,&box);
+            gx=end;
+        }
+    }
+    std::swap(b.Transition.StateBefore,b.Transition.StateAfter);
+    list->ResourceBarrier(1,&b);
+}
+// The bar's LT / RT marks as a stick pushed left / right (stash_stick_art.h): the sticks turn the
+// tabs now, the triggers do not (owner 2026-11-22).
+void CopyStickArt(ID3D12GraphicsCommandList* list,ID3D12Resource* dest,uint32_t w,uint32_t h,const int32_t crop[4]) {
+    if(!gamestate::StashButtonsShown()||!ShotSized(w,h,crop))return;
+    using namespace stashsticks;
+    static Microsoft::WRL::ComPtr<ID3D12Resource> upload;static D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp[2]{};static bool tried=false;
+    if(!tried) {
+        tried=true;
+        D3D12_RESOURCE_DESC td{};td.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;td.Width=UINT64(Size);td.Height=UINT(Size);
+        td.DepthOrArraySize=td.MipLevels=1;td.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;td.SampleDesc.Count=1;
+        UINT rows=0;UINT64 rowBytes=0,one=0;
+        device->GetCopyableFootprints(&td,0,1,0,&fp[0],&rows,&rowBytes,&one);
+        one=(one+D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT-1)/D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT*D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;
+        fp[1]=fp[0];fp[1].Offset=fp[0].Offset+one;
+        D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_UPLOAD;
+        D3D12_RESOURCE_DESC bd{};bd.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;bd.Width=one*2;bd.Height=bd.DepthOrArraySize=bd.MipLevels=1;
+        bd.SampleDesc.Count=1;bd.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        uint8_t* mapped=nullptr;const D3D12_RANGE none{0,0};
+        if(SUCCEEDED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&bd,D3D12_RESOURCE_STATE_GENERIC_READ,nullptr,IID_PPV_ARGS(&upload)))&&
+           SUCCEEDED(upload->Map(0,&none,reinterpret_cast<void**>(&mapped)))&&mapped) {
+            for(int i=0;i<2;++i) {
+                const std::vector<uint8_t> art(Marks[i],Marks[i]+sizeof Marks[i]);
+                const auto half=collection::uiimage::Convert(art,Size,Size,Size,Size,Size);
+                for(int y=0;y<Size;++y)std::memcpy(mapped+fp[i].Offset+size_t(y)*fp[i].Footprint.RowPitch,
+                                                  reinterpret_cast<const uint8_t*>(half.data())+size_t(y)*Size*8,size_t(Size)*8);
+            }
+            upload->Unmap(0,nullptr);
+        } else upload.Reset();
+    }
+    if(!upload)return;
+    const int cx=crop[2]>0?crop[0]:0,cy=crop[3]>0?crop[1]:0;
+    D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;b.Transition.pResource=dest;
+    b.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    b.Transition.StateBefore=D3D12_RESOURCE_STATE_RENDER_TARGET;b.Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_DEST;
+    list->ResourceBarrier(1,&b);
+    D3D12_TEXTURE_COPY_LOCATION to{};to.pResource=dest;to.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;to.SubresourceIndex=0;
+    for(int i=0;i<2;++i) {
+        D3D12_TEXTURE_COPY_LOCATION from{};from.pResource=upload.Get();from.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;from.PlacedFootprint=fp[i];
+        list->CopyTextureRegion(&to,UINT(cx+(i?RightX:LeftX)),UINT(cy+Y),0,&from,nullptr);
+    }
+    std::swap(b.Transition.StateBefore,b.Transition.StateAfter);
+    list->ResourceBarrier(1,&b);
+}
+// The Collection tab hovered: the game's hover frame on it (stash_tab_hover_art.h). The game never
+// sees that tab hovered - its laser is the mod's - and letting its cursor there drew the tab's
+// pressed art instead (owner 2026-11-22), so the frame is laid in here.
+void CopyTabHoverArt(ID3D12GraphicsCommandList* list,ID3D12Resource* dest,uint32_t w,uint32_t h,const int32_t crop[4]) {
+    if(!collectionTabLit||collection::TabWanted()||!gamestate::StashButtonsShown()||!ShotSized(w,h,crop))return;
+    using namespace stashtabhover;
+    static Microsoft::WRL::ComPtr<ID3D12Resource> upload;static D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};static bool tried=false;
+    if(!tried) {
+        tried=true;
+        D3D12_RESOURCE_DESC td{};td.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;td.Width=UINT64(Width);td.Height=UINT(Height);
+        td.DepthOrArraySize=td.MipLevels=1;td.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;td.SampleDesc.Count=1;
+        UINT rows=0;UINT64 rowBytes=0,total=0;
+        device->GetCopyableFootprints(&td,0,1,0,&fp,&rows,&rowBytes,&total);
+        D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_UPLOAD;
+        D3D12_RESOURCE_DESC bd{};bd.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;bd.Width=total;bd.Height=bd.DepthOrArraySize=bd.MipLevels=1;
+        bd.SampleDesc.Count=1;bd.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        uint8_t* mapped=nullptr;const D3D12_RANGE none{0,0};
+        if(SUCCEEDED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&bd,D3D12_RESOURCE_STATE_GENERIC_READ,nullptr,IID_PPV_ARGS(&upload)))&&
+           SUCCEEDED(upload->Map(0,&none,reinterpret_cast<void**>(&mapped)))&&mapped) {
+            const std::vector<uint8_t> art(Tab,Tab+sizeof Tab);
+            const auto half=collection::uiimage::Convert(art,Width,Width,Height,Width,Height);
+            for(int y=0;y<Height;++y)std::memcpy(mapped+fp.Offset+size_t(y)*fp.Footprint.RowPitch,
+                                                reinterpret_cast<const uint8_t*>(half.data())+size_t(y)*Width*8,size_t(Width)*8);
+            upload->Unmap(0,nullptr);
+        } else upload.Reset();
+    }
+    if(!upload)return;
+    const int cx=crop[2]>0?crop[0]:0,cy=crop[3]>0?crop[1]:0;
+    D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;b.Transition.pResource=dest;
+    b.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    b.Transition.StateBefore=D3D12_RESOURCE_STATE_RENDER_TARGET;b.Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_DEST;
+    list->ResourceBarrier(1,&b);
+    D3D12_TEXTURE_COPY_LOCATION to{};to.pResource=dest;to.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;to.SubresourceIndex=0;
+    D3D12_TEXTURE_COPY_LOCATION from{};from.pResource=upload.Get();from.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;from.PlacedFootprint=fp;
+    list->CopyTextureRegion(&to,UINT(cx+X),UINT(cy+Y),0,&from,nullptr);
+    std::swap(b.Transition.StateBefore,b.Transition.StateAfter);
+    list->ResourceBarrier(1,&b);
+}
+// "Page N / 5" over the game's "Page N / 29" while the shared tab shows one of the player's five
+// pages (owner 2026-11-21: no one may see the 29 - the collection's own pages are not theirs).
+void CopyCounterArt(ID3D12GraphicsCommandList* list,ID3D12Resource* dest,uint32_t w,uint32_t h,const int32_t crop[4]) {
+    const auto& last=stashnav::Last();
+    const int page=last.page.load();
+    if(!gamestate::StashButtonsShown()||last.tab.load()!=stashnav::Shared||page<1||page>stashnav::PlayerPages||
+       collectionInUiShown||!ShotSized(w,h,crop))return;
+    auto& u=counterUpload;
+    if(!u.tried) {
+        u.tried=true;
+        using namespace collection::counter;
+        D3D12_RESOURCE_DESC td{};td.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;td.Width=UINT64(Width);td.Height=UINT(Height);
+        td.DepthOrArraySize=td.MipLevels=1;td.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;td.SampleDesc.Count=1;
+        UINT rows=0;UINT64 rowBytes=0,one=0;
+        device->GetCopyableFootprints(&td,0,1,0,&u.fp[0],&rows,&rowBytes,&one);
+        one=(one+D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT-1)/D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT*D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;
+        for(int i=1;i<5;++i){u.fp[i]=u.fp[0];u.fp[i].Offset=u.fp[0].Offset+one*UINT64(i);}
+        D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_UPLOAD;
+        D3D12_RESOURCE_DESC bd{};bd.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;bd.Width=one*5;bd.Height=bd.DepthOrArraySize=bd.MipLevels=1;
+        bd.SampleDesc.Count=1;bd.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        uint8_t* mapped=nullptr;const D3D12_RANGE none{0,0};
+        if(SUCCEEDED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&bd,D3D12_RESOURCE_STATE_GENERIC_READ,nullptr,IID_PPV_ARGS(&u.upload)))&&
+           SUCCEEDED(u.upload->Map(0,&none,reinterpret_cast<void**>(&mapped)))&&mapped) {
+            for(int i=0;i<5;++i) {
+                const std::vector<uint8_t> art(Pages[i],Pages[i]+sizeof Pages[i]);
+                const auto half=collection::uiimage::Convert(art,Width,Width,Height,Width,Height);
+                for(int y=0;y<Height;++y)std::memcpy(mapped+u.fp[i].Offset+size_t(y)*u.fp[i].Footprint.RowPitch,
+                                                    reinterpret_cast<const uint8_t*>(half.data())+size_t(y)*Width*8,size_t(Width)*8);
+            }
+            u.upload->Unmap(0,nullptr);
+            Say("Frame stash: the page counter \"Page N / 5\" is ready");
+        } else {u.upload.Reset();Say("Frame stash: no upload buffer for the page counter");}
+    }
+    if(!u.upload)return;
+    const int cx=crop[2]>0?crop[0]:0,cy=crop[3]>0?crop[1]:0;
+    D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;b.Transition.pResource=dest;
+    b.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    b.Transition.StateBefore=D3D12_RESOURCE_STATE_RENDER_TARGET;b.Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_DEST;
+    list->ResourceBarrier(1,&b);
+    D3D12_TEXTURE_COPY_LOCATION to{};to.pResource=dest;to.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;to.SubresourceIndex=0;
+    D3D12_TEXTURE_COPY_LOCATION from{};from.pResource=u.upload.Get();from.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;from.PlacedFootprint=u.fp[page-1];
+    const uint64_t cover=counterCover.load();
+    if(cover==0)list->CopyTextureRegion(&to,UINT(cx+stashnav::CounterX),UINT(cy+stashnav::CounterY),0,&from,nullptr);
+    else for(int r=0;r<CounterRows;++r)for(int c=0;c<CounterColumns;++c) {   // a tooltip over part of it: that part stays the game's
+        if(cover&(uint64_t(1)<<(r*CounterColumns+c)))continue;
+        using namespace collection::counter;
+        const UINT x0=UINT(c*Width/CounterColumns),x1=UINT((c+1)*Width/CounterColumns),y0=UINT(r*Height/CounterRows),y1=UINT((r+1)*Height/CounterRows);
+        const D3D12_BOX box{x0,y0,0,x1,y1,1};
+        list->CopyTextureRegion(&to,UINT(cx+stashnav::CounterX)+x0,UINT(cy+stashnav::CounterY)+y0,0,&from,&box);
+    }
+    std::swap(b.Transition.StateBefore,b.Transition.StateAfter);
+    list->ResourceBarrier(1,&b);
 }
 bool CopyUi(reshade::api::command_queue* rq) {
     const bool chat=chatShown&&!spatialMode;
@@ -7831,6 +10264,7 @@ bool CopyUi(reshade::api::command_queue* rq) {
         return true;
     }
     uiMissingFrames=0;
+    CollectStashReads();
     static bool completeNpcLogged=false;
     if(npcChoicesMode) {
         const auto canvas=dialogue::Canvas(int(w),int(h));
@@ -7841,11 +10275,13 @@ bool CopyUi(reshade::api::command_queue* rq) {
     }
     completeNpcLogged=npcChoicesMode;
     // On the leather only the menu's 16:9 band: nothing beyond it leaves the sheet.
-    if(leatherMode) {
+    if(leatherMode||deathMenuMode) {
+        // The native death title, subtitle and Continue button all occupy the
+        // 16:9 layout (HD y=700/900/1100). Keep the entire layout together.
         const auto band=leather::Band(int(w),int(h));   // the tabbed menu's and the cube's band alike
         crop[0]=band.x;crop[1]=band.y;crop[2]=band.w;crop[3]=band.h;
         static int told[4]{};   // once per change: which part of the canvas is on the sheet
-        if(told[0]!=band.x||told[1]!=band.y||told[2]!=band.w||told[3]!=band.h) {
+        if(leatherMode&&(told[0]!=band.x||told[1]!=band.y||told[2]!=band.w||told[3]!=band.h)) {
             char line[160];std::snprintf(line,sizeof line,"Frame leather: menu band %d,%d %dx%d of the %ux%u canvas",
                 band.x,band.y,band.w,band.h,w,h);
             Say(line);told[0]=band.x;told[1]=band.y;told[2]=band.w;told[3]=band.h;
@@ -7871,7 +10307,8 @@ bool CopyUi(reshade::api::command_queue* rq) {
         uint32_t n=0;EnumeratePanelImages(e.chain,0,&n,nullptr);e.images.resize(n,{XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR});
         if(XR_FAILED(EnumeratePanelImages(e.chain,n,&n,reinterpret_cast<XrSwapchainImageBaseHeader*>(e.images.data()))))return false;
         if(FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&e.allocator)))||
-           FAILED(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,e.allocator.Get(),nullptr,IID_PPV_ARGS(&e.commands)))||FAILED(e.commands->Close()))return false;
+           FAILED(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,e.allocator.Get(),nullptr,IID_PPV_ARGS(&e.commands)))||
+           !Named(e.commands.Get(),L"d2rvr UI copy list")||FAILED(e.commands->Close()))return false;
         uiWidth=w;uiHeight=h;
         char message[160];std::snprintf(message,sizeof message,"Frame panels: native UI surface %ux%u ready; one shared image for both eyes",w,h);Say(message);
     }
@@ -7880,16 +10317,177 @@ bool CopyUi(reshade::api::command_queue* rq) {
     if(FAILED(e.allocator->Reset())||FAILED(e.commands->Reset(e.allocator.Get(),nullptr)))return false;
     ID3D12Resource* dest=e.images[e.index].texture;
     // On the leather the game's translucent backdrop under the menu is taken out, so the hide
-    // shows round the menu's art ([interactions] leather_backdrop=1 keeps it).
-    const bool undim=leatherMode&&!leatherBackdrop.load();
-    if(!uiBlit.Render(device.Get(),e.commands.Get(),src,dest,opaqueMenuMode,false,0,0,1.f,1.f,0.f,0.f,0.f,0.f,undim?crop:nullptr)) {
+    // shows round the menu's art ([interactions] leather_backdrop=1 keeps it). The stash wants
+    // the same when [interaction] stash_world is on: the game's dim round the window is taken
+    // out of the layer, so the world (which ShowWorldBehindMenu keeps behind it) shows through
+    // the black. The band is the crop the quad shows.
+    const bool undim=(leatherMode&&!leatherBackdrop.load())||StashMenuWorld();
+    if(StashMenuWorld()&&!leatherMode) {
+        static bool told=false;
+        if(!told){told=true;char b[160];
+            std::snprintf(b,sizeof b,"Frame collection: stash_world is on; the UI layer's backdrop is taken out over %d,%d %dx%d",
+                crop[0],crop[1],crop[2],crop[3]);
+            Say(b);}
+    }
+    // A gem, rune or material on its way to its slot: the picture stays as it was before the
+    // mod's clicks on the game's tabs (owner 2026-11-22: "the screen must not change").
+    const bool frozen=GetTickCount64()<uiFreezeUntil.load()&&uiFrozenValid&&uiFrozen&&uiFrozenW==w&&uiFrozenH==h&&
+                      uiFrozenAt+250>=uiFreezeFrom.load();
+    if(frozen) {
+        D3D12_RESOURCE_BARRIER b[2]{};
+        b[0].Type=b[1].Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        b[0].Transition.pResource=dest;b[0].Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        b[0].Transition.StateBefore=D3D12_RESOURCE_STATE_RENDER_TARGET;b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_DEST;
+        e.commands->ResourceBarrier(1,b);
+        e.commands->CopyResource(dest,uiFrozen.Get());
+        std::swap(b[0].Transition.StateBefore,b[0].Transition.StateAfter);
+        e.commands->ResourceBarrier(1,b);
+        RecordStashReads(e.commands.Get(),src,w,h,crop);
+    } else {
+    if(!uiBlit.Render(device.Get(),e.commands.Get(),src,dest,opaqueMenuMode&&!StashMenuWorld(),false,(!chat&&gamestate::StoneMenuOpen())?64u:0u,0,1.f,1.f,0.f,0.f,0.f,0.f,undim?crop:nullptr)) {
         e.commands->Close();uiSupported=false;
         Say("Frame panels: conversion rejected; native flat menu fallback next frame");return true;
     }
-    if(FAILED(e.commands->Close()))return false;
+    {   // the Collection page into the same image (variant B, [collection] in_ui)
+        stashImageSized.store(ShotSized(w,h,crop));
+        const bool shown=CopyCollectionIntoUi(e.commands.Get(),dest,w,h,crop);
+        collectionCoversStash.store(shown,std::memory_order_relaxed);
+        if(shown)collectionCoversAt.store(GetTickCount64(),std::memory_order_relaxed);
+        if(shown!=collectionInUiShown){collectionInUiShown=shown;
+            Say(shown?"Frame collection: the page is drawn into the game's UI image":"Frame collection: the page is no longer in the UI image");}
+        CopyInventoryMask(e.commands.Get(),dest,w,h,crop);
+        CopyCounterArt(e.commands.Get(),dest,w,h,crop);
+        CopyPlaqueArt(e.commands.Get(),dest,w,h,crop);
+        CopyStickArt(e.commands.Get(),dest,w,h,crop);
+        CopyTabHoverArt(e.commands.Get(),dest,w,h,crop);
+        RecordStashReads(e.commands.Get(),src,w,h,crop);
+    }
+    // While such an item is in the hand at the stash, each finished picture is kept, so the
+    // freeze above starts from the frame before the first click.
+    if(uiSnapshotWanted.load()) {
+        if(!uiFrozen||uiFrozenW!=w||uiFrozenH!=h) {
+            uiFrozen.Reset();uiFrozenValid=false;
+            D3D12_RESOURCE_DESC d=dest->GetDesc();d.Flags=D3D12_RESOURCE_FLAG_NONE;
+            D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;
+            if(SUCCEEDED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&d,D3D12_RESOURCE_STATE_COPY_SOURCE,nullptr,IID_PPV_ARGS(&uiFrozen)))){uiFrozenW=w;uiFrozenH=h;}
+            else {uiFrozen.Reset();Say("Frame stash: no texture to hold the picture while an item goes to its slot");}
+        }
+        if(uiFrozen) {
+            D3D12_RESOURCE_BARRIER b[2]{};
+            b[0].Type=b[1].Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            b[0].Transition.pResource=dest;b[0].Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            b[0].Transition.StateBefore=D3D12_RESOURCE_STATE_RENDER_TARGET;b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE;
+            b[1].Transition.pResource=uiFrozen.Get();b[1].Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            b[1].Transition.StateBefore=D3D12_RESOURCE_STATE_COPY_SOURCE;b[1].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_DEST;
+            e.commands->ResourceBarrier(2,b);
+            e.commands->CopyResource(uiFrozen.Get(),dest);
+            std::swap(b[0].Transition.StateBefore,b[0].Transition.StateAfter);std::swap(b[1].Transition.StateBefore,b[1].Transition.StateAfter);
+            e.commands->ResourceBarrier(2,b);
+            uiFrozenValid=true;uiFrozenAt=GetTickCount64();
+        }
+    }
+    }   // not frozen
+    if(!Closed(e.commands.Get(),"close UI copy list"))return false;
     ID3D12CommandList* lists[]={e.commands.Get()};queue->ExecuteCommandLists(1,lists);
     if(FAILED(queue->Signal(fence.Get(),++fenceValue)))return false;
+    if(stashReadRecorded>=0){auto& r=stashReads[size_t(stashReadRecorded)];r.fence=fenceValue;r.pending=true;stashReadRecorded=-1;}
     e.copyFence=fenceValue;e.copied=true;std::copy_n(crop,4,uiCrop);if(chat)chatNativeCaptured=true;return true;
+}
+// The in-headset "UI shot": transport binds it to both grips held (Input). The picture is
+// read back from the mod's own captured UI layer (hud::UiTexture) and saved by vrcam.
+// Half (R16) to an 8-bit channel, clamped.
+float HalfFloat(uint16_t h) {
+    const uint32_t sign=uint32_t(h&0x8000u)<<16;
+    uint32_t exp=(h>>10)&0x1Fu,mant=h&0x3FFu,bits=0;
+    if(exp==0) {
+        if(mant==0)bits=sign;
+        else {exp=113;while((mant&0x400u)==0){mant<<=1;--exp;}mant&=0x3FFu;bits=sign|(exp<<23)|(mant<<13);}
+    } else if(exp==31)bits=sign|0x7F800000u|(mant<<13);
+    else bits=sign|((exp-15+127)<<23)|(mant<<13);
+    float f;std::memcpy(&f,&bits,4);
+    return f;
+}
+uint8_t HalfByte(uint16_t h){return uint8_t(std::clamp(HalfFloat(h),0.f,1.f)*255.f+.5f);}
+// Read the captured UI image (the menu's own layer, hud::UiTexture) back to the CPU and hand
+// it to vrcam as a PNG. The game's own frame (shot::Take) has no UI; this is the layer the
+// stash, the tab bar and our page are drawn in, so it is how the interface can be seen off the
+// headset. The image is R16G16B16A16_FLOAT; only the crop the mod shows is read.
+void TakeUiShot(reshade::api::command_queue* rq) {
+    uint32_t w=0,h=0;int32_t crop[4]{};
+    auto* src=reinterpret_cast<ID3D12Resource*>(hud::UiTexture(w,h,crop));
+    if(!src||!w||!h){Say("Frame UI shot: no captured UI image (a menu must be open)");return;}
+    const D3D12_RESOURCE_DESC desc=src->GetDesc();
+    if(desc.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT){Say("Frame UI shot: the UI image is not R16G16B16A16_FLOAT");return;}
+    const LONG x0=std::clamp<LONG>(crop[0],0,LONG(w)),y0=std::clamp<LONG>(crop[1],0,LONG(h));
+    const LONG cw=std::clamp<LONG>(crop[2],1,LONG(w)-x0),ch=std::clamp<LONG>(crop[3],1,LONG(h)-y0);
+    D3D12_RESOURCE_DESC td=desc;td.Width=UINT64(cw);td.Height=UINT(ch);
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};UINT rows=0;UINT64 rowBytes=0,total=0;
+    device->GetCopyableFootprints(&td,0,1,0,&fp,&rows,&rowBytes,&total);
+    D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_READBACK;
+    D3D12_RESOURCE_DESC bd{};bd.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;bd.Width=total;bd.Height=1;
+    bd.DepthOrArraySize=1;bd.MipLevels=1;bd.SampleDesc.Count=1;bd.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    ComPtr<ID3D12Resource> readback;
+    if(FAILED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&bd,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(readback.GetAddressOf())))){Say("Frame UI shot: no readback buffer");return;}
+    ComPtr<ID3D12CommandAllocator> allocator;ComPtr<ID3D12GraphicsCommandList> list;
+    if(FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(allocator.GetAddressOf())))||
+       FAILED(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,allocator.Get(),nullptr,IID_PPV_ARGS(list.GetAddressOf())))){Say("Frame UI shot: no command list");return;}
+    D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    b.Transition={src,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_SOURCE};
+    list->ResourceBarrier(1,&b);
+    D3D12_TEXTURE_COPY_LOCATION to{};to.pResource=readback.Get();to.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;to.PlacedFootprint=fp;
+    D3D12_TEXTURE_COPY_LOCATION from{};from.pResource=src;from.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;from.SubresourceIndex=0;
+    const D3D12_BOX box{ULONG(x0),ULONG(y0),0,ULONG(x0+cw),ULONG(y0+ch),1};
+    list->CopyTextureRegion(&to,0,0,0,&from,&box);
+    std::swap(b.Transition.StateBefore,b.Transition.StateAfter);
+    list->ResourceBarrier(1,&b);
+    Closed(list.Get(),"close UI shot list");   // submitted either way, as before
+    ID3D12CommandList* lists[]={list.Get()};queue->ExecuteCommandLists(1,lists);
+    queue->Signal(fence.Get(),++fenceValue);
+    if(!WaitGpu()){Say("Frame UI shot: the GPU did not finish");return;}
+    void* mapped=nullptr;const D3D12_RANGE range{0,SIZE_T(total)};
+    if(FAILED(readback->Map(0,&range,&mapped))){Say("Frame UI shot: the readback did not map");return;}
+    std::vector<uint8_t> rgba(size_t(cw)*size_t(ch)*4);
+    const auto* base=static_cast<const uint8_t*>(mapped)+fp.Offset;
+    for(LONG y=0;y<ch;++y) {
+        const auto* row=reinterpret_cast<const uint16_t*>(base+size_t(y)*fp.Footprint.RowPitch);
+        for(LONG x=0;x<cw;++x) {
+            uint8_t* out=&rgba[(size_t(y)*size_t(cw)+size_t(x))*4];
+            out[0]=HalfByte(row[x*4+0]);out[1]=HalfByte(row[x*4+1]);out[2]=HalfByte(row[x*4+2]);out[3]=255;
+        }
+    }
+    const D3D12_RANGE none{0,0};readback->Unmap(0,&none);
+    // The game's own image has no Collection page: it is added on the way to the headset
+    // (CopyCollectionIntoUi). The shot gets the same pixels at the same place, so it shows
+    // what the headset shows. Those are linear and premultiplied; the shot is sRGB.
+    if(collectionInUiShown&&!collectionUiPixels.empty()) {
+        const auto encode=[](uint16_t h){
+            const float l=std::clamp(HalfFloat(h),0.f,1.f);
+            const float e=l<=.0031308f?l*12.92f:1.055f*std::pow(l,1.f/2.4f)-.055f;
+            return uint8_t(std::clamp(e,0.f,1.f)*255.f+.5f);
+        };
+        for(int y=0;y<collectionUiPixelsH;++y) {
+            const LONG oy=collectionUiY+y-y0;if(oy<0||oy>=ch)continue;
+            for(int x=0;x<collectionUiPixelsW;++x) {
+                const LONG ox=collectionUiX+x-x0;if(ox<0||ox>=cw)continue;
+                const uint16_t* p=&collectionUiPixels[(size_t(y)*size_t(collectionUiPixelsW)+size_t(x))*4];
+                const float a=float(HalfByte(p[3]))/255.f;
+                uint8_t* out=&rgba[(size_t(oy)*size_t(cw)+size_t(ox))*4];
+                for(int c=0;c<3;++c)out[c]=uint8_t(std::clamp(float(encode(p[c]))+float(out[c])*(1.f-a),0.f,255.f));
+            }
+        }
+        // and the tab bar laid over the game's (already sRGB)
+        if(w==uint32_t(collection::art::ShotWidth)&&h==uint32_t(collection::art::ShotHeight))
+            for(int y=0;y<collection::art::TabsHeight;++y) {
+                const LONG oy=collection::art::TabsY+y-y0;if(oy<0||oy>=ch)continue;
+                for(int x=0;x<collection::art::TabsWidth;++x) {
+                    const LONG ox=collection::art::TabsX+x-x0;if(ox<0||ox>=cw)continue;
+                    const uint8_t* s=&collection::art::Tabs[(size_t(y)*collection::art::TabsWidth+size_t(x))*4];
+                    std::memcpy(&rgba[(size_t(oy)*size_t(cw)+size_t(ox))*4],s,3);
+                }
+            }
+    }
+    framevr::SaveUiPicture(std::move(rgba),int(cw),int(ch));
+    char line[96];std::snprintf(line,sizeof line,"Frame UI shot: saved %dx%d (crop %d,%d)",int(cw),int(ch),int(x0),int(y0));Say(line);
 }
 void Capture(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
     std::lock_guard lock(mutex);
@@ -7899,7 +10497,8 @@ void Capture(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
     auto* src=reinterpret_cast<ID3D12Resource*>(swap->get_current_back_buffer().handle);
     const auto desc=src->GetDesc();
     if(desc.Width!=width||desc.Height!=height||desc.Format!=format) {
-        Say("Frame OpenXR: window resized; recreating eye swapchains");Shutdown(true);failed=false;return;
+        Say("Frame OpenXR: window resized; recreating eye swapchains");
+        scenedepth::Reset();rq->wait_idle();Shutdown(true);failed=false;rebuildFlush=true;return;
     }
     if(frameGenRebuild.exchange(false)) {   // frame generation turned on, or it failed: a new instance names OFXR Bridge
         Say("Frame generation: restarting the OpenXR session for OFXR Bridge");Shutdown(true);failed=false;return;
@@ -7925,6 +10524,7 @@ void Capture(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
     // loss, not the session's - failed stays off for good, and the scene never came back (only the
     // menu's board, over SteamVR's own background).
     const bool uiCopied=(!shared&&!chatShown)||CopyUi(rq);
+    if(uiShotWanted.exchange(false)) TakeUiShot(rq);   // both grips held: the captured UI to a PNG
     if(!uiCopied&&campfirePointer.load()){
         uiEye.copied=false;
         static ULONGLONG told=0;if(GetTickCount64()-told>2000){told=GetTickCount64();Say("Frame panels: campfire - the menu's copy refused this frame; retried on the next");}
@@ -7959,12 +10559,23 @@ void Capture(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
 void Prepare(reshade::api::command_queue* rq,reshade::api::swapchain* swap,const reshade::api::rect*,const reshade::api::rect*,uint32_t,const reshade::api::rect*) {
     static bool once=false;if(!once){once=true;Say("Frame OpenXR: first game Present callback");}
     std::lock_guard lock(mutex);
-    if(!failed&&!session&&GetTickCount64()>=retryAt&&!Initialize(rq,swap)){
-        Shutdown();retryAt=GetTickCount64()+5000;
-        Say("Frame OpenXR: initialization deferred; retrying in 5 seconds");
+    if(!failed&&!session&&GetTickCount64()>=retryAt) {
+        // After a resize: nothing of the old size may still be in flight on the game's queue while the new
+        // session's device objects, eye images and copies are made (a safe point: the game's frame is not
+        // presented yet, and its targets of the old size are only now being retired).
+        if(rebuildFlush){rebuildFlush=false;rq->wait_idle();Say("Frame OpenXR: the game's queue finished its old-size frames; rebuilding the session");}
+        if(!Initialize(rq,swap)){
+            Shutdown();retryAt=GetTickCount64()+5000;
+            Say("Frame OpenXR: initialization deferred; retrying in 5 seconds");
+        }
     }
     if(gameSwapchain==swap&&session&&running)resolution::Update(static_cast<HWND>(swap->get_hwnd()),!failed,
         recommendedResolution,maximumResolution,{width,height},int(vrsettings::Read().values[settings::RenderResolution]));
+    // A cinematic: the frame is taken here, before ReShade's effects and its overlay are drawn on it (owner
+    // 2026-12-12: ReShade's labels over the film, light fringes at its edges). The film needs none of the
+    // effects (no sky or fog while one plays); AfterEffects then leaves this frame alone.
+    if(gameSwapchain==swap)capturedAtPresent=false;
+    if(cinemaMode&&gameSwapchain==swap&&session&&!failed){capturedAtPresent=true;Capture(rq,swap);}
 }
 void AfterEffects(reshade::api::effect_runtime* rt) {
     // ReShade's 'present' event is BEFORE its effects. Capture at its later
@@ -7972,6 +10583,20 @@ void AfterEffects(reshade::api::effect_runtime* rt) {
     static bool once=false;if(!once){once=true;Say("Frame OpenXR: first effects callback");}
     std::lock_guard lock(mutex);
     gameWindow=static_cast<HWND>(rt->get_hwnd());
+    // At start-up the game takes the focus, as any game does: under D2RLoader 1.4.0 its own start-up window closes after
+    // the game's is up and Windows leaves the focus elsewhere, so the mod's own key and mouse input (SendInput) went to
+    // whatever was in front (owner 2026-12-03: the title screen ignored the laser; Windows' app overview opened at
+    // launch). Asked once a second, on the window's own thread, until the game has had the focus, for a minute at most.
+    {
+        static HWND startWindow=nullptr;static ULONGLONG startAt=0,askAt=0;static bool startDone=false;
+        const ULONGLONG now=GetTickCount64();
+        if(gameWindow!=startWindow){startWindow=gameWindow;startAt=now;askAt=0;startDone=false;}
+        if(!startDone&&gameWindow&&IsWindowVisible(gameWindow)) {
+            if(GetForegroundWindow()==gameWindow)startDone=true;
+            else if(now-startAt>60000){startDone=true;Say("Frame focus: the game window never came to the front in its first minute");}
+            else if(now>=askAt){askAt=now+1000;windowFocus.Request(gameWindow);}
+        }
+    }
     if(gameSwapchain&&rt->get_current_back_buffer().handle==gameSwapchain->get_current_back_buffer().handle) {
         if(capturePair&&pairDrawing&&afr&&afr->enabled&&!panelMode) {
             const unsigned eye=(afr->eye^afr->swap)&1u;
@@ -7982,11 +10607,17 @@ void AfterEffects(reshade::api::effect_runtime* rt) {
                 std::snprintf(line,sizeof line,"Frame capture: %s; pose %.4f %.4f %.4f; FOV %.5f %.5f %.5f %.5f",name,v.pose.position.x,v.pose.position.y,v.pose.position.z,v.fov.angleLeft,v.fov.angleRight,v.fov.angleUp,v.fov.angleDown);Say(line);
             }
         }
-        Capture(rt->get_command_queue(),gameSwapchain);
+        if(capturedAtPresent)capturedAtPresent=false;   // a cinematic's frame, taken before ReShade drew on it (Prepare)
+        else Capture(rt->get_command_queue(),gameSwapchain);
     }
 }
 void DestroySwap(reshade::api::swapchain* swap,bool resize) {
-    std::lock_guard lock(mutex);if(swap==gameSwapchain){Shutdown(resize);failed=false;}
+    std::lock_guard lock(mutex);
+    if(swap!=gameSwapchain)return;
+    // A resize: the game's targets of the old size go over the next frames. The scene-depth copy must not pick
+    // one of them again, and the next session waits for the game's queue (Prepare).
+    if(resize){scenedepth::Reset();rebuildFlush=true;}
+    Shutdown(resize);failed=false;
 }
 } // namespace
 
@@ -8017,8 +10648,22 @@ bool RightPickHeld(){return rightPickHeld.load();}
 // (owner, 2026-11-10). The camera opens the frame itself (vrcam CampfireView), as BeginPair does in play.
 void OpenCampfireFrame(){std::lock_guard lock(mutex);if(session&&running&&!failed&&!panelMode&&!frame)Begin();}
 void SetCampfirePointer(bool on,float metres){campfirePointer.store(on);campfirePointerM.store(metres);if(!on){campfireMenuHit.store(false);campfireBoardFailed.store(false);}}
-void SetCinemaScreen(float distance,float width){const auto screen=cinema::Clamped(distance,width);cinemaDistance.store(screen.distance);cinemaWidth.store(screen.width);}
+void SetCinemaScreen(float distance,float width,bool curved){const auto screen=cinema::Clamped(distance,width);cinemaDistance.store(screen.distance);cinemaWidth.store(screen.width);cinemaCurved.store(curved);}
 void SetCampfireMenu(float width,float distance,float drop){campfireMenuWidth.store(width);campfireMenuDistance.store(distance);campfireMenuDrop.store(drop);}
+void SetStashScale(float scale){stashScale.store(std::clamp(scale,0.5f,4.0f));}
+void SetStashDrop(float drop){stashDrop.store(std::clamp(drop,-1.5f,1.5f));}
+void SetStashDistance(float metres){stashDistance.store(std::clamp(metres,-0.5f,1.5f));}
+void SetStashWorld(bool on){stashWorld.store(on);}
+void SetCollectionInUi(bool on){collectionInUi.store(on);}
+void SetUiShotGrips(bool on){uiShotGrips.store(on,std::memory_order_relaxed);}
+void SetCollectionLog(bool on){collectionLog.store(on,std::memory_order_relaxed);}
+void SetTooltipHole(bool on){tooltipHoleOn.store(on,std::memory_order_relaxed);}
+bool CollectionCoversStash(){
+    return collectionCoversStash.load(std::memory_order_relaxed)&&GetTickCount64()-collectionCoversAt.load(std::memory_order_relaxed)<250;
+}
+// The stash keeps the world behind it (stash_world) like the leather: the game's own
+// black backdrop behind management menus must then be lifted round the stash.
+bool StashMenuWorld(){return !gamestate::DeathMenuOpen()&&stashWorld.load()&&gamestate::StashButtonsShown();}
 void SetCampfireCaption(bool on,const float rect[4],float width,float distance,float rise){
     for(int i=0;i<4;++i)campfireCaptionRect[i].store(rect[i]);
     campfireCaptionWidth.store(width);campfireCaptionDistance.store(distance);campfireCaptionRise.store(rise);campfireCaption.store(on);
@@ -8030,10 +10675,28 @@ bool VrGameplay(uint64_t now) {const auto at=vrGameplayAt.load();return at&&now>
 void PublishSewerPrompt(const sewerprompt::Target& target) {
     std::lock_guard lock(sewerPromptMutex);sewerPrompt=target;
 }
+void PublishNpcTarget(const npcmenu::Npc& target) {
+    std::lock_guard lock(npcTargetMutex);npcTarget=target;
+}
 void ConfigureDeferredWait(bool on) {
     if(deferredWait.exchange(on)!=on)Say(on?"Frame OpenXR: GPU wait deferred until copy allocator reuse":"Frame OpenXR: conservative GPU wait before image release");
 }
+void ConfigureSlowFrameLog(bool on) {
+    if(slowFrameLog.load()==on)return;
+    // The file first, so the first slow frame already goes to it (LoadSettings: never the XR thread).
+    std::string note;const bool file=on&&slowframes::Open(note);
+    if(!note.empty())Say(note.c_str());
+    if(slowFrameLog.exchange(on)!=on)Say(on?(file?"Frame diagnostics: logging frames of 50 ms or more to d2r-slow-frames.log (Log slow frames)"
+                                                 :"Frame diagnostics: logging frames of 50 ms or more (Log slow frames)")
+                                           :"Frame diagnostics: slow frames no longer logged");
+}
 void ConfigureSymmetricProjection(bool on) {symmetricProjection.store(on);}
+void QueuePlayerNotice(const char* text){std::lock_guard lock(pendingNoticeMutex);pendingNotice=text?text:"";}
+std::atomic<bool> steadyPlaces{true};
+void ConfigureSteadyPlaces(bool on) {
+    if(steadyPlaces.exchange(on)!=on)Say(on?"Frame layers: steady places on ([render] steady_places=1)"
+                                           :"Frame layers: steady places off ([render] steady_places=0) - the layers are placed as before (SteamVR may flash as panels come and go)");
+}
 void ConfigureFrameGenerationLateWait(bool on) {
     if(lateWaitWanted.exchange(on)!=on)Say(on?"Frame generation: late wait wanted ([render] frame_generation_late_wait=1); used while OFXR Bridge makes frames on SteamVR"
                                              :"Frame generation: late wait not wanted ([render] frame_generation_late_wait=0)");
@@ -8119,6 +10782,7 @@ void BeginEye(int eye) {
         RenderTargetCompatible(format,UnormView(turnFormat))&&TypelessFamily(turnFormat)!=DXGI_FORMAT_UNKNOWN);
     hud::NativeGameplay(nativehud::Gameplay(Active(),inWorld&&inWorld(),wantsPanel&&wantsPanel(),spatialMode));
     lightbounds::SetActive(Active()&&inWorld&&inWorld());
+    groundstencil::SetActive(Active()&&inWorld&&inWorld());
     d2rcam::SetStereoUiEye(Active()?(eye&1):-1);
     d2rcam::TraceStereoLabels(capturePair?eye:-1);
     if(!Active()){foveation::EndWorld();return;}
@@ -8225,9 +10889,25 @@ void EndPair() {
     hud::EndNativeEye();
     hud::TakeInterface(false);
     lightbounds::SetActive(false);
+    groundstencil::SetActive(false);
     foveation::EndWorld();
     d2rcam::SetStereoUiEye(-1);
     std::lock_guard lock(mutex);pairDrawing=false;const bool turn=turnFrame;turnFrame=false;replayPair=false;if(!frame||!session)return;
+    // Held until the character is in the world and Calibrate body, which every character load opens, is done with:
+    // on the title screen it came and went before the headset was on, and the loading screen covered it (owner
+    // 2026-12-03: "move it to after the vr body calibration menu that shows up at first character start"). A second
+    // of that, so it does not come up under the calibration's own close.
+    {
+        static ULONGLONG readySince=0;
+        const bool ready=calibrationPrompted&&!bodyCalibration.Active()&&!calibrationRelease.blocked&&inWorld&&inWorld()&&
+                         gamestate::LocalPlayer()!=0&&!gamestate::MenuOpen()&&!settingsModel.open&&!panelMode;
+        const ULONGLONG nowMs=GetTickCount64();
+        if(!ready)readySince=0;else if(!readySince)readySince=nowMs;
+        if(readySince&&nowMs-readySince>=1000) {
+            std::string queued;{std::lock_guard notices(pendingNoticeMutex);queued.swap(pendingNotice);}
+            if(!queued.empty())TellPlayer(queued);
+        }
+    }
     // A late wait still owed (no eye was copied, so nothing took an image): the frame is begun to be ended,
     // each xrEndFrame with its own xrWaitFrame and xrBeginFrame.
     if(waitOwed&&!SettleFrame())return;
@@ -8275,6 +10955,7 @@ void EndPair() {
     XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
     std::array<XrCompositionLayerProjectionView,2> pv{{{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}}};
     XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    XrCompositionLayerCylinderKHR cylinder{XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
     const XrCompositionLayerBaseHeader* layer=nullptr;
     const auto drawn=[&](int i){return eyes[i].copied||(turn&&lastEyes[i].ok);};
     if(render&&valid&&!panelMode&&drawn(0)&&drawn(1)&&(eyes[0].copied||eyes[1].copied)) {
@@ -8291,17 +10972,30 @@ void EndPair() {
         const auto flat=FlatPanel();   // the menu's whole frame, or the cinema screen's movie band
         quad.space=space;quad.eyeVisibility=XR_EYE_VISIBILITY_BOTH;quad.pose=menuPose;quad.size={flat.size.width,flat.size.height};
         quad.subImage.swapchain=eyes[0].chain;quad.subImage.imageRect=flat.rect;layer=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quad);
+        // The cinema screen curved round you (cinema_screen.h Curved): the same picture on a cylinder layer.
+        if(CinemaCurved())
+            if(const auto curve=cinema::Curved({flat.size.width,flat.size.height},cinemaDistance.load());curve.radius>0) {
+                cylinder.space=space;cylinder.eyeVisibility=XR_EYE_VISIBILITY_BOTH;cylinder.pose=cinemaCenter;
+                cylinder.radius=curve.radius;cylinder.centralAngle=curve.angle;cylinder.aspectRatio=curve.aspect;
+                cylinder.subImage=quad.subImage;layer=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&cylinder);
+            }
     }
     XrFrameEndInfo ei{XR_TYPE_FRAME_END_INFO};ei.displayTime=frameDisplayTime;ei.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
     std::array<const XrCompositionLayerBaseHeader*,32> layers{};uint32_t count=0;
     // The shared panels' pictures uploaded this frame, all in one copy (panelatlas).
     if(sharedDirty) {
         const bool flushed=FlushShared();
-        for(auto* p:{&settingsAtlasPending,&bloodAtlasPending,&strainAtlasPending,&bowLaserAtlasPending,&noticeAtlasPending,&arcaneAtlasPending,&glyphAtlasPending,&chatAtlasPending})if(*p) {
+        for(auto* p:{&interactionAtlasPending,&companionAtlasPending,&allyAtlasPending})if(*p) {
             *p=false;
-            if(p==&chatAtlasPending)chatImageReady=flushed;else if(p==&settingsAtlasPending)settingsImageReady=flushed;else if(p==&bloodAtlasPending)bloodImageReady=flushed;
+            if(!flushed){if(p==&interactionAtlasPending)interactionPaintValid=false;else if(p==&companionAtlasPending)companionPaintValid=false;else allyPaintValid=false;}
+        }
+        for(auto* p:{&settingsAtlasPending,&bloodAtlasPending,&strainAtlasPending,&bowLaserAtlasPending,&noticeAtlasPending,&arcaneAtlasPending,&glyphAtlasPending,&chatAtlasPending,&collectionAtlasPending,&identifyAtlasPending})if(*p) {
+            *p=false;
+            if(p==&identifyAtlasPending){identifyImageReady=flushed;if(!flushed)identifyArt=identifyTried=0;}
+            else if(p==&chatAtlasPending)chatImageReady=flushed;else if(p==&settingsAtlasPending)settingsImageReady=flushed;else if(p==&bloodAtlasPending)bloodImageReady=flushed;
             else if(p==&strainAtlasPending)strainImageReady=flushed;else if(p==&bowLaserAtlasPending)bowLaserImageReady=flushed;
-            else if(p==&arcaneAtlasPending)arcaneImageReady=flushed;else if(p==&glyphAtlasPending)glyphImageReady=flushed;else noticeImageReady=flushed;
+            else if(p==&arcaneAtlasPending)arcaneImageReady=flushed;else if(p==&glyphAtlasPending)glyphImageReady=flushed;
+            else if(p==&collectionAtlasPending)collectionImageReady=flushed;else noticeImageReady=flushed;
         }
     }
     // The native menus closed short of swapchains: their surface goes back for the map.
@@ -8309,22 +11003,12 @@ void EndPair() {
         pDestroySwapchain(uiEye.chain);uiEye={};releaseUiChain=false;
         Say("Frame panels: the native menus' surface given back while closed (no swapchain to spare)");
     }
-    if(interactionAtlasPending) {
-        XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-        Check(pReleaseSwapchainImage(interactionChain,&release),"release interaction atlas");interactionAtlasPending=false;
-    }
-    if(companionAtlasPending) {
-        XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-        companionPaintValid=Check(pReleaseSwapchainImage(companionChain,&release),"release companion atlas")&&companionPaintValid;companionAtlasPending=false;
-    }
-    if(allyAtlasPending) {
-        XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-        allyPaintValid=Check(pReleaseSwapchainImage(allyChain,&release),"release ally atlas")&&allyPaintValid;allyAtlasPending=false;
-    }
     // Tabbed, trade and waypoint menus use the same black background in both eyes.
     // Submit just their shared opaque quad: no different cached world per eye.
     // [interactions] leather_world=0: the leather against the same black (a test fallback).
-    const bool blackMenu=((opaqueMenuMode&&workspacePlaced)||(leatherMode&&!leatherShown.load()&&leatherHolder.Placed()))&&
+    // stash_world: the stash keeps the world behind it like the leather, so its black
+    // backdrop must not be dropped here either.
+    const bool blackMenu=((opaqueMenuMode&&!StashMenuWorld()&&workspacePlaced)||(leatherMode&&!leatherShown.load()&&leatherHolder.Placed()))&&
         uiEye.copied&&uiCrop[2]>0&&!settingsModel.open&&!bodyCalibration.Active();
     if(layer&&!blackMenu)layers[count++]=layer;
     const uint32_t capacity=std::min(uint32_t(layers.size()),layerLimit);
@@ -8346,15 +11030,15 @@ void EndPair() {
         q.subImage.swapchain=chain;q.subImage.imageRect=rect;
         layers[count++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);
     };
-    const bool interactionVisible=layer&&!panelMode&&interactionInput.active&&interactionChain;
+    const bool interactionVisible=layer&&!panelMode&&interactionInput.active&&sharedChain;
     if(interactionVisible&&interactionOutput.wheel&&interactionPaintValid&&interactionPaintContext==interaction::Context(
         interactionInput.snapshot,interactionOutput,interaction::Fresh(interactionInput.snapshot,interactionInput.session,interactionInput.at),controllerLabels))
         {
         if(chatShown&&chatModel.tab){
             constexpr int top=680;const float frac=float(768-top)/768.f;auto footer=MotionPose(palettePose);
             footer.p=footer.p+math::Rotate(footer.q,{0,-paletteHeight*(1-frac)*.5f,0});
-            motionQuad(palette,XrPose(footer),paletteWidth,paletteHeight*frac,{{0,top},{768,768-top}},interactionChain);
-        }else motionQuad(palette,palettePose,paletteWidth,paletteHeight,{{0,0},{768,768}},interactionChain);
+            motionQuad(palette,XrPose(footer),paletteWidth,paletteHeight*frac,At(panelatlas::Interaction,{{0,top},{768,768-top}}),sharedChain);
+        }else motionQuad(palette,palettePose,paletteWidth,paletteHeight,At(panelatlas::Interaction,{{0,0},{768,768}}),sharedChain);
     }
     XrCompositionLayerQuad menuMap{XR_TYPE_COMPOSITION_LAYER_QUAD};
     wristMapShown=menuMapShown=false;
@@ -8375,12 +11059,12 @@ void EndPair() {
     XrCompositionLayerQuad companionRow{XR_TYPE_COMPOSITION_LAYER_QUAD},allyWrist{XR_TYPE_COMPOSITION_LAYER_QUAD};
     std::array<XrCompositionLayerQuad,allyhealth::Capacity> allyOverhead{};
     const int allyMode=int(vrsettings::Read().values[settings::AllyHealthBars]);
-    const bool alliesReady=allyChain&&allyPaintValid&&allyCurrent.Current(interactionInput.session,GetTickCount64())&&allyCurrent.SameImage(allyPainted);
+    const bool alliesReady=sharedChain&&allyPaintValid&&allyCurrent.Current(interactionInput.session,GetTickCount64())&&allyCurrent.SameImage(allyPainted);
     if(interactionVisible) {
         for(int h=0;h<2;++h)if(!potionModels.Ready()&&interactionOutput.Holding(h)) {
             auto pose=motionInput.hand[h];pose.q=potions::HeldRotation(pose.q);
             pose.p=pose.p+math::Rotate(pose.q,{0,.055f,0});
-            motionQuad(bottle[h],XrPose(pose),.075f,.15f,{{768+128*h,512},{128,256}},interactionChain);
+            motionQuad(bottle[h],XrPose(pose),.075f,.15f,At(panelatlas::Interaction,{{768+128*h,512},{128,256}}),sharedChain);
         }
         const bool lookingDown=math::Rotate(Q(head.orientation),{0,0,-1}).y<-.60f;
         if(lookingDown||interactionOutput.nearBelt>=0)for(int i=0;i<4;++i) {
@@ -8389,8 +11073,8 @@ void EndPair() {
                 // Only the small count/type label is a billboard. The actual
                 // bottle stays torso-oriented, with proper per-eye geometry.
                 pose.p.y-=.125f;
-                motionQuad(beltQuads[i],interactionPose(pose),.08f,.0506f,{{i*128,943},{128,81}},interactionChain);
-            } else motionQuad(beltQuads[i],interactionPose(pose),.065f,.13f,{{i*128,768},{128,256}},interactionChain);
+                motionQuad(beltQuads[i],interactionPose(pose),.08f,.0506f,At(panelatlas::Interaction,{{i*128,943},{128,81}}),sharedChain);
+            } else motionQuad(beltQuads[i],interactionPose(pose),.065f,.13f,At(panelatlas::Interaction,{{i*128,768},{128,256}}),sharedChain);
         }
         if((interactionOutput.vitals||interactionOutput.critical)&&!interactionOutput.wheel) {
             const bool palm=interactionOutput.palm;
@@ -8399,7 +11083,7 @@ void EndPair() {
             // the alert without the wrist raised: low in view on the wrist hand's side
             if(interactionOutput.critical&&!interactionOutput.vitals){pose.p=V(head.position)+math::Rotate(Q(head.orientation),{interactionInput.RightHand(interactionInput.wristHand)?.20f:-.20f,-.22f,-.55f});pose.q=Q(head.orientation);}
             motionQuad(wrist,XrPose(pose),palm?interaction::PalmWidth:interaction::WristWidth,
-                palm?interaction::PalmHeight:interaction::WristHeight,{{512,768},{512,256}},interactionChain);
+                palm?interaction::PalmHeight:interaction::WristHeight,At(panelatlas::Interaction,{{512,768},{512,256}}),sharedChain);
         }
         // The area label and compass remain usable during a missing map capture.
         // Never submit a label painted for another session or a previous area.
@@ -8411,7 +11095,7 @@ void EndPair() {
             const bool palm=interactionOutput.navigationPalm;
             const bool withVitals=interactionOutput.vitals&&interactionOutput.palm==palm;
             const bool companionsReady=vrsettings::Read().values[settings::CompanionCounts]>.5f&&companionPaintValid&&
-                companionChain&&count+navigationLayers+uint32_t(locationReady)+1<=contentLimit&&
+                sharedChain&&count+navigationLayers+uint32_t(locationReady)+1<=contentLimit&&
                 interaction::CompanionImageCurrent(companionPaintContext,interactionInput.snapshot);
             const int companionRows=companionsReady?wriststatus::Rows(interactionInput.snapshot.companions,interactionInput.snapshot.effects):0;
             const bool showAllyWrist=alliesReady&&(allyMode&1)&&allyCurrent.count;
@@ -8434,20 +11118,20 @@ void EndPair() {
                 At(panelatlas::Compass,{{0,compass::StripHeight},{compass::MarkerWidth,compass::MarkerHeight}}),compassChain);
             if(locationReady)motionQuad(navigationInfo,interactionPose(interaction::NavigationInfoPanel(
                 interactionInput.Wrist(),interactionInput.head,palm,withVitals,footer)),interaction::NavigationInfoWidth,interaction::NavigationInfoHeight,
-                {{navigation::AtlasX,navigation::AtlasY},{navigation::Width,navigation::Height}},interactionChain);
+                At(panelatlas::Interaction,{{navigation::AtlasX,navigation::AtlasY},{navigation::Width,navigation::Height}}),sharedChain);
 
             if(companionRows){
                 auto row=interaction::NavigationCompanionsPanel(interactionInput.Wrist(),interactionInput.head,palm,withVitals,companionRows);
                 if(withVitals)row.p=row.p+math::Rotate(row.q,{0,allySpace,0});
                 motionQuad(companionRow,interactionPose(row),interaction::WristMapSize,interaction::CompanionHeight(companionRows),
-                    {{0,0},{companions::Width,wriststatus::UsedHeight(interactionInput.snapshot.companions,interactionInput.snapshot.effects)}},companionChain);
+                    At(panelatlas::Companions,{{0,0},{companions::Width,wriststatus::UsedHeight(interactionInput.snapshot.companions,interactionInput.snapshot.effects)}}),sharedChain);
             }
             if(alliesReady&&(allyMode&1)&&allyCurrent.count) {
                 auto at=interaction::NavigationMapPanel(interactionInput.Wrist(),interactionInput.head,palm,withVitals,footer);
                 constexpr float width=allyhealth::WristWidth;
                 const float height=allyhealth::WristHeight(allyCurrent.count);
                 at.p=at.p+math::Rotate(at.q,allyhealth::WristOffset(interaction::WristMapSize,companionSpace,allyCurrent.count));
-                motionQuad(allyWrist,interactionPose(at),width,height,{{0,0},{allyhealth::Width,int(allyCurrent.count)*allyhealth::RowHeight}},allyChain);
+                motionQuad(allyWrist,interactionPose(at),width,height,At(panelatlas::Allies,{{0,0},{allyhealth::Width,int(allyCurrent.count)*allyhealth::RowHeight}}),sharedChain);
             }
 
         }
@@ -8457,23 +11141,23 @@ void EndPair() {
     const XrCompositionLayerBaseHeader* floatMapAnchor=count?layers[count-1]:nullptr;
     const bool weaponSkillIndicators=vrsettings::Read().values[settings::WeaponSkillIndicators]>.5f;
     if(weaponSkillIndicators&&gameplayVisible&&!interactionOutput.wheel&&interactionOutput.bottle<0&&
-       interactionPaintValid&&interactionPaintContext.cue==interactionOutput.cue&&interactionChain) {
+       interactionPaintValid&&interactionPaintContext.cue==interactionOutput.cue&&sharedChain) {
         const auto& cue=interactionOutput.cue;
         const int side=0;
         const auto hand=motionInput.hand[side];
         const auto at=hand.p+math::Rotate(hand.q,{0,-.10f,.08f});
         const auto pose=XrPose({at,Q(head.orientation)});
-        if(cue.expanded)motionQuad(activeSkill,pose,.24f,.18f,{{768,0},{256,192}},interactionChain);
-        else motionQuad(activeSkill,pose,.075f,.075f,{{768,0},{96,96}},interactionChain);
+        if(cue.expanded)motionQuad(activeSkill,pose,.24f,.18f,At(panelatlas::Interaction,{{768,0},{256,192}}),sharedChain);
+        else motionQuad(activeSkill,pose,.075f,.075f,At(panelatlas::Interaction,{{768,0},{96,96}}),sharedChain);
     }
     if(weaponSkillIndicators&&gameplayVisible&&!interactionOutput.wheel&&interactionOutput.bottle<0&&
-       interactionPaintValid&&interactionPaintContext.leftCue==interactionOutput.leftCue&&interactionChain) {
+       interactionPaintValid&&interactionPaintContext.leftCue==interactionOutput.leftCue&&sharedChain) {
         const auto& cue=interactionOutput.leftCue;
         if(cue.known&&cue.id>=0){
             const auto hand=motionInput.hand[1];const auto at=hand.p+math::Rotate(hand.q,{0,-.10f,.08f});
             const auto pose=XrPose({at,Q(head.orientation)});
-            if(cue.expanded)motionQuad(leftActiveSkill,pose,.24f,.18f,{{768,200},{256,192}},interactionChain);
-            else motionQuad(leftActiveSkill,pose,.075f,.075f,{{768,200},{96,96}},interactionChain);
+            if(cue.expanded)motionQuad(leftActiveSkill,pose,.24f,.18f,At(panelatlas::Interaction,{{768,200},{256,192}}),sharedChain);
+            else motionQuad(leftActiveSkill,pose,.075f,.075f,At(panelatlas::Interaction,{{768,200},{96,96}}),sharedChain);
         }
     }
     XrCompositionLayerQuad sewerHint{XR_TYPE_COMPOSITION_LAYER_QUAD};
@@ -8588,7 +11272,7 @@ void EndPair() {
             pose.position={p.x,p.y,p.z};height=foot.height;shown.extent.height=foot.rect.h;
         }
         motionQuad(book,pose,size.width,height,shown,uiEye.chain);
-        book.layerFlags=opaqueMenuMode?0:XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        book.layerFlags=(opaqueMenuMode&&!StashMenuWorld())?0:XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
     }
     // The campfire's caption (SetCampfireCaption): the picked hero's class and words, which the game writes in
     // its menu band above the board's strip, on a board of its own over the heroes - from the same copied picture.
@@ -8607,7 +11291,29 @@ void EndPair() {
             caption.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
         }
     }
+    std::array<XrCompositionLayerQuad,menualerts::Count> tabAlertQuads{};
+    if(book.subImage.swapchain&&menuAlertReady&&staticChain&&!journalMode){
+        const auto alerts=gamestate::MenuAlerts();const auto size=UiSurfaceSize();
+        const auto at=UiSurfacePose();const auto q=Q(at.orientation);const float unit=size.width/3840.f;
+        for(int i=0;i<menualerts::Count;++i){const auto m=alerts.marks[i];if(m.size<=0)continue;
+            const auto p=V(at.position)+math::Rotate(q,{(m.x-1920)*unit,size.height*.5f-m.y*unit,.0002f});
+            auto& quad=tabAlertQuads[i];quad.type=XR_TYPE_COMPOSITION_LAYER_QUAD;
+            motionQuad(quad,XrPose({p,q}),m.size*unit,m.size*unit,Rect(panelatlas::MenuAlert),staticChain);
+            quad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        }
+    }
     // The Advanced Stats button, a hair in front of the menu below its hint row (MenuPointer).
+    std::array<XrCompositionLayerQuad,2> statsPageQuads{};
+    if(book.subImage.swapchain&&statsPagesShown&&staticChain){
+        const auto size=UiSurfaceSize();const auto at=UiSurfacePose();const auto q=Q(at.orientation);
+        for(int i=0;i<2;++i){
+            const auto spot=statsbutton::PagePlace(size.width,size.height,i);
+            const auto p=V(at.position)+math::Rotate(q,{spot.x,spot.y,.001f});
+            auto& quad=statsPageQuads[i];quad.type=XR_TYPE_COMPOSITION_LAYER_QUAD;
+            motionQuad(quad,XrPose({p,q}),spot.size,spot.size,Rect(panelatlas::StatsPage(i)),staticChain);
+            quad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        }
+    }
     XrCompositionLayerQuad statsQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
     if(book.subImage.swapchain&&statsShown&&staticChain) {
         const auto size=UiSurfaceSize();const auto spot=statsbutton::Place(size.width,size.height);
@@ -8621,8 +11327,8 @@ void EndPair() {
     if(book.subImage.swapchain&&leatherMode&&leatherHudVitals) {
         const auto hud=leather::HudPlaces(leatherMenuWidth.load(),UiHand(leather::Hand,handrole::System::LeatherMenu)==0);
         const auto at=UiSurfacePose();const auto q=Q(at.orientation);
-        if(interactionPaintValid&&interactionChain)
-            motionQuad(hudVitals,XrPose({V(at.position)+math::Rotate(q,hud.vitals),q}),hud.vitalsWidth,hud.vitalsHeight,{{512,768},{512,256}},interactionChain);
+        if(interactionPaintValid&&sharedChain)
+            motionQuad(hudVitals,XrPose({V(at.position)+math::Rotate(q,hud.vitals),q}),hud.vitalsWidth,hud.vitalsHeight,At(panelatlas::Interaction,{{512,768},{512,256}}),sharedChain);
     }
     // Reset Skills & Stats, a hair in front of the Character page's lower right (MenuPointer).
     XrCompositionLayerQuad respecQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
@@ -8635,13 +11341,16 @@ void EndPair() {
         motionQuad(respecQuad,XrPose({p,q}),spot.width,spot.height,Rect(panelatlas::Respec(picture)),staticChain);
         respecQuad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;   // premultiplied (SetupStatic)
     }
-    XrCompositionLayerQuad stashQuads[2]={{XR_TYPE_COMPOSITION_LAYER_QUAD},{XR_TYPE_COMPOSITION_LAYER_QUAD}};
+    XrCompositionLayerQuad stashQuads[stashbuttons::ButtonCount]={};
+    for(auto& quad:stashQuads)quad.type=XR_TYPE_COMPOSITION_LAYER_QUAD;
     if(book.subImage.swapchain&&stashShown&&staticChain) {
         const auto size=UiSurfaceSize();const auto at=UiSurfacePose();const auto q=Q(at.orientation);
-        for(int i=0;i<2;++i) {
+        for(int i=0;i<stashbuttons::TabButtonCount;++i) {
             const auto spot=stashbuttons::Place(size.width,size.height,i);
             const auto p=V(at.position)+math::Rotate(q,{spot.x,spot.y,.004f});
-            motionQuad(stashQuads[i],XrPose({p,q}),spot.width,spot.height,Rect(panelatlas::Stash(i*2+(stashHover==i))),staticChain);
+            // The Collection button stays lit while its panel is open.
+            const bool lit=stashHover==i||(i==2&&collection::TabWanted());
+            motionQuad(stashQuads[i],XrPose({p,q}),spot.width,spot.height,Rect(panelatlas::Stash(i*2+lit)),staticChain);
             stashQuads[i].layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
         }
     }
@@ -8656,20 +11365,108 @@ void EndPair() {
         const auto board=KeyboardBoard(at,size);
         const bool capitals=keyboardTypist.Shifted();
         const XrPosef boardPose{{board.orientation.x,board.orientation.y,board.orientation.z,board.orientation.w},{board.position.x,board.position.y,board.position.z}};
-        motionQuad(keyboardQuad,boardPose,board.width,board.height,Rect(panelatlas::KeyboardPicture(keyboardText,capitals,false)),staticChain);
+        motionQuad(keyboardQuad,boardPose,board.width,board.height,Rect(keyboardGold?panelatlas::Digits:panelatlas::KeyboardPicture(keyboardText,capitals,false)),staticChain);
         keyboardQuad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;   // premultiplied (SetupStatic)
         if(keyboardLit>=0&&keyboardQuad.subImage.swapchain) {
             const auto key=keyboard::KeySpot(KeyboardLayout(),board,keyboardLit);const auto r=keyboard::KeyTexelRect(KeyboardLayout(),keyboardLit);
-            const auto lit=panelatlas::KeyboardPicture(keyboardText,capitals,true);
+            const auto lit=keyboardGold?panelatlas::DigitsLit:panelatlas::KeyboardPicture(keyboardText,capitals,true);
             motionQuad(keyboardLitQuad,XrPose({board.position+math::Rotate(board.orientation,{key.x,key.y,.002f}),board.orientation}),key.width,key.height,
                 {{lit.x+r.x,lit.y+r.y},{r.w,r.h}},staticChain);
             keyboardLitQuad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
         }
     }
+    // The Collection panel: open with the stash's Collection tab; painted again
+    // when its tab, page, size, an icon or the pointed slot changed, its picture
+    // taken into the atlas. Opening places it, then the grip can move it.
+    // The page belongs to the stash alone: with the stash gone (closed, CloseAll / UnloadAll, F7
+    // or the console anywhere else) the flag goes, so no other menu takes the page, its withheld
+    // clicks or its laser (bearstonem's review of #608, point 2).
+    if(collection::TabWanted()&&!gamestate::StashButtonsShown()){collection::TabSetWanted(false);Say("Frame collection: no stash up - the page put away");}
+    collectionOpen=collection::TabWanted();
+    collectionView=collection::TabView();
+    if(collectionOpen!=collectionWasOpen){
+        Say(collectionOpen?"Frame collection: the panel is asked for":"Frame collection: the panel is put away");
+    }
+    if(collectionOpen){
+        if(!collectionWasOpen){collectionOffset={};collectionPointer.Reset(UiFloat(trigger,0)>.2f);collectionHover={};}
+        // Inside the stash window (a VR session with the stash up): the page sits on
+        // the stash panel itself, at its own place and size, so it reads as the
+        // stash's own page - the sixth tab. Otherwise it floats in front of the head.
+        collectionDocked=layer&&spatialMode&&SurfacePlaced();
+        if(collectionDocked){
+            // On the stash panel, at the page's own measured place (over the grid).
+            const auto at=UiSurfacePose();const auto size=UiSurfaceSize();const auto q=Q(at.orientation);
+            const float uc=(CollectionPageLeft+CollectionPageRight)*.5f,vc=(CollectionPageTop+CollectionPageBottom)*.5f;
+            const float uw=CollectionPageRight-CollectionPageLeft,uh=CollectionPageBottom-CollectionPageTop;
+            // Half a millimetre in front: at nought the page and the stash z-fight (the
+            // lower tab flickers through); half a millimetre removes it invisibly.
+            const auto offset=math::Rotate(q,{(uc-.5f)*size.width,(.5f-vc)*size.height,.0005f});
+            collectionPose=XrPose({V(at.position)+offset,q});
+            collectionShownWidth=uw*size.width;collectionShownHeight=uh*size.height;
+        } else {
+            const auto q=math::Yaw(math::Heading(Q(head.orientation)));
+            if(!collectionWasOpen)collectionBase={V(head.position)+math::Rotate(q,{0,-.06f,-1.05f}),q};
+            collectionPose=Placed(collectionBase,collectionOffset);
+            collectionShownWidth=collectionWidth;collectionShownHeight=collectionHeight;
+        }
+        if(collectionOpen&&!collectionWasOpen) {
+            char b[200];std::snprintf(b,sizeof b,"Frame collection: docked=%d pose=(%.2f,%.2f,%.2f) size=%.2fx%.2f spatial=%d",
+                int(collectionDocked),collectionPose.position.x,collectionPose.position.y,collectionPose.position.z,
+                collectionShownWidth,collectionShownHeight,int(spatialMode));
+            Say(b);
+        }
+        // The panel is an XR quad: with no layer (flat, no headset) it cannot be
+        // shown, so it is neither painted nor uploaded. That work, run every frame
+        // while the panel was "open" in flat, was what made the flat game stutter.
+        if(layer){RequestCollectionPaint();TakeCollectionPicture();}
+    }
+    collectionWasOpen=collectionOpen;
     XrCompositionLayerQuad settingsPanel{XR_TYPE_COMPOSITION_LAYER_QUAD};
     if(layer&&(settingsModel.open||bodyCalibration.Active())&&settingsImageReady){
         // The help card is inside the panel: its region is the panel, Width wide.
         motionQuad(settingsPanel,settingsPose,settingsWidth,settingsHeight,Rect(panelatlas::Settings),sharedChain);
+    }
+    // The Collection panel: the stash's own page (collection_draw.h), opened from
+    // the stash and shown where the stash panel is.
+    XrCompositionLayerQuad collectionPanel{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    // Variant B: once the page is in the game's own UI image (CopyCollectionIntoUi), no quad of its own.
+    // Docked with [collection] in_ui on, the quad never stands in while the page is on its way into
+    // the UI image: for the first frames after the tab was chosen it showed over the stash (owner
+    // 2026-11-20: a quarter-second flash on choosing the tab).
+    const bool collectionOnScreen=layer&&collectionOpen&&collectionImageReady&&!(collectionDocked&&(collectionInUiShown||collectionInUi.load()));
+    static bool collectionWasOnScreen=false;
+    if(collectionOnScreen!=collectionWasOnScreen){
+        Say(collectionOnScreen?"Frame collection: the panel is on screen (its quad is submitted)":"Frame collection: the panel is off screen");
+        collectionWasOnScreen=collectionOnScreen;
+    }
+    if(collectionOnScreen){
+        motionQuad(collectionPanel,collectionPose,collectionShownWidth,collectionShownHeight,
+            At(panelatlas::Collection,{{0,0},{int(collection::panel::CanvasWidth),int(collection::panel::CanvasHeight)}}),sharedChain);
+    }
+    // (No held-item patch: the game's cursor is withheld over the whole page, so the dragged
+    // item is drawn just OUTSIDE the page, where the cursor stopped - never under it.)
+    // The active-tab mark on the mod's own sixth tab while the Collection page is
+    // open: the game marks whichever of its own tabs is chosen, and the mod cannot
+    // set that, so it draws the same frame and blue diamond itself (stash_tab_highlight.h).
+    XrCompositionLayerQuad collectionTabMark{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    // (Not while the page is in the UI image: the tab bar itself is laid over there, with the
+    // game's own active-tab art on Collection - CopyCollectionIntoUi.)
+    if(collectionOpen&&collectionDocked&&!collectionInUiShown&&!collectionInUi.load()&&collectionTabShown&&stashTabHighlightReady&&staticChain&&book.subImage.swapchain) {
+        const auto at=UiSurfacePose();const auto q=Q(at.orientation);const auto size=UiSurfaceSize();
+        const auto spot=collectiontab::MarkPlace(size.width,size.height);
+        const auto p=V(at.position)+math::Rotate(q,{spot.x,spot.y,.0015f});
+        motionQuad(collectionTabMark,XrPose({p,q}),spot.w*0.94f,spot.h*0.94f,
+            Rect(panelatlas::TabHighlight),staticChain);
+        collectionTabMark.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        static bool markTold=false;
+        if(!markTold&&collectionTabMark.subImage.swapchain){markTold=true;
+            char b[160];std::snprintf(b,sizeof b,"Frame collection: the tab mark is drawn at %.2f,%.2f %.3fx%.3f m",spot.x,spot.y,spot.w,spot.h);Say(b);}
+    } else if(collectionOpen&&collectionDocked&&!collectionInUiShown&&!collectionInUi.load()) {
+        static ULONGLONG at=0;const auto now=GetTickCount64();
+        if(collectionLog.load()&&now>=at){at=now+2000;char b[176];
+            std::snprintf(b,sizeof b,"Frame collection: no tab mark - shown=%d ready=%d static=%d book=%d",
+                int(collectionTabShown),int(stashTabHighlightReady),int(staticChain!=XR_NULL_HANDLE),int(book.subImage.swapchain!=XR_NULL_HANDLE));
+            Say(b);}
     }
     // Glyph casting's trail, in the plane it was drawn in, the stroke's start in the middle (glyph_trail.h).
     XrCompositionLayerQuad glyphQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
@@ -8680,12 +11477,15 @@ void EndPair() {
         motionQuad(glyphQuad,pose,glyphtrail::Side,glyphtrail::Side,Rect(panelatlas::Glyph),sharedChain);
     }
     XrCompositionLayerQuad laser{XR_TYPE_COMPOSITION_LAYER_QUAD},dot{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    if(layer&&(chatShown||settingsModel.open||panelMode||spatialMode||(interactionVisible&&interactionOutput.wheel))&&pointerChain&&pointerVisible&&
+    if(layer&&(chatShown||settingsModel.open||panelMode||spatialMode||(interactionVisible&&interactionOutput.wheel)||collectionOpen)&&pointerChain&&pointerVisible&&
        (settingsModel.open||!campfirePointer.load()||pointerHit||keyboardPointer)) {   // the campfire: off the board the ember beam points at the heroes
         // The pointer needs the same finite-pose checks and normalization as
         // every other optional layer: one bad laser must not hide the menu.
         motionQuad(laser,beamPose,.003f,beamLength,At(panelatlas::Pointer,{{0,0},{64,32}}),pointerChain);
-        if(pointerHit||keyboardPointer)motionQuad(dot,dotPose,.018f,.018f,At(panelatlas::Pointer,{{0,32},{64,64}}),pointerChain);
+        // Identify waits for its target: the game's identify cursor in place of the dot, its hot spot on the point.
+        if(pointerHit&&!keyboardPointer&&identifyShown&&identifyImageReady&&sharedChain)
+            motionQuad(dot,dotPose,identifycursor::QuadMetres,identifycursor::QuadMetres,Rect(panelatlas::Cursor),sharedChain);
+        else if(pointerHit||keyboardPointer)motionQuad(dot,dotPose,.018f,.018f,At(panelatlas::Pointer,{{0,32},{64,64}}),pointerChain);
     }
     // Head-locked blood: VIEW space, with a bounded angular size so large render
     // frusta cannot push the rim out of sight. It goes directly above
@@ -8701,18 +11501,21 @@ void EndPair() {
             allyOverhead[i]={XR_TYPE_COMPOSITION_LAYER_QUAD};
             const float width=allyhealth::OverheadWidth(at,V(head.position));
             motionQuad(allyOverhead[i],XrPose({at,Q(head.orientation)}),width,width*allyhealth::RowHeight/allyhealth::Width,
-                {{0,int(i)*allyhealth::RowHeight},{allyhealth::Width,allyhealth::RowHeight}},allyChain);
+                At(panelatlas::Allies,{{0,int(i)*allyhealth::RowHeight},{allyhealth::Width,allyhealth::RowHeight}}),sharedChain);
         }
     }
+    // Visor effects must yield the large atlas slot to interactive menus.
+    // Blood is inserted before the wheel; both fit only the single D slot,
+    // so submitting both made the open wheel disappear at low health.
     XrCompositionLayerQuad bloodQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    if(bloodImageReady&&bloodShown&&bloodOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&
+    if(inWorld&&inWorld()&&gamestate::LocalPlayer()&&!campfirePointer.load()&&bloodImageReady&&!deathMenuMode&&bloodShown&&bloodOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
        !bodyCalibration.Active()&&headSpace&&count<contentLimit) {
         const auto extent=blood::VisorExtent(
             {views[0].fov.angleLeft,views[0].fov.angleRight,views[0].fov.angleDown,views[0].fov.angleUp},
             {views[1].fov.angleLeft,views[1].fov.angleRight,views[1].fov.angleDown,views[1].fov.angleUp});
         const float width=extent.width,height=extent.height;
         if(std::isfinite(width)&&std::isfinite(height)&&width>0&&height>0) {
-            bloodQuad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT|XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
+            bloodQuad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT; // already premultiplied by the painter
             bloodQuad.space=headSpace;bloodQuad.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
             bloodQuad.pose.orientation.w=1;bloodQuad.pose.position.z=-blood::VisorDistance;bloodQuad.size={width,height};
             bloodQuad.subImage.swapchain=sharedChain;bloodQuad.subImage.imageRect=Rect(panelatlas::Blood);
@@ -8726,7 +11529,7 @@ void EndPair() {
     // inserted at the same slot after the blood, so it sits directly above the
     // world and beneath the blood.
     XrCompositionLayerQuad strainQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    if(strainImageReady&&strainPaintKey&&strainPaintKey!=~0ull&&strainOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&
+    if(strainImageReady&&strainPaintKey&&strainPaintKey!=~0ull&&strainOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
        !bodyCalibration.Active()&&headSpace) {
         auto extent=blood::VisorExtent(
             {views[0].fov.angleLeft,views[0].fov.angleRight,views[0].fov.angleDown,views[0].fov.angleUp},
@@ -8746,7 +11549,7 @@ void EndPair() {
     }
     // Arcane Decay: head-locked quad directly above the world scene and beneath HUD panels
     XrCompositionLayerQuad arcaneQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    if(arcaneImageReady&&arcanePaintKey&&arcanePaintKey!=~0ull&&arcaneOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&
+    if(arcaneImageReady&&arcanePaintKey&&arcanePaintKey!=~0ull&&arcaneOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
        !bodyCalibration.Active()&&headSpace&&count<contentLimit) {
         const auto extent=blood::VisorExtent(
             {views[0].fov.angleLeft,views[0].fov.angleRight,views[0].fov.angleDown,views[0].fov.angleUp},
@@ -8839,14 +11642,58 @@ void EndPair() {
         if(count>before&&floatMapAnchor)
             for(uint32_t i=0;i<before;++i)if(layers[i]==floatMapAnchor){std::rotate(layers.data()+i+1,layers.data()+before,layers.data()+count);break;}
     }
+    // A cinematic: the film on black and nothing else - no notices, captions, wrist or hand pictures over it;
+    // only the laser while it points at the screen, and VR Settings if opened.
+    if(cinemaMode&&!spatialMode&&layer&&count) {
+        uint32_t kept=0;
+        for(uint32_t i=0;i<count;++i) {
+            const auto* l=layers[i];
+            if(l==layer||l==reinterpret_cast<const XrCompositionLayerBaseHeader*>(&laser)||l==reinterpret_cast<const XrCompositionLayerBaseHeader*>(&dot)||
+               (settingsModel.open&&l==reinterpret_cast<const XrCompositionLayerBaseHeader*>(&settingsPanel)))layers[kept++]=l;
+        }
+        count=kept;
+    }
+    // Directional hit indicator (hit_indicator.h): a soft red glow on a ring round the view's centre toward each
+    // latest attacker, head-locked like the blood, while the stage-to-world frame is fresh. The way is turned
+    // into the head's heading every frame, so it follows a turn and goes once the attacker is in view ahead.
+    // Least of all the frame's pictures (owner, 2026-12-12: "if cant show it dont show it rather than pushing out
+    // something important"): added last, only into a layer still free, and on the steady places only into a
+    // place nothing else of the frame took (PlaceInSlots' optional tail: left out without a word).
+    // Never over a cinematic (the film on black and nothing else, above) or the death screen (like the blood).
+    std::array<XrCompositionLayerQuad,hitdir::Slots> hitQuads{};uint32_t hitShown=0;
+    {
+        const auto now=GetTickCount64();
+        std::array<hitdir::Hit,hitdir::Slots> live{};int n=0;
+        {std::lock_guard lock(hitMutex);n=hitBoard.Live(now,live);}
+        if(n&&vrsettings::Read().values[settings::HitIndicator]>.5f&&gameplayChain&&layer&&!(cinemaMode&&!spatialMode)&&!deathMenuMode&&!panelMode&&!blackMenu&&!settingsModel.open&&!bodyCalibration.Active()&&headSpace&&
+           stageWorld.valid&&now>=stageWorld.at&&now-stageWorld.at<=250) {
+            for(int i=0;i<n&&count<contentLimit;++i) {
+                float bearing=0;
+                if(!hitdir::Bearing(hitdir::RoomWay(live[size_t(i)].dx,live[size_t(i)].dy,stageWorld.base),Q(head.orientation),bearing)||!hitdir::Shown(bearing))continue;
+                const int step=hitdir::Step(hitdir::Strength(now-live[size_t(i)].at));
+                if(step<0)continue;
+                const auto place=hitdir::Place(bearing);
+                auto& q=hitQuads[size_t(i)];q={XR_TYPE_COMPOSITION_LAYER_QUAD};
+                q.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;   // premultiplied (PaintGameplay)
+                q.space=headSpace;q.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
+                q.pose=XrPose({place.position,place.orientation});q.size={hitdir::QuadWidth,hitdir::QuadHeight};
+                q.subImage.swapchain=gameplayChain;q.subImage.imageRect=Rect(panelatlas::HitGlow(step));
+                layers[count++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);++hitShown;
+            }
+        }
+    }
     XrCompositionLayerQuad winePadding{XR_TYPE_COMPOSITION_LAYER_QUAD};
     if(padQuads&&composition::PrependQuadPadding(layers.data(),count,capacity,winePadding,headSpace,pointerChain,{panelatlas::Pointer.x,panelatlas::Pointer.y+32})) {
         static bool reported=false;
         if(!reported){Say("Frame OpenXR: transparent quad prefix prevents Wine mixed-layer allocation overlap");reported=true;}
     }
-    // Each layer at a place whose SteamVR copy has its size, stand-ins between.
-    std::array<XrCompositionLayerQuad,composition::MaxPlaces> standIns{};uint32_t standInCount=0;
-    if(!padQuads&&headSpace&&pointerChain&&count) {
+    // Steady places (layer_slots.h): every place keeps one size, so SteamVR never remakes its copy of one
+    // (each remake flashes across the view on SteamVR 2.19). Without the slot image, as before below.
+    std::array<XrCompositionLayerQuad,layerslots::PlaceCount> slotQuads{};uint32_t standInCount=0;
+    const bool slotted=steadyPlaces.load()&&!padQuads&&headSpace&&count&&(slotChain||MakeSlots())&&PlaceInSlots(layers,count,capacity,slotQuads,standInCount,hitShown);
+    // Else each layer at a place whose SteamVR copy has its size, stand-ins between.
+    std::array<XrCompositionLayerQuad,composition::MaxPlaces> standIns{};
+    if(!slotted&&!padQuads&&headSpace&&pointerChain&&count) {
         std::array<composition::Place,composition::MaxPlaces> want{};
         for(uint32_t i=0;i<count;++i)want[i]=composition::PlaceOf(layers[i]);
         std::array<uint8_t,composition::MaxPlaces> place{};
@@ -8874,7 +11721,7 @@ void EndPair() {
         for(uint32_t j=0;j<count;++j) {
             auto p=composition::PlaceOf(layers[j]);
             p.standIn=p.type==XR_TYPE_COMPOSITION_LAYER_QUAD&&p.chain&&
-                (p.chain==interactionChain||p.chain==companionChain||p.chain==staticChain||p.chain==sharedChain);
+                (p.chain==staticChain||p.chain==sharedChain||p.chain==slotChain);
             if(j>=placesKeptCount||!composition::SameSize(placesKept[j],p))++remade;
             placesKept[j]=p;
         }
@@ -8900,7 +11747,7 @@ void EndPair() {
                 interactionOutput.wrist,interactionOutput.critical,interactionInput.tracked[1],interactionInput.tracked[0],poseValid,
                 poseValid?std::sqrt(math::Dot(toward,toward)):-1.f,
                 poseValid?math::Dot(interaction::WristNormal(hand),math::Normalized(toward)):-1.f,
-                interactionChain!=XR_NULL_HANDLE,interactionOutput.wheel,wrist.subImage.swapchain!=XR_NULL_HANDLE,count,capacity,int(submitted),
+                sharedChain!=XR_NULL_HANDLE&&interactionPaintValid,interactionOutput.wheel,wrist.subImage.swapchain!=XR_NULL_HANDLE,count,capacity,int(submitted),
                 (unsigned long long)(now-snapshot.at),interaction::Fresh(snapshot,interactionInput.session,now),
                 (unsigned long long)interactionInput.session,(unsigned long long)snapshot.session,snapshot.vitalsKnown,
                 snapshot.health,snapshot.maxHealth,snapshot.mana,snapshot.maxMana,snapshot.beltKnown,potionScene.count);
@@ -8953,6 +11800,24 @@ void NoteFrame(double gameMs,double waitMs,double drawMs,double vrMs,double peri
     w.last=now;
     if(budgetMs>0){performanceBudget=budgetMs;w.budget+=budgetMs;++w.budgets;}
     w.wait+=waitMs;w.draw+=drawMs;w.vr+=vrMs;++w.frames;w.turns+=byTurns?1:0;
+    if(slowFrameLog.load(std::memory_order_relaxed)) {
+        // A frame's own time: the runtime's wait, the game's drawing and the mod's work (its GPU fence waits in it),
+        // or the time since the last frame ended when that is longer (the game's update, a stall between frames).
+        // Not after a gap of 250 ms or more (menus, loading: periodMs is 0 then).
+        static ULONGLONG nextAt=0;static int skipped=0;static double worst=0;
+        const double total=std::max(waitMs+drawMs+vrMs,periodMs);
+        if(total>=SlowFrameMs) {
+            if(now<nextAt){++skipped;worst=std::max(worst,total);}
+            else {
+                char line[400];int n=std::snprintf(line,sizeof line,
+                    "Frame slow: %.0f ms (runtime wait %.1f, game update %.1f, game draw %.1f, mod %.1f of which GPU fence wait %.1f; %s; headset frame %.1f)",
+                    total,waitMs,gameMs,drawMs,vrMs,lastTiming.waitGpuMs,byTurns?"one eye by turns":"both eyes",budgetMs);
+                if(skipped&&n>0&&n<int(sizeof line))std::snprintf(line+n,sizeof line-size_t(n),"; %d more since the last line, the longest %.0f ms",skipped,worst);
+                if(!slowframes::Write(line))Say(line);   // d2r-slow-frames.log; the frame log when it is not open
+                nextAt=now+1000;skipped=0;worst=0;
+            }
+        }
+    }
     if(periodMs>0){w.game+=gameMs;w.period+=periodMs;++w.periods;}
     if(now-w.since<1000)return;
     const double k=1.0/w.frames;
@@ -9324,6 +12189,9 @@ void ShieldGuardImpact(bool parry,float weight) {
     guardBlockEvents.fetch_add(1);
 }
 bool GuardBroken() {return guardBroken.load();}
+void HitFrom(uint32_t source,bool missile,float dx,float dy) {
+    std::lock_guard lock(hitMutex);hitBoard.Note(source,missile,dx,dy,GetTickCount64());   // false: on the player's spot, no way to show
+}
 void ShieldParryMiss() {parryMissAt=GetTickCount64();}
 void ShieldGuardState(bool eligible,bool raised) {guardStateAt=GetTickCount64();guardEligible=eligible;guardRaised=raised;}
 void ConfigureGuardStrain(float perBlock,float resetSeconds,float clear,float breatheSeconds,float softness,float brightness,uint32_t color,float density) {
@@ -9496,7 +12364,7 @@ bool View(float out[16],const float hero[3],float eyeHeight,float userEyeHeight,
     if(std::fabs(recenterYaw-lastRecenter)>.001f){origin=V(head.position);lastRecenter=recenterYaw;recentered=true;}
     const float upm=(scaleHeight>0?scaleHeight:eyeHeight)/std::max(userEyeHeight,.5f);
     const auto base=math::Yaw(bodyHeading-recenterYaw);
-    if(eye<0)groundBearing=mapNorth-(math::Heading(base)+floatmap::FloorYaw());
+    if(eye<0)groundBearing=mapNorth-math::Heading(base);
     if(eye<0)compassFrame=wristHeading.Update(gamestate::LocalPlayer(),motionHeadTracked,
         Q(head.orientation),bodyHeading-recenterYaw,mapNorth);
     if(eye<0) {   // Room-scale: a snap or smooth turn turns the room about your head (it swung you round the hero's spot)
@@ -9619,6 +12487,31 @@ bool View(float out[16],const float hero[3],float eyeHeight,float userEyeHeight,
     }
     math::View(position,turn,out);return true;
 }
+bool DeathView(float out[16],const float corpse[3],float standing,float upm,float heading,float ceiling,int eye) {
+    std::lock_guard lock(mutex);
+    if(!Active()||!deathMenuMode||!std::isfinite(ceiling)||upm<=0)return false;
+    if(std::isfinite(corpse[0]+corpse[1]+corpse[2])){deathCorpse={corpse[0],corpse[1],corpse[2]};deathCorpseUpm=upm;deathCorpseOk=true;}
+    if(!deathCameraOn.load()) {   // Death cam Off: the ordinary view where you fell (View); the killer's plate still over it
+        if(deathView.active)deathView.Reset();
+        const auto now=GetTickCount64();
+        deathcamera::followingAt.store(deathcam::Fresh(deathcamera::Latest(now),gamestate::LocalPlayer(),now)?now:0);
+        return false;
+    }
+    if(!deathView.active||deathViewFrame!=frameSerial) {
+        const auto now=GetTickCount64();
+        const float facing=heading+math::Heading(Q(head.orientation));
+        deathViewBase=deathView.Step(gamestate::LocalPlayer(),now,{corpse[0],corpse[1],corpse[2]},
+            Q(head.orientation),facing,standing,upm,ceiling,deathcamera::Latest(now));
+        deathcamera::followingAt.store(deathView.following?now:0);
+        deathViewFrame=frameSerial;
+    }
+    deathViewUpm=upm;deathViewCeiling=ceiling;
+    math::Vec position{};math::Quat turn{0,0,0,1};
+    DeathEye(eye,position,turn);
+    if(eye>=0){viewBase[eye&1]=deathViewBase;auto& w=viewWorld[eye&1];w.at=position;w.turn=turn;w.ok=true;w.hero={corpse[0],corpse[1],corpse[2]};}
+    if(eye==0){const auto apart=math::Rotate(math::Conjugate(Q(views[0].pose.orientation)),V(views[1].pose.position)-V(views[0].pose.position));replayShift=apart.x*upm;}
+    math::View(position,turn,out);return true;
+}
 bool Projection(float out[16],float nearWorld,int eye,bool stale) {
     std::lock_guard lock(mutex);
     if(!Active()) {   // stale: the last field of view, while no headset frame is open
@@ -9655,15 +12548,15 @@ void Shutdown(bool preserveResolution) {
     bodyCalibration.Cancel();tCross.Reset();tCrossScan=false;tCrossAnswered=tCrossHostile=false;calibrationRelease={};calibrationPrompted=floorSpace=false;calibrationSession=0;calibrationPaintKey=calibrationRequestedKey=-1;
     if(sharedChain&&pDestroySwapchain)pDestroySwapchain(sharedChain);sharedChain=XR_NULL_HANDLE;
     sharedImages.clear();sharedMaster.Reset();sharedCommands.Reset();sharedAllocator.Reset();sharedFence=0;sharedDirty=false;sharedLag={};sharedSeen={};
+    if(slotChain&&pDestroySwapchain)pDestroySwapchain(slotChain);slotChain=XR_NULL_HANDLE;
+    slotImages.clear();slotContents.clear();slotLastImage=UINT32_MAX;slotClear.Reset();slotCommands.Reset();slotAllocator.Reset();slotFence=0;slotsFailed=false;slotUiRect={};slotHideRect={};slotUiChain=slotMapChain=XR_NULL_HANDLE;
     atlasUploads.clear();atlasStagingFree.clear();atlasChains.clear();interactionPaintKey=~0ull;interactionPrefetchSession=0;interactionPrefetchRevision=~0u;interactions.Reset();interactionstate::Cancel();
     interactionPaintRequest=0;interactionRequestedKey=~0ull;interactionPaintValid=false;interactionPaintContext={};interactionRequestedContext={};interactionPaintAt=0;
-    if(interactionChain&&pDestroySwapchain)pDestroySwapchain(interactionChain);interactionChain=XR_NULL_HANDLE;
-    if(allyChain&&pDestroySwapchain)pDestroySwapchain(allyChain);allyChain=XR_NULL_HANDLE;
     allyAtlasPending=allyPaintValid=false;allyPaintRequest=allyPaintAt=0;allyPainted={};allyRequested={};
-    if(companionChain&&pDestroySwapchain)pDestroySwapchain(companionChain);companionChain=XR_NULL_HANDLE;
     companionAtlasPending=companionPaintValid=false;companionPaintContext={};
     compassChain=XR_NULL_HANDLE;wristHeading.Reset();compassFrame=compassAtlasReady=false;   // staticChain, below
     gameplayChain=XR_NULL_HANDLE;
+    {std::lock_guard lock(hitMutex);hitBoard.Clear();}
     bloodScreen.Reset();bloodOutput={};bloodShown=0;bloodPaintKey=bloodRequestedKey=~0ull;bloodPaintRequest=0;bloodPaintAt=0;bloodAtlasPending=bloodImageReady=false;
     arcaneController.Reset();arcaneOutput={};arcanePaintKey=~0ull;arcanePaintSession=0;arcanePaintAt=0;arcaneAtlasPending=arcaneImageReady=false;
     glyphStroke={};glyphHand=-1;glyphCast={};glyphPaintKey=glyphShownStroke=0;glyphBeganAt=0;glyphEndedAt=-1;glyphPaintAt=0;glyphLook=glyphtrail::Look::Drawing;glyphPressRt=glyphTrailShown=false;glyphAtlasPending=glyphImageReady=false;
@@ -9675,10 +12568,11 @@ void Shutdown(bool preserveResolution) {
     if(teleportShown){telegraph::Current().ClearSkill(telegraph::TeleportMark);teleportShown=false;}
     spellTrigger=0;for(auto& e:spellFree)e.Reset();spellFreeAt=-1;spellGripSince=-1;spellGripCast=false;spellGripsArmed.store(false);spellGate.Reset();
     bowLaserHue=-1;bowLaserAtlasPending=bowLaserImageReady=false;
+    identifyArt=0;identifyTried=0;identifyAtlasPending=identifyImageReady=identifyShown=false;
     noticeWatch={};noticeCards.Clear();noticeCard={};noticePaintRequest=noticeRequestedSequence=noticePaintedSequence=0;noticeAtlasPending=noticeImageReady=false;
     heartStream.Stop();heartPlaying=false;heartLevel.Reset();heartAt=0;heartHush.Reset();heartHealth=-1;
     guardStrain.Reset();strainOutput={};strainPaintKey=~0ull;strainPaintSession=0;strainPaintAt=0;strainAtlasPending=strainImageReady=strainSlotReported=false;
-    if(staticChain&&pDestroySwapchain)pDestroySwapchain(staticChain);staticChain=pointerChain=leatherChain=XR_NULL_HANDLE;stashArtReady=stashShown=false;stashInput.Reset();stashPad=0;statsIconReady=statsShown=statsLit=false;grabHintReady=grabHintSigns=false;
+    if(staticChain&&pDestroySwapchain)pDestroySwapchain(staticChain);staticChain=pointerChain=leatherChain=XR_NULL_HANDLE;staticMaster.Reset();stashArtReady=stashShown=false;stashInput.Reset();stashPad=0;statsIconReady=statsShown=statsLit=false;grabHintReady=grabHintSigns=false;
     if(aimSpace&&pDestroySpace)pDestroySpace(aimSpace);aimSpace=XR_NULL_HANDLE;
     if(leftAimSpace&&pDestroySpace)pDestroySpace(leftAimSpace);leftAimSpace=XR_NULL_HANDLE;
     if(gazeSpace&&pDestroySpace)pDestroySpace(gazeSpace);gazeSpace=XR_NULL_HANDLE;
@@ -9689,7 +12583,7 @@ void Shutdown(bool preserveResolution) {
     for(auto& e:eyes){if(e.chain&&pDestroySwapchain)pDestroySwapchain(e.chain);e={};}
     mirrorSupported=mirrorMono=false;
     turnFrame=keepTurns=keepDepth=false;lastEyes={};viewBase={{{0,0,0,1},{0,0,0,1}}};viewWorld={};turnDepths={};turnCounts={};turnImages={};turnKept={};turnImagesFailed=turnWarpTried=false;turnWarp={};
-    turnLayers={};layerKept={};turnTarget.Reset();layersFailed=false;placesKept={};placesKeptCount=0;
+    turnLayers={};layerKept={};turnTarget.Reset();layersFailed=false;deathPlate.Reset();plateWarp={};plateWarpTried=false;plateFollow={};deathLookCopy={};deathCorpseOk=false;placesKept={};placesKeptCount=0;
     turnCapture.left=0;turnCapture.buffer.Reset();turnCapture.size=0;turnCapture.list.Reset();turnCapture.allocator.Reset();
     for(auto& s:handSpaces){if(s&&pDestroySpace)pDestroySpace(s);s=XR_NULL_HANDLE;}
     if(headSpace&&pDestroySpace)pDestroySpace(headSpace);if(space&&pDestroySpace)pDestroySpace(space);

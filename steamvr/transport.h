@@ -4,6 +4,7 @@ namespace reshade::api { struct effect_runtime; }
 #include "melee_contact.h"
 #include "bow_flight.h"
 #include "sewer_prompt.h"
+#include "npc_menu_clearance.h"
 
 // Called by the existing game-side stereo draw hook and ReShade integration.
 // The OpenXR session uses the game's D3D12 device/queue.
@@ -14,7 +15,16 @@ void Register(LogFn log, PanelFn wantsPanel, PanelFn inWorld, PanelFn toggleMenu
 // Called by the owning window's WndProc, without the transport/render lock.
 bool HandleWindowFocusMessage(void* window,uint32_t message,uint64_t token,int64_t deadline);
 void ConfigureDeferredWait(bool enabled);
+// [debug] log_slow_frames (VR Settings > Graphics > Diagnostics > Log slow frames): NoteFrame logs a headset
+// frame of SlowFrameMs or more, with where its time went; at most a line a second, the rest counted into it.
+void ConfigureSlowFrameLog(bool enabled);
 void ConfigureSymmetricProjection(bool enabled);
+// Any thread: the mod's own words on the notice card at the next headset frame (TellPlayer), e.g. a game folder set up
+// by an older Setup (setup_generation.h).
+void QueuePlayerNotice(const char* text);
+// [render] steady_places (default on): the frame's layers on fixed places that keep their size (layer_slots.h,
+// against the Steam Frame flash on SteamVR 2.19). Off: placed as before (composition::StablePlaces).
+void ConfigureSteadyPlaces(bool enabled);
 // [render] frame_generation (0 Off, 1 FidelityFX, 2 NVIDIA), frame_generation_preset
 // and frame_generation_scale: OFXR Bridge (frame_generation.h). On or off at
 // the next OpenXR start; the backend and NVIDIA's options reach a loaded layer
@@ -109,6 +119,8 @@ void ConfigureLeatherMenu(bool on,float menuWidth,float tilt,bool world,bool bac
 // the world's effects (sky, fog, cave ceiling) stay on as for the spatial menus.
 bool LeatherMenuWorld();   // also: the left stick walks while the leather is out (vrcam DirectWalkNow)
 void PublishSewerPrompt(const sewerprompt::Target&); // Values only; XR follows no game pointers.
+// The last NPC A was offered (npc_menu_clearance.h): its conversation's menu stands in front of it.
+void PublishNpcTarget(const npcmenu::Npc&);          // Values only, like the sewer prompt.
 // Current motion-combat aim in the existing head-yaw-relative hand frame.
 bool SettingsOpen();
 // A Sorceress's spell hand lit (elements::Element, its opacity), fresh within 150 ms: vrcam lays its light
@@ -153,6 +165,25 @@ void OpenCampfireFrame();   // the campfire: the headset frame opened before an 
 // The campfire's menu (name, Create, Back, the checkboxes) as a board in the scene: its width,
 // how far ahead of the eyes and how far below them it stands when the scene begins (metres).
 void SetCampfireMenu(float width, float distance, float drop);
+// The stash window's own scale, isolated to it ([interaction] stash_scale).
+void SetStashScale(float scale);
+// Extra metres to lower the stash window, on top of its band centring ([interaction] stash_drop).
+void SetStashDrop(float drop);
+// Extra metres to push the whole stash window away from the eyes ([interaction] stash_distance).
+void SetStashDistance(float metres);
+// Keep the world behind the stash (experimental, [interaction] stash_world) - like the leather.
+void SetStashWorld(bool on);
+// The Collection page drawn into the game's own UI image (variant B, [collection] in_ui), not on a quad of its own.
+void SetCollectionInUi(bool on);
+// [dev] ui_shot_grips: both grips held half a second take a UI shot (a developer's tool; off by default).
+void SetUiShotGrips(bool on);
+// [dev] collection_log: the stash's and the Collection page's timed diagnostic lines (off by default).
+void SetCollectionLog(bool on);
+// [collection] tooltip_hole: the page leaves out the block where the game's tooltip reaches over it (on by default).
+void SetTooltipHole(bool on);
+// The last CopyUi put the Collection page into the UI image (it covers the stash's grid).
+bool CollectionCoversStash();
+bool StashMenuWorld();
 // The campfire's caption: the part of the game's menu band (shares of it: left, top, right, bottom) where the
 // game writes the picked hero's class and words, on a board of its own above the heroes (width, distance
 // ahead and rise over the eyes, metres). on=false: none.
@@ -162,9 +193,9 @@ bool CampfireMenuHit();
 // Any thread: the campfire's own sound (campfire_audio.h) on while the scene is up - the fire's roar and
 // crackle at `ambient`, a click's whoosh at `burst` (0..1, times the game's volume); CampfireBurst: a click on the fire.
 void SetCampfireFire(bool on, float ambient, float burst);
-// Any thread: the cinema screen's place ([cinema] distance, width; metres, cinema::Clamped) - while a cinematic
+// Any thread: the cinema screen's place ([cinema] distance, width; metres, cinema::Clamped; curved) - while a cinematic
 // plays (gamestate::CinemaPlaying), the game's frame goes on it: a screen this far ahead at eye height, this wide.
-void SetCinemaScreen(float distance, float width);
+void SetCinemaScreen(float distance, float width, bool curved);
 void CampfireBurst();
 // Paladin Fist of the Heavens motion (motions_paladin.h). Armed: the skill is
 // learned, its card on and gestures on (vrcam keeps the monster scan running).
@@ -239,6 +270,9 @@ uint32_t HeldCollisionBlocks();
 void ImpactSurface(int hand,int surface,uint32_t flags=0);
 void ShieldGuardImpact(bool parry=false,float weight=1); // thread-safe; a physical block taps the left controller and strains the guard by weight (the attacker's rank; a parry does not)
 bool GuardBroken(); // thread-safe; guard strain is full (broken) this frame
+// Thread-safe (the game thread): a monster (or its missile, missile=true) took the local player's life. source:
+// its unit id; dx, dy: its grid position less the player's, in grid cells. Shows the hit indicator's glow.
+void HitFrom(uint32_t source,bool missile,float dx,float dy);
 void ShieldParryMiss(); // thread-safe; a parry swing that missed buzzes the left controller softly
 // Thread-safe, every guard tick: shield eligible (first person, shield, no menu) and raised.
 void ShieldGuardState(bool eligible,bool raised);
@@ -353,5 +387,7 @@ bool ViewHeadHeading(float& heading);
 bool View(float out[16], const float hero[3], float eyeHeight,
           float userEyeHeight, float bodyHeading, float recenterYaw, int eye, float mapNorth, float scaleHeight = 0,
           bool stale = false);
-bool Projection(float out[16], float nearWorld, int eye, bool stale = false);   // stale: as View
+// Render-thread death view: frozen corpse anchor, tracked head and stereo retained.
+  bool DeathView(float out[16],const float corpse[3],float standing,float upm,float heading,float ceiling,int eye);
+  bool Projection(float out[16], float nearWorld, int eye, bool stale = false);   // stale: as View
 }

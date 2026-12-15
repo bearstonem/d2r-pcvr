@@ -67,6 +67,14 @@ The installer wrapper passes its version to the staging validator. A package
 with another release tag is rejected before staging files are written. Do not
 hand-edit manifests or generated headers to bypass a mismatch.
 
+## Announce
+
+Write the Discord announcement from [the announcement template](../.github/DISCORD_ANNOUNCEMENT_TEMPLATE.md)
+and follow its rules: plain words for players, no emojis, a section for each of
+New features, Performance improvements, Bug fixes and Known issues, what to do
+before updating first, and several posts of at most 2,000 characters each
+rather than one squeezed post.
+
 ## Publish
 
 After the release PR is merged, verify the exact source and artifact hashes and

@@ -23,6 +23,11 @@ using CompositeFn=uintptr_t(*)(uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t
 CompositeFn original=nullptr;
 std::atomic<bool> enabled{false};
 SRWLOCK lock=SRWLOCK_INIT;
+// When the newest slot was published. The hook runs for every bone fill of every skinned draw (about 4,000 a
+// pass in a busy fight, on several render threads); slots fill only for other players' bodies, so offline they
+// stay empty. A slot older than kTtlMs never matches, so with nothing published within it the hook skips the
+// lock and the scan (December 3: the lock and scan were about 0.4 ms a pair on the draw thread alone).
+std::atomic<ULONGLONG> lastPublish{0};
 struct Slot{uintptr_t cur=0,prev=0,skeleton=0,owner=0,matrices[2]{};int count=0;ULONGLONG at=0;float m[2][kMaxBones][16]{};};
 Slot slots[kSlots];
 // Granny packs pointers to four-byte alignment. Copy the complete observed
@@ -41,8 +46,8 @@ bool Valid(const float*p,int n){
 uintptr_t Hook(uintptr_t skel,uintptr_t pose,uintptr_t ids,uintptr_t count,uintptr_t out){
  if(!original)return 0;
  int n=0;uintptr_t expectedMatrices=0,owner=0;
- if(enabled.load(std::memory_order_relaxed)){
-  const auto now=GetTickCount64();
+ const auto now=enabled.load(std::memory_order_relaxed)?GetTickCount64():0;
+ if(now&&now-lastPublish.load(std::memory_order_relaxed)<=kTtlMs){
   AcquireSRWLockShared(&lock);
   for(const auto&s:slots){
    if(!s.cur||s.skeleton!=skel||now-s.at>kTtlMs)continue;
@@ -98,6 +103,7 @@ void Publish(uintptr_t cur,uintptr_t prev,const float*m,int n,uintptr_t skeleton
  }
  s.count=n;s.cur=cur;s.prev=prev>=0x10000?prev:0;s.at=now;
  s.skeleton=skeleton;s.owner=owner;s.matrices[0]=matrices[0];s.matrices[1]=matrices[1];
+ lastPublish.store(now,std::memory_order_relaxed);
  ReleaseSRWLockExclusive(&lock);
 }
 void ForgetOwner(uintptr_t owner){AcquireSRWLockExclusive(&lock);for(auto&s:slots)if(s.owner==owner){s.cur=s.prev=0;s.count=0;s.at=0;}ReleaseSRWLockExclusive(&lock);}

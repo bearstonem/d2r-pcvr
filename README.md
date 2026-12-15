@@ -45,15 +45,25 @@ graphical setup. It keeps its helpers in
 adds removal under **Windows Settings → Apps → Installed apps → D2R VR Unleashed**.
 Rerun Setup to update or repair while keeping calibration and video settings.
 
+**Control Flow Guard must be on for D2RLoader.** D2RLoader does not start when Windows' Control Flow
+Guard (CFG) is turned off for the whole PC (a common performance tweak): 1.4.1 shows a window saying so,
+1.4.0 closed the game at once without a message. Setup checks this and offers a **Turn on CFG for D2RLoader** button. To do it yourself,
+open **Windows Security > App & browser control > Exploit protection settings > Program settings >
+Add program to customize > Add by program name**, enter `D2RLoader.exe`, find **Control flow guard (CFG)**,
+tick **Override system settings**, switch it **On** and choose **Apply**. Or run this in an administrator
+PowerShell: `Set-ProcessMitigation -Name D2RLoader.exe -Enable CFG`. Your system-wide setting stays as it is.
+See [Before you start](INSTALL-WINDOWS.md#before-you-start).
+
 For the portable option (including v0.3.7), download **d2r-pcvr-windows.zip**,
 extract it to a permanent folder, then double-click **Install-Windows.cmd**.
 The setup wizard installs the mod, lets you choose your headset and connection,
-and adds the matching Steam library shortcuts. It asks which game edition to
+and adds the matching VR shortcuts to your Steam library. The **Add a Flatscreen shortcut to Steam** checkbox is off by default.
+Choose **Flatscreen** to play the mod on a monitor; **Virtual Desktop** is for VR. It asks which game edition to
 use and detects its installation folder.
 No separate Python install is needed.
 The ZIP also includes **Uninstall-Windows.cmd**. It keeps
 your current characters and shared stash, restores files from the installation
-backups and removes the selected edition's VR shortcuts. Keep the installation
+backups and removes the selected edition's mod shortcuts. Keep the installation
 backups, including those in older release folders, until removal is complete.
 
 ## What you need

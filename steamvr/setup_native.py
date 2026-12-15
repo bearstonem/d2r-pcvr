@@ -314,6 +314,7 @@ def write_probe(path, root, steam=None, game=None, managed_root=None, source_roo
         'installed_mod': '', 'other_mod': '',
     }
     values.update(setup.hdr_check.check())
+    values.update(setup.cfg_check.check())
     if game is not None:
         required, message, folder = probe_backups(game.resolve(), Path(managed_root or root),
             accounts, steam_game, source_root, backup_hint)
@@ -391,6 +392,8 @@ def validate_choices(values, root, managed_root=None):
     options = setup.launch_options(target / '.runtime/python/python.exe', target / 'steamvr/launch_windows.py', runtime) if store == 'steam' else None
     routing = {} if store == 'steam' else {'store': store, 'python': target / '.runtime/python/python.exe',
                                           'wrapper': target / 'steamvr/launch_windows.py', 'runtime': runtime}
+    if values.get('flatscreen', '0') == '1':
+        connections.append('flatscreen')
     setup.preflight_steam(profile, steam, game, options, connections, **routing)
     check_backups(game, target, legacy)
     managed_state(target)

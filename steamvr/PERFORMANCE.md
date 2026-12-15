@@ -1,5 +1,274 @@
 # VR performance investigations
 
+## Between the eye passes, and the mod's own hooks, December 3
+
+The in-plugin draw sampler only looks inside an eye pass. To see the rest, an
+out-of-process sampler (50 Hz on the draw thread, a stack walk a sample, the
+thread paused about 2 ms each) took 10 s of calm play and 40 s of a fight. It
+split each sample by whether the game's per-pass draw (`sDrawGameScreen`,
+`0x93B40`) was on its stack. In the fight (25.7 pairs a second, 26-36
+monsters) 79% of the draw thread was inside the eye passes and 21% between
+them, about 8 ms a pair:
+
+| Between the passes | about, a pair |
+| --- | --- |
+| The game's own tick (its simulation) | 4-5 ms |
+| Frame end through the frame generation layer and SteamVR | 1.4 ms |
+| Frame begin, poses, input | 0.6 ms |
+| The mod's own code in the tick | 1.5 ms |
+
+The frame generation layer (OFXR Bridge 0.2.1) reads its INI file in every
+`xrEndFrame` (0.07 ms a pair). Its one build is named `_diagnostic`, after its
+optional flight recorder, which is off; there is no other build to use.
+
+Counting only the mod's own code (each sample given to its innermost mod frame
+when nothing of the game lies between it and the leaf), the mod took about 10%
+of the draw thread, 4 ms a pair. The largest parts had one cause, guarded reads
+(a system call each) made over and over for an answer that did not change:
+
+- **The nearby-entrance search** (`NearbyEntranceInteraction`, about 1 ms a
+  pair, inside the passes). The game's panels ask for Interact's target in
+  every pass, several times, and with nothing under the pointer each ask walked
+  the hero's rooms (up to 417 cells, a read per field), even outdoors with no
+  entrance near. It now searches once a game draw (`GameDrawNow`'s serial); an
+  ask outside a game draw, such as the cast of an A press, searches afresh.
+- **The upper-body skin hook** (about 0.4 ms a pair). It runs for every bone
+  fill (about 4,000 a pass) and took a shared lock to scan 16 slots that fill
+  only for other players' bodies, so offline it never found one. It now skips
+  the lock and scan when nothing was published within the slots' lifetime.
+- **The room height hook** (`roomstitchvr::Height`, about 0.4 ms a pair in the
+  tick). For each of the four directions it read every neighbour's pointer and
+  both coordinates again. It now reads each neighbour and its place once, and
+  neighbouring fields together: about 40 reads a room instead of about 100
+  (`room_stitch_test` counts them).
+
+## popcorn_sim_once and popcorn_update_once: the particle systems once a pair, December 3
+
+With the hitches gone (`upload_pool_ahead`, below), a 41-50 monster fight
+still cost about 7 ms of game update, 20 ms for the left eye's pass and 15 ms
+for the right eye's, with the draw thread 96-98% busy. Inside each pass the
+game's system update (`0xE39390`, `UpdateSystems`) took 2.1 ms, the same in
+both eyes. The largest parts were the particle system's:
+
+- the simulation, `0xEC27F0`, 0.5-0.7 ms (the task "Popcorn Simulation"); it
+  also starts the simulation job the render waits for;
+- its update from the game's entities, `0xEBF040`, 0.4-0.6 ms;
+- a per-entity update, `0xE3A8C0` with its dispatch `0xDF1B40`, about 1 ms
+  (not touched: it has other callers, and this mod poses the hero per eye).
+
+Both particle systems take the particle singleton (`[0x142800080]`), the frame
+time and the entity registry; nothing per eye. The second pass of a pair runs
+with the frame time held at 0.01 ms and the same game state, so they only
+repeat the first pass's work. Each now returns at once in a second pass, behind
+its own key (`[game_patches] popcorn_sim_once` and `popcorn_update_once`), so
+a fault can be told apart. The skipped simulation would have moved the
+particles 0.01 ms.
+
+Log: `popcorn_sim_once applied` and `popcorn_update_once applied`, then every
+10 s: the second passes that left each out.
+
+**First fight** (December 3, 21:55, 26-45 monsters): both left out in every
+second pass (230-440 a 10 s). In the busy stretches (left pass 12 ms or more)
+the right eye's pass was 61% of the left's, against 79% in the fight before:
+left 18.3 and right 11.2 ms on average, against 15.8 and 12.4. That is about
+3 ms a pair at the same load, more than the two systems' own 1-1.3 ms; the
+second pass probably no longer waits for a simulation job of its own before its
+particle collect (not checked). The owner saw no difference between the eyes.
+
+## particle_mesh_guard: the busy-fight crashes, December 3
+
+Both crashes in busy fights on December 3 came from the same place in the
+particle system's mesh draw builder (`0x10364D0`, under `Popcorn
+CollectDrawCalls`). For an instanced mesh, the builder first lists one model
+entry per instance (`0x100F200`). It then loops over the draw's instance count
+(`[r14+0x1C8]`), and each instance reads its entry from that list. The list can
+be shorter than the count, because `0x100F200` leaves out an instance whose mesh
+id no model in the draw holds. The game's bounds check then only asserts, and
+the read goes past the list's end. Each crash report has the assertion
+`dynamic_array.h` `n < m_size` just before the crash:
+
+- 16:33, n 166 of 166: the bad entry gave the object pointer 2, and the bone
+  fill read through it at `0xF3EC84`. The block it filled was valid. (This
+  crash was first put down to the upload pool running out at 223 pages; that
+  was wrong.)
+- 19:28, n 729 of 729 (`palette_once` and `upload_pool_keep` in, 40 pairs a
+  second, 80 pages in flight at most): the entry was null, read at `0x10367C0`.
+
+**The guard.** `[game_patches] particle_mesh_guard` turns the bounds check's
+failing branch into a jump to a few bytes of new code. They count the cut and
+leave the loop through its own exit. The instances already drawn are kept. That
+view leaves out the rest of that one draw for one frame. The two later reads of
+the list in the loop test the same mesh flags with the same index, so they pass
+whenever the first does. It is on for every install, like
+`effect_listener_guard`.
+
+Log: `particle_mesh_guard applied`, then a line every 10 s only when it cut a
+loop, with the count and the session's total.
+
+**First fight with it** (December 3, 19:50, up to 42 monsters near, the
+biggest yet): 664 loops cut in 20 s (562, then 102), and no crash. At the peak
+it ran 22-27 pairs a second. A frame used up to 73 pages in one pool, with 151
+in flight, and the second eye took up to 896,567 bone blocks in 10 s from the
+first. Before and after the peak it ran at 39-44 pairs a second.
+
+## palette_once: one bone block a pair, December 3
+
+**What the upload pages hold.** Each 24 KiB block that `upload_pool_keep`
+(below) keeps is one skinned draw's bone palette. That includes monsters, the
+hero, and the particle system's animated effect meshes. The draw builder
+(`0x10364D0`) takes the block at `0x1036F67` (`0xF159A0`: `0x6000` bytes,
+alignment `0x100`). It fills the block at `0x1036FE3` through `0xF3EC70`, which
+copies `count × 48` bytes of the object's 3×4 bone matrices into each half:
+this frame's at the start, and the frame before's at `+0x3000`. The object is
+in `r13` and the bone set in `r15d`.
+
+Both eye passes of a pair draw the same game frame, so the second pass's
+blocks are the first's filled a second time. In the December 3 fight that was
+half of the 40-75 pages a frame.
+
+**The patch.** `[game_patches] palette_once` sends the two calls through a
+code cave:
+
+- In a first pass, the allocation is the game's, and each `(object, bone set)`
+  records its block's description (24 bytes) in a table for the pair.
+- In the second pass, a match returns the first pass's block, and the fill
+  that follows is skipped. The GPU may still read that block for the first
+  eye, and the bytes would be the same anyway.
+- A draw only the second eye has, a draw that stands alone, and every first
+  pass take and fill their own blocks as the game does.
+
+**Why it is safe.** A block stays the pool's until three of its frame
+advances later, at one advance a pass. Every pair waits on its GPU fence
+before the next begins (transport `EndPair`). So the second eye's draws are
+done with a block before it can come back.
+
+Log: `palette_once applied`, then every 10 s: the blocks the second eye took
+from the first (and the MiB of upload saved), those it made anew, those first
+passes kept, and those not kept (table full). With `upload_pool_keep`'s line,
+the busiest pool's "in flight at most" should be about half what it was.
+
+**First fight** (December 3, 19:28, the same area): up to 462,947 blocks in
+10 s taken from the first eye (about 10.6 GiB of upload not made again), and
+2% made anew. The busiest pool held at most 80 pages in flight, against 192
+before, at 40-45 pairs a second. The owner saw nothing wrong in either eye. The
+game crashed later in the fight, in the particle mesh list read that
+`particle_mesh_guard` (above) now guards.
+
+**No lock, and no sharing within a pass** (December 3, 20:10, a draw-sampler
+capture at 21-27 pairs a second). The table's one lock cost about 0.7 ms a
+pass: `RtlReleaseSRWLockShared` and the hook's own probe were 0.4-0.8 ms of
+Popcorn's 5.4 ms on the left eye, with several render threads on one lock word.
+The table now takes none: a first pass claims a slot with one
+compare-and-swap and publishes it with a release store, and a second pass only
+reads. Its counts are each thread's own, handed on 64 at a time.
+
+A build that also let draws of the same pass share one block (the same object
+and bone set asked for again) found none: 0 of about 4,000 blocks a pass, in
+both eyes. Each block is a different object's or sub-mesh's (monsters, corpses,
+the hero and effect meshes all go through Popcorn's collect), so that idea was
+dropped.
+
+**One cache line an entry** (December 3, 23:35, the out-of-process sampler).
+With the lock gone, the hook's own time was still 1.4-1.9% of the draw thread.
+25 of its 33 samples sat on the instruction after the first pass's writes into a
+new entry. An entry was 48 bytes, so two of three straddled two cache lines:
+the compare-and-swap missed on the first and the descriptor's tail missed again
+on the second. An entry is now 32 bytes, half a line:
+
+- the object and the bone set are one key word (`gamepatch::PaletteKey`; a user-mode
+  address fits in 47 bits, a bone set in 16);
+- the claim and the publish are one state word, the pair with a busy bit while
+  it is written;
+- the descriptor's last word, always the block's size (`0x6000`), is not kept.
+
+The first pass also asks for the slot's line before it calls the game's
+allocation, so the line is there when the claim needs it.
+
+## upload_pool_keep: busy fights, December 3
+
+**The fault.** Fights in Bloody Foothills (level 110, 20-55 monsters, D2RLoader
+1.4.0) fell from about 44 pairs a second to 5-6, and once to 0.8. The draw
+thread was idle half the time, and each eye's GPU span was 50-57 ms. An
+out-of-process stack sampler (50 Hz, draw thread) put about half its time in
+the graphics kernel: `NtGdiDdDDIDestroyAllocation2` (20-23%), `Lock2`
+(17-21%), `FreeGpuVirtualAddress`, `CreateAllocation`, and a residency wait in
+resource creation. All of it was under one game routine.
+
+The game's renderer hands out upload space from pools of pages. The pool that
+particle (Popcorn) draw calls fill has pages of 1.5 MiB, and those calls take
+24 KiB each (`0x1036F61`: size `0x6000`, alignment `0x100`). A page goes back
+to the pool's spare list three frames later, in the frame advance at
+`0xF15AA0`. Spares beyond the pool's cap (`[pool+0x64]`, 8 here) are destroyed
+there with `Release`, and made again (`CreateCommittedResource`, then `Map` at
+`0x10EC180`) when a frame needs them. A read-only probe of the live pool
+showed 2 pages in flight in calm play, and 140-158 in the fight. That is 40-75
+pages a frame with two eye passes, so every frame destroyed and re-created
+about 50 pages. The in-plugin draw sampler named the task: `Popcorn
+CollectDrawCalls` took 39.5 ms a pass, against 0.27 ms in the 1.3.1 capture
+of November 23 (a level 90 fight with 20 monsters).
+
+**Not the cause.** D2RLoader: its frames are only the outer wrappers in the
+chain (its WinMain hook, the main loop, and the loading screen's wrapper
+around `D2Prism Render`). The combat observers: a build without them was a
+slideshow too. The spot-light shadow assertion: it fired on the
+character-select screen. Older 1.3.1 fights were mostly at level 90, and dense
+ones there fell to slideshows as well (0.8 pairs a second with 36 monsters,
+November 12).
+
+**The patch.** A hook on the frame advance (fingerprint: its first 131 bytes,
+which prove the lists, the spare count and the cap compare). While a pool's
+frames needed more pages than it keeps, the advance runs with a cap of the
+most one frame used in the last 4 s, plus a quarter and two. The game's own
+cap is back as soon as the advance returns. When frames need fewer pages
+again, the number kept comes down 4 pages an advance and the game frees the
+rest itself, so nothing is held after a fight. Writing the cap to 256 by hand
+in a live game held the same fight at 34-40 pairs a second.
+
+**The crash in that test** (223 pages in flight) was not the pool running out:
+the block was valid, and the object read past the end of a particle mesh list
+was not. See `particle_mesh_guard` above. The log line `upload_pool_keep 10 s:
+... in flight at most` still shows how many pages a fight holds.
+
+Log: `upload_pool_keep applied`, then every 10 s while a pool keeps more than
+the game would: each pool's page size, the most pages a frame used, the most
+kept spare, the most in flight, the pages made (and the most in one frame), and
+the pages let go. `[game_patches] upload_pool_keep=0` written by hand takes it
+out.
+
+**One peak for the pools of a page size** (December 3, 20:29). In the 40-55
+monster fights the left eye's pass jumped to 57-107 ms every second or two,
+all inside `Popcorn CollectDrawCalls` (62.7 ms at most, against 4.1 ms on
+average). Page making and mapping (`0xF15590`, `NtGdiDdDDILock2`) and
+destroying (`NtGdiDdDDIDestroyAllocation2`) still cost about 0.5 ms each a pass
+on average. There are three 1.5 MiB pools, and which one a render thread's
+draws use changes from frame to frame. Each kept spares for its own peak of the
+last 4 s, so a pool idle that long met the busy one's load with no spares and
+made 60-odd pages in one pass. The pools of one page size now keep spares for
+the busiest of them. A pool keeps only pages it has had, so this holds pages
+through a fight, not more than the fight used.
+
+**Two frames, and pages made ahead** (December 3, 20:41, 41-46 monsters).
+The count of pages made showed that one shared peak was not enough. The busiest
+pool made 967 pages and let 908 go in 10 s, up to 55 in one frame, while it kept
+89 spares and its frames used about 70. A page stays in flight for three frames,
+and the busy draws land in a different pool from pair to pair. When the same
+pool draws the busy left eye of two pairs running, the first one's 70 pages are
+still in flight, so it owns about twice a frame's pages for a moment. A cap of
+one frame and a quarter let the second set go a few frames later, and it was
+made again the next time. That caused 15 hitches of 56-115 ms in 40 s.
+
+Now a busy pool keeps two frames' pages, a quarter and two (`PoolKeepFor`).
+With `upload_pool_ahead`, a pool that drew busy frames in the last 30 s makes
+those pages ahead, one per advance, until it owns that many. It does this
+through the game's own page call (`0xF15590`, proven with the creation path
+that links the new node nowhere): the spare list is set aside so the call makes
+a page, then the page goes to the end of the spares. A fight that grows then
+finds its pages made over a second or two instead of dozens in one pass. Two
+busy pools at 70 pages a frame own up to about 160 pages each (240 MiB), the
+same pages the game's own frames held at the worst moment, kept through the
+fight and let go a few per advance after it.
+`[game_patches] upload_pool_ahead=0` turns off making ahead.
+
 ## Game-thread target scans, November 22
 
 The November 22 SteamVR session on game build 3.4.95041 recorded about 21

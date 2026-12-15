@@ -35,10 +35,12 @@ def main():
                 if text in status(): return
                 time.sleep(.05)
             raise AssertionError("Expected " + text + "; status: " + status())
-        change(1, 1)
+        # Casting (mode 2) with no recordings must fail BEFORE the microphone opens. Validation (mode 1)
+        # deliberately opens the mic without recordings so the meter works on first use; not exercised here.
+        change(1, 2)
         child = subprocess.Popen([str(exe), "--embedded", str(pid)], creationflags=subprocess.CREATE_NO_WINDOW)
         try:
-            expect("Record at least one sample")  # Missing samples fail BEFORE microphone construction.
+            expect("Open Voice and record an example to enable casting.")
             change(2, 0)
             expect("Recorded sound recognition off")
             change(3, 0, 1)

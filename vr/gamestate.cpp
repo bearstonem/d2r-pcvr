@@ -34,16 +34,20 @@
 #include <D2RLPlugin/api.h>
 
 #include "d2r_vr_state.h"
+#include "collection_tab.h"
 #include "interactionstate.h"
 #include "target_lock.h"
 #include "journal_ui.h"
 #ifdef D2RVR_NATIVE_OPENXR
 #include "native_ui.h"
+#include "mp_frame_art.h"
 #include "../steamvr/desktop_mode.h"
 #endif
 #include "../steamvr/native_panels.h"
+#include "../steamvr/npc_menu_clearance.h"
 #include "../steamvr/leather_menu.h"
 #include "../steamvr/stats_button.h"
+#include "../steamvr/stats_scroll.h"
 #include "../steamvr/respec_button.h"
 #include "../steamvr/stash_buttons.h"
 #include "../steamvr/vr_keyboard.h"
@@ -324,7 +328,7 @@ framevr::wrist::MapLease g_menuMapLease;
 const InventoryService* g_inventory = nullptr;
 const ItemService* g_items = nullptr;
 const SharedEventService* g_events = nullptr;
-SharedEvents::ListenerHandle g_uiListener = 0;
+SharedEvents::ListenerHandle g_uiListener = 0, g_uiFirstListener = 0;
 
 HANDLE g_map = nullptr;
 D2RVR_State* g_state = nullptr;
@@ -335,7 +339,7 @@ std::atomic<uint32_t> g_menu{0};
 std::atomic<uint32_t> g_menuEpoch{0};
 std::atomic<bool> g_journalOnly{false};
 std::atomic<bool> g_opaqueMenu{false};
-std::atomic<bool> g_upperBandMenu{false};
+std::atomic<bool> g_upperBandMenu{false},g_deathMenu{false};
 std::atomic<bool> g_leatherMenu{false};
 std::atomic<bool> g_stashButtons{false};
 std::atomic<bool> g_statsButton{false};   // the tabbed menu alone: its Advanced Stats button (stats_button.h)
@@ -351,16 +355,29 @@ std::atomic<bool> g_respecButton{false};  // its Character page alone: Reset Ski
 framevr::keyboard::NameBox g_nameBox;
 framevr::keyboard::MultiplayerPanel g_multiplayer;
 std::atomic<bool> g_keyboard{false}, g_keyboardText{false};
+std::atomic<bool> g_goldBox{false};   // the game's box for an amount of gold (DropGoldModal and its kin): the gold pad
 // The main menu (owner 2026-11-14): what Right B may close over it. The cog's panel is D2RLoader's own
 // (D2RLoaderSettingsPanel) - Escape does not close it, the game asked whether to quit instead; it gets a
 // ClosePanel. So does D2RLoader's multiplayer panel (D2RLoaderMultiplayerPanel: Right B's Escape asked to
 // quit, owner's 2026-11-17 log) when nothing is over it. Anything else not of the menu itself (a dialog,
 // the game's options, character creation) gets Escape; with nothing over the menu B does nothing.
+std::atomic<bool> g_stoneMenu{false}, g_optionsBack{false};
 std::atomic<bool> g_frontSettings{false}, g_frontOver{false}, g_frontMultiplayer{false};
 std::atomic<uint32_t> g_keyboardEpoch{0},g_fieldEpoch{0};
 std::atomic<int> g_field{-1}; std::atomic<bool> g_scanPending{false};
 std::atomic<uint32_t> g_panelChanges{0};   // every panel opened or closed (leather::Back)
 std::atomic<bool> g_npcChoices{false};
+std::atomic<bool> g_vendorPrompt{false};   // a prompt over a merchant's window (VendorPromptOpen)
+std::atomic<DWORD> g_uiThread{0};   // the thread the loader runs UI work on (ReadItems): widget calls only there
+std::mutex g_tabAlertsMutex;
+framevr::menualerts::View g_tabAlertView;
+std::mutex g_statsRectMutex;
+framevr::statsscroll::Rect g_statsRect;
+uint64_t g_statsRectAt=0;
+std::atomic<bool> g_advancedStatsOpen{false};
+void ReadAdvancedStats();
+std::atomic<bool> g_menuBadgeArtReady{false};
+framevr::menualerts::State g_tabAlerts; // UI-thread only, separate from transient notice cards
 std::atomic<uint32_t> g_questNotices{0};   // quest updates while the notification panel is hidden
 std::atomic<bool> g_noticePanel{false};     // the native NotificationPanel is open (hidden or not)
 std::mutex noticeMutex;
@@ -709,12 +726,45 @@ void ReadNoticeTexts() {
     std::lock_guard lock(noticeMutex);std::memcpy(noticeTexts,texts,sizeof texts);
 }
 
+// On the UI thread, diagnostic: which of the stash's own widgets this loader reports, and their
+// rects, while the stash is open - logged when they change. The Collection needs to know which
+// native tab is chosen (Gems / Materials / Runes have no grid) and the shared page; the loader
+// has no call for either, so this shows whether a hidden container reads differently.
+void ProbeStashWidgets(const PluginContext* ctx) {
+    static ULONGLONG at = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (!g_stashButtons.load() || now - at < 500 || !g_widgets || !g_widgets->findPanel || !g_widgets->findWidget || !g_widgets->getWidgetRect) return;
+    at = now;
+    Widgets::WidgetHandle panel = 0;
+    if (g_widgets->findPanel(ctx, "BankExpansionLayout", &panel) != Widgets::Result::Success || !panel) return;
+    static const char* const names[] = {"grid", "basicstash_container", "advancedstash_gems", "advancedstash_materials",
+                                        "advancedstash_runes", "SharedStashTabContainer", "StashNavigation",
+                                        "StashLeftArrow", "StashRightArrow", "CurrentSharedStashText", "gold_amount"};
+    std::string line = "gamestate: stash widgets";
+    for (const char* name : names) {
+        Widgets::WidgetHandle widget = 0;
+        Widgets::Rect r {};
+        const auto found = g_widgets->findWidget(ctx, panel, name, &widget);
+        const auto read = found == Widgets::Result::Success && widget ? g_widgets->getWidgetRect(ctx, widget, &r) : found;
+        char part[96];
+        if (read == Widgets::Result::Success) std::snprintf(part, sizeof part, " | %s %d,%d %dx%d", name, int(r.x), int(r.y), int(r.width), int(r.height));
+        else std::snprintf(part, sizeof part, " | %s r%u", name, unsigned(read));
+        line += part;
+    }
+    static std::string last;
+    if (line != last) { last = line; Log(line.c_str()); }
+}
+
 // On the UI thread: the two hands of the active set.
+void QueueMenuSurvey(const char* panel);   // below: the menu survey
+void RunMenuSurvey();
 void __cdecl ReadItems(const PluginContext* ctx, void* token) noexcept {
+    g_uiThread.store(GetCurrentThreadId(),std::memory_order_relaxed);
     {std::lock_guard lock(g_readMutex);if(!g_readTicket.Claim(reinterpret_cast<uintptr_t>(token)))return;}
     PlayerHandle player = InvalidPlayerHandle;
     const bool havePlayer = g_inventory && g_inventory->getLocalPlayer(ctx, &player) == Inventory::Result::Success && player != InvalidPlayerHandle;
     g_player.store(havePlayer ? player : 0);
+    g_tabAlerts.Session(havePlayer?player:0);
 #ifdef D2RVR_NATIVE_OPENXR
     if(pcvrdesktop::Enabled())nativeui::CaptureDesktopPoseUnit(havePlayer?player:0);
 #endif
@@ -724,10 +774,13 @@ void __cdecl ReadItems(const PluginContext* ctx, void* token) noexcept {
             g_inventory->getCursorItem(ctx,player,&onCursor)==Inventory::Result::Success&&onCursor!=InvalidItemHandle);
         g_cursorItemAt.store(GetTickCount64());
     }
+    ProbeStashWidgets(ctx);
+    RunMenuSurvey();
 #ifdef D2RVR_NATIVE_OPENXR
     respec::Poll();   // Reset Skills & Stats: the minted token's native use (respec.cpp)
     panelinput::MaintainWorldController(havePlayer,g_menu.load()!=0);
     MaintainToolbar(ctx);
+    ReadAdvancedStats();
     ReadNoticeTexts();
     const auto now=GetTickCount64(),mapAt=g_menuMapAt.load();
     const bool mapWanted=mapAt&&now>=mapAt&&now-mapAt<400;
@@ -983,6 +1036,55 @@ void TellMultiplayerPanel(const char* command) {
     Log(b);
 }
 void TellSheetRects(const char* opened);   // below
+
+// The Collection page: route the CollectionTab button's click to our own message at
+// runtime (prepare_collection_tab leaves the button without one), so choosing the
+// tab keeps the stash open and shows the Collection page in its place. UI thread
+// only; the widget exists only after the panel is built, so callers defer it.
+framevr::CallbackTicket g_collectionTabTicket;
+// The prepared layout's sixth tab was found on the stash bar the last time the stash opened.
+std::atomic<bool> g_collectionTabOnBar{false};
+void MaintainCollectionTab(const PluginContext* ctx) {
+    if (!g_widgets || !g_widgets->findPanel || !g_widgets->findWidget) {
+        g_collectionTabOnBar.store(true);   // cannot be told: the laser keeps taking the sixth tab, as before
+        Log("gamestate: no widget service; the Collection tab cannot be routed");
+        return;
+    }
+    Widgets::WidgetHandle panel = 0;
+    if (g_widgets->findPanel(ctx, "BankExpansionLayout", &panel) != Widgets::Result::Success || !panel) {
+        Log("gamestate: the stash panel was not found to route the Collection tab");
+        return;
+    }
+    Widgets::WidgetHandle button = 0;
+    if (g_widgets->findWidget(ctx, panel, framevr::collection::TabWidgetName, &button) != Widgets::Result::Success || !button) {
+        g_collectionTabOnBar.store(false);
+        Log("gamestate: the Collection tab button is not on the stash bar");
+        return;
+    }
+    g_collectionTabOnBar.store(true);
+    // D2RLoader 1.3.1 cannot route the click: the mod's laser takes the tab itself (collection_tab_button.h).
+    if (!HasWidgetServiceField(g_widgets, WidgetServiceSetWidgetEventMessageFieldEnd)) {
+        Log("gamestate: the Collection tab is on the stash bar; this loader cannot route its click, the laser takes it");
+        return;
+    }
+    const auto result = g_widgets->setWidgetEventMessage(ctx, button, Widgets::EventKind::Click,
+                                                         framevr::collection::TabTarget, framevr::collection::TabCommand);
+    Log(result == Widgets::Result::Success
+            ? "gamestate: the Collection tab is wired to open the collection page"
+            : "gamestate: the Collection tab wiring failed");
+}
+void __cdecl WireCollectionTab(const PluginContext* ctx, void* token) noexcept {
+    if (g_collectionTabTicket.Claim(reinterpret_cast<uintptr_t>(token))) MaintainCollectionTab(ctx);
+}
+void ScheduleCollectionTab(const PluginContext* ctx) {
+    if (!g_threads || !g_threads->runOnUiThread) { MaintainCollectionTab(ctx); return; }
+    const auto now = GetTickCount64();
+    if (g_collectionTabTicket.Expired(now, 2000)) g_collectionTabTicket.Cancel();
+    const auto token = g_collectionTabTicket.Start(now);
+    if (token && g_threads->runOnUiThread(ctx, &WireCollectionTab, reinterpret_cast<void*>(token)) != Threads::Result::Success)
+        g_collectionTabTicket.Claim(token);
+}
+
 SharedEvents::UiMessageAction __cdecl OnUiMessage(const PluginContext* ctx, const SharedEvents::UiMessageEvent* e, void*) noexcept {
     if (!e) return SharedEvents::UiMessageAction::Continue;
     const char* target = e->target ? e->target : "";
@@ -1000,7 +1102,38 @@ SharedEvents::UiMessageAction __cdecl OnUiMessage(const PluginContext* ctx, cons
     g_nameBox.Message(target, command, text);
     const auto oldEpoch=g_multiplayer.Epoch();const bool wasOpen=g_multiplayer.Open();
     g_multiplayer.Message(target, command, text);
+#ifdef D2RVR_NATIVE_OPENXR
+    if(!pcvrdesktop::Enabled()) {
+        if(target==framevr::keyboard::MultiplayerPanel::Channel || wasOpen!=g_multiplayer.Open() || (g_multiplayer.Open() && !strcmp(target,"PanelManager")))
+            mpframeart::mp.Sync(ctx,g_widgets,g_multiplayer.Shown());
+        static bool optionsOpen=false;
+        const bool prior=optionsOpen;
+        if(!strcmp(target,"PanelManager")) {
+            if(!strcmp(command,"UnloadAll")||!strcmp(command,"CloseAll")) optionsOpen=false;
+            if(!strcmp(text,"SettingsPanel")) {
+                if(!strcmp(command,"OpenPanel")||!strcmp(command,"OpenExclusivePanel"))optionsOpen=true;
+                if(!strcmp(command,"UnloadPanel")||!strcmp(command,"ClosePanel"))optionsOpen=false;
+            }
+        } else if(!strcmp(target,"FrontEndNavigation")&&(!strcmp(command,"ToGame")||!strcmp(command,"ToExit"))) optionsOpen=false;
+        static bool gearOpen=false;
+        if(!strcmp(target,"PanelManager")) {
+            const bool priorGear=gearOpen;
+            if(!strcmp(command,"UnloadAll")||!strcmp(command,"CloseAll"))gearOpen=false;
+            else if(!strcmp(text,"D2RLoaderSettingsPanel")) {
+                if(!strcmp(command,"OpenPanel")||!strcmp(command,"OpenExclusivePanel"))gearOpen=true;
+                else if(!strcmp(command,"UnloadPanel")||!strcmp(command,"ClosePanel"))gearOpen=false;
+            }
+            if(priorGear!=gearOpen || gearOpen)mpframeart::gear.Sync(ctx,g_widgets,gearOpen);
+        } else if(gearOpen && !strcmp(target,"D2RLoaderSettingsPanelMessage") && !strcmp(command,"SetWideItemDropEnabled")) {
+            // Cold open: the loader populates the gear controls after OpenPanel.
+            mpframeart::gear.Sync(ctx,g_widgets,true);
+        }
+        g_stoneMenu.store(optionsOpen||gearOpen||g_multiplayer.Shown());
+        if(prior!=optionsOpen || (optionsOpen&&!strcmp(target,"PanelManager")))mpframeart::options.Sync(ctx,g_widgets,optionsOpen);
+    }
+#endif
     if(oldEpoch!=g_multiplayer.Epoch()||wasOpen!=g_multiplayer.Open())g_field.store(-1);
+
     if (g_multiplayer.Open() && target == framevr::keyboard::MultiplayerPanel::Channel) TellMultiplayerPanel(command);
     CinemaMessage(target, command, text);
     {
@@ -1016,23 +1149,73 @@ SharedEvents::UiMessageAction __cdecl OnUiMessage(const PluginContext* ctx, cons
         // Either one's coming up anew brings a closed keyboard back.
         g_keyboardEpoch.store(g_nameBox.Epoch() + g_multiplayer.Epoch());
     }
+    // The Collection tab on the stash bar: a stock target (BankPanelMessage, whose own
+    // tabs send SelectTab) with the mod's own command, which the game ignores, so the
+    // stash stays open and the page shows in it.
+    if (!strcmp(target, framevr::collection::TabTarget)) {
+        if (!strcmp(command, framevr::collection::TabCommand)) {
+            framevr::collection::TabSetWanted(true);
+            Log("gamestate: the Collection page was chosen");
+        } else if (framevr::collection::TabWanted() && !framevr::collection::TabKept()) {
+            // Any other message from the stash bar means one of its own tabs was
+            // chosen: the Collection page goes.
+            framevr::collection::TabSetWanted(false);
+            Log("gamestate: a stash tab was switched; the Collection page goes with it");
+        }
+        return SharedEvents::UiMessageAction::Continue;
+    }
     if (strcmp(target, "PanelManager") == 0) {
+        if(!strcmp(text,"AdvancedStatsPanel")) {
+            if(!strcmp(command,"TogglePanel"))g_advancedStatsOpen.store(!g_advancedStatsOpen.load());
+            else if(!strcmp(command,"OpenPanel")||!strcmp(command,"OpenExclusivePanel"))g_advancedStatsOpen.store(true);
+            else if(!strcmp(command,"ClosePanel")||!strcmp(command,"UnloadPanel"))g_advancedStatsOpen.store(false);
+        }
+        if(!strcmp(command,"CloseAll")||!strcmp(command,"UnloadAll"))g_advancedStatsOpen.store(false);
         const bool before = g_menu.load() != 0;
         if (!strcmp(command, "OpenPanel") || !strcmp(command, "OpenExclusivePanel")) { if (*text) g_panels.insert(text); }
         else if (!strcmp(command, "ClosePanel") || !strcmp(command, "UnloadPanel")) g_panels.erase(text);
         else if (!strcmp(command, "UnloadAll") || !strcmp(command, "CloseAll")) g_panels.clear();
+        // An old layout's TogglePanel (the tab before the runtime routing) still means "show the page".
+        // (A TogglePanel is not tracked in the set, as on main: one the game ignored left a stale
+        // entry, and the old layout's toggle took the open stash out of it - review of #608, point 9.)
+        if (!strcmp(command, "TogglePanel") && !strcmp(text, "BankExpansionLayout")) {
+            framevr::collection::TabSetWanted(true);
+            Log("gamestate: the Collection tab on the stash bar was chosen (old layout message)");
+        }
+        // The stash opened: wire the Collection button (it exists only now).
+        if ((!strcmp(command, "OpenPanel") || !strcmp(command, "OpenExclusivePanel")) && !strcmp(text, "BankExpansionLayout"))
+            ScheduleCollectionTab(ctx);
+        // The stash closed: the Collection page goes with it.
+        if ((!strcmp(command, "ClosePanel") || !strcmp(command, "UnloadPanel")) && !strcmp(text, "BankExpansionLayout")) {
+            if (framevr::collection::TabWanted()) {
+                framevr::collection::TabSetWanted(false);
+                Log("gamestate: the stash closed; the Collection page goes with it");
+            }
+        }
         if (!strcmp(command, "OpenPanel") || !strcmp(command, "OpenExclusivePanel") || !strcmp(command, "ClosePanel") ||
-            !strcmp(command, "UnloadPanel") || !strcmp(command, "UnloadAll") || !strcmp(command, "CloseAll")) g_panelChanges.fetch_add(1);
+            !strcmp(command, "UnloadPanel") || !strcmp(command, "UnloadAll") || !strcmp(command, "CloseAll") ||
+            !strcmp(command, "TogglePanel")) g_panelChanges.fetch_add(1);
         g_autoMap.store(g_panels.count("AutoMap") ? 1 : 0);
         framevr::fullmap::g_panel.store(g_panels.count("AutoMap") != 0);
         g_noticePanel.store(g_panels.count("NotificationPanel") != 0);
+        {
+            const bool gold = std::any_of(g_panels.begin(), g_panels.end(),
+                [](const auto& name) { return name.find("Gold") != std::string::npos; });
+            if (g_goldBox.exchange(gold) != gold) Log(gold ? "gamestate: a gold box is up (the gold pad shows)" : "gamestate: the gold box is gone");
+        }
+        g_deathMenu.store(g_panels.count(framevr::panels::DeathMenu)!=0);
         g_upperBandMenu.store(std::any_of(g_panels.begin(),g_panels.end(),
             [](const auto& name){return framevr::panels::UpperBand(name);}));
         g_opaqueMenu.store(std::any_of(g_panels.begin(),g_panels.end(),
             [](const auto& name){return framevr::panels::OpaqueBackground(name);}));
         g_leatherMenu.store(framevr::leather::OnSheet(g_panels));
         g_statsButton.store(framevr::statsbutton::Shown(g_panels));
+        if(std::any_of(g_panels.begin(),g_panels.end(),[](const auto& n){return n.starts_with("QuestLog");}))g_tabAlerts.VisitQuest();
         g_stashButtons.store(framevr::stashbuttons::Shown(g_panels));
+        if (!g_stashButtons.load() && framevr::collection::TabWanted()) {   // CloseAll / UnloadAll too (review of #608, point 2)
+            framevr::collection::TabSetWanted(false);
+            Log("gamestate: no stash panel left; the Collection page goes");
+        }
         g_respecButton.store(framevr::respecbutton::Shown(g_panels));
         {
             // CandidateListPanel: the game's list for a text box's input method - opened with character creation's name
@@ -1047,6 +1230,7 @@ SharedEvents::UiMessageAction __cdecl OnUiMessage(const PluginContext* ctx, cons
                     if (n != framevr::keyboard::MultiplayerPanel::Panel) overMultiplayer = true;
                 }
             g_frontOver.store(over);
+            g_optionsBack.store(g_panels.count("SettingsPanel") && !std::any_of(g_panels.begin(),g_panels.end(),[](const std::string& n){return n.find("Modal")!=std::string::npos || n=="DropdownListContents" || n=="D2RLoaderSettingsPanel";}));
             g_frontSettings.store(g_panels.count("D2RLoaderSettingsPanel") != 0);
             g_frontMultiplayer.store(g_panels.count(std::string(framevr::keyboard::MultiplayerPanel::Panel)) != 0 && !overMultiplayer);
         }
@@ -1059,6 +1243,20 @@ SharedEvents::UiMessageAction __cdecl OnUiMessage(const PluginContext* ctx, cons
         g_journalOnly=menus==1&&quest;
         const bool npc=menus==1&&g_panels.count("NpcDialogPanel")!=0;
         if(g_npcChoices.exchange(npc)!=npc){std::lock_guard lock(npcChoicesMutex);npcChoicesAt=0;}
+        {   // A prompt over a merchant's window (owner 2026-12-11: A after a laser move did nothing at a repair
+            // there): the confirmation, quantity and other dialogs the trade, repair and gamble windows open.
+            bool vendor=false,prompt=false;
+            for(const auto& name:g_panels) {
+                if(name.find("Vendor")!=std::string::npos||name.find("Trade")!=std::string::npos||name.find("Gamble")!=std::string::npos)vendor=true;
+                if(name!="NpcDialogPanel"&&(name.find("Confirmation")!=std::string::npos||name.find("Quantity")!=std::string::npos||
+                   name.find("Modal")!=std::string::npos||name.find("Dialog")!=std::string::npos||name.find("Prompt")!=std::string::npos||
+                   name.find("Popup")!=std::string::npos))prompt=true;
+            }
+            if(g_vendorPrompt.exchange(vendor&&prompt)!=(vendor&&prompt)) {
+                std::string open;for(const auto& name:g_panels){if(!open.empty())open+=", ";open+=name;}
+                char b[400];snprintf(b,sizeof b,"Frame vendor prompt: %s (%s %s; open: %.300s)",vendor&&prompt?"up":"gone",command,text,open.c_str());Log(b);
+            }
+        }
         if(!strcmp(text,"NpcDialogPanel")||!strcmp(text,"ScrollSpeechPanel")) {
             if(!strcmp(command,"OpenPanel")||!strcmp(command,"OpenExclusivePanel"))g_talkOpens.fetch_add(1);
             char b[200];snprintf(b,sizeof b,"Frame NPC transition: %s %s; choices=%d speech=%d choice_surface=%d modal_roots=%d",
@@ -1068,6 +1266,7 @@ SharedEvents::UiMessageAction __cdecl OnUiMessage(const PluginContext* ctx, cons
 #ifdef D2RVR_DEVELOPER   // a diagnostic: developer builds only
         if(g_leatherMenu.load()&&!strcmp(command,"OpenPanel"))TellSheetRects(text);
 #endif
+        if(!strcmp(command,"OpenPanel")||!strcmp(command,"OpenExclusivePanel"))QueueMenuSurvey(text);   // every build: once a panel
         if (menu != before) {
             std::string list;
             for (const std::string& n : g_panels) list += n + " ";
@@ -1086,6 +1285,9 @@ SharedEvents::UiMessageAction __cdecl OnUiMessage(const PluginContext* ctx, cons
     // in the same UI tick (2026-10 logs); a queued one finds the panel open.
     // The journal may set the alert for its own reasons, so only an alert
     // beside the open panel counts, and none while the journal is up.
+    if(!strcmp(target,"QuestLogPanelMessage")&&!strcmp(command,"SetQuestAlert"))
+        g_tabAlerts.QuestAlert(std::any_of(g_panels.begin(),g_panels.end(),
+            [](const auto& n){return n.starts_with("QuestLog");}));
     if(!strcmp(target,"QuestLogPanelMessage")&&!strcmp(command,"SetQuestAlert")&&hud::NativeToolbarHidden()&&
        g_panels.count("NotificationPanel")&&std::none_of(g_panels.begin(),g_panels.end(),
            [](const std::string& name){return name.find("QuestLog")!=std::string::npos;}))
@@ -1167,6 +1369,7 @@ template <class S> const S* Query(const PluginContext* ctx) {
 void Init(const PluginContext* ctx) {
     g_ctx = ctx;
 #ifdef D2RVR_NATIVE_OPENXR
+    if(!pcvrdesktop::Enabled())mpframeart::Init(ctx);
     interactionstate::Init(ctx);
     targetlock::Init(ctx);
     respec::Init(ctx);
@@ -1174,6 +1377,12 @@ void Init(const PluginContext* ctx) {
     g_threads = Query<ThreadService>(ctx);
     g_widgets = Query<WidgetService>(ctx);
     Log(g_widgets ? "gamestate: widgets ok - the map can be opened and closed directly" : "gamestate: widgets MISSING - the map cannot be set");
+    if (g_widgets) {
+        char b[160];
+        snprintf(b, sizeof b, "gamestate: widget service size %u, setWidgetEventMessage %s", g_widgets->serviceSize,
+                 HasWidgetServiceField(g_widgets, WidgetServiceSetWidgetEventMessageFieldEnd) ? "present" : "MISSING");
+        Log(b);
+    }
     g_inventory = Query<InventoryService>(ctx);
     g_items = Query<ItemService>(ctx);
     g_events = Query<SharedEventService>(ctx);
@@ -1189,6 +1398,15 @@ void Init(const PluginContext* ctx) {
         l.priority = -1000;   // after everyone: only listens
         l.callback = &OnUiMessage;
         if (g_events->registerUiMessageListener(ctx, &l, &g_uiListener) != SharedEvents::Result::Success) Log("gamestate: could not listen to UI messages");
+        // Before everyone: each message's start, for the panel adapter when D2RLoader owns the dispatch (panelinput::BeginUiMessage).
+        SharedEvents::UiMessageListener first{};
+        first.structSize = sizeof first;
+        first.priority = 1000000;
+        first.callback = [](const PluginContext*, const SharedEvents::UiMessageEvent* e, void*) noexcept {
+            if (e) panelinput::BeginUiMessage(e->target, e->command);
+            return SharedEvents::UiMessageAction::Continue;
+        };
+        if (g_events->registerUiMessageListener(ctx, &first, &g_uiFirstListener) != SharedEvents::Result::Success) Log("gamestate: could not listen first to UI messages");
     }
     // Low integrity may read it too (BodyWalk and the game can run at different levels).
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, FALSE};
@@ -1297,8 +1515,82 @@ bool NoticeText(int kind,char* out,uint32_t size) {
 bool JournalOnly(){return g_journalOnly.load();}
 bool OpaqueMenuOpen(){return g_opaqueMenu.load();}
 bool UpperBandMenuOpen(){return g_upperBandMenu.load();}
+bool DeathMenuOpen(){return g_deathMenu.load();}
 bool LeatherMenuOpen(){return g_leatherMenu.load();}
 bool StashButtonsShown(){return g_stashButtons.load();}
+// All WidgetHandle values stay inside the SDK. Draw the persistent marks as
+// small XR layers so the loader's tab scissor cannot crop the overhanging +.
+void MenuBadgeArtReady(bool ready){g_menuBadgeArtReady.store(ready);}
+void MenuPoints(uint64_t session,int stats,int skills) {
+    using namespace framevr::menualerts;
+    g_tabAlerts.Session(session);View view;view.session=session;
+#ifdef D2RVR_NATIVE_OPENXR
+    if(session&&hud::NativeToolbarHidden()&&g_leatherMenu.load()&&g_panels.count("UISwitcher")&&
+       g_widgets&&g_widgets->findPanel&&g_widgets->findWidget&&g_widgets->getWidgetRect&&g_widgets->setWidgetVisible) {
+        Widgets::WidgetHandle panel=0,anchor=0,container=0,viewport=0,bar=0;
+        auto child=[&](auto parent,const char* name,auto& out){return g_widgets->findWidget(g_ctx,parent,name,&out)==Widgets::Result::Success;};
+        auto rect=[&](auto widget,Rect& out){Widgets::Rect r{};if(g_widgets->getWidgetRect(g_ctx,widget,&r)!=Widgets::Result::Success)return false;
+            out={r.x,r.y,r.width,r.height};return true;};
+        Rect a{},c{},v{},b{};
+        if(g_widgets->findPanel(g_ctx,"ControllerOverlay",&panel)==Widgets::Result::Success&&
+           child(panel,"Anchor",anchor)&&child(anchor,"TopTabsContainer",container)&&
+           child(container,"UISwitcherTabs",bar)&&rect(anchor,a)&&rect(container,c)&&rect(bar,b)) {
+            // Older loader versions have no viewport wrapper.
+            if(child(container,"D2RLoaderControllerTabViewport",viewport)){if(!rect(viewport,v))v={};}
+            else v={0,0,c.w,c.h};
+            const auto pending=g_tabAlerts.Pending(stats,skills);unsigned wanted=0,shown=0;
+            for(int i=0;i<Count;++i) {
+                if(pending[i])wanted|=1u<<i;
+                char name[24];std::snprintf(name,sizeof name,"Image%d",Tab[i]);
+                Widgets::WidgetHandle tab=0,icon=0;Rect t{};
+                if(!child(bar,name,tab)||!rect(tab,t))continue;
+                if(pending[i])view.marks[i]=Place(a,c,v,b,t);
+                // Hide the native duplicate only once we can supply its replacement.
+                if(g_menuBadgeArtReady.load()&&Place(a,c,v,b,t).size>0&&child(tab,"Indicator",icon))g_widgets->setWidgetVisible(g_ctx,icon,false);
+                if(view.marks[i].size>0)shown|=1u<<i;
+            }
+            view.at=GetTickCount64();
+            static unsigned previous=~0u;const unsigned status=wanted|(shown<<Count);
+            if(previous!=status){previous=status;char line[140];std::snprintf(line,sizeof line,
+                "Frame menu alerts: pending=%u placed=%u (quest=1 character=2 skills=4)",wanted,shown);Log(line);}
+        }
+    }
+#endif
+    std::lock_guard lock(g_tabAlertsMutex);g_tabAlertView=view;
+}
+framevr::menualerts::View MenuAlerts(){
+    std::lock_guard lock(g_tabAlertsMutex);
+    if(!g_leatherMenu.load()||!g_player.load()||g_tabAlertView.session!=g_player.load()||
+       !g_tabAlertView.at||GetTickCount64()-g_tabAlertView.at>650)return {};
+    return g_tabAlertView;
+}
+namespace {
+void ReadAdvancedStats(){
+    framevr::statsscroll::Rect result{};
+#ifdef D2RVR_NATIVE_OPENXR
+    if(g_leatherMenu.load()&&g_advancedStatsOpen.load()&&g_widgets&&g_widgets->findPanel&&g_widgets->findWidget&&g_widgets->getWidgetRect){
+        Widgets::WidgetHandle panel=0,list=0;Widgets::Rect p{},r{};
+        if(g_widgets->findPanel(g_ctx,"AdvancedStatsPanel",&panel)==Widgets::Result::Success&&
+           g_widgets->findWidget(g_ctx,panel,"ListContainer",&list)==Widgets::Result::Success&&
+           g_widgets->getWidgetRect(g_ctx,panel,&p)==Widgets::Result::Success&&
+           g_widgets->getWidgetRect(g_ctx,list,&r)==Widgets::Result::Success){
+            result=framevr::statsscroll::NativeContent({p.x,p.y,p.width,p.height},{r.x,r.y,r.width,r.height},
+                framevr::resolution::UiSize(0));
+        }
+    }
+#endif
+    std::lock_guard lock(g_statsRectMutex);
+    if(std::memcmp(&g_statsRect,&result,sizeof result)){
+        char line[140];std::snprintf(line,sizeof line,"Frame stats drag: content pixels %d,%d %dx%d",result.x,result.y,result.w,result.h);Log(line);
+    }
+    g_statsRect=result;g_statsRectAt=GetTickCount64();
+}
+}
+bool AdvancedStatsRect(int32_t out[4]){
+    std::lock_guard lock(g_statsRectMutex);
+    if(!g_leatherMenu.load()||!g_advancedStatsOpen.load()||!g_player.load()||!g_statsRect.h||GetTickCount64()-g_statsRectAt>650)return false;
+    out[0]=g_statsRect.x;out[1]=g_statsRect.y;out[2]=g_statsRect.w;out[3]=g_statsRect.h;return true;
+}
 bool StatsButtonShown(){return g_statsButton.load();}
 bool CursorItemHeld(){return g_cursorItem.load()&&GetTickCount64()-g_cursorItemAt.load()<600;}
 uint64_t CursorItemReadAt(){return g_cursorItemAt.load();}
@@ -1310,11 +1602,28 @@ bool RespecButtonShown(){return false;}   // the reset engine is in the native O
 uint32_t PanelChanges(){return g_panelChanges.load();}
 bool KeyboardShown(){return g_keyboard.load();}
 bool KeyboardText(){return g_keyboardText.load();}
+// The stash's own gold box only (Withdraw / Deposit): the inventory's drop-gold box and any other
+// "Gold" panel keep the game's own controls (bearstonem's review of #608, point 4).
+bool GoldBoxShown(){return g_goldBox.load()&&g_stashButtons.load();}
+bool CollectionTabOnBar(){return g_collectionTabOnBar.load();}
+bool StoneMenuOpen(){return g_stoneMenu.load();}
 bool FrontSettingsOpen(){return g_frontSettings.load();}
 bool FrontOverlayOpen(){return g_frontOver.load();}
 bool FrontMultiplayerOpen(){return g_frontMultiplayer.load();}
 uint32_t KeyboardEpoch(){return g_keyboardEpoch.load();}
 bool NpcChoicesOnly(){return g_npcChoices.load();}
+bool VendorPromptOpen(){return g_vendorPrompt.load();}
+bool LaserConfirmMenu(){return g_npcChoices.load()||g_vendorPrompt.load();}
+// The Talk / Trade box to the band's middle, inside its height (npc_menu_clearance.h): where the game
+// pins it, near the right edge, its right side ran off the VR canvas. Through the game's own layout
+// setter, so its clicks and the controller's highlight move with it.
+static void MoveNpcBox(Widgets::WidgetHandle panel,Widgets::Rect& root) {
+    if(!HasWidgetServiceField(g_widgets,WidgetServiceSetWidgetRectFieldEnd)||!g_widgets->setWidgetRect||root.width<=0||root.height<=0)return;
+    const int32_t x=framevr::npcmenu::CentredX(root.width),y=framevr::npcmenu::InsideY(root.y,root.height);
+    if(x<=0||(root.x==x&&root.y==y))return;
+    const Widgets::Rect moved{x,y,root.width,root.height};
+    if(g_widgets->setWidgetRect(g_ctx,panel,&moved)==Widgets::Result::Success)root=moved;
+}
 void ReadNpcChoicesRect() {
     if(!g_npcChoices.load()||!g_widgets||!g_widgets->getWidgetRect||!g_widgets->findPanel)return;
     Widgets::WidgetHandle panel=0,border=0;Widgets::Rect root{},box{},child{};
@@ -1357,7 +1666,59 @@ void TellSheetRects(const char* opened) {
         char b[200];snprintf(b,sizeof b,"gamestate: leather menu panel '%s' rect %d,%d %dx%d (result %u)",name,r.x,r.y,r.width,r.height,unsigned(read));Log(b);
     }
 }
+// The menu survey (owner 2026-12-03: "apply #635's menu fix more broadly"): once a session per panel, where the
+// game put each panel it opens and the panel's Background (the stone frame #635 replaced for Options, the gear
+// and the multiplayer panel), in layout units and on the native UI screen, a moment after the open (built by
+// then). The offset of the frame's centre from the panel's says which menus sit off like those did. UI thread.
+struct MenuSurveyItem { std::string panel; ULONGLONG at; };
+std::vector<MenuSurveyItem> g_menuSurvey;
+void QueueMenuSurvey(const char* panel) {
+    if(!panel||!*panel||g_menuSurvey.size()>=16)return;
+    g_menuSurvey.push_back({panel,GetTickCount64()+300});
+}
+void RunMenuSurvey() {
+    if(g_menuSurvey.empty()||!g_widgets||!g_widgets->findPanel||!g_widgets->getWidgetRect)return;
+    static std::set<std::string> told;
+    const bool screen=HasWidgetServiceField(g_widgets,WidgetServiceGetWidgetScreenRectFieldEnd)&&g_widgets->getWidgetScreenRect;
+    const bool child=g_widgets->findWidget!=nullptr;
+    const ULONGLONG now=GetTickCount64();
+    for(size_t i=0;i<g_menuSurvey.size();) {
+        if(now<g_menuSurvey[i].at){++i;continue;}
+        const std::string name=g_menuSurvey[i].panel;g_menuSurvey.erase(g_menuSurvey.begin()+i);
+        if(told.size()>=64||!told.insert(name).second)continue;
+        Widgets::WidgetHandle panel=0,frame=0;Widgets::Rect r{},f{};Widgets::ScreenRect rs{},fs{};
+        if(g_widgets->findPanel(g_ctx,name.c_str(),&panel)!=Widgets::Result::Success||
+           g_widgets->getWidgetRect(g_ctx,panel,&r)!=Widgets::Result::Success){told.erase(name);continue;}
+        const bool haveFrame=child&&g_widgets->findWidget(g_ctx,panel,"Background",&frame)==Widgets::Result::Success&&
+                             g_widgets->getWidgetRect(g_ctx,frame,&f)==Widgets::Result::Success;
+        const bool panelScreen=screen&&g_widgets->getWidgetScreenRect(g_ctx,panel,&rs)==Widgets::Result::Success;
+        const bool frameScreen=screen&&haveFrame&&g_widgets->getWidgetScreenRect(g_ctx,frame,&fs)==Widgets::Result::Success;
+        char b[420];
+        if(!haveFrame) {
+            snprintf(b,sizeof b,"Frame menu survey: '%s' at %d,%d %dx%d; screen %.0f,%.0f %.0fx%.0f; no Background",name.c_str(),
+                     r.x,r.y,r.width,r.height,rs.x,rs.y,rs.width,rs.height);
+        } else {
+            const float dx=frameScreen&&panelScreen?(fs.x+fs.width*.5f)-(rs.x+rs.width*.5f):0.f;
+            const float dy=frameScreen&&panelScreen?(fs.y+fs.height*.5f)-(rs.y+rs.height*.5f):0.f;
+            snprintf(b,sizeof b,"Frame menu survey: '%s' at %d,%d %dx%d, Background %d,%d %dx%d; screen %.0f,%.0f %.0fx%.0f, Background "
+                     "%.0f,%.0f %.0fx%.0f; Background centre off the panel's by %.0f,%.0f%s",name.c_str(),r.x,r.y,r.width,r.height,
+                     f.x,f.y,f.width,f.height,rs.x,rs.y,rs.width,rs.height,fs.x,fs.y,fs.width,fs.height,dx,dy,screen?"":" (no screen rects)");
+        }
+        Log(b);
+    }
+}
 }  // namespace
+// Just before the game draws its panels (d2rcam's PanelManager draw, each VR eye pass): the game puts
+// the Talk / Trade box back at the right edge on every frame, so a move made between frames (5 times
+// a second, 2026-12-12) never reached the picture. On the UI thread only.
+void KeepNpcBoxOnCanvas() {
+    if(!g_npcChoices.load(std::memory_order_relaxed)||!g_widgets||!g_widgets->findPanel||!g_widgets->getWidgetRect||
+       GetCurrentThreadId()!=g_uiThread.load(std::memory_order_relaxed))return;
+    Widgets::WidgetHandle panel=0;Widgets::Rect root{};
+    if(g_widgets->findPanel(g_ctx,"NpcDialogPanel",&panel)!=Widgets::Result::Success||
+       g_widgets->getWidgetRect(g_ctx,panel,&root)!=Widgets::Result::Success)return;
+    MoveNpcBox(panel,root);
+}
 void ReadJournalRect() {
     if(!g_journalOnly.load()||!g_widgets)return;
     Widgets::WidgetHandle panel=0;Widgets::Rect r{};
@@ -1514,7 +1875,10 @@ void __cdecl DispatchFrontClose(const PluginContext* ctx,void* user) noexcept {
     if(!g_widgets||!g_widgets->dispatchUiAction||!user)return;
     const char* name=static_cast<const char*>(user);
     Widgets::UiAction action{};action.structSize=sizeof action;
-    action.target="PanelManager";action.text=name;action.command="ClosePanel";
+    if(!strcmp(name,"SettingsPanel")){
+        if(!g_optionsBack.load())return;
+        action.target="SettingsPanelMessage";action.command="CheckChanges";action.text="Close";
+    }else{action.target="PanelManager";action.text=name;action.command="ClosePanel";}
     const auto result=g_widgets->dispatchUiAction(ctx,&action);
     char line[160];snprintf(line,sizeof line,"gamestate: Right B on the main menu - ClosePanel %s (result %u)",name,unsigned(result));Log(line);
 }
@@ -1522,6 +1886,8 @@ bool CloseFrontPanel(const char* name) {
     return g_ctx&&g_threads&&g_threads->runOnUiThread&&g_widgets&&g_widgets->dispatchUiAction&&
         g_threads->runOnUiThread(g_ctx,&DispatchFrontClose,const_cast<char*>(name))==Threads::Result::Success;
 }
+bool FrontOptionsOpen(){return g_optionsBack.load();}
+bool CloseFrontOptions(){return CloseFrontPanel("SettingsPanel");}
 bool CloseFrontSettings(){return CloseFrontPanel("D2RLoaderSettingsPanel");}
 bool CloseFrontMultiplayer(){return CloseFrontPanel("D2RLoaderMultiplayerPanel");}
 // What the multiplayer panel's boxes hold (the names D2RCore gives them), as lengths only - never the

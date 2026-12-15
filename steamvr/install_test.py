@@ -73,7 +73,7 @@ class InstallationTests(unittest.TestCase):
             (saves / 'Friend.d2s').write_bytes(b'original progress')
             deps = root / 'deps'
             deps.mkdir()
-            archive = deps / 'D2RLoader-1.3.1-beta.zip'
+            archive = deps / install.LOADER_ARCHIVE
             with zipfile.ZipFile(archive, 'w') as z:
                 z.writestr('D2RLoader.exe', b'fixture loader')
                 z.writestr('d2rloader/config/d2rloader.toml', 'fixture config')
@@ -132,15 +132,27 @@ class InstallationTests(unittest.TestCase):
             sewers = {name: b'local sewer fixture' for name in install.prepare_sewer_backdrop.install_names('D2R-PCVR')}
             sewers[install.prepare_sewer_backdrop.INSTALL_RECEIPT] = json.dumps({'version': 1, 'sha256': {
                 name: hashlib.sha256(data).hexdigest() for name, data in sewers.items()}}).encode()
+            collection = {f'D2R-PCVR.mpq/{install.prepare_collection_tab.LAYOUT}': b'local stash layout fixture'}
+            collection[install.prepare_collection_tab.RECEIPT] = json.dumps({'version': 1, 'sha256': {
+                name: hashlib.sha256(data).hexdigest() for name, data in collection.items()}}).encode()
+            catalog_line = b'# collection 1\nuniques\tam7\t282\tFixture\t50\tabow\t\n'
+            def collection_catalog(_game, out_dir, casclib=None):
+                (Path(out_dir) / 'collection.tsv').write_bytes(catalog_line)
+                return {'uniques': 1, 'sets': 0, 'runewords': 0, 'materials': 0, 'source': 'fixture'}
             with patch.object(install, 'require_game_closed'), contextlib.redirect_stdout(io.StringIO()), \
                     patch('casc_assets.CascAssets', side_effect=ValueError('Fixture has no game archives')), \
                     patch.object(install, 'COMPILER_HASH', hashlib.sha256(compiler.read_bytes()).hexdigest()), \
                     patch.object(install, 'OFXR_HASH', ofxr_hash), \
+                    patch.object(install.prepare_native_badge, 'payload', return_value=b'{"children":[]}'), \
+                    patch.object(install.prepare_stats_pages, 'payload', side_effect=ValueError('fixture: no archives')), \
+                    patch.object(install, 'menu_badge_payload', return_value=b'PMB1'+bytes(64*64*4)), \
                     patch.object(install, 'prepare_icons', side_effect=icons), \
                     patch.object(install, 'prepare_potions', side_effect=potions), \
                     patch.object(install, 'prepare_spell_sprites', side_effect=spell_sprites),                     patch.object(install, 'prepare_props', side_effect=prop_catalog), \
                     patch.object(install.prepare_arcane_sky, 'prepare', return_value=arcane), \
-                    patch.object(install.prepare_sewer_backdrop, 'prepare', return_value=sewers):
+                    patch.object(install.prepare_sewer_backdrop, 'prepare', return_value=sewers), \
+                    patch.object(install.prepare_collection_tab, 'prepare', return_value=collection), \
+                    patch.object(install.prepare_collection, 'prepare', side_effect=collection_catalog):
                 unapproved_hashes = ('0' * 64, '1' * 64)
                 with patch.object(sys, 'argv', common), patch.object(install, 'LOADER_HASHES', unapproved_hashes):
                     with self.assertRaises(SystemExit) as caught:
@@ -186,6 +198,12 @@ class InstallationTests(unittest.TestCase):
                     self.assertEqual((mod / name).read_bytes(), data)
                 for name, data in sewers.items():
                     self.assertEqual((mod / name).read_bytes(), data)
+                for name, data in collection.items():
+                    self.assertEqual((mod / name).read_bytes(), data)
+                # The panel's catalog sits beside the plugin; the loader is set to add
+                # the shared stash tabs the collection stores in.
+                self.assertEqual((mod_plugins / 'collection.tsv').read_bytes(), catalog_line)
+                self.assertIn('add_shared_tabs = 40', (game / 'd2rloader/config/d2rloader.toml').read_text())
                 journal = json.loads((snapshot / 'manifest.json').read_text())
                 health_layout = mod_identity.MODINFO.parent / install.enemy_health_layout.RELATIVE_PATH
                 self.assertEqual((game / health_layout).read_bytes(), install.enemy_health_layout.payload())
@@ -273,7 +291,9 @@ class InstallationTests(unittest.TestCase):
                 self.assertEqual((saves / 'Settings.json').read_bytes(), custom_video)
                 self.assertEqual((mod / 'reshade/ReShade.ini').read_bytes(), b'custom reshade settings')
                 self.assertEqual((ofxr_dir / 'ofxr_bridge.ini').read_bytes(), b'[ofxr]\r\nbackend=nvidia\r\n')
-                self.assertEqual((game / 'd2rloader/config/d2rloader.toml').read_text(), 'default_mod = "D2R-VR"')
+                loader_toml = (game / 'd2rloader/config/d2rloader.toml').read_text()
+                self.assertIn('default_mod = "D2R-VR"', loader_toml)   # the loader's own settings stay
+                self.assertIn('add_shared_tabs = 40', loader_toml)     # the collection's shared tabs are added
                 self.assertEqual((mod_plugins / 'd2rl-pcvr.dll').read_bytes(), b'updated fixture plugin')
                 for name, data in sewers.items():
                     self.assertEqual((mod / name).read_bytes(), data)
@@ -437,7 +457,7 @@ class RenameMigrationTests(unittest.TestCase):
         self.put(game / 'Data/.build.config', b'fixture')
         self.put(saves / 'Settings.json', b'{"Resolution Scale": 80}')
         self.put(saves / 'Friend.d2s', b'progress')
-        archive = deps / 'D2RLoader-1.3.1-beta.zip'
+        archive = deps / install.LOADER_ARCHIVE
         archive.parent.mkdir(parents=True)
         with zipfile.ZipFile(archive, 'w') as z:
             z.writestr('D2RLoader.exe', b'fixture loader')
@@ -467,11 +487,15 @@ class RenameMigrationTests(unittest.TestCase):
         output = io.StringIO()
         with patch.object(install, 'require_game_closed'), patch.object(install, 'LOADER_HASHES', self.hashes['LOADER_HASHES']), \
                 patch.object(install, 'COMPILER_HASH', self.hashes['COMPILER_HASH']), \
+                patch.object(install.prepare_native_badge, 'payload', return_value=b'{"children":[]}'), \
+                    patch.object(install.prepare_stats_pages, 'payload', side_effect=ValueError('fixture: no archives')), \
+                    patch.object(install, 'menu_badge_payload', side_effect=ValueError('fixture: no game archives')), \
                 patch.object(install, 'prepare_icons', side_effect=ValueError('fixture: no game archives')), \
                 patch.object(install, 'prepare_potions', side_effect=ValueError('fixture: no game archives')), \
                 patch.object(install, 'prepare_spell_sprites', side_effect=ValueError('fixture: no game archives')),                 patch.object(install, 'prepare_props', side_effect=ValueError('fixture: no game archives')), \
                 patch.object(install.prepare_arcane_sky, 'prepare', side_effect=ValueError('fixture: no game archives')), \
                 patch.object(install.prepare_sewer_backdrop, 'prepare', side_effect=ValueError('fixture: no game archives')), \
+                patch.object(install.prepare_collection_tab, 'prepare', side_effect=ValueError('fixture: no game archives')), \
                 patch.object(sys, 'argv', self.argv + list(extra)), contextlib.redirect_stdout(output):
             install.main()
         return output.getvalue()
@@ -738,6 +762,30 @@ class RenameMigrationTests(unittest.TestCase):
             third = Path(install.read_record(game)['snapshots'][-1])
             self.assertEqual((third / 'previous/d2rloader/plugins/d2r_pcvr.ini').read_bytes(), self.CALIBRATION)
 
+    def test_loader_notices_install_beside_the_loader_and_go_with_it(self):
+        # D2RLoader 1.4.0-beta's archive carries THIRD_PARTY_NOTICES.txt beside D2RLoader.exe: it installs there, a
+        # removal takes it with the loader, and any other unexpected top-level file still stops Setup.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            game, saves = self.fixture(root)
+            archive = root / 'deps' / install.LOADER_ARCHIVE
+            with zipfile.ZipFile(archive, 'w') as z:
+                z.writestr('D2RLoader.exe', b'fixture loader')
+                z.writestr('THIRD_PARTY_NOTICES.txt', b'fixture notices')
+            self.hashes['LOADER_HASHES'] = (hashlib.sha256(archive.read_bytes()).hexdigest(),)
+            self.run_install()
+            self.assertEqual((game / 'THIRD_PARTY_NOTICES.txt').read_bytes(), b'fixture notices')
+            chain = uninstall.snapshots(game, install.read_record(game), [])
+            uninstall.apply_updates(uninstall.restore_plan(game, chain), root / 'removal', lambda: None)
+            self.assertFalse((game / 'THIRD_PARTY_NOTICES.txt').exists())
+            self.assertFalse((game / 'D2RLoader.exe').exists())
+            with zipfile.ZipFile(archive, 'a') as z:
+                z.writestr('README.txt', b'not a loader file')
+            self.hashes['LOADER_HASHES'] = (hashlib.sha256(archive.read_bytes()).hexdigest(),)
+            with self.assertRaisesRegex(SystemExit, 'Unexpected file in loader archive: README.txt'):
+                self.run_install()
+            self.assertFalse((game / 'D2RLoader.exe').exists())
+
     def test_d2r_vr_as_its_own_mod_does_not_stop_setup(self):
         # D2R VR in mods\D2R-VR loads only when that mod runs: the two mods sit side by side.
         with tempfile.TemporaryDirectory() as temporary:
@@ -825,6 +873,7 @@ class FrameGenerationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             archive = Path(temporary) / install.OFXR_ARCHIVE
             with patch.object(install.urllib.request, 'urlopen', side_effect=install.urllib.error.URLError('offline')), \
+                    patch.object(install.time, 'sleep'), \
                     contextlib.redirect_stdout(io.StringIO()) as output:
                 self.assertFalse(install.download_frame_generation(archive))
             self.assertIn('frame generation will be unavailable', output.getvalue())
@@ -973,15 +1022,129 @@ class DependencyDownloadTests(unittest.TestCase):
             self.assertNotIn('\n', message)
             self.assertFalse(target.exists())
 
-    def test_other_network_errors_do_not_retry(self):
+    def test_other_network_errors_try_again_but_not_through_windows(self):
         with tempfile.TemporaryDirectory() as temporary:
             target = Path(temporary) / 'fixture.zip'
-            with patch.object(install.urllib.request, 'urlopen', side_effect=install.urllib.error.URLError('offline')), \
+            with patch.object(install.urllib.request, 'urlopen', side_effect=install.urllib.error.URLError('offline')) as download, \
                     patch.object(install.subprocess, 'run') as run, \
-                    contextlib.redirect_stdout(io.StringIO()):
-                with self.assertRaisesRegex(install.urllib.error.URLError, 'offline'):
+                    patch.object(install.time, 'sleep') as sleep, \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                with self.assertRaises(SystemExit) as caught:
                     install.download_verified(self.url, target, self.digest)
             run.assert_not_called()
+            self.assertEqual(download.call_count, install.DOWNLOAD_TRIES)
+            self.assertEqual([c.args[0] for c in sleep.call_args_list], list(install.DOWNLOAD_WAITS))
+            self.assertIn(f'trying again in 2 s (2 of {install.DOWNLOAD_TRIES})', output.getvalue())
+            # The wizard shows the last line: the reason, the file and the way out.
+            message = str(caught.exception)
+            self.assertIn('Could not download', message)
+            self.assertIn(self.url, message)
+            self.assertIn('offline', message)
+            self.assertIn(str(target), message)
+            self.assertIn('run Setup again', message)
+            self.assertIn('No game files changed', message)
+            self.assertNotIn('\n', message)
+            self.assertFalse(target.exists())
+
+    class Response(io.BytesIO):
+        """An HTTP response announcing `length` bytes; once the body is read,
+        raises `stall` (or ends quietly, as a dropped connection does)."""
+        def __init__(self, body, length=None, status=200, start=None, stall=None):
+            super().__init__(body)
+            self.status, self.stall = status, stall
+            self.headers = {'Content-Length': str(len(body) if length is None else length)}
+            if start is not None:
+                self.headers['Content-Range'] = f'bytes {start}-{start + len(body) - 1}/*'
+
+        def read(self, size=-1):
+            piece = super().read(size)
+            if not piece and self.stall:
+                raise self.stall
+            return piece
+
+    def serve(self, *responses):
+        """urlopen answering with each response in turn, noting each Range asked."""
+        asked = []
+        def urlopen(request, timeout):
+            self.assertEqual(timeout, 60)
+            asked.append(request.get_header('Range'))
+            answer = responses[len(asked) - 1]
+            if isinstance(answer, BaseException):
+                raise answer
+            return answer
+        return urlopen, asked
+
+    def test_stalled_download_resumes_where_it_stopped(self):
+        # The player's log (2026-11-28): TimeoutError: The read operation timed out.
+        half = len(self.payload) // 2
+        stalled = self.Response(self.payload[:half], length=len(self.payload),
+                                stall=TimeoutError('The read operation timed out'))
+        rest = self.Response(self.payload[half:], status=206, start=half)
+        urlopen, asked = self.serve(stalled, rest)
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary) / 'fixture.zip'
+            with patch.object(install.urllib.request, 'urlopen', urlopen), \
+                    patch.object(install.time, 'sleep'), \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                install.download_verified(self.url, target, self.digest)
+            self.assertEqual(target.read_bytes(), self.payload)
+        self.assertEqual(asked, [None, f'bytes={half}-'])
+        self.assertIn('TimeoutError: The read operation timed out', output.getvalue())
+
+    def test_dropped_connection_is_noticed_and_resumed(self):
+        # The connection closes early without an error: the announced length tells.
+        half = len(self.payload) // 2
+        urlopen, asked = self.serve(self.Response(self.payload[:half], length=len(self.payload)),
+                                    self.Response(self.payload[half:], status=206, start=half))
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary) / 'fixture.zip'
+            with patch.object(install.urllib.request, 'urlopen', urlopen), \
+                    patch.object(install.time, 'sleep'), \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                install.download_verified(self.url, target, self.digest)
+            self.assertEqual(target.read_bytes(), self.payload)
+        self.assertEqual(asked, [None, f'bytes={half}-'])
+        self.assertIn('IncompleteRead', output.getvalue())
+
+    def test_server_ignoring_the_range_starts_afresh(self):
+        half = len(self.payload) // 2
+        for answer in (self.Response(self.payload),  # the whole file again (200)
+                       self.Response(self.payload, status=206, start=0)):  # a range from elsewhere
+            with self.subTest(status=answer.status), tempfile.TemporaryDirectory() as temporary:
+                target = Path(temporary) / 'fixture.zip'
+                urlopen, asked = self.serve(self.Response(self.payload[:half], length=len(self.payload),
+                                                          stall=ConnectionResetError(10054, 'reset')), answer)
+                with patch.object(install.urllib.request, 'urlopen', urlopen), \
+                        patch.object(install.time, 'sleep'), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    install.download_verified(self.url, target, self.digest)
+                self.assertEqual(target.read_bytes(), self.payload)
+                self.assertEqual(asked, [None, f'bytes={half}-'])
+
+    def test_server_errors_try_again_and_refusals_do_not(self):
+        def http_error(code):
+            return install.urllib.error.HTTPError(self.url, code, 'fixture', {}, None)
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary) / 'fixture.zip'
+            urlopen, asked = self.serve(http_error(503), install.urllib.error.URLError(TimeoutError('timed out')),
+                                        self.Response(self.payload))
+            with patch.object(install.urllib.request, 'urlopen', urlopen), \
+                    patch.object(install.time, 'sleep'), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                install.download_verified(self.url, target, self.digest)
+            self.assertEqual(target.read_bytes(), self.payload)
+            self.assertEqual(len(asked), 3)
+            target.unlink()
+            urlopen, asked = self.serve(http_error(404), self.Response(self.payload))
+            with patch.object(install.urllib.request, 'urlopen', urlopen), \
+                    patch.object(install.time, 'sleep') as sleep, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaises(SystemExit) as caught:
+                    install.download_verified(self.url, target, self.digest)
+            self.assertEqual(len(asked), 1)
+            sleep.assert_not_called()
+            self.assertIn('HTTP Error 404', str(caught.exception))
+            self.assertFalse(target.exists())
 
     def test_valid_download_replaces_invalid_cache(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -36,7 +36,9 @@
 #include <atomic>
 #include <cstring>
 #include <cstdio>
+#include <algorithm>
 #include <cmath>
+#include <mutex>
 #ifdef D2RVR_NATIVE_OPENXR
 #include "../../steamvr/logging.h"
 #include "../../steamvr/memory.h"
@@ -93,6 +95,7 @@ std::atomic<bool> g_waitForLabel{false},g_labelSeen{false};
 struct LabelAnchor {LabelAnchor* previous=nullptr;void* cam=nullptr;uint32_t count=0;float first[3]{},last[3]{};};
 thread_local LabelAnchor* t_labelAnchor=nullptr;
 std::atomic<bool> g_monsterDrawOrder{false};
+std::atomic<BeforePanelsFn> g_beforePanels{nullptr};   // SetBeforePanels
 #ifdef D2RVR_NATIVE_OPENXR
 using WidgetDrawFn=void(__fastcall*)(void* widget);
 WidgetDrawFn g_drawPanelManager=nullptr,g_drawMonsterHealth=nullptr;
@@ -103,6 +106,11 @@ thread_local DeferredDraws* t_deferredHealth=nullptr;
 // last unit's Kind within the pass: the game asks for each monster's anchor twice
 // in a row. Nothing is kept from one eye pass to the next.
 thread_local monsterbars::PanelGate t_panelGate;
+// The death camera's killer (SetDeathPlateUnit) and its last parked plate (LatestDeathPlate).
+std::atomic<uintptr_t> g_deathPlateUnit{0};
+std::atomic<ULONGLONG> g_deathPlateSet{0};
+std::mutex g_deathPlateMutex;
+DeathPlate g_deathPlate;
 thread_local uint32_t t_uiPass=0;
 struct KindSeen {uintptr_t unit=0;uint32_t pass=0;monsterbars::Kind kind=monsterbars::Kind::Other;};
 thread_local KindSeen t_kindSeen;
@@ -595,6 +603,7 @@ void __fastcall DrawMonsterHealth(void* widget) {
 }
 void __fastcall DrawPanelManager(void* widget) {
     if(t_stereoUiEye==1&&framevr::SpatialMenu())return; // one native UI update for the shared journal texture
+    if(t_stereoUiEye>=0)if(const BeforePanelsFn before=g_beforePanels.load(std::memory_order_relaxed))before();
     const Frame& f=Current();
     if(!g_monsterDrawOrder.load(std::memory_order_relaxed)||t_stereoUiEye<0||
        !f.ourView||!f.ourProj||t_deferredHealth) {
@@ -630,9 +639,19 @@ bool InstallMonsterDrawOrder() {
     if(!d2rsig::Check(WidgetDraw.rva,WidgetDraw.bytes,WidgetDraw.size)||
        !d2rsig::Check(TooltipDraw.rva,TooltipDraw.bytes,TooltipDraw.size)||
        !d2rsig::Check(PanelDraw.rva,PanelDraw.bytes,PanelDraw.size))return false;
-    const uintptr_t nativeDraw=g_base+WidgetDraw.rva,loaderDraw=g_base+PanelManagerDrawThunk;
+    const uintptr_t nativeDraw=g_base+WidgetDraw.rva;
+    uintptr_t loaderDraw=g_base+PanelManagerDrawThunk;
     if(!d2rsig::Check(MonsterHealthDrawSlot,&nativeDraw,sizeof nativeDraw))return false;
     if(!g_drawPanelManager) {
+        // The slot holds D2RLoader's own thunk for PanelManager's draw, and each D2RLoader build puts it
+        // elsewhere (1.3.1 0x3E2B7F6, 1.4.0 0x3E2C292): whatever thunk is there now, when it is code that
+        // starts with a jump.
+        uintptr_t live=0;uint8_t head[2]{};MEMORY_BASIC_INFORMATION mi{};
+        if(framevr::ReadMemory(&live,reinterpret_cast<void*>(g_base+PanelManagerDrawSlot),sizeof live)&&live!=loaderDraw&&
+           VirtualQuery(reinterpret_cast<void*>(live),&mi,sizeof mi)&&mi.State==MEM_COMMIT&&
+           (mi.Protect&(PAGE_EXECUTE|PAGE_EXECUTE_READ|PAGE_EXECUTE_READWRITE|PAGE_EXECUTE_WRITECOPY))&&
+           framevr::ReadMemory(head,reinterpret_cast<void*>(live),sizeof head)&&(head[0]==0xE9||(head[0]==0xFF&&head[1]==0x25)))
+            loaderDraw=live;
         if(!d2rsig::Check(PanelManagerDrawSlot,&loaderDraw,sizeof loaderDraw))return false;
         g_drawPanelManager=reinterpret_cast<WidgetDrawFn>(loaderDraw);
         if(!g_ctx->PatchWriteU64(PanelManagerDrawSlot,&loaderDraw,sizeof loaderDraw,reinterpret_cast<uintptr_t>(&DrawPanelManager))) {
@@ -647,7 +666,44 @@ bool InstallMonsterDrawOrder() {
 }
 #endif
 
-bool UnitAnchor(void* context,void* unit,float* out,uint8_t above,uintptr_t caller);
+bool UnitAnchor(void* context,void* unit,float* out,uint8_t above,uintptr_t caller,float* world=nullptr);
+#ifdef D2RVR_NATIVE_OPENXR
+// The death camera's killer, in a native stereo UI pass with the death menu up
+// (SetDeathPlateUnit). The menu is one flat panel drawn from the left eye's UI
+// pass, cropped to the 16:9 band at the canvas top: a plate drawn at that eye's
+// anchor landed on the panel wherever the killer stood in the left eye's
+// picture (low, as the camera looks down), and moved with every step and head
+// turn. So the left eye draws it at a fixed point under the band, which the
+// panel never shows, whether or not the killer is in that eye's view, and the
+// game's own head point is kept for the transport to lay the plate over each
+// eye where that eye sees it. The right eye's pass draws no menu
+// (DrawPanelManager). Any other overhead name is taken away meanwhile: it would
+// land on the panel the same way. -1: left to the usual anchor; else the
+// anchor's answer (1 the killer's, parked; 0 another unit's, taken away).
+int ParkDeathPlate(void* context,void* unit,float* out) {
+    const uintptr_t killer=g_deathPlateUnit.load(std::memory_order_relaxed);
+    if(!killer||GetTickCount64()-g_deathPlateSet.load(std::memory_order_relaxed)>DeathPlateFreshMs||!framevr::SpatialMenu())return -1;
+    if(reinterpret_cast<uintptr_t>(unit)!=killer) {
+        if(out){out[0]=-1000000.f;out[1]=-1000000.f;}
+        return 0;
+    }
+    if(t_stereoUiEye!=0||!out)return -1;
+    const Frame& f=Current();
+    if(!f.cam)return -1;
+    float world[3]={NAN,NAN,NAN},native[2]{};   // NAN: the game asked for no world point
+    UnitAnchor(context,unit,native,1,reinterpret_cast<uintptr_t>(_ReturnAddress()),world);
+    const float w=At<float>(f.cam,camf::ViewportW),h=At<float>(f.cam,camf::ViewportH);
+    if(!(w>0&&h>0)||!std::isfinite(world[0]+world[1]+world[2]))return -1;
+    // Under the band (its height is 9/16 of the width when the canvas is that tall),
+    // in the middle of what is left; with no room under it, the middle of the canvas.
+    const float band=std::min(h,w*9.f/16.f),park[2]={w*.5f,band<h-64.f?band+(h-band)*.5f:h*.5f};
+    out[0]=park[0];out[1]=park[1];
+    t_panelGate.Anchor(monsterbars::Kind::Elite,false,true);   // painted in this pass, Monster names or not
+    std::lock_guard lock(g_deathPlateMutex);
+    g_deathPlate={{world[0],world[1],world[2]},{park[0],park[1]},{w,h},GetTickCount64()};
+    return 1;
+}
+#endif
 bool __fastcall HookUnitToScreen(void* context,void* unit,float* out,uint8_t above) {
 #ifdef D2RVR_NATIVE_OPENXR
     // The overhead anchor: the game's target routine asks for it for each unit
@@ -655,6 +711,8 @@ bool __fastcall HookUnitToScreen(void* context,void* unit,float* out,uint8_t abo
     // monster's health panel takes its info with it (monsterbars::PanelGate).
     // Monster names takes the anchor of a monster it hides away, so the game
     // draws no name for it; the panel is held back where it is painted.
+    if(above&&StereoUiPass())
+        if(const int parked=ParkDeathPlate(context,unit,out);parked>=0)return parked!=0;
     if(above&&StereoUiPass()) {
         const uintptr_t address=reinterpret_cast<uintptr_t>(unit);
         auto& seen=t_kindSeen;
@@ -677,13 +735,16 @@ bool __fastcall HookUnitToScreen(void* context,void* unit,float* out,uint8_t abo
 #endif
     return UnitAnchor(context,unit,out,above,reinterpret_cast<uintptr_t>(_ReturnAddress()));
 }
-// The game's own anchor, projected with this eye's matrices.
-bool UnitAnchor(void* context,void* unit,float* out,uint8_t above,uintptr_t caller) {
+// The game's own anchor, projected with this eye's matrices. world, when given,
+// receives the anchor's world point (the unified head point below) when the
+// game asked for one, else is left as it was.
+bool UnitAnchor(void* context,void* unit,float* out,uint8_t above,uintptr_t caller,float* world) {
     LabelAnchor anchor;anchor.previous=t_labelAnchor;t_labelAnchor=&anchor;
     ++t_labelProjection;
     const bool shown=Orig(o_unitToScreen)(context,unit,out,above);
     --t_labelProjection;
     t_labelAnchor=anchor.previous;
+    if(world&&anchor.count){world[0]=anchor.last[0];world[1]=anchor.first[1];world[2]=anchor.last[2];}
     const Frame& f=Current();
 #ifdef D2RVR_NATIVE_OPENXR
     const int traceEye=g_traceLabelEye.load(std::memory_order_relaxed);
@@ -781,6 +842,16 @@ bool InstallCamera() {
 
 }   // namespace
 
+// TooltipsPanel's draw (game_layout.h TooltipDraw), held back while SetHideGameTooltips is on.
+// A widget draw: `this` and at most three more register arguments, all passed on unchanged.
+using TooltipDrawFn=void(__fastcall*)(void*,void*,void*,void*);
+TooltipDrawFn o_tooltipDraw=nullptr;
+std::atomic<bool> g_hideTooltips{false};
+void __fastcall HookTooltipDraw(void* a,void* b,void* c,void* d) {
+	if (g_hideTooltips.load(std::memory_order_relaxed)) return;
+	o_tooltipDraw(a,b,c,d);
+}
+
 bool Install(const D2RL::PluginContext* ctx) {
 	if (ctx == nullptr || ctx->exeBase == 0) {
 		return false;
@@ -814,6 +885,11 @@ bool Install(const D2RL::PluginContext* ctx) {
 #endif
         }
     }
+	if (cameraOk && o_tooltipDraw == nullptr) {
+		const bool tooltipsOk = Hook(TooltipDraw, &HookTooltipDraw, &o_tooltipDraw);
+		framevr::logging::Write(tooltipsOk ? "Frame collection: the game's tooltips can be held back over the Collection page"
+		                                   : "Frame collection: TooltipsPanel draw signature check failed; the game's tooltips stay");
+	}
 	const bool roomsOk  = drawdist::Install(ctx);
 	return cameraOk && roomsOk;
 }
@@ -837,12 +913,30 @@ MonsterPlates TakeMonsterPlates(){
     return p;
 }
 void SetMonsterDrawOrder(bool on){g_monsterDrawOrder.store(on);}
+void SetBeforePanels(BeforePanelsFn fn){g_beforePanels.store(fn);}
+void SetHideGameTooltips(bool on){g_hideTooltips.store(on,std::memory_order_relaxed);}
 void SetStereoUiEye(int eye){
 #ifdef D2RVR_NATIVE_OPENXR
     t_stereoUiEye=eye;
     t_panelGate.BeginPass();++t_uiPass;   // each eye pass starts with no monster seen
 #else
     (void)eye;
+#endif
+}
+void SetDeathPlateUnit(uintptr_t unit){
+#ifdef D2RVR_NATIVE_OPENXR
+    g_deathPlateUnit.store(unit,std::memory_order_relaxed);g_deathPlateSet.store(GetTickCount64(),std::memory_order_relaxed);
+#else
+    (void)unit;
+#endif
+}
+bool LatestDeathPlate(DeathPlate& out){
+#ifdef D2RVR_NATIVE_OPENXR
+    std::lock_guard lock(g_deathPlateMutex);
+    if(!g_deathPlate.at)return false;
+    out=g_deathPlate;return true;
+#else
+    (void)out;return false;
 #endif
 }
 void TraceStereoLabels(int eye){g_traceLabelCount.store(0);g_traceLabelEye.store(eye);}

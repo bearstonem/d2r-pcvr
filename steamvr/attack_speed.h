@@ -109,11 +109,15 @@ inline uint32_t Milliseconds(int frames) {return frames>0?uint32_t(frames)*1000u
 // build. Fits Cal's native Baal measurement (2026-11-03, a 20 IAS -30 WSM Phase Blade in the
 // right hand, 40 IAS axe left): Double Swing 436-447 ms (11 frames); Frenzy ~600 ms (15)
 // ramping to 472-483 ms (12). attackRate: the hero's stat 68 WITHOUT Double Swing's bonus.
-inline constexpr int DualSequence=20,DoubleSwingSpeed=50;
-inline int DualSequenceFrames(int ias,int attackRate,int ownWsm,int otherWsm,bool doubleSwing) {
+// The Assassin's two-claw sequence (seqnum 16, D2MOO SequenceTbls.cpp
+// gPlayerSequenceDragonClaw_HT2, 2026-12-08): 16 frames, a hit with each claw (frames 6
+// and 10), for Dragon Claw and the claw charge-ups. Timed as the Barbarian's at 256; not
+// measured natively yet.
+inline constexpr int DualSequence=20,ClawSequence=16,DoubleSwingSpeed=50;
+inline int DualSequenceFrames(int ias,int attackRate,int ownWsm,int otherWsm,bool doubleSwing,int sequence=DualSequence) {
     const int percent=std::clamp(100+Eias(ias)-DualWsm(ownWsm,otherWsm)+SkillSpeed(attackRate,ownWsm)+(doubleSwing?DoubleSwingSpeed:0),15,175);
     const int rate=256*percent/100;
-    return rate>0?(DualSequence*256+rate-1)/rate-1:0;
+    return rate>0?(sequence*256+rate-1)/rate-1:0;
 }
 // Unleashed dual wield, the shared beat (Cal, 2026-11-03): natively a dual wielder's basic
 // attacks alternate weapons, so the attack rhythm runs at the two weapons' cycles on average.

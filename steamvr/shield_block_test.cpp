@@ -29,6 +29,7 @@ int NativeBlock(uintptr_t game,uintptr_t,uintptr_t,int avoid,int block) {
 }
 namespace gamestate {uint64_t LocalPlayer(){return fixture::session;}int32_t LeftDurability(){return -1;}}
 namespace projectiles {void CombatWalk(int){}}
+namespace deathcamera {Source SourceOf(uintptr_t){return {};}void KilledBy(Source){}}
 namespace d2rsig {
 uint64_t Rva(uint64_t rva){return rva?rva+fixture::relocation:0;}
 uintptr_t Addr(uint64_t rva){return rva?fixture::imageBase+Rva(rva):0;}
@@ -36,7 +37,7 @@ bool Check(uint64_t,const void*,uint32_t){return false;}
 bool Hook(uint64_t,const void*,uint32_t,void*,void**){return false;}
 }
 namespace framevr::logging {void Write(const char* line){fixture::log+=line;fixture::log+='\n';}}
-namespace framevr {void ShieldParryMiss(){}bool GuardBroken(){return false;}void ShieldGuardImpact(bool,float){++fixture::impacts;}void ShieldGuardState(bool,bool){}}
+namespace framevr {void ShieldParryMiss(){}bool GuardBroken(){return false;}void ShieldGuardImpact(bool,float){++fixture::impacts;}void ShieldGuardState(bool,bool){}void HitFrom(uint32_t,bool,float,float){}}
 namespace melee {bool QueueParry(uint32_t,int durability){++fixture::parries;fixture::parryDurability=durability;return true;}uint64_t AttackStart(uint32_t){return 0;}uint64_t ParryOpens(uint32_t){return 0;}void QueueBlockSound(){}void QueueClientDurability(uint32_t,int){}
 void NoteAttackRolled(uint32_t){++fixture::rolled;}void QueueParrySwing(){++fixture::swingScans;}ButtonStroke ButtonHit(uint32_t){return {};}}
 

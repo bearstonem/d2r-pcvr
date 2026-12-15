@@ -1,19 +1,24 @@
 #include "panel_atlas.h"
 #include "leather_menu.h"
+#include "layer_slots.h"
 #include <cassert>
 #include <cstdio>
 using namespace framevr::panelatlas;
 
 int main() {
     // Every region inside its image, each pair a gap apart.
-    const Region statics[]={Gameplay,Pointer,Compass,Leather,Stats,StatsLit,
+    const Region statics[]={Gameplay,Pointer,Compass,Leather,Stats,StatsLit,MenuAlert,StatsPage(0),StatsPage(1),
         Respec(0),Respec(1),Respec(2),Respec(3),Respec(4),Respec(5),Respec(6),Respec(7),Stash(0),Stash(1),Stash(2),Stash(3),
         Keyboard,KeyboardLit,KeyboardCaps,KeyboardCapsLit,TextKeyboard,TextKeyboardLit,TextKeyboardCaps,TextKeyboardCapsLit,GrabHint,
-        ChatKeyboard(0),ChatKeyboard(1),ChatKeyboard(2),ChatKeyboard(3),ChatKeyboard(4),ChatKeyboard(5)};
+        ChatKeyboard(0),ChatKeyboard(1),ChatKeyboard(2),ChatKeyboard(3),ChatKeyboard(4),ChatKeyboard(5),Digits,DigitsLit,TabHighlight};
     constexpr int Statics=int(sizeof statics/sizeof statics[0]);
-    static_assert(Statics==25+RespecPictures,"every static picture checked");
-    const Region shared[]={Settings,Blood,Strain,Notice,BowLaser,ArcaneDecay,Glyph};
+    static_assert(Statics==31+RespecPictures,"every static picture checked");   // #608's three and #639's three
+    const Region shared[]={Settings,Blood,Strain,Notice,BowLaser,ArcaneDecay,Glyph,Cursor,Chat,Allies,Interaction,Companions,Collection};
     constexpr int Shared=int(sizeof shared/sizeof shared[0]);
+    // The wrist's pictures as their painters make them (UploadShared refuses any other size without a word).
+    static_assert(Interaction.w==1024&&Interaction.h==1024&&Companions.w==framevr::wriststatus::Width&&
+                  Companions.h==framevr::wriststatus::Height&&Allies.w==framevr::allyhealth::Width&&Allies.h==framevr::allyhealth::Height);
+    static_assert(SharedWidth==2048&&SharedHeight<=4640,"the shared image stays within 2048 x 4640 (dev build: #608's Collection page too)");
     for(const auto& r:statics)assert(Inside(r,StaticWidth,StaticHeight));
     for(const auto& r:shared)assert(Inside(r,SharedWidth,SharedHeight));
     for(int i=0;i<Statics;++i)for(int j=i+1;j<Statics;++j)assert(Apart(statics[i],statics[j]));
@@ -21,6 +26,8 @@ int main() {
     // The sizes the panels paint at, and the regions the transport's quads read.
     assert(Settings.w==1280&&Settings.h==1024&&Blood.w==1024&&Strain.w==256&&Notice.w==512&&Notice.h==112&&BowLaser.w==64&&BowLaser.h==160&&ArcaneDecay.w==512&&ArcaneDecay.h==512&&Glyph.w==512&&Glyph.h==512);
     assert(Pointer.w==64&&Pointer.h==96&&Compass.w==1536&&Compass.h==112);
+    // Identify's cursor: a 128 x 128 picture, the smallest copy class (layer_slots.h), so the laser's tip keeps its place.
+    assert(Cursor.w==128&&Cursor.h==128&&framevr::layerslots::ClassFor(Cursor.w,Cursor.h)==framevr::layerslots::Kind::A);
     // The grab hint: the column right of the pointer, above the compass, inside the image's width.
     assert(GrabHint.x==Pointer.x+Pointer.w+Gap&&GrabHint.y==0&&GrabHint.x+GrabHint.w<=StaticWidth&&GrabHint.y+GrabHint.h+Gap<=Compass.y);
     // The leather region holds the largest art the cache may carry, and the stand-in.

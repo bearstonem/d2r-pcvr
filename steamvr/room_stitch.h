@@ -42,10 +42,19 @@ constexpr int MaxNear=64;
 
 struct Candidate {bool have=false;uintptr_t room=0;int x=0,y=0;float h=0;};
 
+// Fields next to each other are read together: in the game each read is a guarded system call, and the hook runs
+// for every room height the game picks (about 1% of the draw thread in a busy fight, December 3).
+struct Span {uintptr_t data;uint64_t count;};   // a list's data and count, 8 bytes apart
+struct Place {int32_t x,y;};                     // a DRLG room's position
+struct EntryFloor {float edge[4];float height;}; // a table entry's edges W N E S (+0x28) and its height (+0x38)
+static_assert(TableCount==TableData+8&&NearCount==NearData+8&&PosY==PosX+4&&Height==0x38,"the fields read together are neighbours");
+
 // The table entry for a key, as 0x6B7450 finds it (0 when not built). read(address, value&) -> bool.
 template<class Read> uintptr_t Find(uintptr_t layer,uint64_t key,Read read) {
-    uintptr_t data=0;uint64_t count=0;
-    if(!read(layer+TableData,data)||!read(layer+TableCount,count)||!data||count>100000)return 0;
+    Span table{};
+    if(!read(layer+TableData,table))return 0;
+    const uintptr_t data=table.data;const uint64_t count=table.count;
+    if(!data||count>100000)return 0;
     uint64_t lo=0,hi=count;
     while(lo<hi) {
         const uint64_t mid=lo+(hi-lo)/2;uint64_t k=0;
@@ -61,22 +70,30 @@ template<class Read> uintptr_t Find(uintptr_t layer,uint64_t key,Read read) {
 // (W: x less, y equal; N: x equal, y less; E: x more, y equal; S: x equal, y more), if built.
 template<class Read> int Candidates(uintptr_t layer,uintptr_t room,const float edges[4],Read read,Candidate out[4]) {
     for(int d=0;d<4;++d)out[d]={};
-    uintptr_t data=0;uint64_t count=0;int32_t x=0,y=0;
-    if(!read(room+NearData,data)||!read(room+NearCount,count)||!read(room+PosX,x)||!read(room+PosY,y))return 0;
+    Span nearList{};Place at{};
+    if(!read(room+NearData,nearList)||!read(room+PosX,at))return 0;
+    const uintptr_t data=nearList.data;const uint64_t count=nearList.count;const int32_t x=at.x,y=at.y;
     if(!data||count>MaxNear)return 0;
+    // Each neighbour and its place once, for all four directions (they were read again for each).
+    uintptr_t neighbour[MaxNear];Place nearAt[MaxNear];bool usable[MaxNear];
+    for(uint64_t i=0;i<count;++i) {
+        neighbour[i]=0;nearAt[i]={};
+        usable[i]=read(data+i*8,neighbour[i])&&neighbour[i]&&read(neighbour[i]+PosX,nearAt[i]);
+    }
     int found=0;
     for(int d=0;d<4;++d) {
         for(uint64_t i=0;i<count;++i) {
-            uintptr_t nb=0;int32_t nx=0,ny=0;
-            if(!read(data+i*8,nb)||!nb||!read(nb+PosX,nx)||!read(nb+PosY,ny))continue;
+            if(!usable[i])continue;
+            const uintptr_t nb=neighbour[i];const int32_t nx=nearAt[i].x,ny=nearAt[i].y;
             const bool there=d==West?(nx<x&&ny==y):d==North?(nx==x&&ny<y):d==East?(nx>x&&ny==y):(nx==x&&ny>y);
             if(!there)continue;
             uint64_t key=0;
             if(!read(nb+Key,key))break;
             const uintptr_t entry=Find(layer,key,read);
-            float edge=0,h=0;
-            if(entry&&read(entry+FacingEdge[d],edge)&&read(entry+Height,h)&&std::isfinite(edge)&&std::isfinite(h)&&std::isfinite(edges[d])) {
-                out[d]={true,nb,nx,ny,edge-edges[d]+h};++found;
+            EntryFloor floor{};
+            if(entry&&read(entry+0x28,floor)) {
+                const float edge=floor.edge[(FacingEdge[d]-0x28)/4],h=floor.height;
+                if(std::isfinite(edge)&&std::isfinite(h)&&std::isfinite(edges[d])){out[d]={true,nb,nx,ny,edge-edges[d]+h};++found;}
             }
             break;   // the game looks at the first neighbour in each direction only
         }
@@ -108,5 +125,39 @@ inline int Choice(const Candidate c[4],uintptr_t heroRoom,bool heroKnown,int hx,
     return pick;
 }
 inline float HeightOf(const Candidate c[4],int pick){return pick<0?0.0f:c[pick].h;}
+
+// Premade pieces (owner, December 4: sections of the Bloody Foothills stood 6 above the ground next to them).
+// Outdoor levels are built of premade pieces - the game's preset regions, one placed map over several rooms: DRLG
+// room type +0x74 == 2, the piece at +0x40 -> +0x8. LevelTranslationLayer::ActivateTranslatedPreset (0x6A0E20)
+// places a piece as one model at the height 0x6A2A40 gives the room it is placed from (called at 0x6A1527); its
+// rooms built later copy the first of the piece's rooms in the table. A piece placed again (the game builds a
+// neighbour of the hero's room again when their border does not meet: 0x6AF860 -> 0x6B0200) moves to a new
+// height, and only the room it was placed from gets it: SetPieceHeight brings the others along.
+constexpr uint64_t PresetRva=0x6A0E20;
+// mov r11,rsp; push rbp; push rbx; push rsi; push rdi; push r14; lea rbp,[r11-0x5B8]
+constexpr uint8_t PresetSig[]={0x4c,0x8b,0xdc,0x55,0x53,0x56,0x57,0x41,0x56,0x49,0x8d,0xab,0x48,0xfa,0xff,0xff};
+// Where 0x6A2A40 returns to when 0x6A0E20 asks it for a piece's height (the call at 0x6A1527).
+constexpr uint64_t PresetHeightReturn=0x6A152C;
+constexpr size_t RoomType=0x74,RoomPiece=0x40,PieceAt=0x8,EntryRoom=0x8;
+constexpr int32_t PremadeType=2;
+// The premade piece a DRLG room belongs to (0: none, or not premade).
+template<class Read> uintptr_t PieceOf(uintptr_t room,Read read) {
+    int32_t type=0;uintptr_t at=0,piece=0;
+    if(room<0x10000||!read(room+RoomType,type)||type!=PremadeType||!read(room+RoomPiece,at)||at<0x10000||!read(at+PieceAt,piece))return 0;
+    return piece;
+}
+// Every room of the piece in the layer's table to height h (write(address, float) -> bool); how many were not at it.
+template<class Read,class Write> int SetPieceHeight(uintptr_t layer,uintptr_t piece,float h,Read read,Write write) {
+    Span table{};
+    if(!piece||!std::isfinite(h)||!read(layer+TableData,table)||!table.data||table.count>100000)return 0;
+    int set=0;
+    for(uint64_t i=0;i<table.count;++i) {
+        const uintptr_t entry=table.data+i*Stride;
+        uintptr_t room=0;float was=0;
+        if(!read(entry+EntryRoom,room)||PieceOf(room,read)!=piece||!read(entry+Height,was))continue;
+        if(std::fabs(was-h)>0.01f&&write(entry+Height,h))++set;
+    }
+    return set;
+}
 inline const char* DirName(int d){return d==West?"west":d==North?"north":d==East?"east":d==South?"south":"none";}
 }

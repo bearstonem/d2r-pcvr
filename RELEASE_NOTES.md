@@ -1,224 +1,106 @@
-# D2R VR Unleashed v0.3.36 - Windows preview
+# D2R VR Unleashed v0.4.1 - Windows preview
 
-This update puts the main menu's act scenes around you in 3D and brings
-multiplayer through D2RLoader, a Whirlwind you steer with the walk stick and
-flails that swing. It also has a long list of community contributions.
+A fix release for D2RLoader 1.4.1: Setup installs again, and the laser menu and
+motion casts work under the new loader. The Assassin's martial arts now cast
+from claw strikes, and arrows hit monsters above or below you. The wrist map's
+zoom is back, and the floor map, the leather menu's walking, item comparisons
+and the movement skill marker are fixed.
 
-## Main menu
+## D2RLoader 1.4.1
 
-- **The main menu in 3D - contributed by Kudlatytrue:** character select's act
-  scenes stand round you, as the campfire does:
-  - Act 1: the forest and the tower's ruins, with wisps.
-  - Act 2: the road and dunes under a burning sky.
-  - Act 3: Kurast Docks.
-  - Act 4: the River of Flame.
-  - Act 5: the frozen highlands.
-
-  Each act has its own sky, and switching acts no longer stalls the game. The
-  installer builds the scenes from your own game. `[frontend] scene` (on).
-- **Your heroes in order:** the main menu lists the five heroes you played last
-  first, then the rest by name. The mod changes only the save files' dates,
-  never their contents. `[frontend] sort_characters` (on).
-- **Campfire 1.0 - contributed by Kudlatytrue:** a new mountain panorama made
-  from three photographs, and the game's wind gusts along the wall left of the
-  gate.
-
-## Entering the world
-
-- **Area banner - contributed by ptkk73:** entering a new area shows its name
-  before your eyes, in the game's own font and language. In a terror zone it
-  also shows the terror level.
-- **Facing on arrival - contributed by ptkk73:** you face into a cave, dungeon
-  or new area with its entrance behind you. A town portal home leaves you facing
-  Cain, Fara or the traders, or in Harrogath the town itself.
-- **Town portal in front of you - contributed by ptkk73:** it opens ahead of
-  you, or at the nearest clear spot.
-- **Enemies wake farther away - contributed by RobinHeggelund:** offline,
-  enemies and objects become active up to 5 room rings round you, so they stop
-  popping in close by. **Graphics > Performance > Draw distance > Enemy
-  activation distance** sets 1-8 rings, or 0 for the game's own. More rings
-  cost more performance.
-
-## Hands and potions
-
-- **Hands on the controllers:** after body calibration, the middle of the hero's
-  palm sits on your controller's grip. An arm too short to reach your hand is
-  drawn longer, up to twice its length, so the hero's hands stay on yours at
-  full reach. `[arms] stretch` (on); `[arms] hand_along` moves the hand along
-  itself (-5 to 5 cm).
-- **Suggested potions - contributed by ptkk73:** when no belt column holds a
-  healing, mana or rejuvenation potion but your inventory does, it shows in the
-  belt at half opacity. Drink it, or feed it to your mercenary, as usual.
-  Potions are also easier to grab, by the neck too.
-- **A potion in each hand - contributed by ptkk73:** both hands can take a
-  potion from the belt at once, for you or your mercenary.
-
-## Maps and menus
-
-- **Hand wheel:** the EQUIPMENT page is gone, and Stow / draw weapons with it.
-  Swap weapon sets over your shoulder and drink at the belt. The CHAT tab shows
-  only in multiplayer games.
-- **Floor map - contributed by geekstreetstudios:** set **Menus > Controller
-  menus > Detached map** to **Floor**.
-  - Pull the wrist map off and let go at any height: it lies see-through on the
-    ground ahead of you and comes along as you walk.
-  - Turn your head and hold it there, and the map comes round to your new
-    heading.
-  - **Floor map width** and **Ground map distance** set its size and place.
-  - **HUD** stays the default.
-- **Floating map - contributed by beadlebytes:**
-  - **Interface > Wrist > Map background** lets the world show through the
-    pulled-off map (100%, solid, by default).
-  - Its border now shows only while you point at it or hold it.
-  - A grab hint shows that Right Grip pulls the map off your wrist:
-    **Map grab hint** (on).
-- **Controller menu size - contributed by geekstreetstudios:** **Menus >
-  Controller menus > Controller menu size** (50-200%).
+- **Setup installs again:** D2RLoader 1.4.1-beta came out on 6 December, and the
+  download Setup 0.4.0 used for 1.4.0 began giving 1.4.1, so Setup stopped at
+  its checksum. Setup now installs 1.4.1-beta from its GitHub release, which
+  always gives that one version, so the next D2RLoader release can't break it
+  the same way.
+- **The laser and motion casts under 1.4.1:** with D2RLoader 1.4.1, a laser
+  click closed the tabbed menu on the leather, and motion casts such as Blessed
+  Hammer did nothing. Both work again. The mod still runs under 1.4.0 as well.
+- **Control Flow Guard:** D2RLoader still needs it. With it off, 1.4.1 shows a
+  window saying how to turn it on, where 1.4.0 closed at once without a
+  message. Setup's **Turn on CFG for D2RLoader** button still does it for you.
 
 ## Combat
 
-- **Whirlwind on (Barbarian):** do the T (both arms straight out to the sides a
-  moment, both grips held) or press a button that holds Whirlwind, and Whirlwind
-  stays on.
-  - It lasts 5 seconds at level 1 and a tenth of a second more each level,
-    +skills counted, up to 8 seconds.
-  - The walk stick moves the hero, whirling. He turns as the stick turns, even
-    halfway through a whirl, and stops when you let go.
-  - Before you push the stick, the first whirl goes where you look.
-  - It ends when its time runs out, when you do the T or press the button
-    again, or when you cast something else. Running low on mana, entering
-    town, opening a menu or dying also end it.
-  - Holding the button still chains whirls for as long as you hold it.
-- **Flails swing:** with a Flail, Knout, Scourge, Khalim's Flail or Khalim's Will,
-  the chain and ball hang from the handle and swing with your hand, the same in
-  both eyes. A flail's hit now reaches its head, 0.9 m from the grip.
-  `[hands] flail_chain` (on).
-- **Warlock: Miasma Bolt leaves your hand,** as Fire Bolt does, and aims up and
-  down with your hand.
-- **Kick has an icon - contributed by beadlebytes,** in place of an empty plate.
-- **Monster abilities - contributed by ptkk73:** a monster's label lists its
-  abilities and immunities, in the game's own words.
+- **The Assassin's martial arts as strikes:** put Tiger Strike, Cobra Strike,
+  Phoenix Strike, Fists of Fire, Claws of Thunder, Blades of Ice, Dragon Claw
+  or Dragon Tail on a hand's trigger, and a landed claw swing casts it on the
+  monster you hit. The charge-ups add a charge with each landed cast, up to
+  three, and Dragon Claw and Dragon Tail release them. With a claw in each
+  hand, Fists of Fire, Claws of Thunder, Blades of Ice and Dragon Claw hit once
+  with each claw, as Double Swing does: the second claw's hit costs no mana.
+  Your charges show as the game's spinning stars; **VR Settings > Effects >
+  Armor > Assassin charges > Orbs** shows them as small orbs circling your
+  forearms instead. Dragon Talon and Dragon Flight stay trigger buttons.
+- **Arrows hit monsters above and below you - contributed by ptkk73:** arrows
+  and bolts now hit monsters on stairs, platforms and lower floors, as in
+  Travincal and the Arcane Sanctuary, where they used to always miss.
 
-## Graphics > Effects - contributed by DevilInLaw
+## Maps and interface
 
-Hide armors and buffs that block your view. They keep working while hidden.
-- **Ice Armor:** Off, Original, or Icicles (new, the default).
-- **Cyclone Armor:** Off, Original, or a white mist on your forearms.
-- **Psychic Ward:** Off, Original, or a purple mist on your forearms.
-- **Bone Armor:** Off or Bones.
-- **Auras** and **shout buffs:** on or off, yours and your companions'
-  separately.
-- **Assassin charges:** compact orbs on the forearm.
-
-## Voice casting - contributed by ptkk73
-
-**Gameplay > Voice** binds up to six sounds of your own to skills or army
-commands. Each character has its own.
-- Record a short sound (one example is enough, up to three), choose its skill,
-  select **On** and **Save changes**, then close settings to cast.
-- The page tests your sounds without casting, with a microphone meter and the
-  last match. Pick the microphone and the sensitivity there too.
-- It matches the sound itself, so any word in any language works.
-- The game's own mana, skill and cooldown checks apply. Voice casts work in
-  offline games, and not in menus.
-- Your recordings stay on your PC. Voice is off until you turn it on.
-
-## Multiplayer (experimental)
-
-- **Multiplayer through D2RLoader - contributed by geekstreetstudios:** host or
-  join TCP/IP games from D2RLoader's multiplayer panel, with VR and desktop
-  players together.
-  - A joining VR player's swings hit with their real controllers, and the host
-    works out the damage.
-  - Other VR players' heads, arms, hands and weapons move as theirs do.
-  - The desktop host doesn't need a headset.
-  - Your party's and your mercenary's health show beside the wrist map, over
-    their heads, or both: **Labels > Names and bars > Ally health bars**
-    (Both by default).
-  - Loot beams show for joining players too, and the multiplayer panel's boxes
-    take the VR keyboard.
-- **Game chat - contributed by geekstreetstudios:** in a multiplayer game,
-  either hand wheel's **CHAT** tab shows the game's own chat, so VR and desktop
-  players see the same conversation. Type with the VR keyboard, or pull the
-  panel out to keep a read-only copy in view.
-
-## Fixes and performance
-
-- **The laser stays - contributed by ptkk73:** holding A or using an item in the
-  inventory no longer hides the laser.
-- **Monster health bars - contributed by ptkk73:** the red of a monster's bar no
-  longer disappears at some viewing angles, which made the monster look out of
-  health.
-- **Weapons collide, more quietly:** your weapon against your own shield or
-  your other weapon now clanks out loud only on a hard knock (3 m/s or more),
-  at most every half second. The controllers still feel every touch.
-- **Ceilings in Baal's and Mephisto's rooms:** the game-drawn ceiling now clears
-  the tallest pieces in these places:
-  - the Worldstone Keep's pillars and stairs;
-  - the Throne of Destruction;
-  - the Worldstone;
-  - Mephisto's compound in the Durance of Hate.
-
-  It used to sit at a raised hand's height there.
-- **Less work each frame:** props nobody touches are no longer physics bodies,
-  and finding monsters to target takes less of the game's time.
+- **The wrist map's zoom is back:** with **Map view** set to Full map or Full
+  top-down, the wrist's full map zooms again under D2RLoader 1.4.
+- **The floor map keeps its north - contributed by geekstreetstudios:** turning
+  no longer rotates the dungeon layout on the floor map. The player arrow turns
+  to show which way your character faces.
+- **No drifting with the leather menu - contributed by ptkk73:** with the
+  leather menu open, your character stops when you stop moving.
+- **Mercenary Advanced Stats - contributed by ptkk73:** the Advanced Stats
+  button works on your mercenary's page too, and scrolls the same way.
+- **Item comparisons stay in view - contributed by ptkk73:** comparing an item
+  with what you wear no longer pushes the tooltips off the edge of the view.
+- **The movement skill marker stays on the floor - contributed by ptkk73:** when
+  you aim Teleport, Leap or another movement skill, the marker no longer shows
+  on ceilings and walls, and it finds the floor better where floors are at
+  different heights, as in the Arcane Sanctuary.
 
 ## Updating
 
-Download **D2R-PCVR-Setup-0.3.36.exe** for graphical installation, or
-**d2r-pcvr-windows.zip** for portable setup. Existing users should choose
-**Update / repair and keep calibration and video settings**.
+Download **D2R-PCVR-Setup-0.4.1.exe** for graphical installation, or
+**d2r-pcvr-windows.zip** for portable setup. Close the game and fully exit Steam
+first. Existing users should choose **Update / repair and keep calibration and
+video settings**. Setup replaces D2RLoader 1.4.0 with 1.4.1-beta in your game
+folder, and installs the shaders the movement skill marker needs.
 
-An update keeps your saved settings, so changed defaults reach new full installs
-only. New installs start with **Terrain draw distance** 4 (was 6) and **Fog
-distance** 400 (was 600).
+Coming from 0.4.0, your saves need nothing. **Coming from a 0.3 release, back up
+your saves first:** a character played under D2RLoader 1.4 is saved in a format
+1.3.1 cannot read. Copy your `Saved Games\Diablo II Resurrected` folder somewhere
+safe before you update.
 
-These new settings are on after either kind of install:
-- the 3D main menu (the installer builds its scenes from your game) and the
-  hero order;
-- Enemy activation distance 5;
-- arms reaching your controllers;
-- the map grab hint;
-- the flail chain;
-- Ice Armor's icicles.
-
-The campfire's new panorama also sits at the right height after an update.
+If you put the D2RLoader 1.4.0 ZIP in Setup's folder to get Setup 0.4.0
+working, there is nothing to undo: Setup 0.4.1 downloads 1.4.1 itself.
 
 ## Verification and known issues
 
-Automated: the native Windows build and its 304 tests pass, with the release
-notes, identity and installer staging checks.
+Automated: the native Windows build and its tests pass, with the release notes,
+identity and installer staging checks and the Setup suites. Setup's own download
+fetched and verified D2RLoader 1.4.1 from its GitHub release.
 
-Tried in the headset (one PC, SteamVR, offline):
-- **Whirlwind on:** eight runs, steered by the walk stick through every turn.
-- **Flails:** the chain swinging in the game. The fix for the chain looking
-  different in each eye is confirmed in the log; how it looks has not been
-  reported yet.
-- **Hands on the controllers:** the arms reaching the controllers.
-- **Enemy activation distance:** enemies no longer popping in close.
-- **The 3D main menu:** switching act scenes, before the fix for its stall.
-- **From the logs:** untouched props with no physics bodies, no CHAT tab
-  offline, and the area banner and town portal running on Steam 3.4.95041.
+Tried in the headset on the development build (one PC, Steam Frame, SteamVR,
+offline, D2RLoader 1.4.1):
+- **The tabbed menu** stays open at laser clicks, and **Blessed Hammer** casts
+  by motion.
+- The log shows the town and mana voice lines and the wrist map's zoom set up
+  again.
+- **The Assassin's martial arts:** charges build, and Dragon Claw hits with
+  both claws.
 
-Contributors tried their own work in their headsets on v0.3.35-based builds:
-- multiplayer, with a desktop host and a VR client;
-- chat, with a VR host and a VR client;
-- the floor map, the floating map's background and grab hint, and Kick's icon;
-- suggested potions, monster abilities, the area banner, facing on arrival, the
-  town portal, the health bars and the laser fix;
-- Graphics > Effects;
-- Campfire 1.0.
+Contributors tried their own work in their headsets: the floor map, the leather
+menu's walking, the mercenary's Advanced Stats, the movement skill marker, item
+comparisons and arrows at different heights.
 
 Not yet tried in a headset:
-- voice casting, which its contributor showed working in their game;
-- Miasma Bolt from the hand;
-- the new ceiling heights;
-- a hard knock's clank;
-- the fix for the act-switching stall;
-- multiplayer and chat on this release's combined build;
-- VR-with-VR multiplayer since the latest changes.
+- Setup 0.4.1 from start to finish, and VR Settings' **Download and install
+  D2RLoader** button;
+- each martial art on its own, with one claw, and with attack speed bonuses;
+- this release's combined build.
 
 Known issues:
+- **D2R VR Launcher 0.3.5** says D2RLoader's files "are not the reviewed
+  1.3.1-beta ones". The warning is out of date: this release uses 1.4.1-beta.
+  Play works; don't use the launcher's Repair for D2RLoader.
+- **The biggest fights** can still crash the game in rare cases, when the game's
+  own upload memory runs out.
 - **Multiplayer is experimental.** Let the first connection finish before you
   swing, and restart both games between sessions.
 - **Battle.net remains experimental.**
@@ -234,20 +116,12 @@ Known issues:
 ## Special thanks
 
 Thanks to these contributors:
-- **Kudlatytrue** for the 3D main menu and Campfire 1.0;
-- **geekstreetstudios** for multiplayer, game chat, the floor map and the
-  controller menu size;
-- **ptkk73** for voice casting, suggested potions, monster abilities, the area
-  banner, facing on arrival, the town portal in front, a potion in each hand,
-  the health bar and laser fixes;
-- **beadlebytes** for the floating map's background and grab hint, and Kick's
-  icon;
-- **DevilInLaw** for Graphics > Effects, the icicles, the forearm mists and the
-  charge orbs;
-- **RobinHeggelund** for the enemy activation distance.
+- **ptkk73** for the leather menu's walking, the mercenary's Advanced Stats,
+  the movement skill marker, item comparisons and arrows at different heights;
+- **geekstreetstudios** for the floor map.
 
-Thanks also to the players who reported Whirlwind's direction, the stiff flails,
-the Warlock's aim and the low ceilings in Baal's and Mephisto's rooms, and to
+Thanks also to the players who reported the failing Setup after D2RLoader's
+update, the player who asked for the Assassin's martial arts as strikes, and
 everyone testing, reporting bugs and helping improve the mod!
 
 D2R VR Unleashed is a mod by **monkeylashes**, with contributions from the
@@ -256,49 +130,29 @@ releases up to 0.3.28 stay available under the MIT license.
 
 ## Downloads and links
 
-- [Windows installer, portable ZIP and checksums](https://github.com/bearstonem/d2r-pcvr/releases/tag/v0.3.36-windows-preview)
-- [Installation instructions](https://github.com/bearstonem/d2r-pcvr/blob/v0.3.36-windows-preview/INSTALL-WINDOWS.md)
-- [Controls](https://github.com/bearstonem/d2r-pcvr/blob/v0.3.36-windows-preview/CONTROLS.md)
-- [Full source comparison](https://github.com/bearstonem/d2r-pcvr/compare/v0.3.35-windows-preview...v0.3.36-windows-preview)
+- [Windows installer, portable ZIP and checksums](https://github.com/bearstonem/d2r-pcvr/releases/tag/v0.4.1-windows-preview)
+- [Installation instructions](https://github.com/bearstonem/d2r-pcvr/blob/v0.4.1-windows-preview/INSTALL-WINDOWS.md)
+- [Controls](https://github.com/bearstonem/d2r-pcvr/blob/v0.4.1-windows-preview/CONTROLS.md)
+- [Full source comparison](https://github.com/bearstonem/d2r-pcvr/compare/v0.4.0-windows-preview...v0.4.1-windows-preview)
 - [Project on GitHub](https://github.com/bearstonem/d2r-pcvr)
 - [Discord](https://discord.gg/DmbFfJAnnm)
 - [Support](https://ko-fi.com/bearstonem)
 
 <!-- PCVR_IN_HEADSET_NOTES
-release: v0.3.36-windows-preview
-credits: Kudlatytrue, geekstreetstudios, ptkk73, beadlebytes, DevilInLaw, RobinHeggelund.
-- MAIN MENU IN 3D: each act's scene and sky stand round you - by Kudlatytrue.
-- The main menu lists your 5 last played heroes first, then the rest by name.
-- Campfire 1.0: a new mountain panorama and wind gusts - by Kudlatytrue.
-- Area banner: a new area's name before your eyes, with the terror level - by ptkk73.
-- You face into a new area, and a town portal home faces the town - by ptkk73.
-- The town portal opens in front of you - by ptkk73.
-- Enemies wake up to 5 room rings out, so no close pop-in - by RobinHeggelund.
-- Set it: Graphics > Performance > Draw distance > Enemy activation distance.
-- Hands on the controllers: the palm on the grip; arms reach your hands at full reach.
-- Suggested potions: a missing type shows in the belt from your inventory - by ptkk73.
-- Potions are easier to grab, and each hand can take one at once - by ptkk73.
-- Hand wheel: EQUIPMENT page removed; CHAT shows only in multiplayer games.
-- FLOOR MAP: Menus > Detached map > Floor - by geekstreetstudios.
-- Floating map: a see-through background and a grab hint - by beadlebytes.
-- Controller menu size: Menus > Controller menus - by geekstreetstudios.
-- WHIRLWIND ON: do the T or press its button; Whirlwind stays on for 5 to 8 seconds.
-- While it is on, the walk stick steers each whirl, even halfway; let go to stop.
-- FLAILS SWING: the chain and ball swing with your hand; the hit reaches the head.
-- Warlock: Miasma Bolt leaves your hand and aims up and down.
-- Kick has its own icon - by beadlebytes.
-- Monster labels list abilities and immunities - by ptkk73.
-- GRAPHICS > EFFECTS: hide armors, auras and shouts; they still work - by DevilInLaw.
-- Ice Armor icicles, forearm mists for Cyclone Armor and Psychic Ward - by DevilInLaw.
-- Assassin charges as compact orbs on the forearm - by DevilInLaw.
-- VOICE CASTING: Gameplay > Voice binds up to six sounds to skills - by ptkk73.
-- Record a sound, choose its skill, select On and Save; each character has its own.
-- MULTIPLAYER (experimental): TCP/IP games through D2RLoader - by geekstreetstudios.
-- A joining VR player's swings hit with real controllers; VR players' arms show to others.
-- Party and mercenary health: Labels > Names and bars > Ally health bars.
-- GAME CHAT on the wheel's CHAT tab in multiplayer games - by geekstreetstudios.
-- The laser stays while you hold A or use an item in the inventory - by ptkk73.
-- Monster health bars keep their red at every viewing angle - by ptkk73.
-- Weapons clank only on a hard knock; your hands still feel every touch.
-- Ceilings clear the tallest pieces in Baal's and Mephisto's rooms.
+release: v0.4.1-windows-preview
+credits: ptkk73, geekstreetstudios.
+- D2RLOADER 1.4.1: Setup installs it again, from its GitHub release.
+- Under 1.4.1, a laser click no longer closes the tabbed menu.
+- Under 1.4.1, motion casts such as Blessed Hammer work again.
+- CFG off? D2RLoader 1.4.1 says so; Setup's button turns it on for the loader.
+- ASSASSIN: martial arts cast from claw strikes; Dragon Claw and Tail release charges.
+- With two claws, Fists of Fire, Thunder, Ice and Dragon Claw hit with each claw.
+- Charges as orbs on your forearms: Effects > Armor > Assassin charges > Orbs.
+- Arrows and bolts hit monsters above and below you - by ptkk73.
+- The wrist map's zoom works again under D2RLoader 1.4.
+- The floor map keeps its north; the arrow shows your facing - by geekstreetstudios.
+- No drifting while the leather menu is open - by ptkk73.
+- Advanced Stats on your mercenary's page too - by ptkk73.
+- Item comparisons stay in view - by ptkk73.
+- The movement skill marker stays off ceilings and walls - by ptkk73.
 PCVR_IN_HEADSET_NOTES -->

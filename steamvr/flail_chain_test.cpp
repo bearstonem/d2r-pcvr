@@ -230,6 +230,46 @@ int main() {
         Check(r.stats.widest>60,"flung out wide");
         r.Whole("whole whirled");
     }
+    {   // The ball is heavy, not foam (the owner, 2026-11-29: "they fly and dangle around like they are made out of
+        // foam"). The arm held out from a shoulder, the handle along it: a restless hand hardly stirs the ball and keeps
+        // its chain taut; an overhead strike's swing is still within about two seconds of the stop; nothing swings about
+        // the hand faster than SwingSpeed. (The tuning before: the shaky hand folded the chain to 43% of its reach and
+        // swung it 35 deg, a strike folded it to 49% and dangled for 3.7 s.)
+        auto arm=[](Run& r,float theta,float yaw){
+            const Vec d{std::sin(yaw)*std::sin(theta),std::cos(theta),std::cos(yaw)*std::sin(theta)};
+            r.item=Placed(Times(Pitch(theta),Yaw(yaw)),Far+d*(.6f*Units));
+        };
+        auto angle=[](const Run& r){const Vec o=r.Out();return std::acos(std::clamp(-o.y/Length(o),-1.f,1.f))*57.29578f;};
+        auto reach=[](const Run& r){return Length(r.Out())/r.Reach();};
+        {
+            Run r;arm(r,1.2f,0);r.For(3);
+            float widest=0,taut=1;
+            for(int f=0;f<270;++f) {   // 5 cm at the handle's top, three times a second, and a sway
+                const float t=float(f)/90;arm(r,1.2f+.05f*std::sin(2*Pi*3*t),.04f*std::sin(2*Pi*2.3f*t));Check(r.Pose(),"posed shaking");
+                widest=std::max(widest,angle(r));taut=std::min(taut,reach(r));
+            }
+            std::printf("shaky hand: the ball swung out up to %.1f deg, its chain at %.0f%% of its reach or more\n",widest,taut*100);
+            Check(widest<20,"a restless hand hardly stirs the heavy ball");
+            Check(taut>.8f,"and its chain stays taut");
+            r.Whole("whole shaken");
+        }
+        {
+            Run r;arm(r,.35f,0);r.For(3);
+            float taut=1;
+            for(int f=1;f<=27;++f){const float t=float(f)/27,s=t*t*(3-2*t);arm(r,.35f+1.57f*s,0);Check(r.Pose(),"posed striking");taut=std::min(taut,reach(r));}
+            float still=-1;
+            for(int f=0;f<360;++f) {
+                Check(r.Pose(),"posed after the strike");taut=std::min(taut,reach(r));
+                if(angle(r)>12)still=-1;else if(still<0)still=float(f)/90;
+            }
+            std::printf("strike: still (within 12 deg of hanging) %.2f s after the stop, its chain at %.0f%% of its reach or more, the ball up to %.1f m/s\n",
+                        still,taut*100,r.stats.fastest);
+            Check(still>=0&&still<2.5f,"a strike's swing dies away within about two seconds");
+            Check(taut>.6f,"the chain does not fold up behind the ball");
+            Check(r.stats.fastest>3,"yet the strike flings it");
+            r.Whole("whole struck");
+        }
+    }
     {   // Carried along at a steady run it hangs as it does standing: the rub is about the hand, not the air.
         Run r;r.For(2);
         float x=0;   // m: up to 3 m/s over two seconds, then six seconds at it
@@ -273,8 +313,12 @@ int main() {
     {   // The player's head where the ball would hang, and a swing through it: the chain goes round it.
         Run r;const Vec eyes=Vec{0,-(ChainM+ReachM),1.4166f/Units};
         r.world.head=Far+eyes*Units;r.For(2);
+        // The head stays where it is in the world while the hand moves: about the item's place (the points' origin)
+        // it is the eyes less the hand's move. (Measured against the eyes as if they moved with the hand until
+        // 2026-11-29: the light ball of then was dragged along with the hand and stayed clear of that place too.)
         auto clear=[&](const char* why){
-            for(int i=1;i<=18;++i){const float need=HeadRadius+(i==18?BallM:LinkRadius);Check(Length(r.swing.Point(0,i)-eyes)>=need-.002f,why);}
+            const Vec head=eyes-(Position(r.item)-Far)*(1/Units);
+            for(int i=1;i<=18;++i){const float need=HeadRadius+(i==18?BallM:LinkRadius);Check(Length(r.swing.Point(0,i)-head)>=need-.002f,why);}
         };
         clear("hung beside the head, not in it");
         for(int f=0;f<60;++f){r.item=Placed(Pitch(Pi/2),Far+Vec{.4f*Units*std::sin(float(f)/60*2*Pi),0,0});Check(r.Pose(),"swung");clear("swung round the head");}
@@ -371,6 +415,7 @@ int main() {
                         r.stats.steps,r.stats.fastest,r.stats.stretch,r.stats.lost,r.stats.starts);
             Check(!r.stats.lost&&r.stats.starts==1,"no point lost, never hung afresh");
             Check(r.stats.fastest<=MaxSpeed+.01f,"no faster than the cap");
+            Check(r.stats.fastest<=SwingSpeed+.01f,"no faster about the hand than a person swings a heavy ball");
             Check(r.stats.stretch<.01f,"links within 1% of their length after every step");
         }
     }

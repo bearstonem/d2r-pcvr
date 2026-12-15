@@ -71,5 +71,11 @@ int main(){
     Check(gate.Step(false,1,1,false)&&gate.Step(false,0,0,true),"held triggers or B remain blocked after closing");
     Check(gate.Step(false,0,0,false)&&!gate.Step(false,0,0,false),"clean release restores controls on subsequent frame");
     Check(!SaveRequest(settings::Snapshot{}, {1.7f,1.6f}).sequence,"missing configuration cannot save");
+    {
+        // After a character loads, the store's loot profile has moved on (#642); the save carries the current one,
+        // or the store refuses it and the hold fails at 100% (owner 2026-12-03).
+        auto loaded=config;loaded.lootProfile=3;
+        Check(SaveRequest(loaded,{1.7f,1.6f}).lootProfile==3,"the save carries the store's loot profile");
+    }
     std::puts("Body calibration: pose validation, stable capture, first load, recalibration, persistence acknowledgement and input release passed");
 }

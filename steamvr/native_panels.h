@@ -4,10 +4,11 @@
 
 namespace framevr::panels {
 inline constexpr char TabbedMenu[]="UISwitcher";
+inline constexpr char DeathMenu[]="YouDiedModal";
 // Shops and conversations use the upper widescreen content band. Keep this
 // independent of opacity: conversations retain the stereo world behind them.
 inline bool UpperBand(std::string_view name) {
-    return name==TabbedMenu||name.starts_with("Vendor")||
+    return name==DeathMenu||name==TabbedMenu||name.starts_with("Vendor")||
         name.starts_with("Trade")||name.starts_with("Gamble")||
         name=="NpcDialogPanel"||name=="ScrollSpeechPanel";
 }
@@ -28,7 +29,7 @@ inline bool BlockWorldEffects(bool menuOpen,bool spatialMenuReady,bool opaqueMen
 }
 // Persistent HUD roots are not modal. Speech can outlive NpcDialogPanel.
 inline bool Modal(std::string_view name) {
-    if(name==TabbedMenu||name=="ControllerOverlay")return true;
+    if(name==DeathMenu||name==TabbedMenu||name=="ControllerOverlay")return true;
     if(name.starts_with("HUD")||name.starts_with("MiniMenu"))return false;
     for(auto key:{"Vendor","PlayerInventory","Bank","Stash","HoradricCube","CharacterStats",
         "SkillsTree","SkillSelect","QuestLog","Pause","Waypoint","Npc","NPC","Trade","Gamble",

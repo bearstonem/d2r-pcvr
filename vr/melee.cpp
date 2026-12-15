@@ -35,6 +35,7 @@
 #include "combat.h"
 #include "combat_rules.h"
 #include "sigscan.h"
+#include "unit_stats.h"
 #include "memory.h"
 #include "logging.h"
 #include "companion_ai.h"
@@ -175,6 +176,22 @@ uint64_t OpensAt(const AttackSeen& a) {   // attackMutex held
 }
 template<class T> bool Read(uintptr_t p,T& out) {
     return p>0x10000&&framevr::ReadMemory(&out,reinterpret_cast<const void*>(p),sizeof out);
+}
+// A native lookup on the game pointer cached in `server`. That game can be
+// freed under the cache: leaving or recreating a game frees it before
+// gamestate's next poll moves LocalPlayer() on, so the session check alone
+// still passes. A user's crash (2026-12-08, loader "game recreation") was the
+// native lookup (LookupRva) reading a freed game at +0x2238 for player 1,
+// called from this plugin. The lookup's first read is the game's unit table
+// slot: game+0x2230, 0x400 a unit type, (id&0x7f)*8 (HashObjectsSig: objects
+// at +0x2a30; the lookup's own type 5 at +0x3630). That slot is read safely
+// first; a game whose memory is gone gives 0, as no game does. A game freed
+// but still mapped is not caught here.
+uintptr_t CachedLookup(uintptr_t game,int type,uint32_t id) {
+    if(!originalLookup||!game)return 0;
+    uint64_t slot=0;
+    if(type>=0&&type<=5&&!Read(game+0x2230+uintptr_t(type)*0x400+uintptr_t(id&0x7f)*8,slot))return 0;
+    return originalLookup(game,type,id);
 }
 // [gameplay] player_flinch (0, the default; Unleashed only, Classic always
 // flinches natively; applied live): in Unleashed the local hero never enters
@@ -477,6 +494,23 @@ constexpr DualSite DualSites[]={
     {FrenzyAfterRva,FrenzyAfterEntrySig,sizeof FrenzyAfterEntrySig},{FrenzyAfter2Rva,FrenzyAfter2EntrySig,sizeof FrenzyAfter2EntrySig},
     {FrenzyLandedRva,FrenzyLandedEntrySig,sizeof FrenzyLandedEntrySig},{FrenzyStateRva,FrenzyStateEntrySig,sizeof FrenzyStateEntrySig}};
 constexpr uintptr_t RowHitClassOffset=0x24d;
+// The Assassin's martial arts (strike_skills.h, 2026-12-08), found by their code in the D2R
+// 3.4.95041 image (build-frame\re), which keeps the RVAs above: do 34 570A70 (target 48FE20,
+// the to-hit roll 44B720, the damage 44B600 with the row's +0x24D or 0x80, a charge 56DAE0
+// on a landed hit, then 44B2B0); do 35 570650 (the claw from the used skill's +0x24 count,
+// unit flag 0x40 by 34E790, then do 34); do 46 56FB50 (Dragon Claw: its combat 572BD0, the
+// charges 56C3E0, 44B2B0); do 50 570000 (the charges, then fire mastery, stat 329, as area
+// fire around the target); start 27 571F40 (the kick's attack rate 434290, its to-hit roll
+// 44B720 and damage 44B600). Starts 23 and 25 are one function in D2R, 571F10: the used skill
+// (34BA40), its +0x24 claw count back to 0, no target or range check (read from the live table
+// in the owner's run of 2026-12-08, then found at that address in the image). Their table entries
+// are compared as the others' are.
+constexpr uint8_t St23Sig[EntrySig]={0x48,0x83,0xec,0x28,0x48,0x8b,0xca,0xe8,0x24,0x9b};
+constexpr uint8_t St27Sig[EntrySig]={0x40,0x55,0x53,0x56,0x57,0x41,0x55,0x41,0x56,0x48};
+constexpr uint8_t Do34Sig[EntrySig]={0x40,0x55,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56};
+constexpr uint8_t Do35Sig[EntrySig]={0x48,0x89,0x5c,0x24,0x20,0x41,0x54,0x41,0x56,0x41};
+constexpr uint8_t Do46Sig[EntrySig]={0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x6c,0x24,0x10};
+constexpr uint8_t Do50Sig[EntrySig]={0x40,0x55,0x53,0x56,0x57,0x41,0x54,0x41,0x55,0x41};
 struct StrikeNative {const char* name;int skill,start,action;uint64_t startRva,actionRva;const uint8_t* startSig;const uint8_t* actionSig;};
 constexpr StrikeNative StrikeNatives[]={
     {"Maul",framevr::strikeskills::Maul,56,120,0x5779e0,0x576160,St56Sig,Do120Sig},
@@ -500,6 +534,14 @@ constexpr StrikeNative StrikeNatives[]={
     {"Poison Dagger",framevr::strikeskills::PoisonDagger,16,32,0x5601a0,0x55cc50,St16Sig,Do32Sig},
     {"Double Swing",framevr::strikeskills::DoubleSwing,68,70,0x569b20,0x5678b0,St68Sig,Do70Sig},
     {"Frenzy",framevr::strikeskills::Frenzy,67,9,0x569c30,0x567e80,St67Sig,Do9Sig},
+    {"Tiger Strike",framevr::strikeskills::TigerStrike,23,34,0x571f10,0x570a70,St23Sig,Do34Sig},
+    {"Cobra Strike",framevr::strikeskills::CobraStrike,23,34,0x571f10,0x570a70,St23Sig,Do34Sig},
+    {"Phoenix Strike",framevr::strikeskills::PhoenixStrike,23,34,0x571f10,0x570a70,St23Sig,Do34Sig},
+    {"Fists of Fire",framevr::strikeskills::FistsOfFire,23,35,0x571f10,0x570650,St23Sig,Do35Sig},
+    {"Claws of Thunder",framevr::strikeskills::ClawsOfThunder,23,35,0x571f10,0x570650,St23Sig,Do35Sig},
+    {"Blades of Ice",framevr::strikeskills::BladesOfIce,23,35,0x571f10,0x570650,St23Sig,Do35Sig},
+    {"Dragon Claw",framevr::strikeskills::DragonClaw,25,46,0x571f10,0x56fb50,St23Sig,Do46Sig},
+    {"Dragon Tail",framevr::strikeskills::DragonTail,27,50,0x571f40,0x570000,St27Sig,Do50Sig},
 };
 std::atomic<bool> strikeReady{false};
 std::array<bool,std::size(StrikeNatives)> strikeVerified{};
@@ -671,6 +713,10 @@ bool StrikeSkillVerified(int skill) {
     for(size_t i=0;i<std::size(StrikeNatives);++i)if(StrikeNatives[i].skill==skill)return strikeVerified[i];
     return false;
 }
+const StrikeNative* Native(int skill) {
+    for(const auto& n:StrikeNatives)if(n.skill==skill)return &n;
+    return nullptr;
+}
 void InstallStrikes() {
     if(strikeReady.load())return;
     using namespace spellvr::native;
@@ -692,12 +738,12 @@ void InstallStrikes() {
             d2rsig::Check(n.actionRva,n.actionSig,EntrySig);
         if(n.action==13)strikeVerified[i]=strikeVerified[i]&&d2rsig::Check(Do13TargetRva,Do13TargetSig,sizeof Do13TargetSig)&&
             d2rsig::Check(Do13CountRva,Do13CountSig,sizeof Do13CountSig)&&d2rsig::Check(Do13PaceRva,Do13PaceSig,sizeof Do13PaceSig);
-        if(framevr::strikeskills::DualStrike(n.skill))
+        if(n.skill==framevr::strikeskills::DoubleSwing||n.skill==framevr::strikeskills::Frenzy)
             for(const auto& site:DualSites)strikeVerified[i]=strikeVerified[i]&&d2rsig::Check(site.rva,site.bytes,site.size);
         verified+=strikeVerified[i];
     }
     strikeReady=true;
-    char line[800];int used=snprintf(line,sizeof line,"Frame melee skills: native use check, server start and do dispatch verified; %u of %zu strike skills ready (",
+    char line[1200];int used=snprintf(line,sizeof line,"Frame melee skills: native use check, server start and do dispatch verified; %u of %zu strike skills ready (",
         verified,std::size(StrikeNatives));
     for(size_t i=0;i<std::size(StrikeNatives)&&used>0&&size_t(used)<sizeof line;++i)
         used+=snprintf(line+used,sizeof line-size_t(used),"%s%s %d",i?", ":"",StrikeNatives[i].name,int(strikeVerified[i]));
@@ -734,7 +780,14 @@ enum class StrikeOutcome {Basic,Cast,StartRefused};
 // One blade's hit of Double Swing or Frenzy on `target` (the creature it struck), with the
 // skill already the used skill and the blade's weapon scoped: what the do function runs after
 // its target choice (DualSites). Game thread, inside the stroke's contact scope.
+// The Assassin's claw skills (ClawDual): each hit is the skill's own do function (35 or 46),
+// which strikes GetTargetUnit - the creature this claw struck (Target, contact.skill) - with
+// the scoped claw; called directly, as the native sequence's second hit, so hit 2 pays nothing.
 void DualHit(uintptr_t game,uintptr_t player,int skill,int level,uintptr_t row,uintptr_t node,uintptr_t target) {
+    if(framevr::strikeskills::ClawDual(skill)) {
+        if(const auto* n=Native(skill))reinterpret_cast<int(*)(uintptr_t,uintptr_t,int,int)>(d2rsig::Addr(n->actionRva))(game,player,skill,level);
+        return;
+    }
     if(skill==framevr::strikeskills::DoubleSwing) {
         uint8_t hitClass=0;
         if(!Read(row+RowHitClassOffset,hitClass)||!hitClass)hitClass=0x80;
@@ -901,7 +954,7 @@ uint32_t ArmCycle(uintptr_t player,uintptr_t weapon,int body,uint64_t session,ui
     const int classId=int(packed&0xff)-1;
     const int weaponClass[2]={int((packed>>8)&0xff),int((packed>>16)&0xff)};
     const int wsm[2]={int((packed>>24)&0xff)-128,int((packed>>32)&0xff)-128};
-    const auto stat=reinterpret_cast<int(*)(uintptr_t,int,int)>(d2rsig::Addr(nativeui::abi::StatRva));
+    const auto stat=&unitstats::GetStat;
     int ias=0,attackRate=0;
     {meleeweapon::Scope swinging(player,weapon);ias=stat(player,93,0);attackRate=stat(player,68,0);}
     auto& clean=cleanRates;
@@ -911,7 +964,8 @@ uint32_t ArmCycle(uintptr_t player,uintptr_t weapon,int body,uint64_t session,ui
     const int frames=framevr::attackspeed::DualFrames(classId,framevr::attackspeed::Weapon(weaponClass[body]),ias,attackRate,wsm[body],wsm[body^1]);
     const uint32_t cycle=framevr::attackspeed::Milliseconds(frames);
     if(cast)*cast=castSkill<0?0:framevr::attackspeed::Milliseconds(framevr::attackspeed::DualSequenceFrames(ias,attackRate,wsm[body],wsm[body^1],
-                                                                       castSkill==framevr::strikeskills::DoubleSwing));
+                                                                       castSkill==framevr::strikeskills::DoubleSwing,
+        framevr::strikeskills::ClawDual(castSkill)?framevr::attackspeed::ClawSequence:framevr::attackspeed::DualSequence));
     static int told[2][5]={{-1,-1,-1,-1,-1},{-1,-1,-1,-1,-1}};
     const int now[5]={ias,attackRate,wsm[body],wsm[body^1],frames};
     if(!std::equal(now,now+5,told[body])) {
@@ -970,7 +1024,7 @@ uint32_t DualCycle(uintptr_t player,const framevr::dualwield::Equipment& weapons
     if(beat&&(told[0]!=arm[0]||told[1]!=arm[1]||told[2]!=beat||told[3]!=castBeat)) {
         told[0]=arm[0];told[1]=arm[1];told[2]=beat;told[3]=castBeat;
         char line[260];snprintf(line,sizeof line,"Frame dual wield beat: right blade %u ms, left blade %u ms -> shared beat %u ms (their average, either blade); "
-            "%s cast %u ms",arm[0],arm[1],beat,castSkill==framevr::strikeskills::Frenzy?"Frenzy":castSkill==framevr::strikeskills::DoubleSwing?"Double Swing":"no dual skill",castBeat);
+            "%s cast %u ms",arm[0],arm[1],beat,castSkill>=0&&Native(castSkill)?Native(castSkill)->name:"no dual skill",castBeat);
         framevr::logging::Write(line);
     }
     return beat;
@@ -1127,7 +1181,7 @@ void ResolveContacts(const Request* batch,size_t n,const Server& local,uintptr_t
                             const int castSkill=framevr::strikeskills::DualStrike(r.sample.strikeSkill)?r.sample.strikeSkill:-1;
                             if(const uint32_t beat=DualCycle(player,r.sample.weapons,hand,r.session,r.sweep.stroke,castSkill,&castBeat))handCycle=beat;
                         }
-                        // Double Swing or Frenzy armed on this blade: the beat is the skill's cast (both weapons'
+                        // A dual strike skill (Double Swing, Frenzy, the Assassin's claw duals) armed on this blade: the beat is the skill's cast (both weapons'
                         // swings, timed on the right-arm weapon), not one basic swing; unread, the basic beat stands.
                         if(dual&&framevr::strikeskills::DualStrike(r.sample.strikeSkill)&&castBeat)handCycle=castBeat;
                         if(dualCast.Forfeit(r.session,r.at))++dualForfeited;   // the last cast's beat ended without hit 2
@@ -1196,7 +1250,8 @@ void ResolveContacts(const Request* batch,size_t n,const Server& local,uintptr_t
                         }
                         const float swingRecoverySaved=combat::SwingRecovery(recovery*cleave*heft);
                         // Hit reactions (hit_reactions.h, Unleashed): what this stroke's force asks of this monster.
-                        // Its own native hit carries it (combat.cpp ApplyDamage); a quiet or missed contact carries none.
+                        // Its own native hit carries it (combat.cpp ApplyDamage); a gated stroke carries none, a
+                        // contact the native roll would have missed carries it like a hit.
                         uint8_t reaction=0;float force=0;uint32_t modes=0;auto rank=framevr::strain::Rank::Normal;
                         if(r.sample.reactions&&!attackSpeed.load()) {
                             using namespace framevr::hitreact;
@@ -1238,7 +1293,9 @@ void ResolveContacts(const Request* batch,size_t n,const Server& local,uintptr_t
                             // Concentrate, Berserk; Skills.txt weapsel 0) swings the primary weapon - the
                             // rendered right one, composite slot 5 - whichever blade struck. The left blade's
                             // basic attack stays its own weapon's. No primary: the cast falls back to it.
-                            // Double Swing and Frenzy swing the blade that struck (Cal, 2026-11-03).
+                            // Double Swing and Frenzy swing the blade that struck (Cal, 2026-11-03), and the
+                            // Assassin's claw duals the claw that struck (2026-12-08); Tiger, Cobra and
+                            // Phoenix Strike (weapsel 0) the primary claw.
                             const bool dualSkill=framevr::strikeskills::DualStrike(strikeSkill);
                             const uintptr_t primary=dual&&!dualSkill?meleeweapon::Select(player,0,r.sample.weapons):weapon;
                             if(dual&&!dualSkill)++(primary?strikePrimary:strikePrimaryMissing);
@@ -1289,7 +1346,7 @@ void ResolveContacts(const Request* batch,size_t n,const Server& local,uintptr_t
                                 char line[300];snprintf(line,sizeof line,
                                     "Frame hit reaction: monster %u (class %u, %s) %s; asked %s, force=%.2f (hand travel %.2f m, weapon weight %.2f), record flags=%s0x%x, modes=0x%x",
                                     header[2],header[1],framevr::strain::RankName(rank),
-                                    reacted&framevr::hitreact::Knockback?"knocked back":reacted?"staggered":flags<0?"no reaction: the hit missed or was kept quiet":
+                                    reacted&framevr::hitreact::Knockback?"knocked back":reacted?"staggered":flags<0?"no reaction: the stroke was kept quiet or dealt no damage":
                                     (flags&framevr::hitreact::FlagDies)?"no reaction: it died":"no reaction: the record was not changed",
                                     reaction&framevr::hitreact::Knockback?"knockback":"stagger",force,r.sweep.travel,r.sample.weight,flags<0?"-":"",flags<0?0u:unsigned(flags),modes);
                                 framevr::logging::Write(line);
@@ -1338,7 +1395,7 @@ bool ApplyRemoteContact(uint64_t peer,const framevr::melee::dispatch::Contact& v
     if(!ready.load()||!originalLookup)return false;
     Server host;{std::lock_guard lock(serverMutex);host=server;}
     if(!host.game||host.session!=gamestate::LocalPlayer())return false;
-    const uintptr_t player=originalLookup(host.game,0,value.hero);
+    const uintptr_t player=CachedLookup(host.game,0,value.hero);
     uint32_t header[3]{};uintptr_t back=0;
     if(!player||!Read(player,header)||header[0]!=0||header[2]!=value.hero||!Read(player+0xd8,back)||back!=host.game)return false;
     RemoteState* state=nullptr;
@@ -1374,7 +1431,7 @@ void __cdecl Apply(const D2RL::PluginContext*,void* token) noexcept {
     Server local;{std::lock_guard lock(serverMutex);local=server;}
     uint32_t id=0;
     if(!combat::LocalPlayerId(id)||!local.game||local.session!=batch[0].session||local.player!=id) {++noServer;return;}
-    const auto player=originalLookup(local.game,0,id);
+    const auto player=CachedLookup(local.game,0,id);
     ResolveContacts(batch.data(),n,local,player,localCombat);
 }
 }
@@ -1538,7 +1595,7 @@ bool LocalServer(uintptr_t& game,uintptr_t& player) {
     uint32_t id=0;
     if(!ready.load()||!combat::LocalPlayerId(id)||!local.game||local.player!=id||
        local.session!=gamestate::LocalPlayer())return false;
-    player=originalLookup(local.game,0,id);game=local.game;
+    player=CachedLookup(local.game,0,id);game=local.game;
     uint32_t header[3]{};uintptr_t back=0;
     return player&&Read(player,header)&&header[0]==0&&header[2]==id&&Read(player+0xd8,back)&&back==game;
 }
@@ -1743,7 +1800,7 @@ void __cdecl SequenceHit(const D2RL::PluginContext*,void*) noexcept {
     uint32_t id=0,mode=0;
     if(remoteInput)local={remoteInput->game,session,remoteInput->value.hero};
     const uintptr_t player=remoteInput?remoteInput->player:
-        (combat::LocalPlayerId(id)&&local.game&&local.session==session&&local.player==id?originalLookup(local.game,0,id):0);
+        (combat::LocalPlayerId(id)&&local.game&&local.session==session&&local.player==id?CachedLookup(local.game,0,id):0);
     if(!player||!Read(player+0xc,mode)||mode==0||mode==17){sequence.End();++sequenceLapsed;finish();return;}   // gone or dead
     float nearest=-1;
     const uint32_t target=SequenceTarget(local.game,player,sequence.Last(),nearest);
@@ -1811,7 +1868,7 @@ bool HirelingVitals(uint32_t hint,float& health,float& maxHealth,uint32_t& class
     uint32_t header[2]{};
     if(!Read(best,header)){reason="the hireling unread";return false;}
     classId=header[1];
-    auto stat=reinterpret_cast<int(*)(uintptr_t,int,int)>(d2rsig::Addr(nativeui::abi::StatRva));
+    auto stat=&unitstats::GetStat;
     health=stat(best,6,0)/256.f;maxHealth=stat(best,7,0)/256.f; // life, max life (8.8 fixed point)
     const bool sane=maxHealth>0&&health>=0&&health<=maxHealth*2&&maxHealth<1000000;
     if(!sane)reason="its life out of range";
@@ -1860,9 +1917,9 @@ bool ReadOnlyPlayer(uint32_t playerId,uintptr_t& game,uintptr_t& player) {
     uint32_t own=0,header[4]{};uintptr_t back=0;
     if(!local.game||!local.session||local.session!=gamestate::LocalPlayer()||
        !combat::LocalPlayerId(own)||own!=local.player)return false;
-    const auto self=originalLookup(local.game,0,own);
+    const auto self=CachedLookup(local.game,0,own);
     if(!self||!Read(self,header)||header[0]!=0||header[2]!=own||!Read(self+0xd8,back)||back!=local.game)return false;
-    const auto requested=originalLookup(local.game,0,playerId);
+    const auto requested=CachedLookup(local.game,0,playerId);
     if(!requested||!Read(requested,header)||header[0]!=0||header[2]!=playerId||header[3]==0||header[3]==17||
        !Read(requested+0xd8,back)||back!=local.game)return false;
     game=local.game;player=requested;return true;
@@ -1874,7 +1931,7 @@ bool PlayerTargets(uint32_t playerId,targetlock::Snapshot& out) {
     uint32_t own=0;uintptr_t back=0;uint32_t header[3]{};
     if(!local.game||!local.session||local.session!=gamestate::LocalPlayer()||
        !combat::LocalPlayerId(own)||own!=local.player)return false;
-    const auto self=originalLookup(local.game,0,own);
+    const auto self=CachedLookup(local.game,0,own);
     if(!self||!Read(self,header)||header[0]!=0||header[2]!=own||!Read(self+0xd8,back)||back!=local.game)return false;
     out.count=framevr::servertarget::Scan(local.game,playerId,out.targets,framevr::targetcone::MaxTargets,
         framevr::aimreach::CornerCells+4,out.heroX,out.heroY,
@@ -1888,7 +1945,7 @@ bool PlayerTargets(uint32_t playerId,targetlock::Snapshot& out) {
     // This does not gate, submit or change any physical attack.
     if(d2rsig::Check(StatsRva,StatsSig,sizeof StatsSig))for(int i=0;i<out.count;++i){
         auto& target=out.targets[i];
-        framevr::servertarget::ReadBody(originalLookup(local.game,1,target.id),target,
+        framevr::servertarget::ReadBody(CachedLookup(local.game,1,target.id),target,
             [](uintptr_t a,void* b,size_t n){return framevr::ReadMemory(b,reinterpret_cast<const void*>(a),n);},
             [](uint8_t bank,int cls){return reinterpret_cast<uintptr_t(*)(uint8_t,int)>(d2rsig::Addr(StatsRva))(bank,cls);});
     }
@@ -2083,7 +2140,7 @@ void __cdecl RemoteSequenceTick(const D2RL::PluginContext*,void*) noexcept {
            !meleedispatch::Alive(state.peer,state.input.value.session)){state={};continue;}
         if(!state.input.due||GetTickCount64()+framevr::strikeskills::SequenceEarlyMs<state.input.due)continue;
         // Re-resolve the authoritative unit each tick; never reuse a pointer after travel.
-        state.input.player=originalLookup(host.game,0,state.input.value.hero);state.input.game=host.game;
+        state.input.player=CachedLookup(host.game,0,state.input.value.hero);state.input.game=host.game;
         uintptr_t back=0;
         if(!state.input.player||!Read(state.input.player+0xd8,back)||back!=host.game){state={};continue;}
         RemoteScope scope(state);SequenceHit(context,nullptr);

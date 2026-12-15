@@ -11,6 +11,10 @@
 using namespace framevr;
 static void Check(bool ok,const char* message){if(!ok){std::fprintf(stderr,"FAIL: %s\n",message);std::exit(1);}}
 int main(){
+    Check(panels::Modal("YouDiedModal"),"death opens the VR workspace instead of remaining in the eye HUD");
+    Check(panels::UpperBand("YouDiedModal"),"death content uses the native widescreen layout");
+    Check(!panels::OpaqueBackground("YouDiedModal"),"death prompt keeps the corpse camera visible behind its native tint");
+    Check(!panels::Modal("YouDiedModalMessage"),"death command target is not a panel");
     for(int preset=0;preset<3;++preset)for(bool main:{false,true}) {
         const float distance=panels::MenuDistance(preset,main);
         Check(std::fabs(distance-(main?.70f:.55f)-.30f*preset)<.00001f,"distance presets add 30 cm without changing canvas scale");
@@ -126,6 +130,25 @@ int main(){
     Check(dwell.Ready(1,4,2,2,2),"Original mode delegates delay to native producer");
     Check(!panels::ItemCursorSnap(true,true,true),"item draw uses laser coordinates outside pointer callbacks");
     Check(panels::ItemCursorSnap(false,true,true)&&panels::ItemCursorSnap(true,false,true),"desktop and unrelated cursor queries remain native");
+    Check(panels::ItemTooltipItem(0,true,true,true,false)==0&&panels::ItemTooltipItem(0,false,false,false,false)==0,
+        "no item under the laser reaches the game as no item (it clears the last tooltip)");
+    Check(panels::ItemTooltipItem(7,true,true,true,true)==7,"the laser's item shows once its dwell is ready");
+    Check(panels::ItemTooltipItem(7,true,true,true,false)==0,"a dwelling item shows no tooltip, not the previous one");
+    Check(panels::ItemTooltipItem(7,true,false,true,true)==0,"a grid the laser left keeps its stored cell: no tooltip");
+    Check(panels::ItemTooltipItem(7,false,false,true,true)==0,"laser off the game's spots: the controller focus's item shows none");
+    Check(panels::ItemTooltipItem(7,false,false,false,false)==7,"without the laser the native controller tooltip stays");
+    Check(panels::ClearPointerFocus(true,true,false),"the laser over the background clears the last control's focus");
+    Check(!panels::ClearPointerFocus(true,true,true)&&!panels::ClearPointerFocus(true,false,false),
+        "a control under the laser keeps the focus it took; no focus, nothing to clear");
+    Check(!panels::ClearPointerFocus(false,true,false),"the pad's focus stays native");
+    for(auto address:{uintptr_t(0x88008f),uintptr_t(0x88020e),uintptr_t(0x880275),uintptr_t(0x880372),uintptr_t(0x8803f2),
+                     uintptr_t(0x880dd8),uintptr_t(0x880ee9),uintptr_t(0x880f9c),uintptr_t(0x881033),uintptr_t(0x8810dd),
+                     uintptr_t(0x881792),uintptr_t(0x88188a),uintptr_t(0x881f2b),uintptr_t(0x881f8c)}) {
+        Check(panels::TooltipWidthCaller(address),"every native item comparison layout uses VR width");
+        Check(!panels::TooltipWidthCaller(address-1)&&!panels::TooltipWidthCaller(address+1),"tooltip width routing requires exact return address");
+        Check(!panels::UiCanvasCaller(address),"tooltip bounds do not alter native font/layout scale");
+    }
+    Check(!panels::TooltipWidthCaller(0x846239)&&!panels::TooltipWidthCaller(0x14fb2a)&&!panels::TooltipWidthCaller(0),"unrelated consumers retain their own routing");
     Check(panels::CursorBoundsCaller(0x7f4b2)&&panels::CursorBoundsCaller(0x14fb2a),
         "native height and tail-called width clamp use full-source bounds");
     {
@@ -408,6 +431,32 @@ int main(){
     Check(!menus::Allowed(uint32_t(menus::Mode::World),7,7,true,false),"stale world attack cannot leak into menu");
     Check(!menus::Tagged(0),"legacy BodyWalk reports retain their format");
 
+    {
+        menus::Navigation npc;menus::ReleaseGate entry;menus::Pad a;a.buttons=menus::A;
+        // Opening A is held from the world: require release, never auto-trade.
+        auto held=entry.Step(menus::Mode::Native,9,a);
+        Check(!npc.Step(true,held,true,.4f,.4f,false,true).buttons&&npc.Native(),"NPC starts with controller focus without consuming opening A");
+        npc.Step(true,entry.Step(menus::Mode::Native,9,{}),true,.401f,.4f,false,true);
+        Check(npc.Step(true,entry.Step(menus::Mode::Native,9,a),true,.401f,.4f,false,true).buttons==menus::A,"first fresh A selects NPC choice without stick navigation");
+        npc.Step(true,{},true,.402f,.4f,false,true);
+        Check(npc.Native(),"A release and aim jitter preserve NPC selection");
+        npc.Step(true,{},true,.6f,.4f,false,true);Check(!npc.Native(),"deliberate aim restores NPC laser selection");
+        npc.Step(true,{},true,.6f,.4f,false,true);Check(!npc.Native(),"NPC preference does not steal laser on every frame");
+        npc.Step(false,{},false,0,0,false,true);
+        npc.Step(true,{},false,0,0,false,true);Check(npc.Native(),"reopened NPC restores initial controller focus without a ray hit");
+        npc.Step(true,{},true,.7f,.5f,false,true);Check(npc.Native(),"first tracked ray anchors instead of stealing initial focus");
+    }
+    {
+        menus::ConfirmClick a;
+        Check(!a.Step(true,true),"an A held into NPC choices is not a laser click");
+        Check(!a.Step(true,false)&&!a.Step(false,true),"A with the controller leading stays the game's own");
+        a.Step(true,false);
+        Check(a.Step(true,true)&&a.Held(),"fresh A with the laser on NPC choices clicks");
+        Check(a.Step(false,true),"the click lasts while A is held, wherever the laser goes");
+        Check(!a.Step(true,false),"A released ends the click");
+        a.Step(true,true);a.Reset();
+        Check(!a.Step(true,true),"a reset requires A released again");
+    }
     menus::Navigation navigation;
     menus::Pad ui;
     Check(!menus::Busy(navigation.Step(true,{},true,.5f,.5f,false))&&!navigation.Native(),"laser starts without native pad events");
@@ -423,7 +472,13 @@ int main(){
     }
     ui.buttons=menus::RightBumper;
     Check(!menus::Busy(navigation.Step(true,ui,true,.5f,.5f,false))&&!navigation.Native()&&navigation.LaserVisible(),"stationary A release restores laser even with modifiers held");
-    navigation.Step(true,menus::Pad{menus::X},true,.5f,.5f,false);
+    for(int frame=0;frame<180;++frame) {
+        native=navigation.Step(true,menus::Pad{menus::X},true,.5f,.5f,false);
+        Check(native.buttons==menus::X&&navigation.Native()&&navigation.LaserVisible(),"stationary X bulk buy keeps ray visible and forwards held X every frame");
+    }
+    navigation.Step(true,{},true,.5f,.5f,false);
+    Check(!navigation.Native()&&navigation.LaserVisible(),"stationary X release restores laser without hand movement");
+    navigation.Step(true,menus::Pad{menus::Y},true,.5f,.5f,false);
     navigation.Step(true,{},true,.5f,.5f,false);
     Check(navigation.Native()&&!navigation.LaserVisible(),"idle laser does not steal explicit native navigation focus");
     ui={};ui.buttons=menus::LeftBumper|menus::RightBumper;ui.lt=128;ui.rt=255;ui.ly=18000;ui.rx=-18000;

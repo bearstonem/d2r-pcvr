@@ -457,7 +457,9 @@ distance** is changed. The handheld quest log keeps its left-grip placement.
 ### Cinematics on a screen in the world
 
 The game's cinematics (the logos and the intro, the act videos, the ending, and
-the main menu's Cinematics) play on a flat screen in the world: placed straight
+the main menu's Cinematics) play on a curved screen in the world, like a VR video
+player's (`[cinema] curved=0`: flat; flat anyway where the runtime has no cylinder
+layers or under Wine): placed straight
 ahead at eye height as one starts, 5 m away and 6 m wide (about 62 degrees
 across, the whole film in view; the owner tried 12 m at 3 m on 2026-11-12 and
 found it too big and too close), with the film's own 16:9 shape, black around it, and still while you
@@ -467,12 +469,17 @@ the screen in front of you again. Hold the game's skip button (or press it, as
 the game asks) on the controllers to skip; the laser shows only while pointed at
 the screen, and grabbing does not move it.
 
-D2R draws a cinematic as an interface widget and draws no world meanwhile. The
-movie player is given the game window's real size (movies keep their original
-dimensions, `VR_RESOLUTION.md`), so the film lies at the window's own size in the
-top left of the larger VR picture - a 1920x1080 window: its top left 1920x1080 of
-3072x3072 - and the screen shows exactly that part (it showed the interface's
-16:9 box at first, with the film in its upper left; owner 2026-11-12). Meanwhile: in a game
+D2R draws a cinematic as an interface widget and draws no world meanwhile.
+MoviePlayerWidget fits the film, centred, into the size the engine's canvas query
+gives it. Native, that is the physical window, so the film lay at the window's
+size in the top left of the VR picture and was cut off wherever the window is
+bigger than the picture (owner 2026-12-12: a 2560x1440 window over a 1536x1536
+picture lost the film's right 40%; the game never drew it). The mod answers the
+movie's two size calls with the interface's 16:9 band, as it does the interface
+(`VR_RESOLUTION.md`), so the film fills the band at the top of the picture and the
+screen shows that band. On the curved screen, `width` is the length of the arc
+and the screen's axis stands through your eyes where it was placed, so every part
+of the film is the same distance away; the laser follows the curve. Meanwhile: in a game
 the headset used to show no picture at all while one played (the picture went
 to one eye's slot and the other never came). The mod tells a cinematic from the
 game's own interface messages: `MoviePlayerMessage` `Play` starts one;
@@ -655,7 +662,8 @@ sets the page's rows back to their defaults, with **Undo reset** for 6 seconds.
 | Controls > Vibration | Overall vibration and separate melee, short melee taps, bow draw, bow/throw release, spell, loot/potion/menu and alert strengths; **Feel it** on a row's card |
 | Interface > Wrist | Life and mana location and tilt, skill cooldowns between the orbs, map and compass location, map view (Isometric, Top-down, Full map or Full top-down), turning the map with you, buffs and companions |
 | Interface > Menus | Menu distance with **Hold menu** beside it (Leather by default: the tabbed menu on a hide in your left hand; Menu only: no hide; Off) and item details delay |
-| Interface > Labels | Loot name size with **Loot pick** beside it, weak monster bars, and loot beams with their rarity filter |
+| Interface > Labels | Loot name size with **Loot pick** beside it and health bars |
+| Interface > Loot beams | Rarity, rune, magic-find and base filters, including tiers and Runewords only |
 | Interface > Outlines | The aimed monster's outline: its strength, which hands show it, and each hand's outline color (By range or one color, shown as a swatch) |
 | Interface > Warnings | The low life and mana alert, heartbeat, blood on the visor and wiping it, and Arcane Decay's low mana warning with its fade, starting level and strength |
 | Graphics > Performance | Eyes drawn per frame (Both / One by turns, One by turns by default), render resolution (Headset size by default), lower detail at edges (Off / Fixed / Eye tracked) and its edge detail reduction, terrain and scenery distances with **Big objects** beside Scenery distance (600 by default). Under them, the readout: the actual VR source size, a Defer GPU wait button while frames wait for the GPU, warnings while the game's Vertical Sync is on or its anti-aliasing is not FXAA, each second's frame rate and where the frame's time goes, whether the CPU's part fits the headset's frame, and the game's own graphics options |
@@ -728,6 +736,15 @@ along the way you come. Stairs and slopes inside rooms are untouched, and
 monsters, missiles and items follow on their own. Where a level loops back on
 itself (a drop with no stairs that you can also walk round to), one step
 remains, on the far side of the loop. 0 = the game's own pick.
+
+Outdoor levels are built of premade pieces, each placed as one model over several
+rooms (`[render] room_stitch_pieces`, on by default). When you enter a room whose
+border with the next one does not meet, the game places that piece again at a
+new height, but writes it down for only one of its rooms; the borders checked
+afterwards went by the old height of the others, so whole sections of the Bloody
+Foothills stood a step above or below the ground next to them. Now every room of
+a piece takes the height the piece is placed at, and a piece's height is matched
+to neighbours of other pieces only. 0 = the game's own bookkeeping.
 
 Added indoor fog defaults to **Off** for new profiles, preserving the game's
 own lighting and effects, including Tyrael's wings. Outdoor fog keeps its
@@ -1492,8 +1509,9 @@ Assassins with two claws also support independent left/right physical swings
 and thrusts; see
 [physical dual wield](../docs/BARBARIAN_DUAL_WIELD.md). Physical shield blocks
 and parries are below; other classes' off-hand weapon strikes remain future work.
-Dual-claw contacts are basic attacks, not automatic Dragon Claw or charge-up
-skill casts. Release both triggers for independent left/right physical contacts.
+Dual-claw contacts are basic attacks unless a trigger holds a martial art: the
+charge-ups and Dragon Claw or Dragon Tail cast on a landed claw strike (Melee
+skill strikes, below). Release both triggers for independent left/right physical contacts.
 
 Physical weapon contacts also break attackable pots, urns, baskets and barrels
 in either melee mode, including with either Barbarian weapon or Assassin claw.
@@ -1593,8 +1611,8 @@ and trigger/button melee were:
     Struck monsters; `[gameplay] hit_stagger` and `hit_knockback`, both 1 by
     default; `hit_reactions.h`): the game makes a struck monster flinch only when
     one hit takes a large share of its life, so most solid strokes drew nothing.
-    A stroke that carries its reactions (the next item: full cycle, would have
-    hit, first creature) now also carries its **force**: how committed the hand's
+    A stroke that carries its reactions (the next item: full cycle, first
+    creature) now also carries its **force**: how committed the hand's
     stroke was (its brisk travel, full at 35 cm) x (50% + 50% of the weapon's
     weight, `weapon_heft.h` Weight, read whatever Weapon heft is set to) x the
     stroke's damage share. At 0.5 the monster **staggers** (the game's hit
@@ -1611,11 +1629,17 @@ and trigger/button melee were:
     knockback's direction following the swing (the game pushes away from the
     hero) and corpses falling along the blow.
   - **Monster reactions and the stroke's share** (Cal, 2026-10-30): a monster
-    flinches only when it should. A contact that would have missed, or a stroke
-    without on-hit effects (not a full cycle, a cleave follow-up, a trigger hit
-    inside a swing's cycle), lands its scaled damage but the monster does not
-    react: no hit recovery, knockback or soft-hit reaction, and Lightning
-    Enchanted's on-hit bolts don't fire. A monster's Thorns aura and Iron Maiden
+    flinches only when it should. A stroke without on-hit effects (not a full
+    cycle, a cleave follow-up, a trigger hit inside a swing's cycle) lands its
+    scaled damage but the monster does not react: no hit recovery, knockback or
+    soft-hit reaction, and Lightning Enchanted's on-hit bolts don't fire. A
+    swing the native roll would have missed lands its damage too, and since
+    December 2 (owner: such a hit "gets no reaction") the monster reacts to it
+    as to one that hit: the game's own flinch, the stroke's stagger or
+    knockback, and with them Lightning Enchanted's bolts. It loses only a
+    weapon's knockback proc, with its other on-hit effects (the would-have-hit
+    gate below). An arrow or throw that would have missed still draws no
+    reaction. A monster's Thorns aura and Iron Maiden
     cursed on you return a % of the damage the stroke actually dealt (its
     recovery x cleave share), on every such stroke. Your weapon wears with a
     stroke's first creature only, at the native chance times that stroke's
@@ -1623,7 +1647,8 @@ and trigger/button melee were:
     throws and skill hits count whole. Checked at start (`Frame stroke share:`).
   - **Melee skill strikes** (CONTROLS.md): a hand armed with a strike skill
     (the Druid's Maul, Feral Rage, Rabies, Fire Claws, Hunger and Fury; Bash, Stun, Concentrate, Berserk, Sacrifice, Vengeance, Conversion, Zeal,
-    Power Strike, Impale, Charged Strike, Lightning Strike and Poison Dagger) casts it natively on a full-cycle stroke's first landed
+    Power Strike, Impale, Charged Strike, Lightning Strike and Poison Dagger; the Assassin's Tiger Strike, Cobra Strike, Phoenix Strike
+    and Dragon Tail) casts it natively on a full-cycle stroke's first landed
     contact, inside that contact's scaling and on-hit gate; every other contact
     stays a basic attack. Classic casts on every paced contact. Dual wielding
     (2026-10-30), the cast swings the primary weapon (the rendered right one)
@@ -1653,6 +1678,19 @@ and trigger/button melee were:
     so it never times a swing. `melee_trace` tags the
     hits `cast 1/2` and `cast 2/2`; developer builds log `Frame dual strikes:`
     (casts, hit 2 by the other blade, forfeited, not run).
+  - **The Assassin's claw duals** (2026-12-08; `strike_skills.h` `ClawDual`):
+    Fists of Fire, Claws of Thunder, Blades of Ice and Dragon Claw run the
+    two-claw Dragon Claw sequence natively (seqnum 16, a hit with each claw).
+    With two claws they are dual strike skills as above: hit 1 is the cast,
+    hit 2 the other claw's next landed contact in the beat, each the skill's
+    own do function (35 or 46) called on the creature that claw struck, with
+    that claw. The beat is the 16-frame claw sequence (`attack_speed.h`
+    `ClawSequence`, not measured natively yet). With one claw a cast is one
+    hit. The charge-ups add a charge on each landed hit (up to 3); Dragon Claw
+    and Dragon Tail release them. Starts 23 and 25 are one function in D2R
+    (the used skill's claw count back to 0, no target check), compared as the
+    other entries are. Owner's headset test 2026-12-08: charges build, Dragon
+    Claw hits with both claws.
   - **Fury and Zeal** (Cal, 2026-10-25; replaces the swing flurry; rev2
     without the native mode, which rooted the hero): the casting stroke runs
     the skill's start and one do 13 hit (count 1) on the struck creature.
@@ -1874,8 +1912,8 @@ game (`unusable` in the ten-second line). The item's place is now read as it
 is, and the chain is simulated about the item's own place, so it keeps its
 precision anywhere in the world.
 
-The chain is its joints and the ball's centre, under gravity, the ball 25
-times a link's weight (a steel ball of about a kilogram on 40 g links), in
+The chain is its joints and the ball's centre, under gravity, the ball 200
+times a link's weight (a steel ball of about a kilogram on 5 g links), in
 substeps of about 2 ms. Every substep the links are pulled exactly back to
 length by one solve of the whole chain at once, weighted by mass: the ball's
 weight swings the chain and pulls it straight behind it, and the light links
@@ -1883,12 +1921,25 @@ ripple and fold when it comes back toward the hand. A link bends on the next by
 up to 60 deg (the ball on the last one by 90 deg). The chain stays out of the
 handle, the player's head (13 cm about the eyes, smaller with the hand at the
 face), the floor and, with Khalim's three chains, the other balls. A swing
-about the hand halves in about two seconds. Each bone is turned to its link
+about the hand halves in 0.7 s and is still after about two (the arm steadying
+it), and nothing swings about the hand faster than 10 m/s: nobody swings a
+kilogram of steel faster, and a controller, weighing nothing, is flicked far
+faster. Each bone is turned to its link
 from its last pose, so nothing flips as the chain passes where the game's pose
 had it pointing the other way; its twist about the chain is held within 60 deg
 of hanging straight. The ball's size comes from the game's models: its centre
 sits a fifth of the chain's length past the last joint, and its radius is the
 same.
+
+The weight until 2026-11-29 was 25 to 1, the swing halving in two seconds and
+no limit about the hand (the owner: "they fly and dangle around like they are
+made out of foam"). The 18 links then weighed 42% of the whole, so the chain
+flopped and whipped the ball round like a light bob on a rope: a slightly shaky
+hand folded the chain to 43% of its reach and swung the ball 35 deg, a strike
+folded it to 49% and left it dangling for nearly four seconds, and the owner's
+session had the ball at 12 to 35 m/s about the hand. Now the same shaky hand
+keeps the chain at 91% and swings it 12 deg, a strike keeps 79% and is still
+in two seconds, and the ball reaches 10 m/s at most.
 
 The chain steps once a game frame. Both eyes of a stereo pair are drawn from one
 game frame, and the game poses the item once in each eye's pass; the first
@@ -2318,7 +2369,9 @@ the game would have compared. On a would-miss contact:
   burn, chill, freeze and stun lengths, absorb heal, monster mods' on-hit
   effects, Thorns' damage return, prevent monster heal, defense lowered per hit,
   item wear (your armor when struck, your weapon when you strike), and the
-  struck monster's reaction (hit recovery, knockback, Lightning Enchanted's bolts).
+  struck monster's reaction to an arrow or throw (hit recovery, knockback,
+  Lightning Enchanted's bolts). A swing's still makes it react, all but a
+  weapon's knockback proc (December 2, the stroke's share above).
 - **As a miss:** effects the game fires on a miss as well - chance to cast on
   attack and attacked-in-melee (attacker takes damage, Shiver Armor) - run as if
   the attack had missed.
@@ -2725,7 +2778,7 @@ recoloured.
 - Hidden while a menu is open, like the landing circles, and never drawn over
   item names, labels or chat left in the picture.
 
-**VR Settings > Interface > Labels > Loot beams**: its slider sets how bright the beams
+**VR Settings > Interface > Loot beams**: its slider sets how bright the beams
 are, pillar and floor glow alike, from 10% to 100% (the default). Its **Filter**
 button opens a card of four switches, **Unique**, **Set**, **Rare** and
 **Runes**, all On by default, and the row's line names the ones that are On.
@@ -2742,7 +2795,7 @@ the inventory (see DEVELOPMENT_SCENARIOS.md); drop them.
 | `beams_unique`, `beams_set`, `beams_rare`, `beams_runes` | `1` | The four VR Settings switches. |
 | `beams_brightness` | `100` | The VR Settings slider, `10` to `100` (%). |
 | `beams` | `1` | `0` = no loot beams at all (read at start; not in the menu). |
-| `beams_runes` | `1` | 0 = Off, 1 = High (chosen rune through Zod), 2 = All (El through Zod). Choose in Labels > Loot beams > Filter. |
+| `beams_runes` | `1` | 0 = Off, 1 = High (chosen rune through Zod), 2 = All (El through Zod). Choose in Loot beams > Filter. |
 
 ## Aim with your eyes
 

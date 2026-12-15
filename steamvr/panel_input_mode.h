@@ -20,11 +20,44 @@ inline bool MonsterClipCaller(uintptr_t rva) {
     return monsterPlateDrawing&&rva==0x846239;
 }
 // Audited native UI root, layout-global and cursor-scale consumers. The same
-// engine size query serves movies and other render paths; leave those alone.
+// engine size query serves other render paths; leave those alone.
 inline constexpr uintptr_t UiCanvasReturns[]={0x843ed5,0x844195,0x8453a9,0x846239,
     0x14d7e4,0x14f31d,0x14f943};
 inline bool UiCanvasCaller(uintptr_t rva) {
     for(auto address:UiCanvasReturns)if(rva==address)return true;
+    return false;
+}
+// The cinematics: MoviePlayerWidget::Draw (8e4c30) draws the film through its
+// one frame helper (667e60, no other caller), which fits the video, centred,
+// into the canvas query's width (call returning at 667ff1) and height (668003).
+// Native, that is the physical window: a 2560x1440 window put the film at
+// 2560x1440 in the top left of a 1536-square VR picture and its right 40% was
+// never drawn (owner 2026-12-12). Given the interface's band like the UI root
+// above, the film fills the band. Guarded on its own (panel_input.cpp): the
+// interface's hook never waits on these.
+inline constexpr uintptr_t MovieFitReturns[]={0x667ff1,0x668003};
+// The same helper then reads the video frame's width (mov eax,[rip+d] at 668037) and
+// height (668046) for the film's shape, letterboxing it in that size, centred; the
+// texture it uploads is made from the same two values. The film's own rectangle, so
+// the cinema screen can show the film and nothing round it (owner 2026-12-12: dark
+// purple bands above and below the film, inside the screen).
+inline constexpr uintptr_t MovieVideoSizeReads[]={0x668037,0x668046};   // width, height; each 8B 05 disp32, 6 bytes
+inline bool MovieFitCaller(uintptr_t rva) {
+    for(auto address:MovieFitReturns)if(rva==address)return true;
+    return false;
+}
+// TooltipsPanel layout and its positioning helpers obtain width through GetWidth (7f510),
+// which tail-jumps to CanvasSize. The return address remains in Draw, not
+// the helper. Include the overflow calculation (8803c0), reposition/clamp
+// (8802d0), comparison placement (881750), and vertical layout helpers too.
+// Correcting only 880cf0 leaves the subsequent helpers using desktop bounds.
+// All calls verified in the saved 3.3.93787 native tooltip disassembly.
+inline constexpr uintptr_t TooltipWidthReturns[]={
+    0x88008f,0x88020e,0x880275,0x880372,0x8803f2,
+    0x880dd8,0x880ee9,0x880f9c,0x881033,0x8810dd,
+    0x881792,0x88188a,0x881f2b,0x881f8c};
+inline bool TooltipWidthCaller(uintptr_t rva) {
+    for(auto address:TooltipWidthReturns)if(rva==address)return true;
     return false;
 }
 // SetCursorPosition (0x14fae0) clamps both axes after native pointer dispatch.
@@ -146,6 +179,30 @@ public:
     }
 };
 constexpr bool ItemCursorSnap(bool hover,bool itemQuery,bool native){return hover&&itemQuery?false:native;}
+// The item the game's tooltip producer is told about. Only the item under the laser has a tooltip.
+// A call with no item is the grid's "nothing here": it always reaches the game, or the last
+// tooltip stayed up after the laser left it (owner 2026-11-28: every item's did, wherever it lay;
+// the equipped-item comparison, gated by the hover, came and went as it should). While the laser
+// holds the pointer but is on none of the game's spots, no item has one either: the grid falls
+// back to its controller focus, the last item. An item still dwelling shows none yet.
+// A grid the pointer is not over has none: its hovered-item query (3.3.93787 0x2a89c0) reads the
+// cell under the cursor only while the grid is FocusManager's hovered widget (+0x178); otherwise,
+// while it keeps the focus (+0x190), it answers with its stored cell (+0x544) - the item the laser
+// left, past the grid's edge (owner 2026-11-28: worn items, the inventory's edges).
+constexpr uintptr_t ItemTooltipItem(uintptr_t item,bool hover,bool underPointer,bool laserOwns,bool dwellReady){
+    if(!item)return 0;
+    if(hover)return underPointer&&dwellReady?item:0;
+    return laserOwns?0:item;
+}
+// FocusManager's update after a MouseMove (3.3.93787 0x8676e0). With cursor snapping (the pad)
+// a cursor too far from every control clears the focus (0x867cf9). Without it (the laser's
+// pointer callbacks) the hovered widget takes the focus when it can (vtable +0xb0), and over the
+// background nothing happens: the focus stays on the last control the laser crossed, and a worn
+// item's slot shows its controller tooltip from the focus (owner 2026-11-28: worn items kept
+// their tooltips over the background). The laser's update clears it the native way then.
+constexpr bool ClearPointerFocus(bool laser,bool focused,bool hoveredTakesFocus){
+    return laser&&focused&&!hoveredTakesFocus;
+}
 template<class Callback> int ItemCompareKey(bool hover,bool compareCaller,int key,Callback native) {
     // VK_SHIFT, only at the native equipped-item comparison query. Never
     // synthesize a keyboard event: Shift also buys stacks and moves items.

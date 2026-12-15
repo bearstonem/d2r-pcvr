@@ -242,20 +242,23 @@ inline constexpr ContentPage PageTable[]={
     {View::Shield,"Shield",Group::Gameplay,Icon::Shield,"Bash, block and seat a shield on your arm.",true},
     {View::Monsters,"Monsters",Group::Gameplay,Icon::Survival,"How tough offline monsters are, your mercenary and your summons. Outline and health bars: Interface.",true},
     {View::Physics,"Physics",Group::Gameplay,Icon::World,"Things your hands and weapons can knock, roll and push.",true},
-    {View::Voice,"Voice",Group::Gameplay,Icon::Controls,"Record a sound, choose a skill, then save. Six bindings per character. Test your voice here without casting.",false},
-    {View::Moving,"Moving",Group::Comfort,Icon::Fast,"Turning and how fast you move.",true},
+    {View::Voice,"Voice",Group::Gameplay,Icon::Microphone,"Record a sound, choose a skill, then save. Six bindings per character. Test your voice here without casting.",false},
+    {View::Moving,"Moving",Group::Comfort,Icon::Fast,"Turning, how fast you move, and the death cam.",true},
     {View::Body,"Body",Group::Comfort,Icon::Body,"Your height, arm span, play space and potion belt.",true},
     {View::Hands,"Hands",Group::Controls,Icon::Controls,"Your hands and controllers: which hand does what, and whose button names.",true},
     {View::Vibration,"Vibration",Group::Controls,Icon::Haptics,"Controller vibration. Feel it uses the strength shown here, before you apply.",true},
     {View::Wrist,"Wrist",Group::Interface,Icon::Wrist,"What your left hand shows when you look at it.",true},
     {View::Menus,"Menus",Group::Interface,Icon::Interface,"How game menus open, and how soon item details show.",true},
-    {View::Labels,"Labels",Group::Interface,Icon::Notes,"Names, health bars and loot beams in the world.",true},
+    {View::Labels,"Labels",Group::Interface,Icon::Notes,"Names and health bars in the world.",true},
+    {View::LootBeams,"Loot beams",Group::Interface,Icon::LootBeam,"Choose which drops get a beam. Apply saves filters for this character.",true},
     {View::Outlines,"Outlines",Group::Interface,Icon::Targets,"Outline the monster you aim at. Turn it on to pick colors.",true},
     {View::Warnings,"Warnings",Group::Interface,Icon::Survival,"Warnings when your life or mana runs low.",true},
     {View::Performance,"Performance",Group::Graphics,Icon::Performance,"Image detail and how far you see, with the last second's frame times below.",true},
     {View::Frames,"Frames",Group::Graphics,Icon::Fast,"How each frame is made: the eyes drawn, generated frames and the GPU wait.",true},
     {View::Environment,"Environment",Group::Graphics,Icon::World,"Extra sights and sound the mod adds to the game world. Far objects: Graphics > Performance.",true},
     {View::Effects,"Effects",Group::Graphics,Icon::Effects,"Visual effects only: buffs and damage absorption remain active.",true},
+    // The rail's last page. Not a group of its own: Presets, the groups and Gameplay's 6 pages already fill the rail's 12 rows.
+    {View::Diagnostics,"Diagnostics",Group::Graphics,Icon::Info,"Logs and numbers for finding crashes and slowdowns. Not needed to play.",true},
     {View::Guide,"Guide",Group::Header,Icon::Controls,"Each stick opens its hand's wheel. Point the other hand's laser at a wedge to assign a skill.",false},
     {View::WhatsNew,"What's new",Group::Header,Icon::Notes,"Changes in this version of the mod.",false},
     // A safety net: settings no override placed whose owner page is full or unknown
@@ -296,19 +299,21 @@ inline constexpr ContentSection SectionTable[]={
     {View::Shield,"Bash and block"},{View::Shield,"Fit on the arm"},
     {View::Monsters,"Offline difficulty"},{View::Monsters,"Mercenary"},{View::Monsters,"Summons"},
     {View::Physics,"Props"},{View::Physics,"Monsters and townsfolk"},{View::Physics,"Struck monsters"},
-    {View::Moving,"Turning"},{View::Moving,"Speed"},
+    {View::Moving,"Turning"},{View::Moving,"Speed"},{View::Moving,"Death cam"},
     {View::Body,"Play space"},{View::Body,"Potion belt"},
     {View::Hands,"Hands and buttons"},
     {View::Vibration,"Strength"},
     {View::Wrist,"Life and mana"},{View::Wrist,"Map"},{View::Wrist,"Allies"},
     {View::Menus,"Game menus"},{View::Menus,"Controller menus"},
-    {View::Labels,"Names and bars"},{View::Labels,"Loot beams"},
+    {View::Labels,"Names and bars"},
+    {View::LootBeams,"Loot beams"},
     {View::Outlines,"Monster outline"},
-    {View::Warnings,"Low life"},{View::Warnings,"Low mana"},
+    {View::Warnings,"Low life"},{View::Warnings,"Low mana"},{View::Warnings,"When hit"},
     {View::Performance,"Image"},{View::Performance,"Draw distance"},
     {View::Frames,"Frame generation"},
     {View::Environment,"Sky and dungeons"},{View::Environment,"Glow"},
     {View::Effects,"Armor"},{View::Effects,"Auras"},{View::Effects,"Shouts"},
+    {View::Diagnostics,"Graphics card"},
 };
 
 // ---- options and value words (ini order: option i has value min + i) ----
@@ -610,6 +615,11 @@ inline constexpr Override Overrides[]={
     {.id="gameplay.run_speed_pct",.page=View::Moving,.section="Speed",.kind=RowKind::Slider,.label="Movement speed",
      .help="Walk, or run from Base run (your class's run, no speed bonus) up to Full run (default: your gear's and skills' speed). Movement skills keep their own speed.",
      FRAMEVR_NAMES(RunSpeedNames)},
+    // Moving: Death cam
+    {.id="gameplay.death_camera",.page=View::Moving,.section="Death cam",.kind=RowKind::Toggle,.label="Lift and follow killer",
+     .help="On: after you die, the camera lifts above your body and follows the monster that killed you. Off: the view stays where you fell."},
+    // The death screen's look, Gray world and Killer spotlight (death_look.h): ini only.
+    {.id="gameplay.death_drain_pct",.page=NotInMenu},{.id="gameplay.death_spotlight_pct",.page=NotInMenu},
     // Body: Play space
 
     {.id="interactions.seated",.page=View::Body,.section="Play space",.kind=RowKind::Toggle,.label="Seated play",
@@ -747,24 +757,79 @@ inline constexpr Override Overrides[]={
     {.id="interactions.ally_health_bars",.page=View::Labels,.section="Names and bars",.kind=RowKind::Choice,.label="Ally health bars",
      .help="Party and owned mercenary health. Stale data is hidden. Wrist follows the map gesture; overhead needs a current position.",
      FRAMEVR_OPTIONS(AllyHealthOptions)},
-    // Labels: Loot beams
+    // Loot beams page
     // Loot beams (vr/loot_beam_scan.cpp): one row - its brightness slider, then a Filter button
     // opening a card of four switches (owner 2026-10-31: "one line item that says loot beams and
     // then the button says filter", a sub-menu "selecting on or off for each type of beam";
     // 2026-11-01: a slider on that row "so players can decrease the current vibrancy").
-    {.id="loot.beams_brightness",.page=View::Labels,.section="Loot beams",.kind=RowKind::Filter,.label="Loot beams",
+    {.id="loot.beams_brightness",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Filter,.label="Loot beams",
      .help="Pillars over unique, set and rare items and runes. Filter selects High or All runes; the slider sets brightness.",
      .format={.unit="%"}},
-    {.id="loot.beams_unique",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Unique",
+    {.id="loot.beams_unique",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Unique",
      .help="A gold beam over unique items lying near you, until you pick them up.",.inFilter=true},
-    {.id="loot.beams_set",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Set",
+    {.id="loot.beams_set",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Set",
      .help="A green beam over set items lying near you, until you pick them up.",.inFilter=true},
-    {.id="loot.beams_rare",.page=View::Labels,.section="Loot beams",.kind=RowKind::Toggle,.label="Rare",
+    {.id="loot.beams_rare",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Rare",
      .help="A yellow beam over rare items lying near you. Rares drop often: Off lights only the rarer finds.",.inFilter=true},
-    {.id="loot.beams_runes",.page=View::Labels,.section="Loot beams",.kind=RowKind::Choice,.label="Runes",
+    {.id="loot.beams_runes",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Choice,.label="Runes",
      .help="Choose Off, High (your chosen rune through Zod), or All runes (El through Zod).",FRAMEVR_OPTIONS(RuneBeamOptions),.inFilter=true},
-    {.id="loot.rune_min",.page=View::Labels,.section="Loot beams",.kind=RowKind::Stepper,.label="High runes start at",
+    {.id="loot.rune_min",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Stepper,.label="High runes start at",
      .help="Choose the lowest rune for High beams. Includes that rune through Zod. Default: Vex. All runes ignores this cutoff.",FRAMEVR_NAMES(RuneNames)},
+    {.id="loot.beams_magic_brightness",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Filter,.label="Magic finds",
+     .help="Blue beams for magic jewels and charms. Filters start Off. Saved for this character.",.format={.unit="%"}},
+    {.id="loot.beams_jewels",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Blue jewels",
+     .help="Blue beams for magic jewels and charms. Filters start Off. Saved for this character.",.inFilter=true},
+    {.id="loot.beams_small_charms",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Small charms",
+     .help="Blue beams for magic jewels and charms. Filters start Off. Saved for this character.",.inFilter=true},
+    {.id="loot.beams_large_charms",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Large charms",
+     .help="Blue beams for magic jewels and charms. Filters start Off. Saved for this character.",.inFilter=true},
+    {.id="loot.beams_grand_charms",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Grand charms",
+     .help="Blue beams for magic jewels and charms. Filters start Off. Saved for this character.",.inFilter=true},
+    {.id="loot.beams_base_brightness",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Filter,.label="Socketed bases",
+     .help="Gray beams for socketed non-magic bases. Select item types AND tiers. Runewords excluded. Saved for this character.",.format={.unit="%"}},
+    {.id="loot.beams_armor",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Body armor",
+     .help="Gray beams for socketed non-magic bases. Select item types AND tiers. Runewords excluded. Saved for this character.",.inFilter=true},
+    {.id="loot.beams_weapons",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Weapons",
+     .help="Gray beams for socketed non-magic bases. Select item types AND tiers. Runewords excluded. Saved for this character.",.inFilter=true},
+    {.id="loot.beams_helms",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Helms",
+     .help="Gray beams for socketed non-magic bases. Select item types AND tiers. Runewords excluded. Saved for this character.",.inFilter=true},
+    {.id="loot.beams_shields",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Shields",
+     .help="Gray beams for socketed non-magic bases. Select item types AND tiers. Runewords excluded. Saved for this character.",.inFilter=true},
+    {.id="loot.beams_normal",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Normal",
+     .help="Socketed bases must match both a selected item type and a selected tier. Normal is a base tier, not item quality.",.inFilter=true},
+    {.id="loot.beams_exceptional",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Exceptional",
+     .help="Socketed bases must match both a selected item type and a selected tier.",.inFilter=true},
+    {.id="loot.beams_elite",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Elite",
+     .help="Socketed bases must match both a selected item type and a selected tier.",.inFilter=true},
+    {.id="loot.beams_runeword_only",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Runewords only",
+     .help="Require a matching runeword recipe AND selected types and tiers. Completed runewords excluded.",.inFilter=true},
+    {.id="loot.beams_popular",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Sought-after bases",
+     .help="Gray beams for sought-after zero-socket bases, including ethereal. Configure tiers and see matching items. Saved for this character."},
+    {.id="loot.beams_popular_normal",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Normal",
+     .help="Sought-after zero-socket base tiers, independent of socketed bases. Ethereal included.",.inFilter=true},
+    {.id="loot.beams_popular_exceptional",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Exceptional",
+     .help="Sought-after zero-socket base tiers, independent of socketed bases. Ethereal included.",.inFilter=true},
+    {.id="loot.beams_popular_elite",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Elite",
+     .help="Sought-after zero-socket base tiers, independent of socketed bases. Ethereal included.",.inFilter=true},
+    {.id="loot.beams_class",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Filter,.label="Class gear",
+     .help="Choose classes in Filter, then turn On. White/gray or blue class gear, even for other characters. Runewords excluded. Saved per character."},
+    {.id="loot.beams_class_amazon",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Amazon",
+     .help="Amazon bows, spears and javelins. White/gray or blue quality. Works while playing any class.",.inFilter=true},
+    {.id="loot.beams_class_sorceress",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Sorceress",
+     .help="Orbs and staves. White/gray or blue quality. Works while playing any class.",.inFilter=true},
+    {.id="loot.beams_class_necromancer",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Necromancer",
+     .help="Wands and heads. White/gray or blue quality. Works while playing any class.",.inFilter=true},
+    {.id="loot.beams_class_paladin",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Paladin",
+     .help="Scepters and Paladin shields. White/gray or blue quality. Works while playing any class.",.inFilter=true},
+    {.id="loot.beams_class_barbarian",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Barbarian",
+     .help="Barbarian helms. White/gray or blue quality. Works while playing any class.",.inFilter=true},
+    {.id="loot.beams_class_druid",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Druid",
+     .help="Pelts. White/gray or blue quality. Works while playing any class.",.inFilter=true},
+    {.id="loot.beams_class_assassin",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Assassin",
+     .help="Claws. White/gray or blue quality. Works while playing any class.",.inFilter=true},
+    {.id="loot.beams_class_warlock",.page=View::LootBeams,.section="Loot beams",.kind=RowKind::Toggle,.label="Warlock",
+     .help="Grimoires. White/gray or blue quality. Works while playing any class.",.inFilter=true},
+
     // Outlines: Monster outline
     {.id="gameplay.target_outline_pct",.page=View::Outlines,.section="Monster outline",.kind=RowKind::Slider,.label="Monster outline",
      .help="Outlines the monster you aim at, as strongly as the percentage. A hand held out picks its monster; otherwise the one you look at.",
@@ -804,6 +869,9 @@ inline constexpr Override Overrides[]={
     {.id="hud.arcane_intensity_pct",.page=View::Warnings,.section="Low mana",.kind=RowKind::Slider,.label="Effect intensity",
      .help="Overall brightness and opacity scale of the arcane warning effect.",
      .format={.unit="%"},.beside=true,.besideLabel="Strength"},   // beside Starts below
+    // Warnings: When hit (hit_indicator.h)
+    {.id="hud.hit_indicator",.page=View::Warnings,.section="When hit",.kind=RowKind::Toggle,.label="Hit direction glow",
+     .help="When a monster or its missile takes your life, a soft red glow shows on that side of your view. Behind you is the bottom; it fades in about a second."},
     // Performance: Image
     {.id="stereo.rendering",.page=View::Performance,.section="Image",.kind=RowKind::Choice,.label="Eyes drawn per frame",
      .help="The biggest speed setting: drawing one eye a frame can nearly double the frame rate. Menus and views other than first person draw both eyes.",
@@ -892,6 +960,14 @@ inline constexpr Override Overrides[]={
     {.id="render.summon_aura_visual",.page=View::Effects,.section="Auras",.kind=RowKind::Toggle,.label="Friendly auras",.help="Aura visuals on your summons and mercenary. Enemy and unknown recipients remain visible; gameplay is unchanged.",.beside=true,.besideLabel="Friendly"},
     {.id="render.player_shout_visual",.page=View::Effects,.section="Shouts",.kind=RowKind::Choice,.label="Your shout buffs",.help="Shout, Battle Orders and Battle Command visuals on you. Independent of auras. Bonuses stay active; enemy and unknown effects stay visible.",FRAMEVR_OPTIONS(ShoutVisualOptions)},
     {.id="render.summon_shout_visual",.page=View::Effects,.section="Shouts",.kind=RowKind::Choice,.label="Friendly shout buffs",.help="Shout, Battle Orders and Battle Command visuals on your summons and mercenary. Independent of auras; bonuses stay active.",FRAMEVR_OPTIONS(ShoutVisualOptions)},
+    // Graphics > Diagnostics: three switches, each off by default (owner, 2026-12-11: diagnostics on a page of their own).
+    {.id="debug.gpu_crash_report",.page=View::Diagnostics,.section="Graphics card",.kind=RowKind::Toggle,.label="GPU crash report",
+     .help="For crashes after a short freeze: logs what the graphics card was drawing to d2r-gpu-crash.log. Costs a few % of GPU. Takes effect after a restart.",
+     .warn="Restart the game to apply"},
+    {.id="debug.log_slow_frames",.page=View::Diagnostics,.section="Graphics card",.kind=RowKind::Toggle,.label="Log slow frames",
+     .help="For freezes and crashes: writes a line to d2r-slow-frames.log for each frame of 50 ms or more, with where the time went. At most one a second."},
+    {.id="debug.advanced_stats",.page=View::Diagnostics,.section="Graphics card",.kind=RowKind::Toggle,.label="Show advanced stats",
+     .help="Shows graphics memory, the game's renderer and entity pools and its upload pages below, once a second. Menu only."},
     // Settings with an ini key but no row: set by Calibrate body, legacy, the
     // ini only on main ([render] desktop_one_eye), or the skill wheel's Left
     // claw strikes box ([gameplay] left_hand_strikes).
@@ -1488,15 +1564,15 @@ constexpr bool OrderOk(){
            Overrides[i-1].page!=r.page||!SameText(Overrides[i-1].section,r.section))return false;
     }
     // A filter switch is a toggle after its Filter row (or the switch before it) on that page and section;
-    // a Filter row has 1 to 6 of them (its card); neither is beside nor instead.
+    // a Filter row has 1 to 8 of them (its card); neither is beside nor instead.
     for(size_t i=0;i<std::size(Overrides);++i){
         const auto& r=Overrides[i];
-        if(r.inFilter&&(!i||(r.kind!=RowKind::Toggle&&r.kind!=RowKind::Choice)||r.beside||r.instead||(Overrides[i-1].kind!=RowKind::Filter&&!Overrides[i-1].inFilter)||
+        if(r.inFilter&&(!i||(r.kind!=RowKind::Toggle&&r.kind!=RowKind::Choice)||r.beside||r.instead||(Overrides[i-1].kind!=RowKind::Filter&&!SameText(Overrides[i-1].id,"loot.beams_popular")&&!Overrides[i-1].inFilter)||
                         Overrides[i-1].page!=r.page||!SameText(Overrides[i-1].section,r.section)))return false;
         if(r.kind==RowKind::Filter){
             if(r.beside||r.inFilter||r.instead)return false;
             int n=0;while(i+1+size_t(n)<std::size(Overrides)&&Overrides[i+1+size_t(n)].inFilter)++n;
-            if(n<1||n>6)return false;
+            if(n<1||n>8)return false;
         }
     }
     // A row on a second page is a whole row, and its own page comes first: table order then draws it at

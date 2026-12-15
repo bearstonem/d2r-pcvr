@@ -36,8 +36,9 @@ inline panels::Placement Place(math::Vec head,math::Quat look) {
 // One card at a time, each for ShowMs from when it is first on screen. One
 // that cannot be shown for WaitMs (an opaque menu, VR Settings) is dropped
 // rather than surfacing out of context. A card that directly follows another
-// keeps its place; otherwise it is placed where the player looks.
-constexpr uint64_t ShowMs=3000,WaitMs=10000,FollowMs=500;
+// keeps its place; otherwise it is placed where the player looks. The mod's own message stays twice as long
+// (owner 2026-12-03, the setup generation notice: "it needs to stay up twice as long").
+constexpr uint64_t ShowMs=3000,MessageShowMs=2*ShowMs,WaitMs=10000,FollowMs=500;
 struct Card {int kind=-1;uint64_t sequence=0;bool place=false;};
 class Cards {
     std::array<int,4> queue{};int count=0;
@@ -57,7 +58,7 @@ public:
         if(current<0)Next(now);
     }
     Card Step(uint64_t now) {
-        if(current>=0&&(shown?now-shownAt>=ShowMs:now-since>=WaitMs))Next(now);
+        if(current>=0&&(shown?now-shownAt>=(current==Message?MessageShowMs:ShowMs):now-since>=WaitMs))Next(now);
         return {current,sequence,place};
     }
     // The current card reached the screen: its time starts, its place is set.

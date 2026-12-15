@@ -14,6 +14,7 @@
 #include "companions.h"
 #include "summon_commander.h"
 #include "active_effects.h"
+#include "orb_status.h"
 #include "skill_cooldowns.h"
 #include "torch_light.h"
 #include "map_zoom.h"
@@ -304,6 +305,7 @@ struct Snapshot {
     int glyphRecord=-1,glyphSkill=-1,glyphOwner=-1;
     float health=0,maxHealth=0,mana=0,maxMana=0;
     bool vitalsKnown=false;
+    orbs::Status orbStatus{};
     // Bone Armor's absorb pool and its maximum (ItemStatCost 132 / 133, 8.8 fixed
     // point; developer capture 2026-10-26): the forearm grafts (bone_graft.h).
     int boneArmor=0,boneArmorMax=0;

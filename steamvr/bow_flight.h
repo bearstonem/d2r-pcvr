@@ -13,7 +13,7 @@ namespace framevr::bowflight {
 using math::Vec;
 inline constexpr float ArrowLength=.75f; // same tail/tip as the tracked draw guide
 inline constexpr float JavelinLength=1.5f,JavelinGrip=.6f;
-inline constexpr float FloorClearance=.015f; // a flight stops this far above its launch floor
+inline constexpr float FloorClearance=.015f; // legacy spell/thrown floor clearance
 // Javelin: any thrown weapon - javelins, throwing knives and axes (#221). It
 // flies as the game's own missile for the weapon (Shot::missile, once the
 // native Throw names it; until then the javelin's).
@@ -146,6 +146,34 @@ inline Vec GridPoint(const Shot& shot,Vec renderMetres) {
 }
 inline Vec RenderGround(const Shot& shot,Vec gridWorld) {
     return coordinates::RenderGround(gridWorld*(1/shot.unitsPerMetre),shot.player.y);
+}
+// A monster's rendered root includes its own elevation and horizontal shear.
+// Use its height with the authoritative server grid, rejecting stale/mismatched roots.
+// Reject distant units without a rendered-model lookup. Ground shear moves X
+// and Z equally; any body touched by this segment has its floor between the
+// segment's lowest Y minus the maximum 4 m body and its highest Y.
+inline bool PossibleMonster(const Shot& shot,Vec grid,Vec from,Vec to) {
+    const float low=(std::min(from.y,to.y)-4.f)*coordinates::GroundShear;
+    const float high=std::max(from.y,to.y)*coordinates::GroundShear;
+    grid=grid*(1/shot.unitsPerMetre);
+    return grid.x+high>=std::min(from.x,to.x)-2.f&&grid.x+low<=std::max(from.x,to.x)+2.f&&
+           grid.z+high>=std::min(from.z,to.z)-2.f&&grid.z+low<=std::max(from.z,to.z)+2.f;
+}
+inline Vec MonsterGround(const Shot& shot,Vec serverGrid,bool known,Vec renderedWorld) {
+    if(known&&Finite(renderedWorld)) {
+        const auto grid=coordinates::GridPlane(renderedWorld);
+        if(std::hypot(grid.x-serverGrid.x,grid.z-serverGrid.z)<=4.f)
+            return coordinates::RenderGround(serverGrid*(1/shot.unitsPerMetre),renderedWorld.y/shot.unitsPerMetre);
+    }
+    return RenderGround(shot,serverGrid);
+}
+inline float LaunchFloorEntry(const Shot& shot,Vec from,Vec to) {
+    // The launch floor is not an infinite plane: arrows/bolts must be able
+    // to descend from stairs and platforms. Native wall/door checks still apply.
+    if(shot.kind==Kind::Arrow||shot.kind==Kind::Crossbow)return 1.f;
+    const float floor=shot.player.y+FloorClearance;
+    if(from.y<=floor)return 0.f;
+    return to.y<=floor?(from.y-floor)/(from.y-to.y):1.f;
 }
 // A spell locked on a monster flies at the middle of its body capsule (floor
 // to its stats height), not 1 m above its floor, which passes over monsters

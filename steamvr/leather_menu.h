@@ -52,7 +52,7 @@ template<class Names> inline bool OnSheet(const Names& open) {
 // an item on the cursor).
 inline bool SheetPage(std::string_view name) {
     if(name==panels::TabbedMenu||name=="ControllerOverlay")return true;
-    for(auto key:{"PlayerInventory","CharacterStats","AdvancedStats","SkillsTree","QuestLog"})
+    for(auto key:{"PlayerInventory","CharacterStats","AdvancedStats","SkillsTree","QuestLog","HirelingInventory","MercenaryInventory"})
         if(name.starts_with(key))return true;
     return false;
 }

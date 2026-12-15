@@ -10,7 +10,16 @@ int main() {
     for(int s:{PowerStrike,Impale,ChargedStrike,LightningStrike,PoisonDagger,Sacrifice,Vengeance,Conversion,Bash,Stun,Concentrate,Berserk})
         Check(Known(s)&&!MultiHit(s),"the single-hit weapon skills strike");
     Check(Known(Zeal)&&MultiHit(Zeal)&&Matches(Zeal,37,13)&&!Matches(Zeal,37,2),"Zeal strikes as a multi-hit skill, on Fury's functions");
-    for(int s:{0,10,97,107,151,254})Check(!Known(s),"Attack, Jab, Smite, Charge, Whirlwind and Tiger Strike do not (yet)");
+    for(int s:{0,10,97,107,151,255,275})Check(!Known(s),"Attack, Jab, Smite, Charge, Whirlwind, Dragon Talon and Dragon Flight do not (yet)");
+    // The Assassin's martial arts (2026-12-08): the charge-ups and the two finishers.
+    for(int s:{TigerStrike,CobraStrike,PhoenixStrike,DragonTail})Check(Known(s)&&!MultiHit(s)&&!DualStrike(s),"Tiger, Cobra and Phoenix Strike and Dragon Tail strike once a cast");
+    for(int s:{FistsOfFire,ClawsOfThunder,BladesOfIce,DragonClaw})
+        Check(Known(s)&&ClawDual(s)&&DualStrike(s)&&!MultiHit(s),"the claw charge-ups and Dragon Claw: one hit with each claw a cast");
+    Check(!ClawDual(DoubleSwing)&&!ClawDual(Frenzy)&&!ClawDual(TigerStrike),"only the claw skills are claw duals");
+    Check(Matches(TigerStrike,23,34)&&Matches(CobraStrike,23,34)&&Matches(PhoenixStrike,23,34)&&Matches(FistsOfFire,23,35)&&
+          Matches(ClawsOfThunder,23,35)&&Matches(BladesOfIce,23,35)&&Matches(DragonClaw,25,46)&&Matches(DragonTail,27,50),
+          "the martial arts' start and do rows");
+    Check(!Matches(TigerStrike,23,35)&&!Matches(FistsOfFire,23,34)&&!Matches(DragonClaw,25,2)&&!Matches(DragonTail,24,50),"a martial art with another row is refused");
     Check(Known(DoubleSwing)&&Known(Frenzy)&&DualStrike(DoubleSwing)&&DualStrike(Frenzy)&&!MultiHit(Frenzy)&&!DualStrike(Bash)&&!DualStrike(Fury),
           "Double Swing and Frenzy strike as dual strike skills");
     Check(Matches(DoubleSwing,68,70)&&Matches(Frenzy,67,9)&&!Matches(Frenzy,67,2),"their own start and do rows");

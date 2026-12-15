@@ -42,6 +42,12 @@ int main() {
         c=cards.Step(200+ShowMs);assert(c.kind==Skills&&c.sequence!=first&&!c.place); // follows: same place
         cards.Shown(200+ShowMs);
         c=cards.Step(200+2*ShowMs);assert(c.kind==Stats&&!c.place);
+    }
+    {
+        // The mod's own message stays twice as long as the game's cards.
+        Cards cards;cards.Push(Message,0);cards.Push(Quest,0);auto c=cards.Step(0);assert(c.kind==Message);cards.Shown(0);
+        c=cards.Step(MessageShowMs-1);assert(c.kind==Message);
+        c=cards.Step(MessageShowMs);assert(c.kind==Quest);
         cards.Shown(200+2*ShowMs+5);
         c=cards.Step(205+3*ShowMs);assert(c.kind<0);
         // Later, a new card is placed afresh where the player looks.
@@ -67,7 +73,7 @@ int main() {
     {
         Cards cards;cards.Push(Message,0);
         auto c=cards.Step(0);assert(c.kind==Message&&c.place);
-        cards.Shown(0);assert(cards.Step(ShowMs-1).kind==Message);assert(cards.Step(ShowMs).kind<0);
+        cards.Shown(0);assert(cards.Step(MessageShowMs-1).kind==Message);assert(cards.Step(MessageShowMs).kind<0);
     }
 
     // Counted quest updates and level-ups within one session add cards.

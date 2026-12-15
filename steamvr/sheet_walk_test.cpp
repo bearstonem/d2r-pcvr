@@ -20,7 +20,8 @@ struct Sim {
             const auto out=w.Step(in);
             if(out.click.kind!=sheetwalk::Kind::None) {
                 clicks.push_back(out.click);
-                if(out.click.kind==sheetwalk::Kind::Walk||obeysStops){tx=float(out.click.x);ty=float(out.click.y);}
+                if(out.click.kind==sheetwalk::Kind::Walk){tx=float(out.click.x);ty=float(out.click.y);}
+                else if(obeysStops){tx=in.px;ty=in.py;}
             }
             if(out.repeated)++repeats;
             if(out.settled.due)settled.push_back(out.settled);
@@ -42,13 +43,17 @@ int main(){
         Check(sheetwalk::Cell(10.6f,10.4f,x,y)&&x==11&&y==10,"cells round to the nearest");
         Check(!sheetwalk::Cell(.2f,5,x,y)&&!sheetwalk::Cell(5,70000,x,y)&&!sheetwalk::Cell(NAN,5,x,y),"off the map: no cell");
     }
-    // The stop's cell: on his way, never behind him, never far.
-    for(float px=5000;px<5001;px+=.05f)for(float py=4800;py<4801;py+=.1f)for(int a=0;a<16;++a) {
-        const float dx=std::cos(a*.3927f),dy=std::sin(a*.3927f);int x=0,y=0;
-        Check(sheetwalk::StopCell(px,py,dx,dy,x,y),"a stop cell on the map");
-        const float ox=x-px,oy=y-py,along=ox*dx+oy*dy;
-        Check(along>=0&&std::sqrt(ox*ox+oy*oy)<=1.5f,"the stop: ahead of him (or level), within a cell and a half");
-    }
+    Check(!sheetwalk::Dispatch(Kind::Walk,true,true,false),"queued walk is discarded after release");
+    Check(sheetwalk::Dispatch(Kind::Walk,true,true,true),"current push permits menu walking");
+    Check(!sheetwalk::Dispatch(Kind::Walk,true,false,true),"queued walk does not leak after menu closes");
+    Check(!sheetwalk::Dispatch(Kind::Stop,true,true,true),"queued stop does not cancel a new push");
+    Check(sheetwalk::Dispatch(Kind::Stop,true,false,false),"release still stops after menu closes");
+    Check(!sheetwalk::Dispatch(Kind::Stop,false,false,false),"no stop outside the game");
+    Check(sheetwalk::MapClickType(Kind::Stop,false)==6&&sheetwalk::MapClickType(Kind::Stop,true)==6,"release uses controller stop, never walk");
+    Check(sheetwalk::MapClickType(Kind::Walk,false)==0&&sheetwalk::MapClickType(Kind::Walk,true)==1,"walk types unchanged");
+    {int x=0,y=0;
+     Check(sheetwalk::StopCell(5000.9f,4800.8f,x,y)&&x==5000&&y==4800,"stop truncates current position like native path accessors");
+     Check(!sheetwalk::StopCell(NAN,4800,x,y),"invalid stop rejected");}
     // Walking: a press, then the button held every ClickMs, a few cells ahead.
     {
         Sim s;s.Push(0,1);s.Step();
@@ -65,7 +70,7 @@ int main(){
         const float sx=small.clicks[0].x-5000.4f,sy=small.clicks[0].y-4800.2f,near=std::sqrt(sx*sx+sy*sy);
         Check(near<lead&&near>=sheetwalk::LeadMin-.8f,"a slight push leads less");
     }
-    // Let go: a stop at once, toward the next cell on his way; he stands within a cell or two.
+    // Let go: cancel movement immediately rather than walk to another cell.
     {
         Sim s;s.Push(1,0);s.Step(400);
         const float atX=s.in.px,atY=s.in.py;const size_t before=s.clicks.size();
@@ -74,13 +79,13 @@ int main(){
         Check(s.w.Stopping(),"and watches the stop");
         s.Step(1000);
         const float went=std::sqrt((s.in.px-atX)*(s.in.px-atX)+(s.in.py-atY)*(s.in.py-atY));
-        Check(went<=1.6f,"he goes on at most a cell and a half");
+        Check(went==0,"release cancels destination without another walk");
         Check(s.repeats==0&&s.clicks.size()==before+1,"an obeyed stop is sent once");
         Check(s.settled.size()==1&&!s.settled[0].moving&&s.settled[0].repeats==0&&s.settled[0].cells<=1.6f&&
               s.settled[0].ms<=sheetwalk::SampleMs+250,"the watch reports where and when he stood");
         Check(!s.w.Busy(),"then idle");
     }
-    // A slowed hero (chilled: 3 cells/s) still reaching the stop's cell is not stopped again.
+    // A slowed hero also stops without a repeat.
     {
         Sim s;s.speed=3;s.Push(1,0);s.Step(500);s.Release();s.Step(1500);
         Check(s.repeats==0&&s.settled.size()==1&&!s.settled[0].moving,"a slow arrival is no reason to stop again");

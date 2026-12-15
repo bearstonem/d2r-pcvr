@@ -1728,7 +1728,8 @@ def prepare_install(game, casclib=None, mod='D2R-PCVR'):
             sources[w] = assets.read(w)
         data, report = prepare(raw, sources=sources, assets=assets)
     print('\n'.join(report))
-    return {f'{mod}.mpq/{PRESET}': data}
+    return {f'{mod}.mpq/{PRESET}': data, 'pcvr-frontend-scenes/desktop.json': raw,
+            'pcvr-frontend-scenes/vr.json': data}
 
 
 def main():

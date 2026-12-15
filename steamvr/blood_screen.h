@@ -145,6 +145,7 @@ struct Input {
     double time=0;
     uint64_t session=0,epoch=0;
     bool enabled=false,active=false,fresh=false,vitalsKnown=false;
+    bool world=false;               // frontend/loading must never show the visor
     bool wipe=true;                  // face wipe gesture setting
     float health=0,maxHealth=0;
     math::Vec head{};math::Quat headRotation{0,0,0,1};
@@ -175,6 +176,8 @@ public:
     Output Step(const Input& in) {
         Output out;
         if(!in.enabled||!std::isfinite(in.time)){Reset();return out;}
+        // Keep the stain through loading, but never expose it on frontend frames.
+        if(!in.world)return out;
         // Loading screens publish no player; keep the stain through them.
         if(in.session&&in.session!=session){const auto keep=last;Reset();session=in.session;last=keep;}
         const double dt=in.time-last;
@@ -358,6 +361,25 @@ inline std::vector<uint8_t> Compose(const std::array<Patch,Placements>& patches,
         p[3]=uint8_t(std::lround(alpha));
     }
     return rgba;
+}
+// Convert a freshly composed image once, before caching/uploading. Cached XR
+// images are submitted as premultiplied, with no runtime conversion requested.
+// sRGB textures decode before blending, so multiply in linear light.
+inline void Premultiply(std::vector<uint8_t>& rgba,bool srgb) {
+    static const auto encoded=[] {
+        std::array<uint8_t,256*256> table{};
+        for(int a=0;a<256;++a)for(int c=0;c<256;++c) {
+            const float v=c/255.f;
+            const float linear=(v<=.04045f?v/12.92f:std::pow((v+.055f)/1.055f,2.4f))*a/255.f;
+            const float out=linear<=.0031308f?linear*12.92f:1.055f*std::pow(linear,1.f/2.4f)-.055f;
+            table[size_t(a)*256+c]=uint8_t(std::clamp(std::lround(out*255),0L,255L));
+        }
+        return table;
+    }();
+    for(size_t i=0;i+3<rgba.size();i+=4) {
+        const unsigned a=rgba[i+3];
+        for(int c=0;c<3;++c)rgba[i+c]=srgb?encoded[a*256+rgba[i+c]]:uint8_t((unsigned(rgba[i+c])*a+127)/255);
+    }
 }
 // Development fallback when the artwork is not embedded: clustered discs.
 inline std::vector<uint8_t> FallbackStrip() {

@@ -13,6 +13,26 @@ static Vec Point(const float* m,Vec p) {
 }
 int main() {
     {
+        auto shot=Release();shot.player.y=5;
+        const Vec grid{400,0,360};
+        for(float floor:{-3.f,0.f,5.f,8.f}) {
+            const auto render=framevr::coordinates::RenderGround(grid,floor*shot.unitsPerMetre);
+            const auto ground=MonsterGround(shot,grid,true,render);
+            Check(Near(ground.y,floor),"monster uses its own floor above or below shooter");
+            const auto bottom=ground+Vec{0,.25f,0},top=ground+Vec{0,1.5f,0};
+            float t=0;const Vec from=ground+Vec{0,4,4},to=ground+Vec{0,.6f,-.2f};
+            Check(PossibleMonster(shot,grid,from,to),"height-aware broad phase retains downhill/uphill targets");
+            Check(!PossibleMonster(shot,grid+Vec{400,0,400},from,to),"height-aware broad phase rejects distant models");
+            Check(CapsuleEntry(from,to,bottom,top,.3f,t),"descending shot intersects the actual elevated body");
+            for(Kind kind:{Kind::Arrow,Kind::Crossbow}){shot.kind=kind;Check(t<LaunchFloorEntry(shot,from,to),"launch floor cannot discard downhill arrow or bolt hit");}
+        }
+        Check(Near(MonsterGround(shot,grid,false,{}).y,5),"missing model retains conservative legacy placement");
+        Check(Near(MonsterGround(shot,grid,true,{0,99,0}).y,5),"unrelated or stale model rejected");
+        shot.kind=Kind::Spell;
+        Check(LaunchFloorEntry(shot,{0,6,0},{0,4,0})<1,"spell floor behavior unchanged");
+    }
+
+    {
         const auto shot=Release();const Gate gate{true,11,7,1000,42};Once once;
         Check(Valid(shot)&&Allowed(shot,gate,1100),"fresh coherent release accepted");
         Check(once.Take(shot,gate,1100)&&!once.Take(shot,gate,1100),"one native fire per release sequence");

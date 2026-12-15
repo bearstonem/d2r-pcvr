@@ -15,9 +15,11 @@ import shutil
 import ssl
 import subprocess
 import tempfile
+import time
 import urllib.request
 import zipfile
 from prepare_icons import prepare as prepare_icons
+from prepare_menu_badge import payload as menu_badge_payload, FILE as MENU_BADGE_FILE
 from prepare_potions import prepare as prepare_potions, CODES as POTION_CODES, FILES as POTION_FILES
 from bone_pieces import CODES as BONE_CODES
 from prepare_spell_sprites import prepare as prepare_spell_sprites, FILE as SPELL_SPRITES
@@ -31,21 +33,29 @@ import prepare_game_ceiling
 import prepare_campfire_sky
 import prepare_frontend_floor
 import prepare_frontend_scene
+import prepare_collection
+import prepare_collection_tab
 from game_install import validate_game
 import mod_identity
+import setup_generation
 import enemy_health_layout
 import area_banner_layout
+import prepare_stats_pages
+import prepare_native_badge
 
 ROOT = Path(__file__).resolve().parent.parent
 STEAM = Path.home() / '.local/share/Steam'
 GAME = STEAM / 'steamapps/common/Diablo II Resurrected'
 SAVES = STEAM / 'steamapps/compatdata/2536520/pfx/drive_c/users/steamuser/Saved Games/Diablo II Resurrected'
-# Explicitly reviewed 1.3.1 archives from https://d2rloader.net/download.html.
-# Upstream replaced the same URL; retain the historical pin for existing caches.
-# Never accept a new digest automatically from the network.
+# The explicitly reviewed D2RLoader archive (https://d2rloader.net/download.html; steamvr/evidence/2026-12-08-loader-1.4.1.json).
+# Never accept a new digest automatically from the network. Fetched from the version's GitHub release, not from
+# d2rloader.net: there a version's address sends on to the newest release, so each D2RLoader release failed Setup's
+# checksum (1.3.1-beta on 2026-12-02, issue #643, when every older release was taken down; 1.4.0-beta on 2026-12-07).
+LOADER_VERSION = '1.4.1-beta'
+LOADER_ARCHIVE = f'D2RLoader-{LOADER_VERSION}.zip'
+LOADER_URL = f'https://github.com/D2RLoader/D2RLoader/releases/download/v{LOADER_VERSION}/{LOADER_ARCHIVE}'
 LOADER_HASHES = (
-    'f7bf0287398890b09bcc68b576327e727304bd88f7be80160f9676e8bd6871e2',
-    '9286c6b5bff7f1043658411dbea305faa9698b6a455e6441668fc6d02c22aad7',
+    '7c7bae39ca2be7a24afe8e968bbf6166c0e6c9152c9d68d8718988d9e4a3b03b',
 )
 RESHADE_HASH = 'afe4c8f13048306307983b8b3d41d5bf00a86820440b0e57dea10950e1176445'
 SDK_VERSION = '10.0.26100.9169'
@@ -220,6 +230,68 @@ def dependency_checksum_error(source, expected, actual):
 
 
 USER_AGENT = 'D2R-PCVR-installer/0.1'
+DOWNLOAD_TRIES = 4
+# Seconds to wait before the second, third and fourth tries.
+DOWNLOAD_WAITS = (2, 5, 10)
+
+
+def network_reason(error):
+    """The error as a traceback's last line names it, once."""
+    name, text = type(error).__name__, str(error)
+    return text if text.startswith(name) else f'{name}: {text}'
+
+
+def dependency_download_error(url, path, error):
+    # Keep this on one line: the graphical setup surfaces the last child line.
+    return SystemExit(
+        f'Could not download {url} ({network_reason(error)}). Check the internet connection and that no '
+        'firewall or security software blocks the download, then run Setup again; or download that file '
+        f'in a browser and save it as {path}: Setup checks it and uses it. No game files changed.')
+
+
+def python_download(url, max_bytes):
+    """Download with Python's own certificates, trying again after a stall
+    (60 s without a byte) or a dropped connection: a player's only try timed
+    out reading D2RLoader (2026-11-28) from a site that serves it in seconds.
+    A later try asks only for the missing bytes; a server that sends the whole
+    file instead starts afresh. Raises the last error once every try failed,
+    and an untrusted certificate or a refused request (HTTP 4xx) at once."""
+    data = bytearray()
+    for attempt in range(1, DOWNLOAD_TRIES + 1):
+        headers = {'User-Agent': USER_AGENT}
+        if data:
+            headers['Range'] = f'bytes={len(data)}-'
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as response:
+                head = getattr(response, 'headers', {})
+                if data and not (getattr(response, 'status', 200) == 206 and
+                                 str(head.get('Content-Range', '')).startswith(f'bytes {len(data)}-')):
+                    data.clear()
+                start = len(data)
+                while len(data) <= max_bytes:
+                    piece = response.read(min(1 << 20, max_bytes + 1 - len(data)))
+                    if not piece:
+                        break
+                    data += piece
+                # Python ends a read early, without an error, when the server
+                # closes the connection: the length it announced tells.
+                length = str(head.get('Content-Length', ''))
+                if length.isdigit() and len(data) <= max_bytes and len(data) - start < int(length):
+                    raise http.client.IncompleteRead(bytes(data[start:]), int(length) - (len(data) - start))
+            return bytes(data)
+        except urllib.error.URLError as error:
+            refused = isinstance(error, urllib.error.HTTPError) and error.code < 500
+            if refused or isinstance(error.reason, ssl.SSLCertVerificationError) or attempt == DOWNLOAD_TRIES:
+                raise
+            failure = error
+        except (OSError, http.client.HTTPException) as error:
+            if attempt == DOWNLOAD_TRIES:
+                raise
+            failure = error
+        wait = DOWNLOAD_WAITS[attempt - 1]
+        print(f'Download stopped at {len(data) / 2**20:.1f} MB ({network_reason(failure)}); '
+              f'trying again in {wait} s ({attempt + 1} of {DOWNLOAD_TRIES})', flush=True)
+        time.sleep(wait)
 
 
 def windows_download(url, max_bytes, python_error):
@@ -259,14 +331,14 @@ def download_verified(url, path, digest, max_bytes=100 * 1024 * 1024):
         print(f'Using verified cached dependency: {path.name}')
         return
     print(f'Downloading {url}')
-    request = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            data = response.read(max_bytes + 1)
+        data = python_download(url, max_bytes)
     except urllib.error.URLError as error:
         if os.name != 'nt' or not isinstance(error.reason, ssl.SSLCertVerificationError):
-            raise
+            raise dependency_download_error(url, path, error) from error
         data = windows_download(url, max_bytes, error.reason)
+    except (OSError, http.client.HTTPException) as error:
+        raise dependency_download_error(url, path, error) from error
     received = hashlib.sha256(data).hexdigest()
     if received not in expected:
         raise dependency_checksum_error(url, expected, received)
@@ -350,6 +422,34 @@ def default_saves(game):
 
 LOADER_CONFIG = Path('d2rloader/config/d2rloader.toml')
 
+# The collection stores found items in extra shared stash tabs. The loader's
+# add_shared_tabs and the mod's [collection] tabs (d2r_pcvr.ini, default 40) must
+# agree, so the installer keeps them in step. See vr/collection_store.h.
+COLLECTION_SHARED_TABS = 40
+
+
+def ensure_shared_tabs(text, tabs):
+    """Return the loader toml with [d2rcore.stash] add_shared_tabs set to tabs.
+
+    Every other line, comment and section is kept. A commented add_shared_tabs is
+    left as a comment; the live setting is written into its section."""
+    lines = text.splitlines()
+    header = '[d2rcore.stash]'
+    setting = 'add_shared_tabs = %d' % tabs
+    start = next((i for i, line in enumerate(lines) if line.strip() == header), None)
+    if start is None:
+        if lines and lines[-1].strip():
+            lines.append('')
+        lines.extend([header, setting])
+        return '\n'.join(lines) + '\n'
+    end = next((j for j in range(start + 1, len(lines)) if lines[j].lstrip().startswith('[')), len(lines))
+    for k in range(start + 1, end):
+        if lines[k].strip().startswith('add_shared_tabs'):
+            lines[k] = setting
+            return '\n'.join(lines) + '\n'
+    lines.insert(start + 1, setting)
+    return '\n'.join(lines) + '\n'
+
 
 def reshade_shader_files(root):
     "The shader files to install: reshade/D2R_*.fx and D2R_*.fxh by pattern (a new header is never left out). Stops if the effect, or a header it includes, is missing."
@@ -396,6 +496,28 @@ def migrate_reshade_paths(content, game):
             line = key + '=' + ','.join(dict.fromkeys(paths)) + ending
         lines.append(line)
     return ''.join(lines).encode(encoding)
+
+
+def modal_layouts(game, casclib):
+    """Preserve locally installed dialog widgets; change only root modal tint."""
+    import re
+    from game_assets import open_assets
+    result = {}
+    with open_assets(game, casclib) as assets:
+        for name in ('cinematicsmodal', 'confirmationmodal'):
+            path = f'data/global/ui/layouts/{name}hd.json'
+            original = assets.read(path)
+            header, children, rest = original.partition(b'"children"')
+            if not children or b'"fields"' not in header:
+                raise ValueError(f'Unrecognized modal layout: {path}')
+            if b'"drawTint"' in header:
+                header, count = re.subn(rb'("drawTint"\s*:\s*)(true|false)', rb'\g<1>false', header, count=1)
+            else:
+                header, count = re.subn(rb'("fields"\s*:\s*\{)', rb'\g<1> "drawTint": false,', header, count=1)
+            if count != 1:
+                raise ValueError(f'Unrecognized modal tint: {path}')
+            result[mod_identity.MODINFO.parent / path] = header + children + rest
+    return result
 
 
 def main():
@@ -478,12 +600,12 @@ def main():
                 effect_configs[mod_identity.RESHADE_DIR / rel.name] = content
     # Read and validate all inputs before changing any game files.
     settings = json.loads((saves / 'Settings.json').read_text(encoding='utf-8-sig'))
-    archive = args.deps / 'D2RLoader-1.3.1-beta.zip'
+    archive = args.deps / LOADER_ARCHIVE
     reshade = args.deps / 'reshade-6.8/ReShade64.dll'
     compiler = args.deps / 'd3dcompiler47/modern/d3dcompiler_47.dll'
     ofxr = args.deps / OFXR_ARCHIVE
     if args.download_deps:
-        download_verified('https://d2rloader.net/downloads/D2RLoader-1.3.1-beta.zip', archive, LOADER_HASHES)
+        download_verified(LOADER_URL, archive, LOADER_HASHES)
         setup = args.deps / 'ReShade_Setup_6.8.0_Addon.exe'
         download_verified('https://reshade.me/downloads/ReShade_Setup_6.8.0_Addon.exe', setup, RESHADE_HASH)
         # Official setup executable contains an appended ZIP. Extract the DLL
@@ -518,7 +640,7 @@ def main():
             for name in z.namelist():
                 if not name.endswith('/'):
                     rel = safe_relative(name)
-                    if rel.parts[0].lower() not in ('mods', 'd2rloader', 'd2rloader.exe', 'd2rcore.dll', 'd2rloader.mpq'):
+                    if rel.parts[0].lower() not in ('mods', 'd2rloader') + mod_identity.LOADER_FILES:
                         raise SystemExit(f'Unexpected file in loader archive: {name}')
                     # D2RLoader's settings (default_mod, extensions) are the player's and other mods' too: an existing
                     # d2rloader.toml stays as it is.
@@ -552,6 +674,25 @@ def main():
     payload[mod_identity.MOD_DIR / 'launcher_icon.png'] = (ROOT / 'launcher_icon.png').read_bytes()
     payload[mod_identity.MODINFO.parent / enemy_health_layout.RELATIVE_PATH] = enemy_health_layout.payload()
     payload[mod_identity.MODINFO.parent / area_banner_layout.RELATIVE_PATH] = area_banner_layout.payload()
+    try:
+        payload[mod_identity.MODINFO.parent / prepare_stats_pages.RELATIVE_PATH] = prepare_stats_pages.payload(game, args.casclib)
+        for name, data in prepare_stats_pages.artwork(game, args.casclib).items():
+            payload[mod_identity.PLUGIN.parent / 'd2r_vr_icons' / name] = data
+    except (OSError, ValueError, KeyError) as error:
+        print(f'Native Advanced Stats page buttons unavailable: {error}')
+    # Read from the game's own archives like the artwork round them: a failure leaves the badge out, never Setup.
+    try:
+        payload[mod_identity.PLUGIN.parent / 'd2r_vr_icons' / MENU_BADGE_FILE] = menu_badge_payload(game, args.casclib)
+    except (OSError, ValueError, KeyError) as error:
+        print(f'Menu stat badge unavailable: {error}')
+    try:
+        payload[mod_identity.MODINFO.parent / prepare_native_badge.RELATIVE_PATH] = prepare_native_badge.payload(game, args.casclib)
+    except (OSError, ValueError, KeyError) as error:
+        print(f'Controller overlay layout unavailable; using the stock one: {error}')
+    try:
+        payload.update(modal_layouts(game, args.casclib))
+    except (OSError, ValueError, KeyError) as error:
+        print(f'Menu backdrop overrides unavailable; using stock dialogs: {error}')
     # Native artwork is read locally, never downloaded/bundled with the mod.
     # Prepare before mutating the install and journal it with all other files.
     with tempfile.TemporaryDirectory(prefix='d2r-vr-icons-') as temporary:
@@ -662,6 +803,39 @@ def main():
     else:
         payload.update({mod_identity.MOD_DIR / name: data for name, data in front.items()})
         print('Prepared the main menu\'s act scenes in 3D from your installed game.')
+    collection_prepared = False
+    try:
+        collection_tab = prepare_collection_tab.prepare(game, casclib=args.casclib)
+        prepare_collection_tab.check_existing(game / mod_identity.MOD_DIR, collection_tab)
+    except (OSError, ValueError, KeyError, IndexError) as error:
+        print(f'Collection tab on the stash bar unavailable; the stash keeps its five tabs: {error}')
+    else:
+        payload.update({mod_identity.MOD_DIR / name: data for name, data in collection_tab.items()})
+        collection_prepared = True
+        print('Prepared the Collection tab on the stash bar from your installed game.')
+    if collection_prepared:
+        # The panel's catalog (collection.tsv beside the plugin), built from the
+        # player's own game tables; never shipped.
+        with tempfile.TemporaryDirectory(prefix='d2r-vr-collection-') as temporary:
+            try:
+                result = prepare_collection.prepare(game, temporary, casclib=args.casclib)
+            except (OSError, ValueError, KeyError, IndexError) as error:
+                print(f'Collection catalog unavailable; the panel stays empty: {error}')
+            else:
+                payload[mod_identity.PLUGIN.parent / 'collection.tsv'] = (Path(temporary) / 'collection.tsv').read_bytes()
+                print('Prepared the Collection catalog ({} uniques, {} sets, {} runewords, {} materials) from your '
+                      'installed game.'.format(result.get('uniques', 0), result.get('sets', 0),
+                                               result.get('runewords', 0), result.get('materials', 0)))
+        # The collection's storage: extra shared stash tabs. Keep the loader's own
+        # setting in step with the mod's [collection] tabs, whatever the loader's
+        # default or the player's existing config said.
+        toml_rel = LOADER_CONFIG
+        source = payload.get(toml_rel)
+        if source is None and (game / toml_rel).is_file():
+            source = (game / toml_rel).read_bytes()
+        if source is not None:
+            payload[toml_rel] = ensure_shared_tabs(source.decode('utf-8'), COLLECTION_SHARED_TABS).encode('utf-8')
+            print('Set the loader to add the shared stash tabs the collection stores in.')
     require_game_closed()
     check_launcher_icon(game, payload[mod_identity.MOD_DIR / 'launcher_icon.png'])
     snapshot = args.backup_dir / datetime.now().strftime('%Y%m%d-%H%M%S-%f')
@@ -811,6 +985,10 @@ def main():
                      'Atmospherics Quality': 2, 'Shadow Quality': 2})
     if not args.preserve_settings:
         (saves / 'Settings.json').write_text(json.dumps(settings, indent=4))
+    # Complete: record Setup's generation (setup_generation.py), which the plugin and dev_sync.py check. Only here,
+    # so an interrupted install never claims to be current.
+    record[setup_generation.KEY] = setup_generation.CURRENT
+    write_record(game, record)
     print(f'Installed offline VR mod. Save and file backup: {snapshot}')
 
 

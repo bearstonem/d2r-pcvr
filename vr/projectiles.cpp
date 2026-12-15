@@ -197,6 +197,7 @@ uintptr_t Server(uintptr_t game,uintptr_t params) {
     if(crossbow)crossbowvr::ServerDone(bolt,unit&&bowvr::AdoptCrossbow(game,unit,bolt.flight));
     if(unit&&enabled.load())bowvr::AdoptFan(game,params,unit);   // a drawn Multiple Shot's fan
     ReportSpell(params,1,unit);
+    if(unit){uintptr_t owner=0;if(Read(params+8,owner))combat::NoteMissileStart(unit,owner);}   // the hit indicator's flight start
     Telegraph(params,unit);
     flightWatch=outer;
     if(unit)bowvr::Created(game,params,unit);
@@ -345,6 +346,10 @@ void Release(uintptr_t assets,uintptr_t definition,uint32_t entity,uintptr_t uni
     }
     originalRelease(assets,definition,entity,unit);
 }
+}
+uintptr_t Owner(uintptr_t missile) {
+    if(!missile||!d2rsig::Check(OwnerRva,OwnerSig,sizeof OwnerSig))return 0;
+    return reinterpret_cast<uintptr_t(*)(uintptr_t)>(d2rsig::Addr(OwnerRva))(missile);
 }
 bool Ready(){return allReady.load();}
 uintptr_t CreateVisual(uintptr_t params){return originalClient?Client(params,0):0;}

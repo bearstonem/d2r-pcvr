@@ -386,6 +386,8 @@ class NativeSetupTests(unittest.TestCase):
                     selected = native.validate_choices(values, app)
                     self.assertEqual(selected['store'], store)
                     self.assertEqual(selected['profile'], profile)
+                    self.assertEqual(selected['connections'], ['steamvr'])
+                    self.assertEqual(native.validate_choices({**values, 'flatscreen': '1'}, app)['connections'], ['steamvr', 'flatscreen'])
                     for edits, message in [({'profile': '../other'}, 'Steam account'),
                                            ({'connections': 'vdxr'}, 'SteamVR for Steam Frame'),
                                            ({'game': str(app)}, 'separate'),
@@ -773,13 +775,15 @@ class NativeSetupTests(unittest.TestCase):
                     patch.object(setup.sys, 'executable', str(runtime_python)), \
                     patch.object(setup, 'run_installer', side_effect=install_files), \
                     contextlib.redirect_stdout(io.StringIO()):
-                result = native.install_selected(values, app)
+                result = native.install_selected({**values, 'flatscreen': '1'}, app)
                 self.assertIn(str(runtime_python), result['launch_options'])
                 record = install.read_record(game)
                 self.assertEqual(record['steam_profiles'][str(profile.resolve())]['previous_launch_options'], '-original-option')
                 entries = steam.decode_binary((profile / 'config/shortcuts.vdf').read_bytes())['shortcuts']
-                self.assertEqual(len(entries), 1)
+                self.assertEqual(len(entries), 2)
                 self.assertEqual(entries['0']['OpenVR'], 1)
+                self.assertEqual(entries['1']['OpenVR'], 0)
+                self.assertIn('--frame-desktop', entries['1']['LaunchOptions'])
                 native.remove_managed(app)
             self.assertEqual((profile / 'config/localconfig.vdf').read_text(), LOCAL)
             self.assertEqual(steam.decode_binary((profile / 'config/shortcuts.vdf').read_bytes())['shortcuts'], {})
@@ -844,7 +848,7 @@ class NativeSetupTests(unittest.TestCase):
                 runtime=client / 'steamapps/common/SteamVR/steamxr_win64.json', mode=1)
             received = '0' * 64
             message = str(install.dependency_checksum_error(
-                'https://d2rloader.net/downloads/D2RLoader-1.3.1-beta.zip',
+                install.LOADER_URL,
                 install.LOADER_HASHES, received))
             self.put(app / 'steamvr/install.py', ('raise SystemExit(' + repr(message) + ')').encode('utf-8'))
             with patch.object(setup, 'require_closed'), \

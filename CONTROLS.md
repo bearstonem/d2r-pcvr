@@ -148,6 +148,8 @@ Quest left X/Y correspond to Index left A/B; right A/B labels are the same.
 | Walk / run speed | VR Settings > **Comfort > Moving** > **Movement speed**, then Apply: **Walk**; **Base run** (your class's run with no speed bonus); **Run 10%…90%** of the way up; **Full run** (the default, the full speed your gear and skills give). Saved to `[gameplay] run_speed_pct`; the game's own run / walk toggle is kept in line with it. Movement skills keep their own speed, and it never runs faster than the game. While fighting you walk: being hit, landing a strike, or a spell, arrow or throw leaving your hand switches to walking until half a second after the last one (`[gameplay] combat_walk_ms`, 0 = off). With **Stick toggle** (**Controls > Hands**) on (Off by default; `[gameplay] run_walk_toggle`), push the **right stick up** to switch between walking and that run (from Walk, the full run) |
 | Finish editing | Click the wheel hand's stick again, or select CLOSE in its center |
 | Inventory / character / skills / journal | Reach the **left hand over the left shoulder** and grip; or Left Grip + left stick click; or either wheel > INVENTORY. However it opens, the tabbed menu comes up on a leather sheet strapped to your left hand, with the world still around you; the right laser works on it as before, the left stick still walks and the right stick turns, an item picked up and clicked outside the menu drops to the ground, life / mana show above it, and closing the menu (Right B, its close button, or reaching back over the left shoulder and gripping) puts the leather away. Native tabs retain their controls. **VR Settings > Interface > Menus > Hold menu** sets it: **Leather**, **Menu only** (held by its left edge, no hide) or **Off** (in front of you instead, without the shoulder reach). |
+| Open the Collection panel | The **Collection** tab on the stash's own tab bar, the **Collection** plaque beside the stash's Previous / Next tab, or **F7**. One slot per unique, set item, runeword, gem and rune; a found one shows its icon, a missing one a greyed outline. See [COLLECTION.md](docs/COLLECTION.md) |
+| Read / store / take out a collection item | Hover a slot for the item's own tooltip (and, for a found item, its possible rolls beside them). Click it: a stored copy goes back to your inventory, a carried copy is stored in the collection's tab |
 | VR settings / body calibration | Either wheel → VR SETTINGS |
 | Recalibrate body and eye height, no menu | Stand in a **T cross**, nothing pressed and no potion in hand, for 2 seconds: both controllers buzz lightly while you hold it (the buzz stopping means you left the pose and the 2 seconds start over), then the prompt opens; hold both triggers to save, Right B cancels. It applies as soon as it says Saved. Not in Seated play, with a menu open or a monster close (in a game you joined, monsters do not block it). With vibration off the prompt opening is the only cue. Turn it off: VR Settings > Comfort > Body > **T cross to calibrate** |
 | Explain a VR setting | Point the right-hand laser at its label or controls for about half a second. Help appears beside the panel and disappears when you point away; no click needed |
@@ -675,11 +677,25 @@ animation. So far:
   as its native sequence (below);
 - the Amazon's **Power Strike**, **Impale**, **Charged Strike** and
   **Lightning Strike**;
-- the Necromancer's **Poison Dagger**.
+- the Necromancer's **Poison Dagger**;
+- the Assassin's martial arts: the charge-ups **Tiger Strike**, **Cobra
+  Strike**, **Phoenix Strike**, **Fists of Fire**, **Claws of Thunder** and
+  **Blades of Ice** (each landed cast adds a charge, up to three), and the
+  finishers **Dragon Claw** and **Dragon Tail**, which release the charges on
+  the creature they hit. Dragon Tail is a kick, landed by a claw strike: its
+  damage and fire burst are the kick's, and a kick that misses casts nothing.
+  With a claw in each hand, Fists of Fire, Claws of Thunder, Blades of Ice and
+  Dragon Claw strike once with each claw a cast, as Double Swing does:
+  the claw that lands first casts it, and your other claw's next hit before
+  the cast's beat ends is its second hit, for no more mana. With one claw each
+  cast is one hit. Your charges show as the game's own spinning stars around
+  you; **VR Settings > Effects > Armor > Assassin charges > Orbs** shows them
+  instead as small coloured orbs circling your forearms, one to three for each
+  charge-up.
 
 A weapon's left-trigger skill rides the left weapon of a dual-wield pair.
 Skills that hit several times a cast with their own native sequence (Jab,
-Fend, Frenzy, Double Swing, Whirlwind) and Charge stay trigger buttons. Whirlwind follows the walk stick
+Fend, Whirlwind, Dragon Talon), Charge and Dragon Flight stay trigger buttons. Whirlwind follows the walk stick
 (**Whirlwind on**, above). The skill wheel's lower-left box, **Left claw strikes** (Druid
 only), picks the left claw's skill with one click: its own trigger's
 (default) or the right trigger's (a skill sits on one trigger only, so this
@@ -851,7 +867,8 @@ Both wheels share one assignment, remembered by item type across restocks and
 sessions. The displayed count includes carried inventory items or tome charges;
 belt items keep their existing potion controls. Stash and cube contents are not
 included. Use follows the native game's restrictions. Identify opens inventory
-for target selection. A long press edits without spending an item. Move the
+for target selection; while it waits for a target the laser ends in the game's
+identify cursor instead of its dot. A long press edits without spending an item. Move the
 pointer away before releasing to cancel a short press. If the item changed,
 ran out, or tracking was lost, the use is discarded rather than retried.
 

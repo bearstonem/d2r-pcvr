@@ -1,0 +1,80 @@
+{
+  "observed_date_utc": "2026-12-08",
+  "official_pages": [
+    "https://d2rloader.net/download.html",
+    "https://d2rloader.net/changelog.html",
+    "https://github.com/D2RLoader/D2RLoader/releases/tag/v1.4.1-beta"
+  ],
+  "finding": "D2RLoader 1.4.1-beta was released on 2026-12-06 (GitHub release published 2026-12-07 03:05:45 UTC). The 1.4.0-beta URL Setup used (https://d2rloader.net/downloads/D2RLoader-1.4.0-beta.zip) now redirects to the v1.4.1-beta GitHub release asset, so Setup 0.4.0 stops at its checksum (two player reports, 2026-12-08). The v1.4.0-beta GitHub release still serves the exact 1.4.0-beta archive (a4f45cbf). Setup now pins the reviewed 1.4.1-beta archive and fetches it from its GitHub release URL, which names one version.",
+  "download_url": "https://github.com/D2RLoader/D2RLoader/releases/download/v1.4.1-beta/D2RLoader-1.4.1-beta.zip",
+  "archive": {
+    "sha256": "7c7bae39ca2be7a24afe8e968bbf6166c0e6c9152c9d68d8718988d9e4a3b03b",
+    "bytes": 47659910,
+    "http_last_modified": "Mon, 07 Dec 2026 03:05:39 GMT",
+    "github_release_digest_matches": true
+  },
+  "payloads": [
+    {
+      "name": "D2RCore.dll",
+      "bytes": 23678808,
+      "sha256": "2d6a9b406ebc3d10f8e7e07e248406274c2fce5a04a0118a0e97f4ed14fd3ec9"
+    },
+    {
+      "name": "D2RLoader.exe",
+      "bytes": 22840664,
+      "sha256": "d8d59687b0a10a477764362e76f14f417bbce6d837bdbbcf51d5488c2fb98330"
+    },
+    {
+      "name": "d2rloader.mpq",
+      "bytes": 11994288,
+      "sha256": "899d6cec1791a97d94997203b4c20afb7b94194a9dc0f2c4540914710668e882"
+    },
+    {
+      "name": "d2rloader/config/d2rloader.toml",
+      "bytes": 15425,
+      "sha256": "fd4cf6bbdf78adc5ae7102bf517cb3f44898ba3cf604803f6bf5c18e9e74af46"
+    },
+    {
+      "name": "THIRD_PARTY_NOTICES.txt",
+      "bytes": 25846,
+      "sha256": "ad289c14ed3daea81075ff24a9e6375b542292e04e0d50abed711845c6e663e6"
+    }
+  ],
+  "payloads_match_github_release_asset_digests": [
+    "D2RLoader.exe",
+    "D2RCore.dll",
+    "d2rloader.mpq",
+    "d2rloader/config/d2rloader.toml"
+  ],
+  "signature_observation": {
+    "signer_thumbprint": "8001082E968FADAA58BF2F73EFA1810A11D0C28F",
+    "signer_subject": "CN=D2RLoader",
+    "same_signer_as_1_4_0": true,
+    "windows_status": "UnknownError (self-signed root, as for 1.4.0)",
+    "trust_store_modified": false
+  },
+  "compatibility_review": {
+    "plugin_abi": "D2RLoader Plugin SDK 0.5.0: the plugin ABI stays 5, so plugins built for earlier ABIs still load; this mod is built with SDK 03a5af9e (plugin ABI 4).",
+    "core_exports_used": {
+      "14": "ExecuteConsoleCommand",
+      "2000": "GetLevelIdFromUnit"
+    },
+    "core_exports_unchanged_in_1_4_1": true,
+    "core_exports_removed": "1155, 1202, 1204 and 1353 (now public at 2008-2011); this mod uses none of them.",
+    "game_code_changes": [
+      "The call at RVA 0x13B5EA (the input preflight's keyboard-and-mouse request) goes to a relay of the loader's touch fix: the laser adapter no longer compares that call's target.",
+      "The layout request at RVA 0x847630 is replaced (its bytes are int3; its four callers go to the loader's relays). The laser adapter holds the controller layout at the transition behind it (RVA 0x8A5440), which D2RCore only calls (with the controller method), never patches.",
+      "The town predicate's tail jump at RVA 0x2F0750 goes to the loader's town rule: the town voice feedback no longer compares that jump's target."
+    ],
+    "config": "d2rloader.toml: four new options only (larzuk_magic_socket_cap, retail_34_regeneration, item_stat_ranges_always, model_cache_capacity); [d2rcore.stash] add_shared_tabs unchanged; Setup keeps an existing d2rloader.toml.",
+    "archive_layout": "The same five files as 1.4.0-beta.",
+    "upstream_notes": [
+      "Control Flow Guard: still needed; with CFG off D2RLoader now shows a window saying how to turn it on, where 1.4.0 stopped silently.",
+      "Fixed a black game world with NVIDIA DLSS on GeForce RTX 50 cards (since 1.4.0-beta).",
+      "Touch and mouse input on handheld PCs keep the controller UI (the relay at 0x13B5EA).",
+      "D2RLoader decides the town itself; plugins hooking the game's town checks need an update."
+    ]
+  },
+  "archive_executables_run": false,
+  "scope": "Dependency verification and static compatibility review. The in-game test on the owner's pcvr-dev build is recorded in the pull request."
+}

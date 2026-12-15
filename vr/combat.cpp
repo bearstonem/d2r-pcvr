@@ -11,10 +11,12 @@
 #include <cstring>
 #include <mutex>
 #include "combat.h"
+#include "death_camera.h"
 #include "../steamvr/client_hit_feedback.h"
 #include "../steamvr/shield_debug.h"
 #include "combat_rules.h"
 #include "sigscan.h"
+#include "unit_stats.h"
 #include "memory.h"
 #include "logging.h"
 #include "shield_guard.h"
@@ -777,7 +779,7 @@ uint64_t DamageEffects(uintptr_t game,uintptr_t attacker,uintptr_t defender,uint
     if(!leechProbe.open||leechProbe.reached)return originalEffects(game,attacker,defender,record);
     leechProbe.reached=true;leechProbe.wouldMiss=wouldMiss;
     if(int32_t physical=0;Read(record+0x18,physical))lastStealPhysical=physical;
-    const auto stat=reinterpret_cast<GetStatFn>(d2rsig::Addr(GetStatRva));
+    const auto stat=GetStatFn(&unitstats::GetStat);
     const int mana=stat(attacker,8,0),life=stat(attacker,6,0);
     const uint64_t result=originalEffects(game,attacker,defender,record);
     leechProbe.mana=StatGain(mana,stat(attacker,8,0));leechProbe.life=StatGain(life,stat(attacker,6,0));
@@ -806,7 +808,7 @@ uint64_t MissileThorns(uintptr_t game,uintptr_t attacker,uintptr_t defender,uint
 void SetStatObserved(uintptr_t unit,int stat,int value,int layer,uintptr_t caller){
  auto*const scope=observedLife;
  const bool watch=scope&&scope->target==unit&&stat==6&&layer==0&&caller==d2rsig::Addr(LifeWriteReturn);
- const auto get=reinterpret_cast<GetStatFn>(d2rsig::Addr(GetStatRva));
+ const auto get=GetStatFn(&unitstats::GetStat);
  const int before=watch?get(unit,6,0):0;
  originalSetStat(unit,stat,value,layer);
  if(watch)scope->Write(unit,stat,layer,true,before,get(unit,6,0));
@@ -817,7 +819,7 @@ void SetStat(uintptr_t unit,int stat,int value,int layer) {
     }
     // Life Tap's heal inside a player's struck events (Trigger): refused on a gated stroke.
     if(stat==6&&layer==0&&tapScope.striker&&unit==tapScope.striker) {
-        const int before=reinterpret_cast<GetStatFn>(d2rsig::Addr(GetStatRva))(unit,6,0);
+        const int before=GetStatFn(&unitstats::GetStat)(unit,6,0);
         if(TapHealBlocked(tapScope.gated,before,value)){++gatedTap;return;}
         if(value>before)++passedTap;
     }
@@ -857,7 +859,7 @@ void SetStat(uintptr_t unit,int stat,int value,int layer) {
                     // Energy Shield check: mana dropping between the block and
                     // this write means it was drawn before +0x134 was final.
                     // The record's non-zero dwords locate the on-hit effect fields.
-                    const int mana=reinterpret_cast<GetStatFn>(d2rsig::Addr(GetStatRva))(unit,8,0);
+                    const int mana=GetStatFn(&unitstats::GetStat)(unit,8,0);
                     char line[1400];int n=snprintf(line,sizeof line,"Frame guard chip: damage=%d factor=%.3f mana_at_block=%d mana_now=%d record:",
                         damage,factor,chipped.mana,mana);
                     for(int off=0;off<0x140&&n>0&&n<int(sizeof line)-24;off+=4) {
@@ -867,7 +869,7 @@ void SetStat(uintptr_t unit,int stat,int value,int layer) {
                 }
             }
             if(factor!=1) {
-                const int before=reinterpret_cast<GetStatFn>(d2rsig::Addr(GetStatRva))(unit,6,0);
+                const int before=GetStatFn(&unitstats::GetStat)(unit,6,0);
                 const int64_t life=int64_t(before)-int64_t(double(damage)*factor);
                 value=life>=0x100?int(life):0;   // native: under one point of life is death
             }
@@ -884,7 +886,7 @@ void SetStat(uintptr_t unit,int stat,int value,int layer) {
            Read(damageRecord+0x134,damage)&&damage>0) {
             if(shot.chance<0)++shotUnseen;
             else {
-                const int before=reinterpret_cast<GetStatFn>(d2rsig::Addr(GetStatRva))(unit,6,0);
+                const int before=GetStatFn(&unitstats::GetStat)(unit,6,0);
                 const int64_t life=int64_t(before)-int64_t(double(damage)*ArFactor(shot.chance,arFloor.load(std::memory_order_relaxed)));
                 value=life>=0x100?int(life):0;   // native: under one point of life is death
                 ++shotScaled;lastShotChance=shot.chance;
@@ -900,7 +902,7 @@ void SetStat(uintptr_t unit,int stat,int value,int layer) {
         if(GetTickCount64()-hit.at<=IncomingWindowMs&&damageAttacker==hit.attacker&&Read(damageRecord+0x134,damage)&&damage>0) {
             if(hit.ar&&hit.chance<0&&arDamage.load(std::memory_order_relaxed))++buttonUnseen;
             if(const double factor=ButtonFactor(hit);factor!=1) {
-                const int before=reinterpret_cast<GetStatFn>(d2rsig::Addr(GetStatRva))(unit,6,0);
+                const int before=GetStatFn(&unitstats::GetStat)(unit,6,0);
                 const int64_t life=int64_t(before)-int64_t(double(damage)*factor);
                 value=life>=0x100?int(life):0;   // native: under one point of life is death
                 ++buttonScaled;lastButtonChance=hit.chance;lastButtonFactor=float(factor);
@@ -929,7 +931,7 @@ void SetStat(uintptr_t unit,int stat,int value,int layer) {
                 if(factor!=1){++scaledHits;lastChance=swingChance;lastRecovery=swingRecovery;lastFactor=factor;}
             }
             if(factor!=1) {
-                const int before=reinterpret_cast<GetStatFn>(d2rsig::Addr(GetStatRva))(unit,6,0);
+                const int before=GetStatFn(&unitstats::GetStat)(unit,6,0);
                 const int64_t life=int64_t(before)-int64_t(double(damage)*factor);
                 value=life>=0x100?int(life):0;   // native: under one point of life is death
             }
@@ -968,7 +970,7 @@ uint64_t ApplyDamage(uintptr_t game,uintptr_t attacker,uintptr_t defender,int fl
     const bool carried=mine&&Read(damage+0x120,steal)&&(steal[0]||steal[1]);
     bool heroSteal=carried;
     if(mine&&!carried&&swingTarget!=NoSwing&&struck[2]==swingTarget) {
-        const auto stat=reinterpret_cast<GetStatFn>(d2rsig::Addr(GetStatRva));
+        const auto stat=GetStatFn(&unitstats::GetStat);
         const int life=stat(attacker,60,0),mana=stat(attacker,62,0);
         if(life>0||mana>0){heroSteal=true;steal[0]=life;steal[1]=mana;}
     }
@@ -985,35 +987,39 @@ uint64_t ApplyDamage(uintptr_t game,uintptr_t attacker,uintptr_t defender,int fl
     // A damage application nested in a Life Tap scope (e.g. a reflect onto the player
     // from the struck unit's events) is its own hit: its heals (absorb) stay native.
     const TapScope savedTap=tapScope;tapScope={};
-    // Unleashed (Cal, 2026-10-30): a monster flinches only when it should. A contact the
-    // native roll would have missed, or a gated stroke (not a full cycle, a cleave
-    // follow-up, a trigger hit inside a swing's cycle), still lands its scaled damage, but
+    // Unleashed (Cal, 2026-10-30): a monster flinches only when it should. A gated stroke
+    // (not a full cycle, a cleave follow-up, a trigger hit inside a swing's cycle), or an
+    // arrow or throw the native roll would have missed, still lands its scaled damage, but
     // the monster does not react: GetHit 0x4, knockback 0x8 and soft hit 0x4000 are
     // cleared from the result flags (+4) after 44CE80, before the executor hands this record
     // to the mode change (D2MOO SUnitDmg.cpp 2084-2170, where Lightning Enchanted's
     // on-damaged bolts and the reaction AI also hang). Native for a would-hit full stroke.
+    // A melee contact the roll would have missed reacts as one that hit (owner, 2026-12-02):
+    // only its knockback, an on-hit proc, is cleared (hit_reactions.h QuietFlags).
     // The player's own contact only (a merc's arrow on the same monster is not), and a
     // missile record only under its own shot's verdict (not an aura or spell in the window).
     uint32_t attackerType=~0u,defenderType=~0u;
-    const bool gated=!flag?MissGated(attacker,defender)||OnHitOff(attacker,defender):
-                           missScope.missile&&MissGated(attacker,defender);
-    const bool quiet=gated&&hitReactions&&damage&&Read(attacker,attackerType)&&attackerType==0&&
+    const bool missed=!flag?MissGated(attacker,defender):missScope.missile&&MissGated(attacker,defender);
+    const bool gatedStroke=!flag&&OnHitOff(attacker,defender);
+    const bool gated=missed||gatedStroke;
+    const uint16_t quietFlags=framevr::hitreact::QuietFlags(!flag,missed,gatedStroke);
+    const bool quiet=quietFlags&&hitReactions&&damage&&Read(attacker,attackerType)&&attackerType==0&&
                      Read(defender,defenderType)&&defenderType==1;
     // Cleared before too, in case this build reacts inside 44CE80 (D2MOO doesn't read them there).
     const auto clearReactions=[&]{
-        constexpr uint16_t Reactions=0x4|0x8|0x4000;
         uint16_t flags=0;
-        if(!Read(damage+4,flags)||!(flags&Reactions))return false;
-        const uint16_t kept=uint16_t(flags&~Reactions);
+        if(!Read(damage+4,flags)||!(flags&quietFlags))return false;
+        const uint16_t kept=uint16_t(flags&~quietFlags);
         return framevr::WriteMemory(reinterpret_cast<void*>(damage+4),&kept,sizeof kept);
     };
     bool cleared=quiet&&clearReactions();
     const auto result=originalApplyDamage(game,attacker,defender,flag,damage);
     if(quiet&&clearReactions())cleared=true;
-    // Hit reactions (hit_reactions.h): a physical swing's own landed, ungated hit on its monster asks the
-    // executor for the stagger or the knockback its stroke earned, the same two flags, set where a quiet
-    // contact's are cleared. Never a dying monster's, a missile's, or another unit's record.
-    if(!flag&&!gated&&hitReactions&&damage&&swingReaction&&swingTarget!=NoSwing&&
+    // Hit reactions (hit_reactions.h): a physical swing's own landed hit on its monster, not a gated stroke
+    // (one the roll would have missed too), asks the executor for the stagger or the knockback its stroke
+    // earned, the same two flags, set where a quiet contact's are cleared. Never a dying monster's, a
+    // missile's, or another unit's record.
+    if(!flag&&!gatedStroke&&hitReactions&&damage&&swingReaction&&swingTarget!=NoSwing&&
        Read(attacker,attackerType)&&attackerType==0&&Read(defender,defenderType)&&defenderType==1) {
         uint32_t id=0;int dealt=0;uint16_t flags=0;
         if(Read(defender+8,id)&&id==swingTarget&&Read(damage+0x134,dealt)&&dealt>0&&Read(damage+4,flags)) {
@@ -1067,15 +1073,51 @@ struct RollContext {uintptr_t attacker=0;bool missile=false;};
 thread_local RollContext roll;
 thread_local Seed acceptedRoll;
 void IncomingRoll(uintptr_t attacker,uintptr_t defender,bool hit);
+bool GridPosition(uintptr_t unit,float& x,float& z);
+// Monster missiles as the server made them (projectiles.cpp Server): the missile's unit id, its shooter's id and
+// the shooter's grid position then - where its flight began. The latest 64; game thread, under its own lock.
+struct MissileStart {uint32_t missile=0,owner=0;float x=0,z=0;uint64_t at=0;};
+std::mutex missileStartMutex;std::array<MissileStart,64> missileStarts{};unsigned missileStartNext=0;
+constexpr uint64_t MissileStartMs=15000;   // a missile flying longer than this is read from where it is
+// The directional hit indicator (hit_indicator.h): a monster (unit type 1), or a missile (3) - a monster's
+// arrow or spell; the record names the missile - whose damage application just took the local player's life
+// (its native life write lowered life, or the record's final life damage +0x134 is above 0: the game's
+// application runs only for a hit that landed, never a block, dodge or avoid). The way to the attacker goes
+// to the frame, which shows an arrow toward it: a monster where it stands; a missile back along its flight,
+// toward where its shooter stood when it was made (its own spot would be on the player at impact), else, for
+// one not seen made, from where it is now (the frame skips it when that is on the player's own spot).
+void NoteIncomingHit(uintptr_t attacker,uintptr_t defender,uintptr_t damage,bool lifeLost) {
+    uint32_t id=0,a[3]{},d[3]{};int dealt=0;
+    if(!LocalPlayerId(id)||!Read(defender,d)||d[0]!=0||d[2]!=id||!Read(attacker,a)||(a[0]!=1&&a[0]!=3))return;
+    if(!lifeLost&&!(damage&&Read(damage+0x134,dealt)&&dealt>0))return;
+    float ax=0,az=0,px=0,pz=0;
+    if(!GridPosition(defender,px,pz))return;
+    uint32_t source=a[2];bool from=false;
+    if(a[0]==3) {
+        const auto now=GetTickCount64();
+        std::lock_guard lock(missileStartMutex);
+        for(const auto& m:missileStarts)
+            if(m.at&&m.missile==a[2]&&now>=m.at&&now-m.at<=MissileStartMs){ax=m.x;az=m.z;source=m.owner;from=true;break;}
+    }
+    if(!from&&!GridPosition(attacker,ax,az))return;
+    framevr::HitFrom(source,a[0]==3,(ax-px)*.5f,(az-pz)*.5f);   // GridPosition is in half cells
+}
 uint64_t ObservedDamage(uintptr_t game,uintptr_t attacker,uintptr_t defender,int flag,uintptr_t damage){
+ uint32_t player=0,d[3]{};int before=0;
+ const bool incoming=!remotePlayer&&LocalPlayerId(player)&&Read(defender,d)&&d[0]==0&&d[2]==player&&UnitStat(defender,6,before)&&before>0;
+ const auto source=incoming?deathcamera::SourceOf(attacker):deathcamera::Source{};
  framevr::clienthit::LifeLoss life{defender};
  const auto previous=observedLife;observedLife=&life;
  struct RestoreLife{framevr::clienthit::LifeLoss*previous;~RestoreLife(){observedLife=previous;}} restore{previous};
- return framevr::clienthit::Observe(attacker,defender,flag,damage,
+ const uint64_t result=framevr::clienthit::Observe(attacker,defender,flag,damage,
   [](uintptr_t address,void*out,size_t n){return framevr::ReadMemory(out,reinterpret_cast<const void*>(address),n);},
   [&]{return (fullDamageRules.load()||remotePlayer)?ApplyDamage(game,attacker,defender,flag,damage):originalApplyDamage(game,attacker,defender,flag,damage);},
   [&]{return life.lost;},
   [](uint32_t player,uint32_t target){if(const auto fn=clientHitObserver.load())fn(player,target);});
+ if(!remotePlayer)NoteIncomingHit(attacker,defender,damage,life.lost);
+ int after=0;
+ if(incoming&&UnitStat(defender,6,after)&&after<=0)deathcamera::KilledBy(source);
+ return result;
 }
 
 int Hit(uintptr_t attacker,uintptr_t defender,int accuracy,int missile) {
@@ -1317,7 +1359,7 @@ std::atomic<unsigned> clientMirrored{0},clientMissing{0};
 // relaunch (2026-10-19), the game's own armor wear included. After a wear on the
 // local player's gear, the new value is copied to the client item (UI thread).
 void ItemWear(uintptr_t game,uintptr_t owner,uintptr_t item) {
-    const auto stat=reinterpret_cast<GetStatFn>(d2rsig::Addr(GetStatRva));
+    const auto stat=GetStatFn(&unitstats::GetStat);
     const int before=item?stat(item,72,0):0;
     originalItemWear(game,owner,item);
     uint32_t o[3]{},i[3]{};
@@ -1340,7 +1382,7 @@ void WearShield(uintptr_t game,uintptr_t player) {
     const uintptr_t shield=reinterpret_cast<EquippedFn>(d2rsig::Addr(EquippedRva))(inventory,5);
     if(!shield)return;
     ++shieldWearRolls;
-    const auto stat=reinterpret_cast<GetStatFn>(d2rsig::Addr(GetStatRva));
+    const auto stat=GetStatFn(&unitstats::GetStat);
     const int before=stat(shield,72,0);
     (itemWearIn?&ItemWear:reinterpret_cast<WearFn>(d2rsig::Addr(ItemWearRva)))(game,player,shield);   // its own 10% roll (and client copy)
     const int after=stat(shield,72,0);
@@ -1354,7 +1396,7 @@ int32_t ServerShieldDurability(uintptr_t player) {
     if(!struckWearIn)return -1;   // the inventory accessors are verified with the wear hook (Install)
     const auto invFn=reinterpret_cast<InventoryFn>(d2rsig::Addr(InventoryRva));
     const auto eqFn=reinterpret_cast<EquippedFn>(d2rsig::Addr(EquippedRva));
-    const auto stat=reinterpret_cast<GetStatFn>(d2rsig::Addr(GetStatRva));
+    const auto stat=GetStatFn(&unitstats::GetStat);
     if(!player||!invFn||!eqFn||!stat||!d2rsig::Addr(InventoryFileRva))return -1;
     const uintptr_t inventory=invFn(player,reinterpret_cast<const char*>(d2rsig::Addr(InventoryFileRva)),0xb9e);
     if(!inventory)return -1;
@@ -1407,7 +1449,7 @@ int GuardedBlock(uintptr_t game,uintptr_t attacker,uintptr_t defender,int avoid,
         if(Read(defender+0xc,mode)&&mode==3)rate/=3;   // running, as the native roll does
         rate=std::clamp(rate,0,75);lastChipRate=rate;
         chip={attacker,defender,(1-rate/100.f)*chipScale.load(std::memory_order_relaxed),
-              reinterpret_cast<GetStatFn>(d2rsig::Addr(GetStatRva))(defender,8,0),GetTickCount64()};
+              GetStatFn(&unitstats::GetStat)(defender,8,0),GetTickCount64()};
         g=Guard::Open;
     }
     const auto savedForced=forced;const bool savedServed=forcedServed;
@@ -1435,7 +1477,7 @@ int GuardedBlock(uintptr_t game,uintptr_t attacker,uintptr_t defender,int avoid,
         // life write, its physical part cut to nothing, as a chip through a broken guard is cut down. Only a blow
         // the game calls blockable; one that was dodged writes no life, and the record lapses with its window.
         if(claws&&g!=Guard::Open&&block&&damageScaleReady.load(std::memory_order_relaxed)) {
-            chipHit={attacker,defender,0.f,reinterpret_cast<GetStatFn>(d2rsig::Addr(GetStatRva))(defender,8,0),GetTickCount64()};++chipHits;
+            chipHit={attacker,defender,0.f,GetStatFn(&unitstats::GetStat)(defender,8,0),GetTickCount64()};++chipHits;
             framevr::ShieldGuardImpact(false,strainWeight);
             melee::QueueBlockSound();
             static std::atomic<uint64_t> told{0};
@@ -1533,6 +1575,12 @@ int Dodge(uintptr_t attacker,uintptr_t defender,int avoid) {
     return originalDodge(attacker,defender,avoid);
 }
 }
+void NoteMissileStart(uintptr_t missile,uintptr_t owner) {
+    uint32_t m[3]{},o[3]{};float x=0,z=0;
+    if(!missile||!owner||!Read(missile,m)||m[0]!=3||!Read(owner,o)||o[0]!=1||!GridPosition(owner,x,z))return;
+    std::lock_guard lock(missileStartMutex);
+    missileStarts[missileStartNext++%missileStarts.size()]={m[2],o[2],x,z,GetTickCount64()};
+}
 void ObserveLocalPlayer(uintptr_t unit) {
     uint32_t header[3]{};
     if(!Read(unit,header)||header[0]!=0||header[2]==UINT32_MAX)return;
@@ -1556,7 +1604,7 @@ void MirrorClientDurability(uint32_t itemId,int value) {
         const uintptr_t item=reinterpret_cast<EquippedFn>(d2rsig::Addr(EquippedRva))(inventory,location);
         uint32_t h[3]{};
         if(!item||!Read(item,h)||h[0]!=4||h[2]!=itemId)continue;
-        if(reinterpret_cast<GetStatFn>(d2rsig::Addr(GetStatRva))(item,72,0)!=value){originalSetStat(item,72,value,0);++clientMirrored;}
+        if(GetStatFn(&unitstats::GetStat)(item,72,0)!=value){originalSetStat(item,72,value,0);++clientMirrored;}
         return;
     }
     ++clientMissing;
@@ -1582,7 +1630,7 @@ int EquippedFireDamage(int location) {
     if(!item)return 0;
     uint32_t h[3]{};
     if(!Read(item,h)||h[0]!=4)return 0;
-    const auto getStat=reinterpret_cast<GetStatFn>(d2rsig::Addr(GetStatRva));
+    const auto getStat=GetStatFn(&unitstats::GetStat);
     if(!getStat)return 0;
     const int maxFire=getStat(item,49,0);
     const int minFire=getStat(item,48,0);
@@ -1597,8 +1645,8 @@ bool LocalPlayerUnit(uintptr_t& unit) {
 }
 bool ActBoss(uintptr_t unit){return AttackerRank(unit)==framevr::strain::Rank::PrimeEvil;}
 bool UnitStat(uintptr_t unit,int stat,int& value) {
-    if(unit<0x10000||!d2rsig::Check(GetStatRva,GetStatSig,sizeof GetStatSig))return false;
-    value=reinterpret_cast<GetStatFn>(d2rsig::Addr(GetStatRva))(unit,stat,0);return true;
+    if(unit<0x10000||(!unitstats::Service()&&!d2rsig::Check(GetStatRva,GetStatSig,sizeof GetStatSig)))return false;
+    value=GetStatFn(&unitstats::GetStat)(unit,stat,0);return true;
 }
 bool LocalPlayerId(uint32_t& id) {
     if(remotePlayer){uint32_t h[3]{};if(!Read(remotePlayer,h)||h[0]!=0)return false;id=h[2];return true;}
@@ -1794,7 +1842,7 @@ void InstallFeedbackObserver(){
  if(applyDamageIn)return;
  // Desktop hosts install pass-through damage/life-write observers only.
  // No roll/input overrides or changes to the stat values are enabled.
- if(!d2rsig::Check(LifeWriteAt,LifeWriteSig,sizeof LifeWriteSig)||!d2rsig::Check(GetStatRva,GetStatSig,sizeof GetStatSig))return;
+ if(!d2rsig::Check(LifeWriteAt,LifeWriteSig,sizeof LifeWriteSig)||(!unitstats::Service()&&!d2rsig::Check(GetStatRva,GetStatSig,sizeof GetStatSig)))return;
  if(!setStatIn)setStatIn=d2rsig::Hook(SetStatRva,SetStatSig,sizeof SetStatSig,reinterpret_cast<void*>(&SetStat),reinterpret_cast<void**>(&originalSetStat));
  if(!setStatIn)return;
  applyDamageIn=d2rsig::Hook(ApplyDamageRva,ApplyDamageSig,sizeof ApplyDamageSig,
@@ -1812,7 +1860,7 @@ void Install() {
     }
     // The stat setter and damage application: riposte damage
     // scaling on physical swings.
-    if(!setStatIn&&d2rsig::Check(GetStatRva,GetStatSig,sizeof GetStatSig))
+    if(!setStatIn&&(unitstats::Service()||d2rsig::Check(GetStatRva,GetStatSig,sizeof GetStatSig)))
         setStatIn=d2rsig::Hook(SetStatRva,SetStatSig,sizeof SetStatSig,reinterpret_cast<void*>(&SetStat),reinterpret_cast<void**>(&originalSetStat));
     if(setStatIn&&!applyDamageIn&&d2rsig::Check(LifeWriteAt,LifeWriteSig,sizeof LifeWriteSig))
         applyDamageIn=d2rsig::Hook(ApplyDamageRva,ApplyDamageSig,sizeof ApplyDamageSig,reinterpret_cast<void*>(&ObservedDamage),reinterpret_cast<void**>(&originalApplyDamage));
@@ -1873,7 +1921,7 @@ void Install() {
         char line[400];snprintf(line,sizeof line,"Frame on-hit gate: crit/deadly strike=%s proc events=%s leech=%s life tap=%s prevent heal=%s defense per hit=%s (Unleashed: a full-cycle stroke's first contact only; off = native on every contact)",
             critGate?"ready":"off",triggerIn?"ready":"off",leechGate?"ready":"off",triggerIn&&setStatIn?"ready":"off",curseIn?"ready":"off",defenseGate?"ready":"off");
         framevr::logging::Write(line);
-        snprintf(line,sizeof line,"Frame stroke share: monster reactions=%s thorns=%s weapon wear=%s iron maiden=%s (Unleashed: a would-miss contact or gated stroke doesn't make monsters react; thorns, Iron Maiden and wear follow the damage a stroke dealt)",
+        snprintf(line,sizeof line,"Frame stroke share: monster reactions=%s thorns=%s weapon wear=%s iron maiden=%s (Unleashed: a gated stroke or a would-miss shot doesn't make monsters react, a would-miss swing does; thorns, Iron Maiden and wear follow the damage a stroke dealt)",
             hitReactions?"ready":"off",thornsIn?"ready":"off",struckWearIn?"ready":"off",maidenReady?"ready":"off");
         framevr::logging::Write(line);
     }

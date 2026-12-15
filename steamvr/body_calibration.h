@@ -19,7 +19,8 @@ inline settings::Request SaveRequest(const settings::Snapshot& s,Measurement m) 
     if(!s.ready||s.result==settings::Result::Saving||!Valid(m))return {};
     auto values=s.values;values[settings::EyeHeight]=m.eyeHeight;values[settings::ArmSpan]=m.armSpan;
     values[settings::BodyCalibration]=1;
-    return {s.values,values,settings::Changed(s.values,values),s.sequence+1};
+    // The store refuses a request for another character's loot profile (#642): this one is the snapshot's.
+    return {s.values,values,settings::Changed(s.values,values),s.sequence+1,s.lootProfile};
 }
 // hand[0] is the body's RIGHT hand and hand[1] its LEFT (CheckPose tells the sides apart), whichever
 // hand is the main one: left-handed play fills it through BodyOrder, never in main / off order.

@@ -41,6 +41,14 @@ The game runs on your PC and streams to the headset.
    portable **d2r-pcvr-windows.zip**. Older releases, including v0.3.7, offer the ZIP only.
 4. For the ZIP, extract `d2r-pcvr-preview` to a permanent folder, such as
    `C:\Mods\d2r-pcvr-preview`. Keep this folder after installation.
+5. Make sure Windows' **Control Flow Guard (CFG)** is on for D2RLoader. D2RLoader does not start when CFG
+   is turned off for the whole PC: 1.4.1 shows a window saying so (1.4.0 closed the game at once without a
+   message or a log). Setup checks this; when
+   it is off, the wizard shows a **Turn on CFG for D2RLoader** button (Windows asks for administrator
+   permission) and the portable setup prints the steps. To do it yourself, open **Windows Security > App & browser control > Exploit protection settings > Program settings >
+   Add program to customize > Add by program name**, enter `D2RLoader.exe`, find **Control flow guard (CFG)**,
+   tick **Override system settings**, switch it **On** and choose **Apply**. Or run this in an administrator
+   PowerShell: `Set-ProcessMitigation -Name D2RLoader.exe -Enable CFG`. Your system-wide setting stays as it is.
 
 ## Install
 
@@ -100,6 +108,15 @@ latest D2R PCVR installer and retry. If it persists, report the dependency URL
 and the expected/received SHA-256 values from the log. Keep antivirus protection
 enabled; disabling it does not resolve a changed upstream checksum. Setup stops
 before changing game files when a dependency fails this check.
+
+If setup reports **Could not download** (for example **The read operation timed
+out**), the connection to that download site stalled or dropped. Setup tries each
+download four times, resuming where it stopped, before giving up. Run Setup again
+later, or download the named file in a browser and save it where the message says
+(the `deps` folder of the D2R PCVR installation, by default
+`%LOCALAPPDATA%\Programs\D2R PCVR\deps`). Setup checks that file against its
+approved checksum and uses it without downloading. Setup stops before changing
+game files when a download fails.
 
 If a log says a required download cannot be read, or a browser reports a virus,
 check **Windows Security > Virus & threat protection >
@@ -449,6 +466,10 @@ display settings. If the query is unavailable, setup says it could not check;
 HDR support alone does not trigger the enabled warning. This check covers the
 current desktop display mode, not per-game Auto HDR or an in-game HDR toggle.
 
+- **D2RLoader says it needs Control Flow Guard, or the game closes at once with no message:** turn on
+  Control Flow Guard for `D2RLoader.exe` (see [Before you start](#before-you-start), step 5). D2RLoader
+  stops when it is off: 1.4.1 shows a window, 1.4.0 exited without one (Windows Event Viewer shows nothing;
+  the process exits with code `0xE0422007`).
 - **Game opens flat:** use the matching VR library shortcut and connect your
   headset before launching. For the Steam edition, check the Steam launch options.
 - **Virtual Desktop cannot launch VR:** install its Windows Streamer in the
