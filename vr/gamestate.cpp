@@ -44,6 +44,7 @@
 #include "../steamvr/desktop_mode.h"
 #endif
 #include "../steamvr/native_panels.h"
+#include "../steamvr/npc_menu_clearance.h"
 #include "../steamvr/leather_menu.h"
 #include "../steamvr/stats_button.h"
 #include "../steamvr/stats_scroll.h"
@@ -338,7 +339,7 @@ std::atomic<uint32_t> g_menu{0};
 std::atomic<uint32_t> g_menuEpoch{0};
 std::atomic<bool> g_journalOnly{false};
 std::atomic<bool> g_opaqueMenu{false};
-std::atomic<bool> g_upperBandMenu{false};
+std::atomic<bool> g_upperBandMenu{false},g_deathMenu{false};
 std::atomic<bool> g_leatherMenu{false};
 std::atomic<bool> g_stashButtons{false};
 std::atomic<bool> g_statsButton{false};   // the tabbed menu alone: its Advanced Stats button (stats_button.h)
@@ -367,6 +368,7 @@ std::atomic<int> g_field{-1}; std::atomic<bool> g_scanPending{false};
 std::atomic<uint32_t> g_panelChanges{0};   // every panel opened or closed (leather::Back)
 std::atomic<bool> g_npcChoices{false};
 std::atomic<bool> g_vendorPrompt{false};   // a prompt over a merchant's window (VendorPromptOpen)
+std::atomic<DWORD> g_uiThread{0};   // the thread the loader runs UI work on (ReadItems): widget calls only there
 std::mutex g_tabAlertsMutex;
 framevr::menualerts::View g_tabAlertView;
 std::mutex g_statsRectMutex;
@@ -757,6 +759,7 @@ void ProbeStashWidgets(const PluginContext* ctx) {
 void QueueMenuSurvey(const char* panel);   // below: the menu survey
 void RunMenuSurvey();
 void __cdecl ReadItems(const PluginContext* ctx, void* token) noexcept {
+    g_uiThread.store(GetCurrentThreadId(),std::memory_order_relaxed);
     {std::lock_guard lock(g_readMutex);if(!g_readTicket.Claim(reinterpret_cast<uintptr_t>(token)))return;}
     PlayerHandle player = InvalidPlayerHandle;
     const bool havePlayer = g_inventory && g_inventory->getLocalPlayer(ctx, &player) == Inventory::Result::Success && player != InvalidPlayerHandle;
@@ -1200,6 +1203,7 @@ SharedEvents::UiMessageAction __cdecl OnUiMessage(const PluginContext* ctx, cons
                 [](const auto& name) { return name.find("Gold") != std::string::npos; });
             if (g_goldBox.exchange(gold) != gold) Log(gold ? "gamestate: a gold box is up (the gold pad shows)" : "gamestate: the gold box is gone");
         }
+        g_deathMenu.store(g_panels.count(framevr::panels::DeathMenu)!=0);
         g_upperBandMenu.store(std::any_of(g_panels.begin(),g_panels.end(),
             [](const auto& name){return framevr::panels::UpperBand(name);}));
         g_opaqueMenu.store(std::any_of(g_panels.begin(),g_panels.end(),
@@ -1511,6 +1515,7 @@ bool NoticeText(int kind,char* out,uint32_t size) {
 bool JournalOnly(){return g_journalOnly.load();}
 bool OpaqueMenuOpen(){return g_opaqueMenu.load();}
 bool UpperBandMenuOpen(){return g_upperBandMenu.load();}
+bool DeathMenuOpen(){return g_deathMenu.load();}
 bool LeatherMenuOpen(){return g_leatherMenu.load();}
 bool StashButtonsShown(){return g_stashButtons.load();}
 // All WidgetHandle values stay inside the SDK. Draw the persistent marks as
@@ -1609,6 +1614,16 @@ uint32_t KeyboardEpoch(){return g_keyboardEpoch.load();}
 bool NpcChoicesOnly(){return g_npcChoices.load();}
 bool VendorPromptOpen(){return g_vendorPrompt.load();}
 bool LaserConfirmMenu(){return g_npcChoices.load()||g_vendorPrompt.load();}
+// The Talk / Trade box to the band's middle, inside its height (npc_menu_clearance.h): where the game
+// pins it, near the right edge, its right side ran off the VR canvas. Through the game's own layout
+// setter, so its clicks and the controller's highlight move with it.
+static void MoveNpcBox(Widgets::WidgetHandle panel,Widgets::Rect& root) {
+    if(!HasWidgetServiceField(g_widgets,WidgetServiceSetWidgetRectFieldEnd)||!g_widgets->setWidgetRect||root.width<=0||root.height<=0)return;
+    const int32_t x=framevr::npcmenu::CentredX(root.width),y=framevr::npcmenu::InsideY(root.y,root.height);
+    if(x<=0||(root.x==x&&root.y==y))return;
+    const Widgets::Rect moved{x,y,root.width,root.height};
+    if(g_widgets->setWidgetRect(g_ctx,panel,&moved)==Widgets::Result::Success)root=moved;
+}
 void ReadNpcChoicesRect() {
     if(!g_npcChoices.load()||!g_widgets||!g_widgets->getWidgetRect||!g_widgets->findPanel)return;
     Widgets::WidgetHandle panel=0,border=0;Widgets::Rect root{},box{},child{};
@@ -1693,6 +1708,17 @@ void RunMenuSurvey() {
     }
 }
 }  // namespace
+// Just before the game draws its panels (d2rcam's PanelManager draw, each VR eye pass): the game puts
+// the Talk / Trade box back at the right edge on every frame, so a move made between frames (5 times
+// a second, 2026-12-12) never reached the picture. On the UI thread only.
+void KeepNpcBoxOnCanvas() {
+    if(!g_npcChoices.load(std::memory_order_relaxed)||!g_widgets||!g_widgets->findPanel||!g_widgets->getWidgetRect||
+       GetCurrentThreadId()!=g_uiThread.load(std::memory_order_relaxed))return;
+    Widgets::WidgetHandle panel=0;Widgets::Rect root{};
+    if(g_widgets->findPanel(g_ctx,"NpcDialogPanel",&panel)!=Widgets::Result::Success||
+       g_widgets->getWidgetRect(g_ctx,panel,&root)!=Widgets::Result::Success)return;
+    MoveNpcBox(panel,root);
+}
 void ReadJournalRect() {
     if(!g_journalOnly.load()||!g_widgets)return;
     Widgets::WidgetHandle panel=0;Widgets::Rect r{};

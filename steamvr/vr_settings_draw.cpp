@@ -137,7 +137,7 @@ constexpr const char* IconKeys[]={"",
     "presets","body","combat","aim","targets","shield","wrist","interface","survival","world","haptics","performance","controls","notes",
     "comfort","classic","fullvr","fast",
     "plus","minus","chevron","chevronLeft","chevronUp","chevronDown","check","close","reset","undo","default","feel",
-    "padlock","warning","info","changed","star","starOutline","search","soundOn","soundOff","effects","lootBeam"};
+    "padlock","warning","info","changed","star","starOutline","search","soundOn","soundOff","effects","lootBeam","microphone"};
 static_assert(sizeof IconKeys/sizeof IconKeys[0]==size_t(Icon::Count),"one icons-v2 key per Icon");
 // Ornaments (original art): the cartouche in the top frame
 // (340 x 22) and the band's sigil (56 x 56).
@@ -1370,7 +1370,7 @@ void SheetIcons(Painter& p){
     p.Text("Icons, rail, band, card",TextStyle::Title,{44,26,800,50},Color::Gold);
     static const char* names[]={"","presets","body","combat","aim","targets","shield","wrist","interface","survival","world","haptics","perf","controls","notes",
         "comfort","classic","fullvr","fast","plus","minus","chevron","chevL","chevUp","chevDown","check","close","reset","undo","default","feel",
-        "padlock","warning","info","changed","star","starOut","search","soundOn","soundOff"};
+        "padlock","warning","info","changed","star","starOut","search","soundOn","soundOff","effects","mic"};
     for(int k=1;k<int(Icon::Count);++k){
         const int col=(k-1)%13,row=(k-1)/13;const float x=40+col*92.f,y=84+row*108.f;
         p.IconAt(Icon(k),{x+14,y,56,56},k%3==0?Color::Text:k%3==1?Color::Gold:Color::Quiet);

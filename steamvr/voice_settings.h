@@ -14,8 +14,8 @@ struct Editor {
     bool microphonesListed=false;   // the devices after the default (voice::Runtime::ListMicrophones)
     std::array<unsigned,6> samples{};
     std::array<Assignment,6> savedBindings{};int savedMode=0,savedMicrophone=-1,savedTolerance=2;
-    int slot=0,sample=0,tolerance=2,microphone=-1,mode=0,pickerPage=0,level=0,activeMode=0,matchedSlot=-1;bool picker=false,signal=false;
-    std::string lastResult="No sound detected yet";
+    int slot=0,sample=0,tolerance=2,microphone=-1,mode=0,pickerPage=0,level=0,activeMode=0,matchedSlot=-1;bool picker=false,signal=false,help=false;
+    std::string lastResult="No match yet";
     unsigned resultSerial=0;
     bool loaded=false,dirty=false;
     std::string status="Voice recognition off";
@@ -45,6 +45,7 @@ struct Editor {
         case 9:picker=!picker;pickerPage=0;return true;
         case 10:pickerPage=std::clamp(pickerPage+(value<0?-1:1),0,std::max(0,(int(choices.size())-1)/8));return true;
         case 11:if(value<0||value>=int(choices.size()))return false;b.skill=choices[size_t(value)].id;picker=false;break;
+        case 13:help=!help;return true;
         case 12:mode=savedMode;microphone=savedMicrophone;tolerance=savedTolerance;bindings=savedBindings;dirty=false;return true;
         default:return false;
         }

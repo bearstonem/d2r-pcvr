@@ -31,9 +31,11 @@
 #include "transport.h"
 #include "../vr/bow.h"
 #include "../vr/crossbow.h"
+#include "../vr/death_camera.h"
 #include "../vr/melee.h"
 #include "../vr/billboards.h"
 #include "frame_math.h"
+#include "death_look.h"
 #include "armor_graft.h"
 #include "composition_layers.h"
 #include "layer_slots.h"
@@ -186,6 +188,10 @@
 #include "aim_reach.h"
 #include "weapon_heft.h"
 #include "hit_reactions.h"
+#include "gpu_crash_report.h"            // Diagnostics: graphics memory and the GPU crash report's state
+#include "slow_frame_log.h"              // Log slow frames: d2r-slow-frames.log, its own file
+#include "../cleanroom/pools/pools.h"    // Diagnostics: the game's renderer and entity pools in use
+namespace gamepatches { std::string UploadPoolsLine(); }   // vr/game_patches.cpp: the upload pools' last 10 s
 
 namespace gamestate {bool CinemaPlaying();}
 namespace gamestate {bool FrontOptionsOpen();bool CloseFrontOptions();bool StoneMenuOpen();bool FrontSettingsOpen();bool FrontOverlayOpen();bool CloseFrontSettings();bool FrontMultiplayerOpen();bool CloseFrontMultiplayer();}
@@ -264,6 +270,8 @@ FrameTiming timing,lastTiming;
 std::atomic<uint32_t> pipelineCreates{0};
 std::atomic<double> maxPipelineMs{0};
 std::atomic<bool> deferredWait{false};
+std::atomic<bool> slowFrameLog{false};   // [debug] log_slow_frames: ConfigureSlowFrameLog, NoteFrame
+constexpr double SlowFrameMs=50;         // over four 90 Hz frames: a freeze the player feels
 // [render] frame_generation_late_wait (late_wait.h): the frame's xrWaitFrame after the first eye's draw.
 std::atomic<bool> lateWaitWanted{false};
 std::atomic<bool> symmetricProjection{true};
@@ -459,6 +467,9 @@ bool noticeAtlasPending=false,noticeImageReady=false;
 strain::Engine guardStrain;
 strain::Output strainOutput;
 std::mutex strainTuningMutex;strain::Tuning strainTuning;
+// Directional hit indicator (hit_indicator.h): the game thread notes each monster or missile that takes the
+// player's life (HitFrom); the frame shows a red glow toward each latest attacker, from the static atlas.
+std::mutex hitMutex;hitdir::Board hitBoard;
 std::atomic<float> strainRecoverSeconds{1.5f};   // [gameplay] guard_strain_recover_ms; 0 = only lowering drains
 std::atomic<unsigned> guardBlockEvents{0},guardParryEvents{0},guardBlockWeight{0}; // weight in 1/1000ths
 std::atomic<bool> guardBroken{false};   // the game thread's chip check
@@ -769,6 +780,7 @@ struct SettingsPicture {
     bool confirmArmed=false,undoArmed=false;int undoDrain=-1;
     bool popoverArmed=false;   // an open popover's options take presses (Model::PopoverGuardMs after it opened)
     uint64_t performance=0;settings::GameVideo gameVideo{};framegen::Readout frameGen{};   // the readout pages'
+    uint64_t diagnostics=0;   // Diagnostics' advanced stats: their serial, a new one a second while shown
     bool operator==(const SettingsPicture&)const=default;
 };
 settings::layout::Layout settingsLayout;   // the layout of the picture shown
@@ -1110,6 +1122,11 @@ std::atomic<unsigned> heldClankArms{3};   // the controllers it is felt in: bit 
 XrSwapchain gameplayChain=XR_NULL_HANDLE;
 std::mutex sewerPromptMutex;
 sewerprompt::Target sewerPrompt;
+// The NPC talked to (npc_menu_clearance.h): its menu, placed nearer than its body, is brought in
+// front of it about the eyes it was placed from. 1: as placed.
+std::mutex npcTargetMutex;
+npcmenu::Npc npcTarget;
+float npcMenuPull=1;math::Vec npcMenuEyes{};math::Quat npcMenuLook{0,0,0,1};bool npcMenuChecked=true;
 XrPosef palettePose{};
 // Latched together by MotionPointer: the visible menu, hit box and map inset share the same size.
 float paletteWidth=.45f,paletteHeight=.45f;
@@ -1371,8 +1388,14 @@ struct TurnCapture {
 } turnCapture;
 std::atomic<int> turnCaptureWriting{0},turnCaptureWritten{0},turnCaptureFailed{0};
 std::atomic<bool> uiSupported{false};
-bool journalMode=false,spatialMode=false,workspacePlaced=false,opaqueMenuMode=false,upperBandMenuMode=false;
+bool journalMode=false,spatialMode=false,workspacePlaced=false,opaqueMenuMode=false,upperBandMenuMode=false,deathMenuMode=false;
 bool npcChoicesMode=false;
+deathcam::Camera deathView;uint64_t deathViewFrame=0;math::Quat deathViewBase{0,0,0,1};
+std::atomic<bool> deathCameraOn{true};
+// The death screen's look (death_look.h): [gameplay] death_drain_pct and death_spotlight_pct (ini only), 0..1; the corpse and the death's start, from DeathView.
+std::atomic<float> deathDrain{.7f},deathSpotlight{.6f};
+math::Vec deathCorpse{};float deathCorpseUpm=0;bool deathCorpseOk=false;ULONGLONG deathLookStart=0;   // VR Settings > Comfort > Moving > Death cam; Off: the death menu over the view where you fell
+float deathViewUpm=0,deathViewCeiling=0;   // DeathView's, for DeathEye
 UiBlit uiBlit;
 UiBlit mapBlit; // Own descriptors: native menu and map copies may share a frame.
 potions::Models potionModels;
@@ -1668,7 +1691,43 @@ bool Check(XrResult r,const char* name) {
 }
 bool Hr(HRESULT r,const char* name) {
     if(SUCCEEDED(r)) return true;
-    char b[160];std::snprintf(b,sizeof b,"Frame D3D12: %s failed (0x%08lx)",name,(unsigned long)r);Say(b);return false;
+    char b[160];std::snprintf(b,sizeof b,"Frame D3D12: %s failed (0x%08lx)",name,(unsigned long)r);Say(b);
+    gpucrash::NoteModError(name,long(r));   // for the GPU crash report's verdict
+    return false;
+}
+// The mod's command lists by name, for the GPU crash report ([debug] gpu_crash_report, gpu_crash_report.h): D3D12
+// keeps the name with the list's breadcrumbs, so a hang in one of ours is named, not "(unnamed)". Once, at creation.
+// Always true: it sits in the creation chains.
+bool Named(ID3D12Object* object,const wchar_t* name){if(object)object->SetName(name);return true;}
+// Closing a list of the mod's own each frame, where a failure used to pass unlogged: the same result, now logged (the
+// first 8 times) and kept for the GPU crash report's verdict. name: a literal naming the list.
+bool Closed(ID3D12GraphicsCommandList* list,const char* name){
+    const HRESULT r=list->Close();
+    if(SUCCEEDED(r))return true;
+    static std::atomic<int> logged{0};
+    if(logged.fetch_add(1)<8){char b[160];std::snprintf(b,sizeof b,"Frame D3D12: %s failed (0x%08lx)",name,(unsigned long)r);Say(b);}
+    gpucrash::NoteModError(name,long(r));
+    return false;
+}
+// Graphics > Diagnostics: first whether the two logs are being written now, from what the plugin is doing, not from the
+// menu's ticks (a tick not yet applied, or a GPU crash report waiting for a restart, reads "not logging"); then, with
+// Show advanced stats, what the graphics card's memory, the game's pools and its upload pages are doing. Read once a
+// second while the page shows (the settings update below). crashTicked, slowTicked: the menu's ticks, for the hint.
+std::vector<std::string> DiagnosticsLines(bool crashTicked,bool slowTicked,bool advanced){
+    std::vector<std::string> lines;
+    const bool active=gpucrash::Active(),next=gpucrash::NextStart();
+    lines.emplace_back(active?(next?"GPU crash report: logging":"GPU crash report: logging until the game restarts"):
+                       gpucrash::Requested()?"GPU crash report: not logging, not available on this PC":
+                       next?"GPU crash report: not logging until the game restarts":
+                       crashTicked?"GPU crash report: not logging, press Apply and restart":"GPU crash report: not logging");
+    lines.emplace_back(slowFrameLog.load()?(slowframes::IsOpen()?"Log slow frames: logging to d2r-slow-frames.log":"Log slow frames: logging to d2r-vr-frame.log"):
+                       slowTicked?"Log slow frames: not logging, press Apply":"Log slow frames: not logging");
+    if(!advanced)return lines;
+    for(auto& s:gpucrash::StatsLines())lines.push_back(std::move(s));
+    char line[200];
+    for(int pool=0;pool<2;++pool)if(::d2rcam::pools::Usage(pool,line,sizeof line))lines.emplace_back(line);
+    lines.push_back(gamepatches::UploadPoolsLine());
+    return lines;
 }
 bool PrepareGpuProfile() {
     if(gpuProfile.failed)return false;
@@ -1681,7 +1740,7 @@ bool PrepareGpuProfile() {
     bool ok=SUCCEEDED(queue->GetTimestampFrequency(&p.frequency))&&p.frequency&&
         SUCCEEDED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&r,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&p.readback)));
     for(int e=0;ok&&e<2;++e)ok=SUCCEEDED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&p.allocator[e])))&&
-        SUCCEEDED(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,p.allocator[e].Get(),nullptr,IID_PPV_ARGS(&p.commands[e])))&&SUCCEEDED(p.commands[e]->Close());
+        SUCCEEDED(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,p.allocator[e].Get(),nullptr,IID_PPV_ARGS(&p.commands[e])))&&Named(p.commands[e].Get(),L"d2rvr GPU profile list")&&SUCCEEDED(p.commands[e]->Close());
     if(ok)ok=SUCCEEDED(device->CreateQueryHeap(&q,IID_PPV_ARGS(&p.heap)));
     if(!ok){p.failed=true;Say("Frame profile: GPU timestamps unavailable; CPU diagnostics remain enabled");}
     return ok;
@@ -1691,7 +1750,7 @@ void StartGpuEye(unsigned eye) {
     if(!profile::Active()||!profile::GpuEnabled()||!PrepareGpuProfile())return;
     if(FAILED(p.allocator[eye]->Reset())||FAILED(p.commands[eye]->Reset(p.allocator[eye].Get(),nullptr))){p.failed=true;return;}
     p.commands[eye]->EndQuery(p.heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,eye*5);
-    if(FAILED(p.commands[eye]->Close())){p.failed=true;return;}
+    if(!Closed(p.commands[eye].Get(),"close GPU profile list")){p.failed=true;return;}
     ID3D12CommandList* lists[]={p.commands[eye].Get()};queue->ExecuteCommandLists(1,lists);p.started|=1u<<eye;
 }
 void ProfileEffects(reshade::api::effect_runtime* rt,reshade::api::command_list* cl,reshade::api::resource_view,reshade::api::resource_view) {
@@ -2260,7 +2319,7 @@ bool StageUpload(ID3D12Resource* dest,int x,int y,const uint8_t* pixels,int stri
         staging.bytes=bytes;
         if(!Hr(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&staging.allocator)),"create static atlas allocator")||
            !Hr(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,staging.allocator.Get(),nullptr,IID_PPV_ARGS(&staging.commands)),"create static atlas list")||
-           !Hr(staging.commands->Close(),"close new static atlas list"))return false;
+           !Named(staging.commands.Get(),L"d2rvr static atlas upload list")||!Hr(staging.commands->Close(),"close new static atlas list"))return false;
         ++atlasTiming.made;
     }
     stage(atlasTiming.buffers);
@@ -2333,7 +2392,7 @@ bool MakeShared() {
     if(FAILED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&sharedMaster)))||
        FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&sharedAllocator)))||
        FAILED(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,sharedAllocator.Get(),nullptr,IID_PPV_ARGS(&sharedCommands)))||
-       FAILED(sharedCommands->Close()))return fail("Frame panels: the shared atlas's master unavailable");
+       !Named(sharedCommands.Get(),L"d2rvr shared atlas copy list")||FAILED(sharedCommands->Close()))return fail("Frame panels: the shared atlas's master unavailable");
     sharedFence=0;sharedDirty=false;
     sharedLag=atlasdirty::Lag(sharedImages.size(),panelatlas::SharedWidth,panelatlas::SharedHeight);sharedSeen={};
     char line[200];std::snprintf(line,sizeof line,"Frame panels: one %dx%d image shared by VR Settings, the quest card, the blood visor, the strain light, the bow laser, the chat and the wrist's pictures",
@@ -2406,7 +2465,7 @@ bool FlushShared() {
     }
     for(auto& x:b)std::swap(x.Transition.StateBefore,x.Transition.StateAfter);
     sharedCommands->ResourceBarrier(2,b);
-    bool ok=SUCCEEDED(sharedCommands->Close());
+    bool ok=Closed(sharedCommands.Get(),"close shared atlas copy list");
     if(ok){ID3D12CommandList* lists[]={sharedCommands.Get()};queue->ExecuteCommandLists(1,lists);ok=SUCCEEDED(queue->Signal(fence.Get(),++fenceValue));}
     if(ok) {
         sharedFence=fenceValue;sharedLag.Done(index);
@@ -2478,7 +2537,7 @@ bool CopySlots(const SlotCopy* copies,size_t n) {
             }
             for(size_t s=0;s<1+sourceCount;++s)std::swap(b[s].Transition.StateBefore,b[s].Transition.StateAfter);
             slotCommands->ResourceBarrier(UINT(1+sourceCount),b.data());
-            ok=SUCCEEDED(slotCommands->Close());
+            ok=Closed(slotCommands.Get(),"close layer places copy list");
             if(ok){ID3D12CommandList* lists[]={slotCommands.Get()};queue->ExecuteCommandLists(1,lists);ok=SUCCEEDED(queue->Signal(fence.Get(),++fenceValue));}
             if(ok)slotFence=fenceValue;
         }
@@ -2518,7 +2577,7 @@ bool MakeSlots() {
     if(FAILED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_COPY_SOURCE,nullptr,IID_PPV_ARGS(&slotClear)))||
        FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&slotAllocator)))||
        FAILED(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,slotAllocator.Get(),nullptr,IID_PPV_ARGS(&slotCommands)))||
-       FAILED(slotCommands->Close()))return fail("Frame layers: the steady places' copy resources unavailable; places as before");
+       !Named(slotCommands.Get(),L"d2rvr layer places copy list")||FAILED(slotCommands->Close()))return fail("Frame layers: the steady places' copy resources unavailable; places as before");
     slotFence=0;slotUiRect={};
     if(!CopySlots(nullptr,0))return fail("Frame layers: the steady places' first image could not be handed back; places as before");
     char line[200];std::snprintf(line,sizeof line,"Frame layers: %d steady places (layer_slots.h); the atlases' pictures copied into one %dx%d image",
@@ -2535,7 +2594,7 @@ XrRect2Di slotHideRect{};   // the hide's rect in the static atlas, for its plac
 // a millimetre behind the head on each place nothing uses. layers and count are replaced; quads holds
 // the frame's changed quads and stand-ins. False when the copies failed: layers are left as they were.
 bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uint32_t& count,uint32_t capacity,
-                  std::array<XrCompositionLayerQuad,layerslots::PlaceCount>& quads,uint32_t& standIns) {
+                  std::array<XrCompositionLayerQuad,layerslots::PlaceCount>& quads,uint32_t& standIns,uint32_t optionalTail=0) {
     using namespace layerslots;
     const int places=int(std::min<uint32_t>(capacity,uint32_t(PlaceCount)));
     std::array<Kind,32> kinds{};std::array<int,32> placeOf{};
@@ -2560,7 +2619,10 @@ bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uin
         if(k==Kind::Eye)eye=true;
         kinds[i]=k;
     }
-    const int left=Assign(kinds.data(),int(count),places,placeOf.data());
+    int left=Assign(kinds.data(),int(count),places,placeOf.data());
+    // The last optionalTail pictures (the hit indicator's glows) are the least: last in, so they take only a place
+    // nothing before them wanted, and one with no place left is simply not shown, not counted as left out.
+    for(uint32_t i=count-std::min(optionalTail,count);i<count;++i)if(placeOf[i]<0)--left;
     std::array<const XrCompositionLayerBaseHeader*,32> placed{};
     std::array<SlotCopy,PlaceCount> copies{};size_t copyCount=0;
     for(uint32_t i=0;i<count;++i) {
@@ -2716,6 +2778,14 @@ std::vector<uint8_t> PaintGameplay() {
     for(int i=0;i<1024*1024;++i) {
         rgba[4*i]=b[4*i+2];rgba[4*i+1]=b[4*i+1];rgba[4*i+2]=b[4*i];
         rgba[4*i+3]=(b[4*i]||b[4*i+1]||b[4*i+2])?255:0;
+    }
+    {   // The hit indicator's glows (hit_indicator.h), premultiplied, over the unused corner's dark fill.
+        using namespace panelatlas;
+        for(int y=0;y<HitGlow(hitdir::Steps-1).y+hitdir::CellHeight+Gap;++y)std::memset(&rgba[size_t(y)*1024*4],0,size_t(3*(hitdir::CellWidth+Gap))*4);
+        for(int step=0;step<hitdir::Steps;++step) {
+            const auto cell=hitdir::PaintCell(step);const auto r=HitGlow(step);
+            for(int y=0;y<r.h;++y)std::memcpy(&rgba[(size_t(r.y+y)*1024+r.x)*4],&cell[size_t(y)*r.w*4],size_t(r.w)*4);
+        }
     }
     SelectObject(dc,oldFont);DeleteObject(font);SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);
     return rgba;
@@ -2975,6 +3045,7 @@ bool Initialize(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
         if(&e==&eyes[0])FrameGenCheckPanelImages(e.chain,e.images);
         if(!Hr(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&e.allocator)),"create eye copy allocator")||
            !Hr(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,e.allocator.Get(),nullptr,IID_PPV_ARGS(&e.commands)),"create eye copy list")||
+           !Named(e.commands.Get(),&e==&eyes[0]?L"d2rvr eye 0 copy and turn warp list":L"d2rvr eye 1 copy and turn warp list")||
            !Hr(e.commands->Close(),"close initial eye copy list"))return false;
     }
     if(!Hr(device->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&fence)),"create fence")) return false;
@@ -3081,7 +3152,17 @@ bool FocusGameForUi() {
 }
 // Where the native menus are: the journal's book, the leather in the left hand, or the room workspace.
 bool SurfacePlaced(){return journalMode?journalPlacement.Placed():leatherMode?leatherHolder.Placed():workspacePlaced;}
+// An NPC's conversation brought in front of the NPC (npc_menu_clearance.h); not the opaque trade or
+// gamble windows opened from it, which stand at the menu distance.
+bool NpcMenuPulled(){return npcMenuPull<1&&spatialMode&&!journalMode&&!leatherMode&&!opaqueMenuMode&&!campfirePointer.load();}
+panels::Size PlacedSurfaceSize();
 panels::Size UiSurfaceSize() {
+    auto size=PlacedSurfaceSize();
+    if(NpcMenuPulled()){size.width*=npcMenuPull;size.height*=npcMenuPull;}
+    return size;
+}
+// The surface's size where it was placed, before an NPC's menu is brought nearer.
+panels::Size PlacedSurfaceSize() {
     // The handheld journal keeps its book size; native workspaces fit in both axes.
     if(journalMode)return {uiSize,uiSize*(uiCrop[2]>0?float(uiCrop[3])/uiCrop[2]:1.3f)};
     // On the leather: its 16:9 menu band (the canvas is cropped to that band, CopyUi).
@@ -3089,13 +3170,13 @@ panels::Size UiSurfaceSize() {
     // The campfire's menu board: the menu's lower strip only (hud's workspace band), its own width.
     if(campfirePointer.load()&&uiCrop[2]>0&&uiCrop[3]>0){const float w=campfireMenuWidth.load();return {w,w*float(uiCrop[3])/float(uiCrop[2])};}
     // The stash window is scaled on its own (SetStashScale); other native menus fit Width.
-    const float maxWidth=panels::Width*(gamestate::StashButtonsShown()?stashScale.load():1.f);
+    const float maxWidth=panels::Width*(!deathMenuMode&&gamestate::StashButtonsShown()?stashScale.load():1.f);
     return panels::Fit(uiCrop[2]>0?unsigned(uiCrop[2]):0,uiCrop[3]>0?unsigned(uiCrop[3]):0,maxWidth);
 }
 XrPosef UiSurfacePose() {
     auto pose=uiPose;
     if(upperBandMenuMode&&!journalMode&&!leatherMode) {
-        const auto p=V(pose.position)+math::Rotate(Q(pose.orientation),{0,panels::UpperBandOffset(UiSurfaceSize()),0});
+        const auto p=V(pose.position)+math::Rotate(Q(pose.orientation),{0,panels::UpperBandOffset(PlacedSurfaceSize()),0});
         pose.position={p.x,p.y,p.z};
     } else if(gamestate::StashButtonsShown()&&!journalMode&&!leatherMode) {
         // The stash is the same tall inventory canvas the tabbed menu is: its window
@@ -3104,11 +3185,12 @@ XrPosef UiSurfacePose() {
         // SetStashScale, so the centring follows the window's own size. stash_drop
         // ([interaction], metres) nudges it further down on top of that; stash_distance
         // pushes the whole window further away (local -z is away from the eyes).
-        const float drop=-panels::UpperBandOffset(UiSurfaceSize())+stashDrop.load();
+        const float drop=-panels::UpperBandOffset(PlacedSurfaceSize())+stashDrop.load();
         const float back=stashDistance.load();
         const auto p=V(pose.position)+math::Rotate(Q(pose.orientation),{0,-drop,-back});
         pose.position={p.x,p.y,p.z};
     }
+    if(NpcMenuPulled()){const auto p=npcmenu::Nearer(npcMenuEyes,V(pose.position),npcMenuPull);pose.position={p.x,p.y,p.z};}
     return pose;
 }
 // The VR keyboard's layout and board this frame, as MenuPointer aims at it and the layer draws it,
@@ -4819,6 +4901,7 @@ void SettingsPress(const settings::Hit& hit,uint64_t ms,const char* how=nullptr)
         MotionPattern(category,haptics::Preview(category,hit.delta-1,settingsModel.Get()[settings::HapticShortMelee]>.5f),&levels);
         return;
     }
+    if(settingsModel.voice.help&&hit.kind==settings::Kind::Close){settingsModel.voice.help=false;++settingsModel.revision;return;}
     if(settingsModel.voice.picker&&hit.kind==settings::Kind::Close){settingsModel.voice.picker=false;++settingsModel.revision;return;}
     if(hit.kind==settings::Kind::Close&&settingsModel.voice.dirty){settingsModel.view=settings::View::Voice;settingsModel.voice.status="Unsaved voice changes. Save or Discard before closing.";++settingsModel.revision;return;}
     const int popoverBefore=settingsModel.popoverKey;
@@ -4923,7 +5006,15 @@ void SettingsPointer(bool grip) {
     // Each picture is shown when done, even if the pointer moved on meanwhile:
     // the painted state names what it shows, and the next request catches up.
     // The readout pages repaint with each second's numbers; the others never for them.
-    const bool readoutView=settings::layout::HasReadout(settingsModel.view);
+    const bool readoutView=settings::layout::HasReadout(settingsModel.view,settingsModel.Get());
+    // Diagnostics: the logs' state, and the advanced stats when ticked; read once a second while the page shows, never otherwise.
+    const bool statsView=settings::layout::ShowsStats(settingsModel.view,settingsModel.Get());
+    static std::vector<std::string> diagnosticsLines;static ULONGLONG diagnosticsAt=0;static uint64_t diagnosticsSerial=0;
+    if(statsView&&(!diagnosticsSerial||now-diagnosticsAt>=1000)){
+        const auto& ticks=settingsModel.Get();
+        diagnosticsLines=DiagnosticsLines(ticks[settings::GpuCrashReport]>=.5f,ticks[settings::LogSlowFrames]>=.5f,ticks[settings::AdvancedStats]>=.5f);
+        diagnosticsAt=now;++diagnosticsSerial;
+    }
     const bool fresh=performance.valid&&now-performanceAt<=2000;
     SettingsPicture wanted;
     wanted.revision=settingsModel.revision;wanted.hover=settingsHover;wanted.pressed=settingsPressed;
@@ -4937,12 +5028,14 @@ void SettingsPointer(bool grip) {
     wanted.performance=readoutView&&fresh?performanceSerial:0;
     wanted.gameVideo=readoutView?game:settings::GameVideo{};
     wanted.frameGen=readoutView?FrameGenNow(now):framegen::Readout{};   // what OFXR Bridge is doing, under the frame times
+    wanted.diagnostics=statsView?diagnosticsSerial:0;
     if(!(wanted==settingsPainted)&&now>=settingsPaintAt&&!settingsPaintRequest&&settingsPaintGuard.CanRequest()){
         char resolutionStatus[160];resolution::Describe(resolutionStatus,sizeof resolutionStatus,{width,height});
         SettingsPaintJob job;job.model=settingsModel;
         auto& in=job.input;
         in.hover=settingsHover;in.pressed=settingsPressed;in.card=wanted.card;in.cardArmed=wanted.cardArmed;in.nowMs=ms;
         in.monoAudio=monoAudio;in.game=game;in.performance=fresh?performance:settings::PerformanceReadout{};in.frameGen=wanted.frameGen;
+        if(statsView)in.diagnostics=diagnosticsLines;
         in.runtimeStatus=readoutView?resolutionStatus:descriptions[status];in.detected=detectedControllers;
         settingsPaintRequest=settingsPainter.Submit(std::move(job));
         settingsRequested=wanted;settingsPaintAt=now+100;
@@ -6157,6 +6250,8 @@ void Input() {
     // (below, off by default). The push is owned either way, so it never snap-turns.
     interactionInput.reservedLeft=(controls.buttons&OwnStickClick(1))!=0;interactionInput.trigger=handOutput.wheel==0?controls.lt/255.f:controls.rt/255.f;interactionInput.hover=motionInput.hover;
     const auto hudSettings=vrsettings::Read();
+    deathCameraOn.store(hudSettings.values[settings::DeathCamera]>.5f);
+    deathDrain.store(hudSettings.values[settings::DeathDrain]*.01f);deathSpotlight.store(hudSettings.values[settings::DeathSpotlight]*.01f);
     interactionInput.clickToDrink=hudSettings.values[settings::ClickToDrink]>.5f;
     // Drinking owns the raw pull even if a previously armed mercenary chord
     // withheld it from the game's controls before this frame's bottle update.
@@ -8380,6 +8475,24 @@ void Input() {
     p.reserved[1]=inputEpoch;
     ++p.counter;++a.counter;
 }
+// The NPC's menu, once its surface is placed (the eyes and look it was placed from): when the NPC
+// stands nearer than it, it is brought in front of the NPC's body (npc_menu_clearance.h). Without
+// the NPC or a fresh view it stays as placed, as before.
+void PlaceNpcMenu() {
+    npcMenuPull=1;
+    npcmenu::Npc target;
+    {std::lock_guard lock(npcTargetMutex);target=npcTarget;}
+    const auto now=GetTickCount64();
+    const auto eyes=npcMenuEyes;
+    const bool spaceFresh=stageWorld.valid&&now>=stageWorld.at&&now-stageWorld.at<=1000;
+    math::Vec npc{};
+    if(!npcmenu::Fresh(target,gamestate::LocalPlayer(),now)||!spaceFresh||
+       !npcmenu::Room(target,stageWorld.origin,stageWorld.hero,stageWorld.base,stageWorld.upm,stageWorld.eyeHeight,npc))return;
+    const auto look=npcMenuLook;
+    const auto ahead=math::Rotate(math::Yaw(math::Heading(look)),{0,0,-1});
+    const float distance=math::Dot(V(uiPose.position)-eyes,ahead);
+    npcMenuPull=npcmenu::Pull(eyes,look,distance,PlacedSurfaceSize().width,npc);
+}
 void PlaceMainMenu() {
     if(!panels::CanAnchor(menuPlaced,render&&valid,state==XR_SESSION_STATE_FOCUSED,motionHeadTracked))return;
     if(cinemaMode) {   // straight ahead at eye height, upright, never moved by a grab's offset
@@ -8515,13 +8628,24 @@ bool Begin(bool pair=false) {
     // A cinematic: the world is not drawn (cinema_screen.h) - its frame on the cinema screen, never the spatial menus.
     const bool cinema=gamestate::CinemaPlaying();
     const bool spatial=!cinema&&SpatialMenu();
-    const bool book=spatial&&gamestate::JournalOnly();
+    const bool death=spatial&&gamestate::DeathMenuOpen();
+    const bool book=spatial&&!death&&gamestate::JournalOnly();
     const bool npc=spatial&&gamestate::NpcChoicesOnly();
     // The tabbed menu (any page) and a cube opened from it: on the leather in the left hand.
-    const bool sheet=spatial&&!book&&leatherOn.load()&&gamestate::LeatherMenuOpen();
-    const bool surfaceChanged=spatial!=spatialMode||book!=journalMode||sheet!=leatherMode;
+    const bool sheet=spatial&&!death&&!book&&leatherOn.load()&&gamestate::LeatherMenuOpen();
+    const bool surfaceChanged=spatial!=spatialMode||book!=journalMode||sheet!=leatherMode||death!=deathMenuMode;
+    static panels::Offset beforeDeathOffset{};
+    if(death!=deathMenuMode) {
+        deathView.Reset();deathViewFrame=0;deathcamera::followingAt.store(0);
+        deathCorpseOk=false;deathLookStart=GetTickCount64();
+        // A death never inherits a grabbed inventory position or tilt. Return
+        // the ordinary menus to their previous offset after dismissal.
+        if(death){beforeDeathOffset=menuOffset;menuOffset={};}
+        else menuOffset=beforeDeathOffset;
+    }
+    deathMenuMode=death;
     if(surfaceChanged) {
-        workspacePlaced=false;uiMissingFrames=0;std::fill_n(uiCrop,4,0);
+        workspacePlaced=false;uiMissingFrames=0;std::fill_n(uiCrop,4,0);npcMenuPull=1;
         if(book)journalPlacement.Open();
         if(sheet)leatherHolder.Open();
         if(sheet) {
@@ -8538,12 +8662,12 @@ bool Begin(bool pair=false) {
     // Rearm pointer input when story/choices change, keeping the same anchored
     // canvas. A trigger that dismisses speech must not also choose an option.
     if(surfaceChanged||npc!=npcChoicesMode){ReleasePanelInput();panelMouse.Suspend();}
-    const bool opaque=spatial&&gamestate::OpaqueMenuOpen()&&!sheet;
+    const bool opaque=spatial&&!death&&gamestate::OpaqueMenuOpen()&&!sheet;
     if(opaque!=opaqueMenuMode)Say(opaque?"Frame panels: shared black menu background":"Frame panels: spatial background restored");
     leatherMode=sheet;leatherShown=sheet&&leatherWorld.load();
     // The game's stencil hole behind its menu, filled - on the leather, and at the campfire: its
     // menu's boxes cut dark holes into the scene there (where the board's strip is drawn by the game).
-    uiworld::ShowWorldBehindMenu(leatherShown.load()||campfirePointer.load()||StashMenuWorld());
+    uiworld::ShowWorldBehindMenu(death||leatherShown.load()||campfirePointer.load()||StashMenuWorld());
     spatialMode=spatial;journalMode=book;npcChoicesMode=npc;opaqueMenuMode=opaque;upperBandMenuMode=spatial&&gamestate::UpperBandMenuOpen();uiEye.copied=false;
     mapEye.copied=false;hud::MapFrame();hud::ChatFrame(chatSourceRequested||chatShown||wristchatnative::Ready(),chatModel.editing&&wristchatnative::Typing(),chatShown,chatModel.session);
     // The campfire draws no pair (no BeginEye): this frame begins at the present, after the menu
@@ -8595,7 +8719,7 @@ bool Begin(bool pair=false) {
         }
         const int distancePreset=int(vrsettings::Read().values[settings::MenuDistance]);
         static int previousDistance=-1;
-        if(distancePreset!=previousDistance){workspacePlaced=menuPlaced=false;previousDistance=distancePreset;menuOffset={};}
+        if(distancePreset!=previousDistance){workspacePlaced=menuPlaced=false;previousDistance=distancePreset;menuOffset={};npcMenuPull=1;}
         if(spatialMode&&!journalMode&&!leatherMode&&panels::CanAnchor(workspacePlaced,render,state==XR_SESSION_STATE_FOCUSED,motionHeadTracked)) {
             uiBase=panels::AtEyeLevel(V(head.position),Q(head.orientation),panels::MenuDistance(distancePreset));
             if(campfirePointer.load()) {   // the campfire: low before you, between you and the heroes, tilted up to the eyes
@@ -8610,6 +8734,11 @@ bool Begin(bool pair=false) {
             }
             uiPose=Placed(uiBase,menuOffset);
             uiSize=panels::Width;workspacePlaced=true;
+            npcMenuEyes=V(head.position);npcMenuLook=Q(head.orientation);npcMenuPull=1;npcMenuChecked=false;
+        }
+        // The NPC's Talk / Trade menu on that surface (as it opens, or once speech gives way to it).
+        if(spatialMode&&workspacePlaced&&!npcMenuChecked&&npcChoicesMode&&!journalMode&&!leatherMode&&!campfirePointer.load()) {
+            npcMenuChecked=true;PlaceNpcMenu();
         }
         if(panelMode)PlaceMainMenu();
     }
@@ -8782,6 +8911,10 @@ bool TurnTarget(ID3D12Resource* image) {
 // world. Hands and weapons sit within the first; the ground at the feet,
 // even looking straight down, past the second.
 constexpr float CarriedNear=1.0f,CarriedFar=1.6f;
+bool DeathPlateWanted();
+bool LayDeathPlate(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state);
+bool DeathLookWanted();
+bool LayDeathLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state);
 bool TurnEye(int i) {
     auto& e=eyes[i];
     // All of a swapchain's images are alike: checked before one is acquired,
@@ -8844,7 +8977,9 @@ bool TurnEye(int i) {
     // is turned into turnTarget, its interface laid over it there as the game
     // blends it (UNORM), and then it goes to its swapchain image.
     ID3D12Resource* image=e.images[e.index].texture;
-    const bool layered=layerKept[i]&&TurnTarget(image);
+    const bool plate=DeathPlateWanted();   // the killer's plate goes over the turned eye too
+    const bool look=DeathLookWanted();     // and the death screen's look under it
+    const bool layered=(layerKept[i]||plate||look)&&TurnTarget(image);
     turnWarp.Sharpen(turnsSharp.load());turnWarp.Fill(turnsFill.load());turnWarp.Rims(turnsRims.load());
     const bool turned=turnWarp.Render(device.Get(),e.commands.Get(),turnImages[i].Get(),layered?turnTarget.Get():image,h,i,moving,fromDrawn);
     if(turnCapture.left>0){auto& c=turnCapture;c.noted=true;c.fromDrawn=fromDrawn;c.moved=moving;c.other=other;c.own=depth;c.turn=h;}
@@ -8854,7 +8989,9 @@ bool TurnEye(int i) {
         // Its own interface as its pass drew it, turned as its picture was:
         // each label where this eye last saw it, at its own depth, never moved
         // with the scene behind it or cut along a monster's edge.
-        LayInterface(e.commands.Get(),turnLayers[i].Get(),turnTarget.Get(),h,i*2,D3D12_RESOURCE_STATE_RENDER_TARGET);
+        if(look)LayDeathLook(e.commands.Get(),turnTarget.Get(),i,D3D12_RESOURCE_STATE_RENDER_TARGET);
+        if(layerKept[i])LayInterface(e.commands.Get(),turnLayers[i].Get(),turnTarget.Get(),h,i*2,D3D12_RESOURCE_STATE_RENDER_TARGET);
+        if(plate)LayDeathPlate(e.commands.Get(),turnTarget.Get(),i,D3D12_RESOURCE_STATE_RENDER_TARGET);
         D3D12_RESOURCE_BARRIER c[2]{};
         for(auto& x:c){x.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;x.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;}
         c[0].Transition.pResource=turnTarget.Get();c[0].Transition.StateBefore=D3D12_RESOURCE_STATE_RENDER_TARGET;c[0].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE;
@@ -8990,7 +9127,7 @@ void CaptureTurn(int turned) {
     }
     if(!c.list&&(!Hr(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&c.allocator)),"create turn capture allocator")||
                  !Hr(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,c.allocator.Get(),nullptr,IID_PPV_ARGS(&c.list)),"create turn capture list")||
-                 !Hr(c.list->Close(),"close new turn capture list"))){c.list.Reset();skip("no command list");return;}
+                 !Named(c.list.Get(),L"d2rvr turn capture list")||!Hr(c.list->Close(),"close new turn capture list"))){c.list.Reset();skip("no command list");return;}
     if(!Hr(c.allocator->Reset(),"reset turn capture allocator")||!Hr(c.list->Reset(c.allocator.Get(),nullptr),"reset turn capture list")){skip("no command list");return;}
     std::vector<D3D12_RESOURCE_BARRIER> b(n);
     for(size_t k=0;k<n;++k){b[k].Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;b[k].Transition={sources[k].resource,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,sources[k].state,D3D12_RESOURCE_STATE_COPY_SOURCE};}
@@ -9053,6 +9190,183 @@ void CaptureTurn(int turned) {
     ++turnCaptureWriting;
     try{std::thread(WriteTurnCapture,std::move(job)).detach();}catch(...){--turnCaptureWriting;skip("no thread to write it");}
 }
+// Where DeathView puts an eye (eye<0: the head) this frame: the camera's
+// point, headset orientation and the physical eye separation live on top of
+// it. Room walking cannot push the observer through a roof. False before
+// DeathView ran in this death.
+bool DeathEye(int eye,math::Vec& at,math::Quat& turn) {
+    if(deathMenuMode&&!deathCameraOn.load()&&eye>=0&&viewWorld[eye&1].ok) {   // no death camera: the eye where View drew it
+        at=viewWorld[eye&1].at;turn=viewWorld[eye&1].turn;
+        return true;
+    }
+    if(!deathMenuMode||!deathView.active||deathViewUpm<=0)return false;
+    const auto& pose=eye<0?head:views[eye&1].pose;
+    at=deathView.Eye()+math::Rotate(deathViewBase,V(pose.position)-V(head.position))*deathViewUpm;
+    at.y=std::min(at.y,deathViewCeiling);
+    turn=math::Multiply(deathViewBase,Q(pose.orientation));
+    return true;
+}
+// The death camera's killer plate (d2rcam::SetDeathPlateUnit). The left eye's
+// UI pass draws it parked under the death menu's 16:9 band, which the menu
+// panel never shows. The box round that point goes over each eye's picture
+// with the parked point at the killer's head as that eye sees it: at the
+// monster's own depth in both eyes, the plate's own size as in play, and still
+// while the menu panel and the head move. The head point is smoothed a little
+// (DeathPlateFollow), so a step's bob does not shake the plate.
+constexpr int PlateBoxW=1024,PlateBoxH=480,PlateAbove=260;   // UI pixels round the parked point: room for the plate and its immunity lines whichever way the game hangs them
+ComPtr<ID3D12Resource> deathPlate;
+TurnWarp plateWarp;   // its own descriptors: never one an eye's interface or the turned eye uses this frame
+bool plateWarpTried=false;
+struct DeathPlateFollow {math::Vec at{};ULONGLONG time=0;unsigned frame=~0u;bool ok=false;} plateFollow;
+// The plate's and the look's own TurnWarp, built at the first death.
+bool PlateWarpReady() {
+    if(!plateWarpTried) {
+        plateWarpTried=true;
+        if(!plateWarp.Initialize(device.Get(),turnFormat,nullptr)||!plateWarp.InterfaceReady())
+            Say("Frame death camera: the killer's plate cannot be laid over the eyes (no interface pipeline); it is left off the menu");
+        if(plateWarp.Ready()&&!plateWarp.LookReady())Say("Frame death camera: no death screen look (its shader did not build); the death screen stays as the game draws it");
+    }
+    return plateWarp.Ready();
+}
+// A world point in this eye's picture as DeathEye places it: uv (down from
+// the top) and its distance along the view. False behind the eye.
+bool DeathEyeUv(int eye,math::Vec world,float& u,float& v,float& depth) {
+    math::Vec at{};math::Quat turn{0,0,0,1};
+    if(!DeathEye(eye,at,turn))return false;
+    const auto d=math::Rotate(math::Conjugate(turn),world-at);
+    const auto& f=views[eye&1].fov;
+    const float l=std::tan(f.angleLeft),r=std::tan(f.angleRight),down=std::tan(f.angleDown),up=std::tan(f.angleUp);
+    if(!(r>l&&up>down)||d.z>-1e-3f)return false;
+    depth=-d.z;u=(d.x/depth-l)/(r-l);v=(up-d.y/depth)/(up-down);
+    return true;
+}
+std::array<ComPtr<ID3D12Resource>,2> deathLookCopy;   // each eye's picture, read while the look is drawn over it
+bool DeathLookWanted() {return deathMenuMode&&deathCorpseOk&&deathCorpseUpm>0;}
+// target in `state` (and left so): an eye's picture, UNORM-compatible. The
+// world drained and darkened round the killer's pool.
+bool LayDeathLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state) {
+    if(!DeathLookWanted()||!PlateWarpReady()||!plateWarp.LookReady())return false;
+    const auto now=GetTickCount64();
+    const float seconds=float(now>=deathLookStart?now-deathLookStart:0)*.001f,ramp=deathlook::Ramp(seconds),upm=deathCorpseUpm;
+    std::array<float,TurnWarp::LookConstants> k{};
+    k[0]=std::clamp(deathDrain.load(),0.f,1.f)*ramp;k[1]=std::clamp(deathSpotlight.load(),0.f,1.f)*ramp;k[3]=deathlook::Darken;k[7]=deathlook::Lift;
+    const auto& f=views[eye&1].fov;
+    k[8]=std::tan(f.angleRight)-std::tan(f.angleLeft);k[9]=std::tan(f.angleUp)-std::tan(f.angleDown);
+    if(!(k[8]>0&&k[9]>0))return false;
+    float u=0,v=0,depth=0;
+    const auto killer=deathcamera::Latest(now);
+    if(deathcam::Fresh(killer,gamestate::LocalPlayer(),now)&&
+       DeathEyeUv(eye,killer.position+math::Vec{0,deathlook::PoolUpM*upm,0},u,v,depth)){k[2]=1;k[4]=u;k[5]=v;k[6]=deathlook::PoolM*upm/depth;}
+    if(!(k[0]>0||k[1]*k[2]>0))return false;
+    const auto desc=target->GetDesc();
+    auto& copy=deathLookCopy[eye&1];
+    if(copy) {
+        const auto c=copy->GetDesc();
+        if(c.Width!=desc.Width||c.Height!=desc.Height||c.Format!=desc.Format){if(!WaitGpu())return false;copy.Reset();}
+    }
+    if(!copy) {
+        D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;
+        auto d=desc;d.Alignment=0;d.Flags=D3D12_RESOURCE_FLAG_NONE;d.MipLevels=1;d.DepthOrArraySize=1;
+        if(!Hr(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&d,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,nullptr,IID_PPV_ARGS(&copy)),"create death screen look copy"))return false;
+    }
+    D3D12_RESOURCE_BARRIER b[2]{};
+    for(auto& x:b){x.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;x.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;}
+    b[0].Transition.pResource=copy.Get();b[0].Transition.StateBefore=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_DEST;
+    b[1].Transition.pResource=target;b[1].Transition.StateBefore=state;b[1].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE;
+    const UINT toCopy=state==D3D12_RESOURCE_STATE_COPY_SOURCE?1:2;
+    list->ResourceBarrier(toCopy,b);
+    list->CopyResource(copy.Get(),target);
+    b[0].Transition.StateBefore=D3D12_RESOURCE_STATE_COPY_DEST;b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    b[1].Transition.StateBefore=D3D12_RESOURCE_STATE_COPY_SOURCE;b[1].Transition.StateAfter=D3D12_RESOURCE_STATE_RENDER_TARGET;
+    list->ResourceBarrier(2,b);
+    const bool drawn=plateWarp.Look(device.Get(),list,copy.Get(),target,k,(eye&1)*2+int(frameSerial&1));
+    if(state!=D3D12_RESOURCE_STATE_RENDER_TARGET) {
+        b[1].Transition.StateBefore=D3D12_RESOURCE_STATE_RENDER_TARGET;b[1].Transition.StateAfter=state;
+        list->ResourceBarrier(1,&b[1]);
+    }
+    static bool told=false;
+    if(drawn&&!told){told=true;Say("Frame death camera: the death screen's look drawn over each eye (first frame)");}
+    return drawn;
+}
+bool DeathPlateWanted() {
+    d2rcam::DeathPlate p;
+    return deathMenuMode&&d2rcam::LatestDeathPlate(p)&&GetTickCount64()-p.at<=d2rcam::DeathPlateFreshMs;
+}
+// target in `state` (and left so): an eye's picture, UNORM-compatible, as LayInterface takes it.
+bool LayDeathPlate(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state) {
+    d2rcam::DeathPlate p;const auto now=GetTickCount64();
+    if(!deathMenuMode||!d2rcam::LatestDeathPlate(p)||now-p.at>d2rcam::DeathPlateFreshMs||!(p.canvas[0]>0&&p.canvas[1]>0)){plateFollow.ok=false;return false;}
+    if(!RenderTargetCompatible(target->GetDesc().Format,UnormView(turnFormat)))return false;
+    if(!PlateWarpReady()||!plateWarp.InterfaceReady())return false;
+    uint32_t w=0,h=0;int32_t crop[4]{};
+    auto* ui=reinterpret_cast<ID3D12Resource*>(hud::UiTexture(w,h,crop));
+    if(!ui||w<64||h<64)return false;
+    // Once a headset frame: the head point, eased (a step or a death throe's bob
+    // stays out of the plate; a jump of more than a few metres is taken at once).
+    const math::Vec anchor{p.world[0],p.world[1],p.world[2]};
+    if(plateFollow.frame!=frameSerial) {
+        const float dt=plateFollow.ok?float(std::min<ULONGLONG>(now-plateFollow.time,100))*.001f:0.f;
+        const auto gap=anchor-plateFollow.at;
+        if(!plateFollow.ok||math::Dot(gap,gap)>40.f*40.f)plateFollow.at=anchor;
+        else {
+            const float across=1-std::exp(-24*dt),up=1-std::exp(-10*dt);
+            plateFollow.at=plateFollow.at+math::Vec{gap.x*across,gap.y*up,gap.z*across};
+        }
+        plateFollow.time=now;plateFollow.frame=frameSerial;plateFollow.ok=true;
+    }
+    math::Vec at{};math::Quat turn{0,0,0,1};
+    if(!DeathEye(eye,at,turn))return false;
+    // The head point in this eye's picture (uv, down from the top), as Projection draws it.
+    const auto d=math::Rotate(math::Conjugate(turn),plateFollow.at-at);
+    if(d.z>-1e-3f)return false;   // behind this eye
+    const auto& f=views[eye&1].fov;
+    const float l=std::tan(f.angleLeft),r=std::tan(f.angleRight),down=std::tan(f.angleDown),up=std::tan(f.angleUp);
+    if(!(r>l&&up>down))return false;
+    const float eu=(d.x/-d.z-l)/(r-l),ev=(up-d.y/-d.z)/(up-down);
+    if(eu<-.5f||eu>1.5f||ev<-.5f||ev>1.5f)return false;   // the plate could not reach the picture
+    // The parked point in the UI image, and the box round it: under the band the
+    // menu panel shows (crop), so none of the menu comes along.
+    const float px=p.park[0]*float(w)/p.canvas[0],py=p.park[1]*float(h)/p.canvas[1];
+    const int bw=std::min<int>(PlateBoxW,int(w)),bh=std::min<int>(PlateBoxH,int(h));
+    const int bandBottom=crop[3]>0?std::clamp(int(crop[1]+crop[3]),0,int(h)):0;
+    const int bx=std::clamp(int(px)-bw/2,0,int(w)-bw),by=std::clamp(std::max(int(py)-PlateAbove,bandBottom),0,int(h)-bh);
+    if(deathPlate) {
+        const auto k=deathPlate->GetDesc();
+        if(k.Width!=UINT64(bw)||k.Height!=UINT(bh)||k.Format!=ui->GetDesc().Format){if(!WaitGpu())return false;deathPlate.Reset();}
+    }
+    if(!deathPlate) {
+        D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;
+        auto desc=ui->GetDesc();desc.Alignment=0;desc.Width=UINT64(bw);desc.Height=UINT(bh);desc.Flags=D3D12_RESOURCE_FLAG_NONE;desc.MipLevels=1;desc.DepthOrArraySize=1;
+        if(!Hr(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,nullptr,IID_PPV_ARGS(&deathPlate)),"create death camera plate"))return false;
+    }
+    constexpr auto readable=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE|D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    D3D12_RESOURCE_BARRIER b[2]{};
+    for(auto& x:b){x.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;x.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;}
+    b[0].Transition.pResource=ui;b[0].Transition.StateBefore=readable;b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE;
+    b[1].Transition.pResource=deathPlate.Get();b[1].Transition.StateBefore=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;b[1].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_DEST;
+    list->ResourceBarrier(2,b);
+    D3D12_TEXTURE_COPY_LOCATION to{},from{};
+    to.pResource=deathPlate.Get();to.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;to.SubresourceIndex=0;
+    from.pResource=ui;from.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;from.SubresourceIndex=0;
+    const D3D12_BOX box{UINT(bx),UINT(by),0,UINT(bx+bw),UINT(by+bh),1};
+    list->CopyTextureRegion(&to,0,0,0,&from,&box);
+    for(auto& x:b)std::swap(x.Transition.StateBefore,x.Transition.StateAfter);
+    list->ResourceBarrier(2,b);
+    // This picture's uv to the box's: the UI image lies over the picture uv for
+    // uv (as the game lays it in play), moved so the parked point is the head point.
+    const float fw=float(w),fh=float(h);
+    const std::array<float,9> homography{fw/bw,0,(px-eu*fw-bx)/bw, 0,fh/bh,(py-ev*fh-by)/bh, 0,0,1};
+    D3D12_RESOURCE_BARRIER t{};t.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    t.Transition={target,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,state,D3D12_RESOURCE_STATE_RENDER_TARGET};
+    const bool moved=state!=D3D12_RESOURCE_STATE_RENDER_TARGET;
+    if(moved)list->ResourceBarrier(1,&t);
+    const bool laid=plateWarp.Interface(device.Get(),list,deathPlate.Get(),target,homography,(eye&1)*2+int(frameSerial&1),true);   // the death dim round it lifted out: the plate alone
+    std::swap(t.Transition.StateBefore,t.Transition.StateAfter);
+    if(moved)list->ResourceBarrier(1,&t);
+    static bool told=false;
+    if(laid&&!told){told=true;Say("Frame death camera: the killer's plate laid over each eye at its head (first frame)");}
+    return laid;
+}
 bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     // The runtime orders images on our bound D3D12 queue. Our allocator has a
     // separate lifetime: never reset it until its own previous copy completed.
@@ -9082,6 +9396,8 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     turnDepths[eye].ok=((keepDepth&&turnKept[eye])||IceArmorDepthWanted())&&KeepDepth(e.commands.Get(),int(eye));
     // and where the game's effects were in it (TurnDepth::keepEffects)
     if(keepDepth&&turnDepths[eye].ok)KeepEffects(e.commands.Get(),int(eye));else turnWarp.ForgetEffects(int(eye));
+    // The death screen's look, on the world only: under the game's interface and the killer's plate.
+    if(deathMenuMode)LayDeathLook(e.commands.Get(),src,int(eye),D3D12_RESOURCE_STATE_COPY_SOURCE);
     // By turns the game's interface was taken out of its picture: laid back as
     // the game lays it, before the headset and the window get the picture.
     uint32_t layerWidth=0,layerHeight=0;
@@ -9091,6 +9407,7 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
         layersFailed=true;layerKept={};
         Say("Frame OpenXR: by turns - the game's interface could not be laid back; from the next frame it stays in the picture");
     }
+    if(deathMenuMode)LayDeathPlate(e.commands.Get(),src,int(eye),D3D12_RESOURCE_STATE_COPY_SOURCE);
     e.commands->CopyResource(dest,src);
     const bool pairLeft=!turnFrame&&mirrorSupported&&eyes[0].acquired&&eyes[0].copied;
     if(eye==1&&mirrorMono&&(pairLeft||(turnFrame&&turnKept[0]))) {
@@ -9197,6 +9514,7 @@ bool CopyMap(reshade::api::command_queue* rq) {
         if(const XrResult got=list(e.chain,n,&n,reinterpret_cast<XrSwapchainImageBaseHeader*>(e.images.data()));XR_FAILED(got))return failed("listing its images",long(got));
         if(const HRESULT hr=device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&e.allocator));FAILED(hr))return failed("its command allocator",long(hr));
         if(const HRESULT hr=device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,e.allocator.Get(),nullptr,IID_PPV_ARGS(&e.commands));FAILED(hr))return failed("its command list",long(hr));
+        Named(e.commands.Get(),L"d2rvr map copy list");
         if(const HRESULT hr=e.commands->Close();FAILED(hr))return failed("closing its command list",long(hr));
         Say(mapFailures?"Frame menu map: 512x512 GPU surface ready after a failed try; native explored map shared by both eyes":
                         "Frame menu map: 512x512 GPU surface ready; native explored map shared by both eyes");
@@ -9248,7 +9566,7 @@ bool CopyMap(reshade::api::command_queue* rq) {
                        own?mapCopyTop:0,back,frame,floatmap::Grounded()?mapGroundTop:0,groundBearing,fullMap?fullmap::Span(w,h,false,topDown,mapZoom.Zoom(),drawnZoom):0.f)) {
         e.commands->Close();return false;
     }
-    if(FAILED(e.commands->Close()))return false;
+    if(!Closed(e.commands.Get(),"close map copy list"))return false;
     ID3D12CommandList* lists[]={e.commands.Get()};queue->ExecuteCommandLists(1,lists);
     if(FAILED(queue->Signal(fence.Get(),++fenceValue)))return false;
     e.copyFence=fenceValue;e.copied=true;mapCopyOwn=own;return true;
@@ -9918,11 +10236,13 @@ bool CopyUi(reshade::api::command_queue* rq) {
     }
     completeNpcLogged=npcChoicesMode;
     // On the leather only the menu's 16:9 band: nothing beyond it leaves the sheet.
-    if(leatherMode) {
+    if(leatherMode||deathMenuMode) {
+        // The native death title, subtitle and Continue button all occupy the
+        // 16:9 layout (HD y=700/900/1100). Keep the entire layout together.
         const auto band=leather::Band(int(w),int(h));   // the tabbed menu's and the cube's band alike
         crop[0]=band.x;crop[1]=band.y;crop[2]=band.w;crop[3]=band.h;
         static int told[4]{};   // once per change: which part of the canvas is on the sheet
-        if(told[0]!=band.x||told[1]!=band.y||told[2]!=band.w||told[3]!=band.h) {
+        if(leatherMode&&(told[0]!=band.x||told[1]!=band.y||told[2]!=band.w||told[3]!=band.h)) {
             char line[160];std::snprintf(line,sizeof line,"Frame leather: menu band %d,%d %dx%d of the %ux%u canvas",
                 band.x,band.y,band.w,band.h,w,h);
             Say(line);told[0]=band.x;told[1]=band.y;told[2]=band.w;told[3]=band.h;
@@ -9948,7 +10268,8 @@ bool CopyUi(reshade::api::command_queue* rq) {
         uint32_t n=0;EnumeratePanelImages(e.chain,0,&n,nullptr);e.images.resize(n,{XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR});
         if(XR_FAILED(EnumeratePanelImages(e.chain,n,&n,reinterpret_cast<XrSwapchainImageBaseHeader*>(e.images.data()))))return false;
         if(FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&e.allocator)))||
-           FAILED(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,e.allocator.Get(),nullptr,IID_PPV_ARGS(&e.commands)))||FAILED(e.commands->Close()))return false;
+           FAILED(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,e.allocator.Get(),nullptr,IID_PPV_ARGS(&e.commands)))||
+           !Named(e.commands.Get(),L"d2rvr UI copy list")||FAILED(e.commands->Close()))return false;
         uiWidth=w;uiHeight=h;
         char message[160];std::snprintf(message,sizeof message,"Frame panels: native UI surface %ux%u ready; one shared image for both eyes",w,h);Say(message);
     }
@@ -10027,7 +10348,7 @@ bool CopyUi(reshade::api::command_queue* rq) {
         }
     }
     }   // not frozen
-    if(FAILED(e.commands->Close()))return false;
+    if(!Closed(e.commands.Get(),"close UI copy list"))return false;
     ID3D12CommandList* lists[]={e.commands.Get()};queue->ExecuteCommandLists(1,lists);
     if(FAILED(queue->Signal(fence.Get(),++fenceValue)))return false;
     if(stashReadRecorded>=0){auto& r=stashReads[size_t(stashReadRecorded)];r.fence=fenceValue;r.pending=true;stashReadRecorded=-1;}
@@ -10080,7 +10401,7 @@ void TakeUiShot(reshade::api::command_queue* rq) {
     list->CopyTextureRegion(&to,0,0,0,&from,&box);
     std::swap(b.Transition.StateBefore,b.Transition.StateAfter);
     list->ResourceBarrier(1,&b);
-    list->Close();
+    Closed(list.Get(),"close UI shot list");   // submitted either way, as before
     ID3D12CommandList* lists[]={list.Get()};queue->ExecuteCommandLists(1,lists);
     queue->Signal(fence.Get(),++fenceValue);
     if(!WaitGpu()){Say("Frame UI shot: the GPU did not finish");return;}
@@ -10303,7 +10624,7 @@ bool CollectionCoversStash(){
 }
 // The stash keeps the world behind it (stash_world) like the leather: the game's own
 // black backdrop behind management menus must then be lifted round the stash.
-bool StashMenuWorld(){return stashWorld.load()&&gamestate::StashButtonsShown();}
+bool StashMenuWorld(){return !gamestate::DeathMenuOpen()&&stashWorld.load()&&gamestate::StashButtonsShown();}
 void SetCampfireCaption(bool on,const float rect[4],float width,float distance,float rise){
     for(int i=0;i<4;++i)campfireCaptionRect[i].store(rect[i]);
     campfireCaptionWidth.store(width);campfireCaptionDistance.store(distance);campfireCaptionRise.store(rise);campfireCaption.store(on);
@@ -10315,8 +10636,20 @@ bool VrGameplay(uint64_t now) {const auto at=vrGameplayAt.load();return at&&now>
 void PublishSewerPrompt(const sewerprompt::Target& target) {
     std::lock_guard lock(sewerPromptMutex);sewerPrompt=target;
 }
+void PublishNpcTarget(const npcmenu::Npc& target) {
+    std::lock_guard lock(npcTargetMutex);npcTarget=target;
+}
 void ConfigureDeferredWait(bool on) {
     if(deferredWait.exchange(on)!=on)Say(on?"Frame OpenXR: GPU wait deferred until copy allocator reuse":"Frame OpenXR: conservative GPU wait before image release");
+}
+void ConfigureSlowFrameLog(bool on) {
+    if(slowFrameLog.load()==on)return;
+    // The file first, so the first slow frame already goes to it (LoadSettings: never the XR thread).
+    std::string note;const bool file=on&&slowframes::Open(note);
+    if(!note.empty())Say(note.c_str());
+    if(slowFrameLog.exchange(on)!=on)Say(on?(file?"Frame diagnostics: logging frames of 50 ms or more to d2r-slow-frames.log (Log slow frames)"
+                                                 :"Frame diagnostics: logging frames of 50 ms or more (Log slow frames)")
+                                           :"Frame diagnostics: slow frames no longer logged");
 }
 void ConfigureSymmetricProjection(bool on) {symmetricProjection.store(on);}
 void QueuePlayerNotice(const char* text){std::lock_guard lock(pendingNoticeMutex);pendingNotice=text?text:"";}
@@ -11133,7 +11466,7 @@ void EndPair() {
     // Blood is inserted before the wheel; both fit only the single D slot,
     // so submitting both made the open wheel disappear at low health.
     XrCompositionLayerQuad bloodQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    if(inWorld&&inWorld()&&gamestate::LocalPlayer()&&!campfirePointer.load()&&bloodImageReady&&bloodShown&&bloodOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
+    if(inWorld&&inWorld()&&gamestate::LocalPlayer()&&!campfirePointer.load()&&bloodImageReady&&!deathMenuMode&&bloodShown&&bloodOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
        !bodyCalibration.Active()&&headSpace&&count<contentLimit) {
         const auto extent=blood::VisorExtent(
             {views[0].fov.angleLeft,views[0].fov.angleRight,views[0].fov.angleDown,views[0].fov.angleUp},
@@ -11278,6 +11611,35 @@ void EndPair() {
         }
         count=kept;
     }
+    // Directional hit indicator (hit_indicator.h): a soft red glow on a ring round the view's centre toward each
+    // latest attacker, head-locked like the blood, while the stage-to-world frame is fresh. The way is turned
+    // into the head's heading every frame, so it follows a turn and goes once the attacker is in view ahead.
+    // Least of all the frame's pictures (owner, 2026-12-12: "if cant show it dont show it rather than pushing out
+    // something important"): added last, only into a layer still free, and on the steady places only into a
+    // place nothing else of the frame took (PlaceInSlots' optional tail: left out without a word).
+    // Never over a cinematic (the film on black and nothing else, above) or the death screen (like the blood).
+    std::array<XrCompositionLayerQuad,hitdir::Slots> hitQuads{};uint32_t hitShown=0;
+    {
+        const auto now=GetTickCount64();
+        std::array<hitdir::Hit,hitdir::Slots> live{};int n=0;
+        {std::lock_guard lock(hitMutex);n=hitBoard.Live(now,live);}
+        if(n&&vrsettings::Read().values[settings::HitIndicator]>.5f&&gameplayChain&&layer&&!(cinemaMode&&!spatialMode)&&!deathMenuMode&&!panelMode&&!blackMenu&&!settingsModel.open&&!bodyCalibration.Active()&&headSpace&&
+           stageWorld.valid&&now>=stageWorld.at&&now-stageWorld.at<=250) {
+            for(int i=0;i<n&&count<contentLimit;++i) {
+                float bearing=0;
+                if(!hitdir::Bearing(hitdir::RoomWay(live[size_t(i)].dx,live[size_t(i)].dy,stageWorld.base),Q(head.orientation),bearing)||!hitdir::Shown(bearing))continue;
+                const int step=hitdir::Step(hitdir::Strength(now-live[size_t(i)].at));
+                if(step<0)continue;
+                const auto place=hitdir::Place(bearing);
+                auto& q=hitQuads[size_t(i)];q={XR_TYPE_COMPOSITION_LAYER_QUAD};
+                q.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;   // premultiplied (PaintGameplay)
+                q.space=headSpace;q.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
+                q.pose=XrPose({place.position,place.orientation});q.size={hitdir::QuadWidth,hitdir::QuadHeight};
+                q.subImage.swapchain=gameplayChain;q.subImage.imageRect=Rect(panelatlas::HitGlow(step));
+                layers[count++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);++hitShown;
+            }
+        }
+    }
     XrCompositionLayerQuad winePadding{XR_TYPE_COMPOSITION_LAYER_QUAD};
     if(padQuads&&composition::PrependQuadPadding(layers.data(),count,capacity,winePadding,headSpace,pointerChain,{panelatlas::Pointer.x,panelatlas::Pointer.y+32})) {
         static bool reported=false;
@@ -11286,7 +11648,7 @@ void EndPair() {
     // Steady places (layer_slots.h): every place keeps one size, so SteamVR never remakes its copy of one
     // (each remake flashes across the view on SteamVR 2.19). Without the slot image, as before below.
     std::array<XrCompositionLayerQuad,layerslots::PlaceCount> slotQuads{};uint32_t standInCount=0;
-    const bool slotted=steadyPlaces.load()&&!padQuads&&headSpace&&count&&(slotChain||MakeSlots())&&PlaceInSlots(layers,count,capacity,slotQuads,standInCount);
+    const bool slotted=steadyPlaces.load()&&!padQuads&&headSpace&&count&&(slotChain||MakeSlots())&&PlaceInSlots(layers,count,capacity,slotQuads,standInCount,hitShown);
     // Else each layer at a place whose SteamVR copy has its size, stand-ins between.
     std::array<XrCompositionLayerQuad,composition::MaxPlaces> standIns{};
     if(!slotted&&!padQuads&&headSpace&&pointerChain&&count) {
@@ -11396,6 +11758,24 @@ void NoteFrame(double gameMs,double waitMs,double drawMs,double vrMs,double peri
     w.last=now;
     if(budgetMs>0){performanceBudget=budgetMs;w.budget+=budgetMs;++w.budgets;}
     w.wait+=waitMs;w.draw+=drawMs;w.vr+=vrMs;++w.frames;w.turns+=byTurns?1:0;
+    if(slowFrameLog.load(std::memory_order_relaxed)) {
+        // A frame's own time: the runtime's wait, the game's drawing and the mod's work (its GPU fence waits in it),
+        // or the time since the last frame ended when that is longer (the game's update, a stall between frames).
+        // Not after a gap of 250 ms or more (menus, loading: periodMs is 0 then).
+        static ULONGLONG nextAt=0;static int skipped=0;static double worst=0;
+        const double total=std::max(waitMs+drawMs+vrMs,periodMs);
+        if(total>=SlowFrameMs) {
+            if(now<nextAt){++skipped;worst=std::max(worst,total);}
+            else {
+                char line[400];int n=std::snprintf(line,sizeof line,
+                    "Frame slow: %.0f ms (runtime wait %.1f, game update %.1f, game draw %.1f, mod %.1f of which GPU fence wait %.1f; %s; headset frame %.1f)",
+                    total,waitMs,gameMs,drawMs,vrMs,lastTiming.waitGpuMs,byTurns?"one eye by turns":"both eyes",budgetMs);
+                if(skipped&&n>0&&n<int(sizeof line))std::snprintf(line+n,sizeof line-size_t(n),"; %d more since the last line, the longest %.0f ms",skipped,worst);
+                if(!slowframes::Write(line))Say(line);   // d2r-slow-frames.log; the frame log when it is not open
+                nextAt=now+1000;skipped=0;worst=0;
+            }
+        }
+    }
     if(periodMs>0){w.game+=gameMs;w.period+=periodMs;++w.periods;}
     if(now-w.since<1000)return;
     const double k=1.0/w.frames;
@@ -11767,6 +12147,9 @@ void ShieldGuardImpact(bool parry,float weight) {
     guardBlockEvents.fetch_add(1);
 }
 bool GuardBroken() {return guardBroken.load();}
+void HitFrom(uint32_t source,bool missile,float dx,float dy) {
+    std::lock_guard lock(hitMutex);hitBoard.Note(source,missile,dx,dy,GetTickCount64());   // false: on the player's spot, no way to show
+}
 void ShieldParryMiss() {parryMissAt=GetTickCount64();}
 void ShieldGuardState(bool eligible,bool raised) {guardStateAt=GetTickCount64();guardEligible=eligible;guardRaised=raised;}
 void ConfigureGuardStrain(float perBlock,float resetSeconds,float clear,float breatheSeconds,float softness,float brightness,uint32_t color,float density) {
@@ -12062,6 +12445,31 @@ bool View(float out[16],const float hero[3],float eyeHeight,float userEyeHeight,
     }
     math::View(position,turn,out);return true;
 }
+bool DeathView(float out[16],const float corpse[3],float standing,float upm,float heading,float ceiling,int eye) {
+    std::lock_guard lock(mutex);
+    if(!Active()||!deathMenuMode||!std::isfinite(ceiling)||upm<=0)return false;
+    if(std::isfinite(corpse[0]+corpse[1]+corpse[2])){deathCorpse={corpse[0],corpse[1],corpse[2]};deathCorpseUpm=upm;deathCorpseOk=true;}
+    if(!deathCameraOn.load()) {   // Death cam Off: the ordinary view where you fell (View); the killer's plate still over it
+        if(deathView.active)deathView.Reset();
+        const auto now=GetTickCount64();
+        deathcamera::followingAt.store(deathcam::Fresh(deathcamera::Latest(now),gamestate::LocalPlayer(),now)?now:0);
+        return false;
+    }
+    if(!deathView.active||deathViewFrame!=frameSerial) {
+        const auto now=GetTickCount64();
+        const float facing=heading+math::Heading(Q(head.orientation));
+        deathViewBase=deathView.Step(gamestate::LocalPlayer(),now,{corpse[0],corpse[1],corpse[2]},
+            Q(head.orientation),facing,standing,upm,ceiling,deathcamera::Latest(now));
+        deathcamera::followingAt.store(deathView.following?now:0);
+        deathViewFrame=frameSerial;
+    }
+    deathViewUpm=upm;deathViewCeiling=ceiling;
+    math::Vec position{};math::Quat turn{0,0,0,1};
+    DeathEye(eye,position,turn);
+    if(eye>=0){viewBase[eye&1]=deathViewBase;auto& w=viewWorld[eye&1];w.at=position;w.turn=turn;w.ok=true;w.hero={corpse[0],corpse[1],corpse[2]};}
+    if(eye==0){const auto apart=math::Rotate(math::Conjugate(Q(views[0].pose.orientation)),V(views[1].pose.position)-V(views[0].pose.position));replayShift=apart.x*upm;}
+    math::View(position,turn,out);return true;
+}
 bool Projection(float out[16],float nearWorld,int eye,bool stale) {
     std::lock_guard lock(mutex);
     if(!Active()) {   // stale: the last field of view, while no headset frame is open
@@ -12106,6 +12514,7 @@ void Shutdown(bool preserveResolution) {
     companionAtlasPending=companionPaintValid=false;companionPaintContext={};
     compassChain=XR_NULL_HANDLE;wristHeading.Reset();compassFrame=compassAtlasReady=false;   // staticChain, below
     gameplayChain=XR_NULL_HANDLE;
+    {std::lock_guard lock(hitMutex);hitBoard.Clear();}
     bloodScreen.Reset();bloodOutput={};bloodShown=0;bloodPaintKey=bloodRequestedKey=~0ull;bloodPaintRequest=0;bloodPaintAt=0;bloodAtlasPending=bloodImageReady=false;
     arcaneController.Reset();arcaneOutput={};arcanePaintKey=~0ull;arcanePaintSession=0;arcanePaintAt=0;arcaneAtlasPending=arcaneImageReady=false;
     glyphStroke={};glyphHand=-1;glyphCast={};glyphPaintKey=glyphShownStroke=0;glyphBeganAt=0;glyphEndedAt=-1;glyphPaintAt=0;glyphLook=glyphtrail::Look::Drawing;glyphPressRt=glyphTrailShown=false;glyphAtlasPending=glyphImageReady=false;
@@ -12132,7 +12541,7 @@ void Shutdown(bool preserveResolution) {
     for(auto& e:eyes){if(e.chain&&pDestroySwapchain)pDestroySwapchain(e.chain);e={};}
     mirrorSupported=mirrorMono=false;
     turnFrame=keepTurns=keepDepth=false;lastEyes={};viewBase={{{0,0,0,1},{0,0,0,1}}};viewWorld={};turnDepths={};turnCounts={};turnImages={};turnKept={};turnImagesFailed=turnWarpTried=false;turnWarp={};
-    turnLayers={};layerKept={};turnTarget.Reset();layersFailed=false;placesKept={};placesKeptCount=0;
+    turnLayers={};layerKept={};turnTarget.Reset();layersFailed=false;deathPlate.Reset();plateWarp={};plateWarpTried=false;plateFollow={};deathLookCopy={};deathCorpseOk=false;placesKept={};placesKeptCount=0;
     turnCapture.left=0;turnCapture.buffer.Reset();turnCapture.size=0;turnCapture.list.Reset();turnCapture.allocator.Reset();
     for(auto& s:handSpaces){if(s&&pDestroySpace)pDestroySpace(s);s=XR_NULL_HANDLE;}
     if(headSpace&&pDestroySpace)pDestroySpace(headSpace);if(space&&pDestroySpace)pDestroySpace(space);

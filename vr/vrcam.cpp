@@ -57,6 +57,7 @@
 #include "../steamvr/identify_cursor.h"
 #include "../steamvr/head_shadow.h"
 #include "../steamvr/head_skip.h"
+#include "../steamvr/gpu_crash_report.h"   // [debug] gpu_crash_report: D3D12 DRED, what the GPU was doing when it was lost
 #include "../steamvr/whirl_steer.h"   // Whirlwind aimed along the walk stick; walkdir::OnGround for the walk too
 #include <tlhelp32.h>
 #include <intrin.h>
@@ -127,6 +128,7 @@ namespace nativeui { uint32_t DesktopPoseUnit(uint64_t session); }
 namespace gamestate { bool ToggleMenus(); }
 namespace gamestate { uint32_t MenuEpoch(); }
 namespace gamestate { void Init(const D2RL::PluginContext* ctx); void Tick(); uint32_t WeaponClass(); uint32_t WeaponSet(); uint32_t WeaponType(); uint32_t HandsHeld(); uint32_t TwoHanded(); uint32_t WeaponHand(); uint32_t HandsKey(); bool MenuOpen(); int ObjectLight(uint32_t txt, uint32_t mode, float rgb[3]); uint64_t LocalPlayer(); void SetViewMode(uint32_t mode); bool AutoMapOpen(); bool SetAutoMap(bool open); void PollPlate(); bool PlateRect(int32_t out[4]); }
+namespace gamestate { void KeepNpcBoxOnCanvas(); }   // d2rcam::SetBeforePanels
 namespace gamestate {bool LeftShield();}
 #ifdef D2RVR_NATIVE_OPENXR
 #include "dual_wield.h"
@@ -181,6 +183,8 @@ namespace gamestate {bool RunOnUi(D2RL::Threads::Callback callback);}
 #include "../steamvr/client_attack_timing.h"
 
 #include "monster_immunity.h"
+#include "death_camera.h"
+#include "journal_ui.h"
 #include "collection_scan.h"
 #include "collection_tab.h"
 #include "collection_tooltip_provider.h"
@@ -1211,6 +1215,9 @@ void LoadSettings() {
     framevr::profile::ConfigureGpu(IniB(L"debug",L"profile_gpu",true));
     framevr::profile::ConfigureHooks(IniB(L"debug",L"profile_hooks",true));
     framevr::ConfigureDeferredWait(IniB(L"render",L"defer_gpu_wait",false));
+    framevr::ConfigureSlowFrameLog(IniB(L"debug",L"log_slow_frames",false));   // VR Settings > Graphics > Diagnostics
+    // What the next start reads (as gpucrash::Enable reads it below), for Diagnostics' "logging after a restart".
+    framevr::gpucrash::NoteSetting(GetPrivateProfileIntW(L"debug",L"gpu_crash_report",0,g_iniPath)!=0);
     framevr::ConfigureSymmetricProjection(IniB(L"render",L"symmetric_projection",true));
     framevr::ConfigureSteadyPlaces(IniB(L"render",L"steady_places",true));
     framevr::ConfigureFrameGeneration(IniF(L"render",L"frame_generation",0),IniF(L"render",L"frame_generation_preset",1),IniF(L"render",L"frame_generation_scale",2));
@@ -1332,6 +1339,7 @@ void LoadSettings() {
     // Parry at hit: the stagger waits for the blow to land on the shield (1),
     // or fires the moment the downstroke swing is made (0, cuts the blow off).
     melee::ConfigureParryAtHit(IniB(L"gameplay",L"parry_at_hit",true));
+    // Directional hit indicator (hit_indicator.h): an arrow toward a monster that hits you from the side or behind.
     // Guard strain light: % of the guard each block strains, lowered reset time,
     // % of the view left clear at full swell, the broken guard's breathing period,
     // the width of the shadow's inner blend (% of the visor radius) and opacity (% peak;
@@ -1406,6 +1414,7 @@ void LoadSettings() {
     // ordinary_mob_bars (1 All, 0 Bosses and elites). Read as saved, never rewritten.
     d2rcam::SetMonsterNames(int(d2rcam::monsterbars::FromIni(IniF(L"hud",L"monster_names",-1),IniF(L"hud",L"ordinary_mob_bars",-1))));
     d2rcam::SetMonsterDrawOrder(IniB(L"hud",L"monster_draw_order",true));
+    d2rcam::SetBeforePanels(&gamestate::KeepNpcBoxOnCanvas);   // the Talk / Trade box whole on the canvas, every frame
     // Remote debugging can request the same one-shot capture without stealing
     // keyboard focus from SteamVR. Change the positive counter while running.
     static bool captureInitialized=false;
@@ -3522,6 +3531,7 @@ bool VrView(const d2rcam::WorldView& in, float out[16]) {
     return ours;
 }
 void AlignAreaEntry(float cameraHeading);
+namespace fx {float DeathCameraCeiling(float floor,float standing,float upm);}
 bool VrViewInner(const d2rcam::WorldView& in, float out[16]) {
     AcquireSRWLockExclusive(&g_lookLock);
     memcpy(g_lookAt, in.lookAt, sizeof g_lookAt);
@@ -3534,7 +3544,7 @@ bool VrViewInner(const d2rcam::WorldView& in, float out[16]) {
     if (g_campfire.load()) return CampfireView(in, out);
     if(gamestate::MenuOpen()&&!framevr::SpatialMenu())return false; // ordinary flat UI panel
 #endif
-    if (TopStereoOn()) return TopStereoView(in, out);
+    if (TopStereoOn()&&!gamestate::DeathMenuOpen()) return TopStereoView(in, out);
     if (!g_enabled.load() || !in.lookAtValid) return false;
     const float* G = in.gameView;   // row-major, v * M: column i is the game camera's axis i in the world
     const float* L = in.lookAt;
@@ -3601,7 +3611,7 @@ bool VrViewInner(const d2rcam::WorldView& in, float out[16]) {
     float view[16];
     d2rcam::m4::LookTo(eye, fwd, up, view);
 #ifdef D2RVR_NATIVE_OPENXR
-    const bool nativeFirst = !ThirdPerson() && !Overhead() && framevr::Active();
+    const bool nativeFirst = ((!ThirdPerson() && !Overhead())||gamestate::DeathMenuOpen()) && framevr::Active();
     if (nativeFirst) {
         const V3 gf = {-G[2], -G[6], -G[10]};
         const float mapNorth = atan2f(-gf.x, -gf.z);
@@ -3611,14 +3621,21 @@ bool VrViewInner(const d2rcam::WorldView& in, float out[16]) {
         float center[16];
         // The world's scale is the standing one in mid-air (ScaleHeight, no JumpLift): taken with the jump, Leap's
         // ~10-unit arc more than doubled it - the eyes' gap and the head's offset in the room with it.
-        framevr::View(center, A, ViewHeight() + JumpLift(rise), UserEyeHeightM(), baseHeading, recenter, -1, mapNorth, ScaleHeight());
+        const bool death=gamestate::DeathMenuOpen();
+        const float upm=std::max(1.f,ScaleHeight())/UserEyeHeightM();
+        const float roof=death?fx::DeathCameraCeiling(L[1],ViewHeight(),upm):0;
+        const auto build=[&](float* matrix,int e) {
+            if(death&&framevr::DeathView(matrix,L,ViewHeight(),upm,baseHeading-recenter,roof,e))return;
+            framevr::View(matrix,A,ViewHeight()+JumpLift(rise),UserEyeHeightM(),baseHeading,recenter,e,mapNorth,ScaleHeight());
+        };
+        build(center,-1);
         eye = {-center[12]*center[0]-center[13]*center[1]-center[14]*center[2],
                -center[12]*center[4]-center[13]*center[5]-center[14]*center[6],
                -center[12]*center[8]-center[13]*center[9]-center[14]*center[10]};
         hang = eye;
         const float centerPosition[3]={eye.x,eye.y,eye.z};
         billboards::SetCenter(centerPosition);
-        framevr::View(view, A, ViewHeight() + JumpLift(rise), UserEyeHeightM(), baseHeading, recenter, g_eye.load(), mapNorth, ScaleHeight());
+        build(view,g_eye.load());
         if ((g_eye.load() & 1) == 0) stereoreplay::SetLeftView(view, framevr::ReplayShift());   // the replay's right eye: this one moved along its x
         fwd = {-center[2], -center[6], -center[10]};
         const float horizontal = std::hypot(fwd.x, fwd.z);
@@ -5579,6 +5596,14 @@ uintptr_t HookSpellControllerTarget(uintptr_t manager,int id) {
     return !target&&id==kInteractSkill?NearbyEntranceInteraction():target;
 }
 uintptr_t HookSpellHoverTarget(int player) {
+    if(g_enabled.load()&&gamestate::DeathMenuOpen()) {
+        const auto now=GetTickCount64(),following=deathcamera::followingAt.load();
+        if(following&&now>=following&&now-following<=250) {
+            const auto killer=deathcamera::Latest(now);
+            if(killer.id!=UINT32_MAX)
+                if(const auto unit=worldobj::ClientMonster(killer.id)){d2rcam::SetDeathPlateUnit(unit);return unit;}   // its plate over it in each eye
+        }
+    }
     if(g_spellCast.directed&&uintptr_t(_ReturnAddress())==d2rsig::Addr(spellaimabi::HoverCallRva+5))return 0;
     // Only just after a hand-off: no transport lock on every hover query (#159 review).
     if(g_unitSkill.load()>=0&&GetTickCount64()-g_unitAt.load()<=500)
@@ -6589,6 +6614,16 @@ void UpdateSewerPrompt(uintptr_t target) {
     }
     framevr::PublishSewerPrompt(prompt);
 }
+// The NPC A is offered (unit type 1, which as an interact target is an NPC; TalkHoldA): its path
+// position, for the menu of the conversation it opens (npc_menu_clearance.h). Another target, or
+// none, leaves the last NPC in place: the conversation opens after A lands on it.
+void UpdateNpcTarget(uintptr_t target) {
+    uint32_t h[3]{};uintptr_t path=0;uint16_t p[4]{};
+    if(!target||!SafeRead(h,reinterpret_cast<const void*>(target),sizeof h)||h[0]!=1)return;
+    if(!SafeRead(&path,reinterpret_cast<const void*>(target+0x38),sizeof path)||path<0x10000||path>UINTPTR_MAX-sizeof p||
+       !SafeRead(p,reinterpret_cast<const void*>(path),sizeof p))return;
+    framevr::PublishNpcTarget({gamestate::LocalPlayer(),GetTickCount64(),h[2],p[1]+p[0]/65536.f,p[3]+p[2]/65536.f});
+}
 #endif
 
 uintptr_t HookInteractTarget(uintptr_t mgr, uint32_t player) {
@@ -6622,6 +6657,7 @@ uintptr_t HookInteractTarget(uintptr_t mgr, uint32_t player) {
     g_interactTargetAt.store(GetTickCount64());
 #ifdef D2RVR_NATIVE_OPENXR
     UpdateSewerPrompt(t);
+    UpdateNpcTarget(t);
 #endif
 #if defined(D2RVR_DEV_TOOLS) && defined(D2RVR_NATIVE_OPENXR)
     // Read-only trace while inspecting an entrance in isolated DEV mode.
@@ -10187,7 +10223,7 @@ void DesktopTick();
 void PushArms() {
     // Only in a game area: on the main menu's character screen the hero stood
     // headless, his arms on the controllers (2026-10-05) - there he is the game's.
-    const bool on = g_enabled.load() && g_inWorld.load();
+    const bool on = g_enabled.load() && g_inWorld.load() && !gamestate::DeathMenuOpen();
     const D2RVR_Shared* sh = g_shared;
     skel::Input in;
 #ifdef D2RVR_NATIVE_OPENXR
@@ -11561,6 +11597,7 @@ bool WorldMenuBlocksEffects() {
     // The leather keeps the world round it (leather_world), so its effects too.
     // A cinematic: no sky, fog or ceiling over the movie (the game draws no world under it).
     if(gamestate::CinemaPlaying())return true;
+    if(gamestate::DeathMenuOpen()&&framevr::SpatialMenu())return false;
     return framevr::panels::BlockWorldEffects(gamestate::MenuOpen(),framevr::SpatialMenu(),
         gamestate::OpaqueMenuOpen()&&!framevr::LeatherMenuWorld()&&!framevr::StashMenuWorld());
 #else
@@ -12036,6 +12073,22 @@ void GameCeilingInputs(engineunits::CeilingIn* c) {
     c->reach = gameceiling::WallReach(c->height, g_set.ceilFloor.load());
 }
 
+// No guessed upward ray through unloaded meshes. Unknown indoor geometry keeps
+// the existing standing clearance; known generated roofs use their lowest rock.
+float DeathCameraCeiling(float floor,float standing,float upm) {
+    float ceiling=g_underground.load()?floor+standing:floor+4.5f*upm;
+    if(GameCeilingByGame()) {
+        engineunits::CeilingIn c;GameCeilingInputs(&c);
+        if(c.kind>=0&&c.kind<gameceiling::kKindCount&&c.height>0)
+            ceiling=std::min(floor+4.5f*upm,c.floorY+c.height-
+                gameceiling::kKinds[c.kind].relief*c.tileWorld/gameceiling::kTile-.2f*upm);
+    } else if(CeilWanted()) {
+        float height,bright,light,relief;CeilingNow(&height,&bright,&light,&relief);
+        ceiling=std::min(floor+4.5f*upm,AreaFloor(floor)+height+CeilingLift(floor)-std::max(0.f,relief)-.2f*upm);
+    }
+    return ceiling;
+}
+
 // The pictures of each act as the shader's preprocessor definitions; only what
 // differs is set, since every change recompiles the effect. True if it did.
 // Done here, after the effect pass, like the technique switch below.
@@ -12153,6 +12206,9 @@ bool ApplySkyPictures(reshade::api::effect_runtime* rt) {
 // From here it takes effect on the next frame, with everything in place.
 void OnFinishEffects(reshade::api::effect_runtime* rt, reshade::api::command_list* cl, reshade::api::resource_view, reshade::api::resource_view) {
     FRAME_PROFILE(EffectsFinish);
+#ifdef D2RVR_NATIVE_OPENXR
+    framevr::gpucrash::Marker(reinterpret_cast<ID3D12GraphicsCommandList*>(cl->get_native()), L"d2rvr ReShade effects end");   // GPU crash report on only
+#endif
     framevr::gripsurface::readback.End(rt,cl);
     if (const double b = pairtime::g_effBegin.exchange(0.0); b > 0.0) pairtime::g_effSum.store(pairtime::g_effSum.load() + pairtime::UsNow() - b);
     if (ApplySkyPictures(rt)) return;   // the effect reloads with the new pictures
@@ -12449,6 +12505,9 @@ void Take(reshade::api::effect_runtime* rt) {
 
 void OnReshadePresent(reshade::api::effect_runtime* rt) {
     shot::Take(rt);
+#ifdef D2RVR_NATIVE_OPENXR
+    framevr::gpucrash::Watch(reinterpret_cast<ID3D12Device*>(rt->get_device()->get_native()));   // once a device
+#endif
     const double t = pairtime::UsNow();
     pairtime::g_presentAt.store(t);
     // Any mode (mono, stereo, menus): the presents a second and the game's busiest
@@ -12499,6 +12558,10 @@ void OnReshadePresent(reshade::api::effect_runtime* rt) {
 
 void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list* cl, reshade::api::resource_view, reshade::api::resource_view) {
     FRAME_PROFILE(EffectsSetup);
+#ifdef D2RVR_NATIVE_OPENXR
+    // GPU crash report on: the eye's world is drawn; ReShade's effects (fog, sky) follow in the same list.
+    framevr::gpucrash::Marker(reinterpret_cast<ID3D12GraphicsCommandList*>(cl->get_native()), L"d2rvr ReShade effects begin");
+#endif
     pairtime::g_effBegin.store(pairtime::UsNow());
     g_usesDrawn = 0;
     CheckUniforms(rt);
@@ -13796,6 +13859,7 @@ DWORD WINAPI UpdateThread(void*) {
 #endif
         lootscan::Tick(nowMs);      // loot beams: the beam-worthy items lying near the hero
         roomstitchvr::Tick(nowMs);  // rooms built to meet the way toward the hero: the hero's room, the hook
+        deathcamera::Tick(nowMs,g_enabled.load()&&g_inWorld.load()&&gamestate::DeathMenuOpen());
         monsterimmunity::Tick(nowMs, g_enabled.load() && g_inWorld.load() && !gamestate::MenuOpen());
 #endif
 #ifdef D2RVR_NATIVE_OPENXR
@@ -14218,6 +14282,10 @@ D2RL_PLUGIN_EXPORT bool D2RLoaderLoadPlugin(const PluginContext* ctx) noexcept {
     roofmaterials::Install(&Log, +[]() { return g_set.platform.load() == 1; });
 #endif
 
+#ifdef D2RVR_NATIVE_OPENXR
+    // Before ReShade and the game make the D3D12 device: DRED is read when a device is made.
+    framevr::gpucrash::Enable(GetPrivateProfileIntW(L"debug", L"gpu_crash_report", 0, g_iniPath) != 0, g_self, &Log);
+#endif
     LoadReShade();
 #ifdef D2RVR_NATIVE_OPENXR
     // Observe the engine's initial compute pipeline creation. Waiting for the
@@ -14270,6 +14338,7 @@ D2RL_PLUGIN_EXPORT bool D2RLoaderLoadPlugin(const PluginContext* ctx) noexcept {
                                      framevr::lootbeams::FirstRune, framevr::lootbeams::LastRune + 1);   // 34 = no runes
         lootscan::Init(ctx, IniB(L"loot", L"beams", true), wanted);
         monsterimmunity::Init(ctx);
+        deathcamera::Init(ctx);
     }
 #endif
     if (HANDLE h = CreateThread(nullptr, 0, UpdateThread, nullptr, 0, &g_updateThreadId)) CloseHandle(h);

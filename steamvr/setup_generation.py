@@ -6,8 +6,8 @@ folder is behind; dev_sync.py (Sync-Dev.cmd) checks a developer's game folder an
 Bump it, in both files, whenever Setup installs or changes anything the DLL alone does not carry.
 """
 
-CURRENT = 3
-NEEDS = 'D2RLoader 1.4.1-beta'
+CURRENT = 4
+NEEDS = 'Updated voice recognition helper'
 KEY = 'setup_generation'
 
 

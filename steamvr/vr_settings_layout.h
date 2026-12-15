@@ -264,6 +264,7 @@ struct LayoutInput {
     controllers::Labels detected{}; // "Detected: ..." under Button names; guide button names
     CalibrationView calibration{};
     NotesView notes{};
+    std::vector<std::string> diagnostics;   // Show advanced stats: the lines (the caller reads them once a second)
     bool operator==(const LayoutInput&)const=default;
 };
 
@@ -345,6 +346,12 @@ inline bool RowVisible(const content::ContentRow& r,const Values& values,const C
 }
 // The pages with the frame times under their rows.
 inline bool HasReadout(View v){return v==View::Performance||v==View::Frames;}
+// Diagnostics: no frame times (Log slow frames writes to its log instead); always a box with whether the GPU crash
+// report and Log slow frames are logging now (2 lines), and under them the advanced stats while Show advanced stats is
+// ticked (up to 6 more lines; the draft's value: a tick shows at once, before Apply; never drawn in the game).
+inline bool HasReadout(View v,const Values&){return HasReadout(v);}
+inline bool ShowsStats(View v,const Values&){return v==View::Diagnostics;}
+constexpr int MaxStatsLines=8,StatsPitch=28;
 // Every row (slab) the view would show, uncapped (the tests check it stays <= 8);
 // a toggle drawn beside the row before it, or a switch in its Filter card, adds none.
 inline int CountRows(View view,const Values& values,const Context& context,const Tables& t=ContentTables()){
@@ -978,6 +985,15 @@ struct Builder {
         Add(Role::Readout,{x,y+68,ContentRight-16-x,22},{},HelpPerformance,in.performance.valid?Selected:0,now);
         if(!verdict.empty())Add(Role::Readout,{x,y+90,ContentRight-16-x,22},{},HelpPerformance,in.performance.CpuMs()>in.performance.budgetMs?Warn:0,verdict);
     }
+    int StatsHeight()const{return 12+StatsPitch*std::clamp(int(in.diagnostics.size()),1,MaxStatsLines);}
+    void Stats(int y){
+        const int help=HelpTabFirst+int(View::Diagnostics);
+        Add(Role::ReadoutBox,{ContentX,y,ContentW,StatsHeight()},{},help);
+        const int x=ContentX+16;
+        if(in.diagnostics.empty()){Add(Role::Readout,{x,y+6,ContentRight-16-x,StatsPitch},{},help,0,"Reading the stats...");return;}
+        for(int i=0;i<int(in.diagnostics.size())&&i<MaxStatsLines;++i)
+            Add(Role::Readout,{x,y+6+StatsPitch*i,ContentRight-16-x,StatsPitch},{},help,0,in.diagnostics[size_t(i)]);
+    }
     int Page(){
         const auto& page=content::PageOf(m.view);
         std::vector<Planned> rows;const content::ContentRow* offer=nullptr;
@@ -990,9 +1006,10 @@ struct Builder {
             rows.push_back({r,r->page==m.view?r->section:-1});   // a row from another page (alsoOn): no section, above the page's own
         }
         int sections=0;for(size_t i=0;i<rows.size();++i)if(i==0||rows[i].section!=rows[i-1].section)if(t.Section(m.view,rows[i].section))++sections;
-        const bool readout=HasReadout(m.view);
-        // The Defer GPU wait button shows on every readout, whichever page holds its row.
-        if(readout)for(size_t i=0;i<t.rowCount&&!offer;++i)if(t.rows[i].kind==content::RowKind::Offer&&RowVisible(t.rows[i],m.Get(),c))offer=&t.rows[i];
+        const bool readout=HasReadout(m.view,m.Get()),stats=ShowsStats(m.view,m.Get());
+        const int statsH=stats?StatsHeight()+2:0;
+        // The Defer GPU wait button shows on every readout, whichever page holds its row (not Diagnostics': its numbers only).
+        if(readout&&m.view!=View::Diagnostics)for(size_t i=0;i<t.rowCount&&!offer;++i)if(t.rows[i].kind==content::RowKind::Offer&&RowVisible(t.rows[i],m.Get(),c))offer=&t.rows[i];
         const char* reason=hooks::PageReason(m.view,m.Get());
         const int reasonH=reason?IntroH:0;
         const int topGap=!rows.empty()&&rows[0].section<0?SectionCompactH:0;   // a first row with no heading stays clear of the band's links
@@ -1001,8 +1018,8 @@ struct Builder {
         int cardRoom=CardMin;   // the card space rows give way to: enough for the page's longest help
         for(const auto& p:rows){cardRoom=std::max(cardRoom,RowCardNeed(*p.row));if(p.beside)cardRoom=std::max(cardRoom,RowCardNeed(*p.beside));}
         // Rows close up to PitchMin first; a page still short of card room draws its section headings compact.
-        const int sectionH=region-sections*SectionH-(readout?ReadoutHeight(offer)+2:0)-reasonH-topGap-n*PitchMin>=cardRoom?SectionH:SectionCompactH;
-        const int fixed=sections*sectionH+(readout?ReadoutHeight(offer):0)+reasonH+topGap;
+        const int sectionH=region-sections*SectionH-(readout?ReadoutHeight(offer)+2:0)-statsH-reasonH-topGap-n*PitchMin>=cardRoom?SectionH:SectionCompactH;
+        const int fixed=sections*sectionH+(readout?ReadoutHeight(offer):0)+statsH+reasonH+topGap;
         const int pitch=std::clamp(n?(region-cardRoom-fixed)/n:PitchRoomy,PitchMin,PitchRoomy);
         int y=ViewTop;
         if(!reason&&n<=6&&region-fixed-n*pitch-IntroH>=200+CardMin/2){Add(Role::Intro,{ContentX,y,ContentW,IntroH},{},NoHelp,0,page.intro);y+=IntroH;}
@@ -1015,6 +1032,7 @@ struct Builder {
             Row(*rows[i].row,y,pitch,vw,rows[i].beside);y+=pitch;
         }
         if(readout){y+=2;Readout(y,offer);y+=ReadoutHeight(offer);}
+        if(stats){y+=2;Stats(y);y+=StatsHeight();}
         if(morePages>1)y=Pager(y,std::clamp(m.morePage,0,morePages-1),morePages,HelpTabFirst+int(View::More));
         return y;
     }
@@ -1757,6 +1775,31 @@ struct Builder {
     void Voice(){
         const auto& v=m.voice;
         auto button=[&](Rect r,Hit h,const std::string& text,bool enabled=true){Add(Role::Chip,r,h,NoHelp,enabled?Enabled:0,text);};
+        if(v.help){
+            Add(Role::Readout,{328,100,708,64},{},NoHelp,Selected,"How to use Voice");
+            button({1060,100,188,64},{Kind::VoiceEdit,13},"Back");
+            auto line=[&](int y,const char* text,bool heading=false){
+                Add(Role::Readout,{328,y,920,52},{},NoHelp,heading?Selected:0,text);
+            };
+            // Highlighted lines are whole sentences or titles of their own: a line is one colour,
+            // so no sentence changes colour halfway. How recognition works leads the page.
+            // The slots behave as sound_commands.cs matches them: a sound is scored against
+            // every slot that has examples (the mean of its two closest), the nearest slot
+            // casts if it is within Sensitivity and clearly ahead of the next one.
+            line(184,"Voice compares audio, not words: copy pitch and rhythm.",true);
+            line(238,"Make the sound the way you recorded it. A hum works too.");
+            line(316,"Sound slots and examples",true);
+            line(370,"Each character has 6 sound slots. Each slot casts one skill.");
+            line(424,"In each slot, record 1 to 3 examples of the same sound.");
+            line(478,"One is enough. Use Example < > to add takes 2 and 3.");
+            line(532,"It casts the closest slot. Similar slots cast nothing.");
+            line(610,"Record and test",true);
+            line(664,"1. Choose a mic, pick a slot and press Choose skill.");
+            line(718,"2. Record example: a short sound, then pause. Saved at once.");
+            line(772,"3. Test it and check Last match. Missed? Raise Sensitivity.");
+            line(826,"4. Select Voice: On, Save changes and close settings.");
+            return;
+        }
         if(v.picker){
             Add(Role::Readout,{328,100,708,64},{},NoHelp,0,"Choose a skill for sound "+std::to_string(v.slot+1));
             button({1060,100,188,64},{Kind::VoiceEdit,9},"Back");
@@ -1786,9 +1829,11 @@ struct Builder {
         button({912,432,280,64},{Kind::VoiceSave,0,5},"Delete example",v.HasSample()&&!v.character.empty());
         button({328,520,500,64},{Kind::VoiceEdit,8},std::string("Sensitivity: ")+(v.tolerance==0?"Low":v.tolerance==1?"Medium":"High"));
         if(v.dirty)button({844,520,404,64},{Kind::VoiceEdit,12},"Discard changes");
-        Add(Role::Readout,{328,596,920,48},{},NoHelp,0,"Last match: "+v.lastResult);
-        Add(Role::VoiceSaveButton,{328,666,350,64},{Kind::VoiceSave},NoHelp,uint16_t((v.character.empty()?0:Enabled)|(v.dirty?Changed:Selected)),v.dirty?"SAVE CHANGES":v.activeMode?"SAVED":"RETRY MICROPHONE");
-        auto& meter=Add(Role::VoiceMeter,{700,666,548,64},{},NoHelp,0,std::string(v.activeMode?"Listening":"Microphone off")+" - "+std::to_string(v.level)+"%"+(v.signal?" - sound detected":""));meter.fill=v.level*.01f;
+        Add(Role::Readout,{328,596,696,64},{},NoHelp,0,"Last match: "+v.lastResult);
+        button({1040,596,208,64},{Kind::VoiceEdit,13},"How to use");
+        const bool starting=!v.activeMode&&v.status.find("Starting")==0;
+        Add(Role::VoiceSaveButton,{328,666,350,64},{Kind::VoiceSave},NoHelp,uint16_t((v.character.empty()||(!v.dirty&&starting)?0:Enabled)|(v.dirty?Changed:Selected)),v.dirty?"SAVE CHANGES":v.activeMode?"SAVED":starting?"STARTING MIC":v.character.empty()?"NO CHARACTER":"RETRY MICROPHONE");
+        auto& meter=Add(Role::VoiceMeter,{700,666,548,64},{},NoHelp,0,std::string(v.activeMode==3?"Recording":v.activeMode?"Mic active":v.character.empty()?"No character":v.status.find("Starting")==0?"Starting mic":"Mic inactive")+" - "+std::to_string(v.level)+"%"+(v.signal?" - sound detected":""));meter.fill=v.level*.01f;
         if(v.dirty){Add(Role::Readout,{328,748,920,64},{},NoHelp,Warn,std::string("UNSAVED CHANGES - gameplay still uses saved ")+(v.savedMode==2?"ON":"OFF"));Add(Role::Readout,{328,828,920,80},{},NoHelp,0,v.status);}
         else if(in.card!=NoHelp||m.confirmClose||m.Dirty())Card(738);
         else {

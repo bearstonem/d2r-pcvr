@@ -4,6 +4,7 @@ namespace reshade::api { struct effect_runtime; }
 #include "melee_contact.h"
 #include "bow_flight.h"
 #include "sewer_prompt.h"
+#include "npc_menu_clearance.h"
 
 // Called by the existing game-side stereo draw hook and ReShade integration.
 // The OpenXR session uses the game's D3D12 device/queue.
@@ -14,6 +15,9 @@ void Register(LogFn log, PanelFn wantsPanel, PanelFn inWorld, PanelFn toggleMenu
 // Called by the owning window's WndProc, without the transport/render lock.
 bool HandleWindowFocusMessage(void* window,uint32_t message,uint64_t token,int64_t deadline);
 void ConfigureDeferredWait(bool enabled);
+// [debug] log_slow_frames (VR Settings > Graphics > Diagnostics > Log slow frames): NoteFrame logs a headset
+// frame of SlowFrameMs or more, with where its time went; at most a line a second, the rest counted into it.
+void ConfigureSlowFrameLog(bool enabled);
 void ConfigureSymmetricProjection(bool enabled);
 // Any thread: the mod's own words on the notice card at the next headset frame (TellPlayer), e.g. a game folder set up
 // by an older Setup (setup_generation.h).
@@ -112,6 +116,8 @@ void ConfigureLeatherMenu(bool on,float menuWidth,float tilt,bool world,bool bac
 // the world's effects (sky, fog, cave ceiling) stay on as for the spatial menus.
 bool LeatherMenuWorld();   // also: the left stick walks while the leather is out (vrcam DirectWalkNow)
 void PublishSewerPrompt(const sewerprompt::Target&); // Values only; XR follows no game pointers.
+// The last NPC A was offered (npc_menu_clearance.h): its conversation's menu stands in front of it.
+void PublishNpcTarget(const npcmenu::Npc&);          // Values only, like the sewer prompt.
 // Current motion-combat aim in the existing head-yaw-relative hand frame.
 bool SettingsOpen();
 // A Sorceress's spell hand lit (elements::Element, its opacity), fresh within 150 ms: vrcam lays its light
@@ -261,6 +267,9 @@ uint32_t HeldCollisionBlocks();
 void ImpactSurface(int hand,int surface,uint32_t flags=0);
 void ShieldGuardImpact(bool parry=false,float weight=1); // thread-safe; a physical block taps the left controller and strains the guard by weight (the attacker's rank; a parry does not)
 bool GuardBroken(); // thread-safe; guard strain is full (broken) this frame
+// Thread-safe (the game thread): a monster (or its missile, missile=true) took the local player's life. source:
+// its unit id; dx, dy: its grid position less the player's, in grid cells. Shows the hit indicator's glow.
+void HitFrom(uint32_t source,bool missile,float dx,float dy);
 void ShieldParryMiss(); // thread-safe; a parry swing that missed buzzes the left controller softly
 // Thread-safe, every guard tick: shield eligible (first person, shield, no menu) and raised.
 void ShieldGuardState(bool eligible,bool raised);
@@ -375,5 +384,7 @@ bool ViewHeadHeading(float& heading);
 bool View(float out[16], const float hero[3], float eyeHeight,
           float userEyeHeight, float bodyHeading, float recenterYaw, int eye, float mapNorth, float scaleHeight = 0,
           bool stale = false);
-bool Projection(float out[16], float nearWorld, int eye, bool stale = false);   // stale: as View
+// Render-thread death view: frozen corpse anchor, tracked head and stereo retained.
+  bool DeathView(float out[16],const float corpse[3],float standing,float upm,float heading,float ceiling,int eye);
+  bool Projection(float out[16], float nearWorld, int eye, bool stale = false);   // stale: as View
 }

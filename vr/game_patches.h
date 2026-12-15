@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 // [game_patches]: small changes to the game's own render code, each on for every install (no setting
 // in VR Settings or the shipped d2r_pcvr.ini; [game_patches] <name>=0 written there by hand takes one out, to tell
 // a fault from a patch) (steamvr/PERFORMANCE.md "Render task patches"; the bytes each one needs are in
@@ -17,6 +18,9 @@
 // is changed. The game's version is never asked: the bytes at each place are compared with what this mod
 // knows, and a patch whose bytes differ is left out and says so once.
 namespace gamepatches {
+
+// VR Settings > Diagnostics: the upload pools' last 10 s report (upload_pool_keep) in one line.
+std::string UploadPoolsLine();
 
 struct Wanted {
     bool transparentFilter = true;    // [game_patches] transparent_filter

@@ -242,8 +242,8 @@ inline constexpr ContentPage PageTable[]={
     {View::Shield,"Shield",Group::Gameplay,Icon::Shield,"Bash, block and seat a shield on your arm.",true},
     {View::Monsters,"Monsters",Group::Gameplay,Icon::Survival,"How tough offline monsters are, your mercenary and your summons. Outline and health bars: Interface.",true},
     {View::Physics,"Physics",Group::Gameplay,Icon::World,"Things your hands and weapons can knock, roll and push.",true},
-    {View::Voice,"Voice",Group::Gameplay,Icon::Controls,"Record a sound, choose a skill, then save. Six bindings per character. Test your voice here without casting.",false},
-    {View::Moving,"Moving",Group::Comfort,Icon::Fast,"Turning and how fast you move.",true},
+    {View::Voice,"Voice",Group::Gameplay,Icon::Microphone,"Record a sound, choose a skill, then save. Six bindings per character. Test your voice here without casting.",false},
+    {View::Moving,"Moving",Group::Comfort,Icon::Fast,"Turning, how fast you move, and the death cam.",true},
     {View::Body,"Body",Group::Comfort,Icon::Body,"Your height, arm span, play space and potion belt.",true},
     {View::Hands,"Hands",Group::Controls,Icon::Controls,"Your hands and controllers: which hand does what, and whose button names.",true},
     {View::Vibration,"Vibration",Group::Controls,Icon::Haptics,"Controller vibration. Feel it uses the strength shown here, before you apply.",true},
@@ -257,6 +257,8 @@ inline constexpr ContentPage PageTable[]={
     {View::Frames,"Frames",Group::Graphics,Icon::Fast,"How each frame is made: the eyes drawn, generated frames and the GPU wait.",true},
     {View::Environment,"Environment",Group::Graphics,Icon::World,"Extra sights and sound the mod adds to the game world. Far objects: Graphics > Performance.",true},
     {View::Effects,"Effects",Group::Graphics,Icon::Effects,"Visual effects only: buffs and damage absorption remain active.",true},
+    // The rail's last page. Not a group of its own: Presets, the groups and Gameplay's 6 pages already fill the rail's 12 rows.
+    {View::Diagnostics,"Diagnostics",Group::Graphics,Icon::Info,"Logs and numbers for finding crashes and slowdowns. Not needed to play.",true},
     {View::Guide,"Guide",Group::Header,Icon::Controls,"Each stick opens its hand's wheel. Point the other hand's laser at a wedge to assign a skill.",false},
     {View::WhatsNew,"What's new",Group::Header,Icon::Notes,"Changes in this version of the mod.",false},
     // A safety net: settings no override placed whose owner page is full or unknown
@@ -297,7 +299,7 @@ inline constexpr ContentSection SectionTable[]={
     {View::Shield,"Bash and block"},{View::Shield,"Fit on the arm"},
     {View::Monsters,"Offline difficulty"},{View::Monsters,"Mercenary"},{View::Monsters,"Summons"},
     {View::Physics,"Props"},{View::Physics,"Monsters and townsfolk"},{View::Physics,"Struck monsters"},
-    {View::Moving,"Turning"},{View::Moving,"Speed"},
+    {View::Moving,"Turning"},{View::Moving,"Speed"},{View::Moving,"Death cam"},
     {View::Body,"Play space"},{View::Body,"Potion belt"},
     {View::Hands,"Hands and buttons"},
     {View::Vibration,"Strength"},
@@ -306,11 +308,12 @@ inline constexpr ContentSection SectionTable[]={
     {View::Labels,"Names and bars"},
     {View::LootBeams,"Loot beams"},
     {View::Outlines,"Monster outline"},
-    {View::Warnings,"Low life"},{View::Warnings,"Low mana"},
+    {View::Warnings,"Low life"},{View::Warnings,"Low mana"},{View::Warnings,"When hit"},
     {View::Performance,"Image"},{View::Performance,"Draw distance"},
     {View::Frames,"Frame generation"},
     {View::Environment,"Sky and dungeons"},{View::Environment,"Glow"},
     {View::Effects,"Armor"},{View::Effects,"Auras"},{View::Effects,"Shouts"},
+    {View::Diagnostics,"Graphics card"},
 };
 
 // ---- options and value words (ini order: option i has value min + i) ----
@@ -612,6 +615,11 @@ inline constexpr Override Overrides[]={
     {.id="gameplay.run_speed_pct",.page=View::Moving,.section="Speed",.kind=RowKind::Slider,.label="Movement speed",
      .help="Walk, or run from Base run (your class's run, no speed bonus) up to Full run (default: your gear's and skills' speed). Movement skills keep their own speed.",
      FRAMEVR_NAMES(RunSpeedNames)},
+    // Moving: Death cam
+    {.id="gameplay.death_camera",.page=View::Moving,.section="Death cam",.kind=RowKind::Toggle,.label="Lift and follow killer",
+     .help="On: after you die, the camera lifts above your body and follows the monster that killed you. Off: the view stays where you fell."},
+    // The death screen's look, Gray world and Killer spotlight (death_look.h): ini only.
+    {.id="gameplay.death_drain_pct",.page=NotInMenu},{.id="gameplay.death_spotlight_pct",.page=NotInMenu},
     // Body: Play space
 
     {.id="interactions.seated",.page=View::Body,.section="Play space",.kind=RowKind::Toggle,.label="Seated play",
@@ -861,6 +869,9 @@ inline constexpr Override Overrides[]={
     {.id="hud.arcane_intensity_pct",.page=View::Warnings,.section="Low mana",.kind=RowKind::Slider,.label="Effect intensity",
      .help="Overall brightness and opacity scale of the arcane warning effect.",
      .format={.unit="%"},.beside=true,.besideLabel="Strength"},   // beside Starts below
+    // Warnings: When hit (hit_indicator.h)
+    {.id="hud.hit_indicator",.page=View::Warnings,.section="When hit",.kind=RowKind::Toggle,.label="Hit direction glow",
+     .help="When a monster or its missile takes your life, a soft red glow shows on that side of your view. Behind you is the bottom; it fades in about a second."},
     // Performance: Image
     {.id="stereo.rendering",.page=View::Performance,.section="Image",.kind=RowKind::Choice,.label="Eyes drawn per frame",
      .help="The biggest speed setting: drawing one eye a frame can nearly double the frame rate. Menus and views other than first person draw both eyes.",
@@ -949,6 +960,14 @@ inline constexpr Override Overrides[]={
     {.id="render.summon_aura_visual",.page=View::Effects,.section="Auras",.kind=RowKind::Toggle,.label="Friendly auras",.help="Aura visuals on your summons and mercenary. Enemy and unknown recipients remain visible; gameplay is unchanged.",.beside=true,.besideLabel="Friendly"},
     {.id="render.player_shout_visual",.page=View::Effects,.section="Shouts",.kind=RowKind::Choice,.label="Your shout buffs",.help="Shout, Battle Orders and Battle Command visuals on you. Independent of auras. Bonuses stay active; enemy and unknown effects stay visible.",FRAMEVR_OPTIONS(ShoutVisualOptions)},
     {.id="render.summon_shout_visual",.page=View::Effects,.section="Shouts",.kind=RowKind::Choice,.label="Friendly shout buffs",.help="Shout, Battle Orders and Battle Command visuals on your summons and mercenary. Independent of auras; bonuses stay active.",FRAMEVR_OPTIONS(ShoutVisualOptions)},
+    // Graphics > Diagnostics: three switches, each off by default (owner, 2026-12-11: diagnostics on a page of their own).
+    {.id="debug.gpu_crash_report",.page=View::Diagnostics,.section="Graphics card",.kind=RowKind::Toggle,.label="GPU crash report",
+     .help="For crashes after a short freeze: logs what the graphics card was drawing to d2r-gpu-crash.log. Costs a few % of GPU. Takes effect after a restart.",
+     .warn="Restart the game to apply"},
+    {.id="debug.log_slow_frames",.page=View::Diagnostics,.section="Graphics card",.kind=RowKind::Toggle,.label="Log slow frames",
+     .help="For freezes and crashes: writes a line to d2r-slow-frames.log for each frame of 50 ms or more, with where the time went. At most one a second."},
+    {.id="debug.advanced_stats",.page=View::Diagnostics,.section="Graphics card",.kind=RowKind::Toggle,.label="Show advanced stats",
+     .help="Shows graphics memory, the game's renderer and entity pools and its upload pages below, once a second. Menu only."},
     // Settings with an ini key but no row: set by Calibrate body, legacy, the
     // ini only on main ([render] desktop_one_eye), or the skill wheel's Left
     // claw strikes box ([gameplay] left_hand_strikes).

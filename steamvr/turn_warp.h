@@ -176,6 +176,8 @@ class TurnWarp {
     // Rims (TurnRimPixels): this eye's own depth and the drawn eye's with the
     // void round things taken as theirs (R32_FLOAT, each depth's size).
     Microsoft::WRL::ComPtr<ID3D12PipelineState> rimPipeline;
+    Microsoft::WRL::ComPtr<ID3D12RootSignature> lookRoot;   // Look
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> lookPipeline;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> rimTargets;
     std::array<Microsoft::WRL::ComPtr<ID3D12Resource>,2> rims;
     bool rimsOn=true;
@@ -219,7 +221,19 @@ public:
     // `homography` (this frame's image coordinates to the layer's; TurnIdentity
     // where it was drawn). Nothing is laid where the layer is not. at 0-3: its
     // own descriptor, two an eye, as the GPU may still read the others'.
+    // backdrop: the layer carries an even backdrop (a menu's dim) under what it
+    // shows; its least covered corner is taken as that backdrop and lifted out,
+    // so only what was drawn over it is laid (the death camera's killer plate).
     bool Interface(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12Resource* layer,ID3D12Resource* target,
-                   const std::array<float,9>& homography,int at);
+                   const std::array<float,9>& homography,int at,bool backdrop=false);
+    // The death screen's look (death_look.h) over target (RENDER_TARGET; the
+    // eye format's UnormView, or typeless) from picture, a copy of it
+    // (PIXEL_SHADER_RESOURCE, the same size and format family). look: the
+    // shader's constants (amount, pool, span; four floats each). at 0-3: its
+    // own descriptor, two an eye.
+    static constexpr UINT LookConstants=12;
+    bool LookReady() const {return lookPipeline!=nullptr;}
+    bool Look(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12Resource* picture,ID3D12Resource* target,
+              const std::array<float,LookConstants>& look,int at);
 };
 }

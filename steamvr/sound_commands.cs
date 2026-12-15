@@ -87,7 +87,7 @@ public static class RecordedSounds {
             Action<string> report=delegate(string text){byte[] bytes=Encoding.UTF8.GetBytes(text);locked(delegate{byte[] line=new byte[240];Buffer.BlockCopy(bytes,0,line,0,Math.Min(239,bytes.Length));view.WriteArray(16,line,0,line.Length);});};
             uint resultSerial=0,completed=0;Action finished=()=>{++completed;};
             Action<string,int,double> resultReport=delegate(string text,int slot,double distance){locked(delegate{view.Write(7696,slot);view.Write(7700,++resultSerial);view.Write(7704,(float)distance);byte[] line=new byte[240];byte[] bytes=Encoding.UTF8.GetBytes(text);Buffer.BlockCopy(bytes,0,line,0,Math.Min(239,bytes.Length));view.WriteArray(7708,line,0,line.Length);view.WriteArray(16,line,0,line.Length);});};
-            uint generation=0,mode=0;int lastRecognized=-1;ISoundInput mic=null;SoundConfig config=null;List<double[][]>[] profiles=null;var segment=new SoundSegmenter();ulong started=0,lastAudio=0,lastSent=0,lastAck=0,session=0,meterAt=0,heardAt=0;bool wasAllowed=false;
+            uint generation=0,mode=0;int lastRecognized=-1;ISoundInput mic=null;SoundConfig config=null;List<double[][]>[] profiles=null;var segment=new SoundSegmenter();ulong started=0,lastAudio=0,lastSent=0,lastAck=0,session=0,meterAt=0,heardAt=0;bool wasAllowed=false,hasExamples=false;
             try{while(!parent.HasExited){
                 uint incoming=0,nextMode=0;bool exit=false;string json=null;
                 locked(delegate{exit=view.ReadUInt32(12)!=0;incoming=view.ReadUInt32(0);nextMode=view.ReadUInt32(4);uint n=view.ReadUInt32(8);if(incoming!=generation&&n>0&&n<7424){byte[] data=new byte[n];view.ReadArray(256,data,0,data.Length);json=Encoding.UTF8.GetString(data);}});
@@ -102,9 +102,10 @@ public static class RecordedSounds {
                         else if(mode==5){if(System.IO.File.Exists(file))System.IO.File.Delete(file);mode=0;report("Sample deleted. Record a replacement.");finished();}
                         else {
                             if(mode!=3)profiles=SoundStore.Load(config.Storage);
-                            if(mode!=3&&!profiles.Any(p=>p.Count>=1))throw new Exception("Record at least one sample of a sound first.");
+                            hasExamples=mode!=3&&profiles.Any(p=>p.Count>0);
+                            if(mode==2&&!hasExamples)throw new Exception("Open Voice and record an example to enable casting.");
                             mic=capture(config.Microphone);started=lastAudio=Native.GetTickCount64();
-                            report(mode==3?"Recording: make your sound, then pause (10 seconds to start)":mode==1?"Validating automatically - no casts":"Listening - close settings to cast");heardAt=started;
+                            report(mode==3?"Recording: make your sound, then pause (10 seconds to start)":!hasExamples?"Mic ready - record your first example":mode==1?"Testing sounds - no casts":"Listening - close settings to cast");heardAt=started;
                         }
                     }catch(Exception e){if(mode>=3)finished();mode=0;resultReport(e.Message,-1,2);}
                 }
@@ -117,6 +118,8 @@ public static class RecordedSounds {
                     if(allowed!=wasAllowed||session!=bridge.Session){segment.Reset();wasAllowed=allowed;session=bridge.Session;}
                     if(!allowed&&now-meterAt>1000){report("Casting paused - validation still listens");meterAt=now;}
                     byte[] sound=segment.Feed(bytes);
+                    // The meter works before training. No matching or casting without examples.
+                    if(mode==1&&!hasExamples)continue;
                     if(now-meterAt>500&&now-heardAt>3500){report((mode==3?"Recording":mode==1?"Testing":!bridge.Ready?"Validating (casts blocked)":"Listening")+" - mic level "+segment.Level+"%");meterAt=now;}
                     if(sound!=null){heardAt=now;if(sound.Length==0){resultReport("Sound too long. Use a short command under 3 seconds.",-1,2);continue;}
                         double[][] feature;try{feature=SoundFeatures.Extract(sound);}catch(Exception e){resultReport(e.Message,-1,2);continue;}

@@ -58,11 +58,27 @@ struct MonsterPlates {int names=1;uint32_t anchorsHidden=0,panelsHidden=0,panels
 MonsterPlates TakeMonsterPlates();
 // Trial: paint the monster health panel after current-eye tooltip updates.
 void SetMonsterDrawOrder(bool on);
+// Called on the game's thread just before PanelManager draws the panels, in each eye's pass
+// (gamestate::KeepNpcBoxOnCanvas). Needs the draw slots SetMonsterDrawOrder's trial puts in.
+using BeforePanelsFn=void(*)();
+void SetBeforePanels(BeforePanelsFn fn);
 // The game's TooltipsPanel left unpainted (the Collection page covers the stash and the mod
 // draws the tooltips over it). Any thread; the hook goes in with the camera's.
 void SetHideGameTooltips(bool on);
 // Main rendering thread only; -1 outside paired gameplay.
 void SetStereoUiEye(int eye);
+// The death camera's killer (0: none). While it is fresh (DeathPlateFreshMs) and
+// the native death menu is up, the left eye's UI pass draws that unit's overhead
+// plate at a fixed point under the menu's 16:9 band (the plate leaves the flat
+// menu panel), shows it whatever Monster names says, and hides every other unit's
+// overhead name. Its world anchor, the same head point the game's own label uses,
+// is kept for the transport, which lays the parked plate over each eye at that
+// point's projection in that eye.
+inline constexpr uint64_t DeathPlateFreshMs=300;
+void SetDeathPlateUnit(uintptr_t unit);
+struct DeathPlate {float world[3]{};float park[2]{};float canvas[2]{};uint64_t at=0;};
+// The last parked plate; false before one.
+bool LatestDeathPlate(DeathPlate& out);
 // Bounded one-pair diagnostic; -1 disables, 0/1 identify the rendered eye.
 void TraceStereoLabels(int eye);
 void ArmLabelCapture();
