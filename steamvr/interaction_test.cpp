@@ -57,6 +57,23 @@ int main(){
         Check(!s.out.Holding(0)&&s.out.Holding(1),"releasing one grip keeps other bottle held with spell grips enabled");
         s.in.cancel=true;s.Step();Check(!s.out.Holding(0)&&!s.out.Holding(1),"cancel releases both hands");
     }
+    {   // Both grips held for a motion (spell grips), the hands then passing two bottles on the belt: no potion
+        // (owner, 2026-12-14). Pressed at the bottles, both are taken as before.
+        Sim s;s.in.spellGrips=true;
+        auto& b=s.in.snapshot.belt[3];b.known=true;b.count=1;b.revision=2;b.items[0]={99,1,Code('m','p','1')};
+        s.in.grip[0]=s.in.grip[1]=1;s.Step(12);   // pressed with the hands ahead of the chest, away from the belt
+        s.in.hand[0].p=s.out.belt[0].p;s.in.hand[1].p=s.out.belt[3].p;s.Step(12);
+        Check(!s.out.Holding(0)&&!s.out.Holding(1)&&s.out.request.action==Action::None,"both grips held for a motion: the hands passing the belt take no potion");
+        s.in.grip[0]=s.in.grip[1]=0;s.Step(3);s.in.grip[0]=s.in.grip[1]=1;s.Step(12);
+        Check(s.out.Holding(0)&&s.out.Holding(1)&&s.out.bottles[0].item.handle==42&&s.out.bottles[1].item.handle==99,"let go and pressed again at the bottles: both taken");
+    }
+    {   // One grip pressed at its bottle, the other with its hand away: the other hand arriving takes nothing
+        Sim s;s.in.spellGrips=true;
+        auto& b=s.in.snapshot.belt[3];b.known=true;b.count=1;b.revision=2;b.items[0]={99,1,Code('m','p','1')};
+        s.in.hand[0].p=s.out.belt[0].p;s.in.grip[0]=s.in.grip[1]=1;s.Step(12);
+        s.in.hand[1].p=s.out.belt[3].p;s.Step(12);
+        Check(!s.out.Holding(0)&&!s.out.Holding(1),"one hand at the belt as both grips close, the other arriving later: no potion");
+    }
     {
         Sim s;twoBottles(s);
         for(int h=0;h<2;++h) {

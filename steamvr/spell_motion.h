@@ -242,11 +242,11 @@ struct Gate {
 // the belt or a shoulder took a potion or swapped weapons).
 struct SoloGrips {
     static constexpr double SoloSeconds=.1;
-    bool held[2]{},solo[2]{};
+    bool held[2]{},solo[2]{},pressed[2]{};   // pressed: held from this step, a new press
     double since[2]{-1,-1};   // when pressed alone; -2 pressed with the other (never, until let go)
     void Reset(){*this=SoloGrips{};}
     void Step(double now,const float grip[2]) {
-        for(int h=0;h<2;++h)held[h]=std::isfinite(grip[h])&&grip[h]>(held[h]?.35f:.6f);
+        for(int h=0;h<2;++h){const bool was=held[h];held[h]=std::isfinite(grip[h])&&grip[h]>(was?.35f:.6f);pressed[h]=held[h]&&!was;}
         for(int h=0;h<2;++h) {
             if(!held[h]){solo[h]=false;since[h]=-1;continue;}
             if(solo[h])continue;
