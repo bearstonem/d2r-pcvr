@@ -13189,7 +13189,7 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
             std::copy(std::begin(nextIds), std::end(nextIds), ids);
             std::copy(std::begin(nextSince), std::end(nextSince), since);
             // core radius 0.18 m, 12 m tall, a floor glow of 0.7 m; painted within 0.3 m of the floor;
-            // w the brightness slider (VR Settings > Interface > Labels > Loot beams, 10% to 100%)
+            // w the brightness slider (VR Settings > Interface > Loot beams, 10% to 100%)
             const float shape[4] = {0.18f * upm, 12.0f * upm, 0.7f * upm, loot.strength};
             SetFloats(rt, "BeamShape", shape, 4);
             SetFloat(rt, "BeamFloorTol", 0.3f * upm);

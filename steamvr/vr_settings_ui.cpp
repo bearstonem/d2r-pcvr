@@ -359,7 +359,7 @@ std::vector<PreviewShot> PreviewShots(){
         const auto t=Now();const PagePicture warm=PaintPage(x.m,x.in,tables);shot.warmMs=Ms(t,Now());
         shots.push_back(std::move(shot));
     };
-    static constexpr const char* names[]={"presets","combat","targeting","shield","monsters","physics","voice","moving","body","hands","vibration","wrist","menus","labels","outlines","warnings","performance","frames","environment","effects","guide","whats-new","more"};
+    static constexpr const char* names[]={"presets","combat","targeting","shield","monsters","physics","voice","moving","body","hands","vibration","wrist","menus","labels","loot-beams","outlines","warnings","performance","frames","environment","effects","guide","whats-new","more"};
     static_assert(std::size(names)==size_t(View::Count));
     // Every view with no character (class tags shown).
     for(int v=0;v<int(View::Count);++v){
@@ -423,8 +423,8 @@ std::vector<PreviewShot> PreviewShots(){
     {   // Loot beams: one row, its slider (70%) and Filter button, and its card of four switches open (Rare Off, Set pointed).
         Snapshot s;s.values[LootBeamRare]=0;
         s.values[LootBeamBrightness]=70;
-        Setup row=base(View::Labels,-1,s);row.in.hover={Kind::Popover,LootBeamBrightness};row.in.card=LootBeamBrightness;add("labels-loot-beams",row);
-        Setup card=base(View::Labels,-1,s);card.m.popoverKey=LootBeamBrightness;card.m.popoverAt=now-1000;
+        Setup row=base(View::LootBeams,-1,s);row.in.hover={Kind::Popover,LootBeamBrightness};row.in.card=LootBeamBrightness;add("labels-loot-beams",row);
+        Setup card=base(View::LootBeams,-1,s);card.m.popoverKey=LootBeamBrightness;card.m.popoverAt=now-1000;
         card.in.hover={Kind::Set,LootBeamSet,0,0};card.in.card=LootBeamBrightness;add("loot-beams-filter",card);
     }
     {   // Frame generation (main's #313): its row on Frames; NVIDIA's quality and scale under it while NVIDIA is chosen.

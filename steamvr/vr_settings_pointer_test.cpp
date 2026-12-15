@@ -330,7 +330,7 @@ static void RailTests(){
     using content::Group;
     const auto row=[](Group g){return Hit{Kind::OpenGroup,int(g),-1};};
     const auto tab=[](View v){return Hit{Kind::Open,int(v),-1};};
-    const Hit interface=row(Group::Interface),graphics=row(Group::Graphics);
+    const Hit interface=row(Group::Interface),warnings=tab(View::Warnings);
     Model m;Snapshot s;s.ready=true;m.Open(s);
     L::Press(m,tab(View::Labels),0);L::Press(m,tab(View::Shield),0);   // Gameplay open; Interface remembers Labels
     P::PointerFilter f;uint64_t ms=1000;
@@ -348,7 +348,7 @@ static void RailTests(){
     Check(m.view==View::Labels,"and opens its last page");
     Check(L::OpenGroup(m)!=openBefore,"the open group changed: transport guards the rail (GuardRail)");
     f.GuardRail(ms);
-    Check(L::HitTest(layout,x,y)==graphics,"Gameplay closed: Graphics moved up under the laser, past Interface's 5 pages");
+    Check(L::HitTest(layout,x,y)==warnings,"Gameplay closed: Interface's last page, Warnings, moved up under the laser, past its other 5 pages");
     // At once: the rail guard ignores the press, whichever row is under the laser: the release clicks nothing.
     f.Step(layout,ms,true,x,y,false);ms+=11;
     f.Step(layout,ms,true,x,y,true);ms+=11;
@@ -362,7 +362,7 @@ static void RailTests(){
     // Settled past the guard: the row under the laser takes the next press.
     for(int i=0;i<25;++i){f.Step(layout,ms,true,x,y,false);ms+=11;}
     f.Step(layout,ms,true,x,y,true);ms+=11;out=f.Step(layout,ms,true,x,y,false);ms+=11;
-    Check(out.click==graphics,"once settled past the guard, the row under the laser takes the press");
+    Check(out.click==warnings,"once settled past the guard, the row under the laser takes the press");
     // Pressing the open group again stays put.
     const auto before=m.revision;L::Press(m,interface,ms);
     Check(m.view==View::Labels&&m.revision==before,"pressing the open group again changes nothing");

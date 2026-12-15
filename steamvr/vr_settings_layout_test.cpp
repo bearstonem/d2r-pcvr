@@ -119,22 +119,40 @@ static const GoldenRow Golden[]={
     {"interactions.loot_pick",View::Labels,0,content::RowKind::Toggle,"Loot pick",0,0},   // #257: Loot pick, Off / On
     {"hud.monster_names",View::Labels,0,content::RowKind::Choice,"Monster names",3,0},   // All / Bosses and elites / None (2026-11-11; the Weak monster bars toggle before)
     {"interactions.ally_health_bars",View::Labels,0,content::RowKind::Choice,"Ally health bars",4,0},   // #519, on Labels: the Wrist page is full
-    {"loot.beams_brightness",View::Labels,1,content::RowKind::Filter,"Loot beams",0,0},   // loot beams: one row, its brightness slider
-    {"loot.beams_unique",View::Labels,1,content::RowKind::Toggle,"Unique",0,0},           // (2026-11-01) and a Filter button whose
-    {"loot.beams_set",View::Labels,1,content::RowKind::Toggle,"Set",0,0},                 // card holds Unique, Set, Rare and Runes
-    {"loot.beams_rare",View::Labels,1,content::RowKind::Toggle,"Rare",0,0},               // (inFilter: no rows of their own)
-    {"loot.beams_runes",View::Labels,1,content::RowKind::Choice,"Runes",3,0},
-    {"loot.rune_min",View::Labels,1,content::RowKind::Stepper,"High runes start at",0,33},
-    {"loot.beams_magic_brightness",View::Labels,1,content::RowKind::Filter,"Magic finds",0,0},
-    {"loot.beams_jewels",View::Labels,1,content::RowKind::Toggle,"Blue jewels",0,0},
-    {"loot.beams_small_charms",View::Labels,1,content::RowKind::Toggle,"Small charms",0,0},
-    {"loot.beams_large_charms",View::Labels,1,content::RowKind::Toggle,"Large charms",0,0},
-    {"loot.beams_grand_charms",View::Labels,1,content::RowKind::Toggle,"Grand charms",0,0},
-    {"loot.beams_base_brightness",View::Labels,1,content::RowKind::Filter,"Socketed bases",0,0},
-    {"loot.beams_armor",View::Labels,1,content::RowKind::Toggle,"Body armor",0,0},
-    {"loot.beams_weapons",View::Labels,1,content::RowKind::Toggle,"Weapons",0,0},
-    {"loot.beams_helms",View::Labels,1,content::RowKind::Toggle,"Helms",0,0},
-    {"loot.beams_shields",View::Labels,1,content::RowKind::Toggle,"Shields",0,0},
+    {"loot.beams_brightness",View::LootBeams,0,content::RowKind::Filter,"Loot beams",0,0},   // loot beams: one row, its brightness slider
+    {"loot.beams_unique",View::LootBeams,0,content::RowKind::Toggle,"Unique",0,0},           // (2026-11-01) and a Filter button whose
+    {"loot.beams_set",View::LootBeams,0,content::RowKind::Toggle,"Set",0,0},                 // card holds Unique, Set, Rare and Runes
+    {"loot.beams_rare",View::LootBeams,0,content::RowKind::Toggle,"Rare",0,0},               // (inFilter: no rows of their own)
+    {"loot.beams_runes",View::LootBeams,0,content::RowKind::Choice,"Runes",3,0},
+    {"loot.rune_min",View::LootBeams,0,content::RowKind::Stepper,"High runes start at",0,33},
+    {"loot.beams_magic_brightness",View::LootBeams,0,content::RowKind::Filter,"Magic finds",0,0},
+    {"loot.beams_jewels",View::LootBeams,0,content::RowKind::Toggle,"Blue jewels",0,0},
+    {"loot.beams_small_charms",View::LootBeams,0,content::RowKind::Toggle,"Small charms",0,0},
+    {"loot.beams_large_charms",View::LootBeams,0,content::RowKind::Toggle,"Large charms",0,0},
+    {"loot.beams_grand_charms",View::LootBeams,0,content::RowKind::Toggle,"Grand charms",0,0},
+    {"loot.beams_base_brightness",View::LootBeams,0,content::RowKind::Filter,"Socketed bases",0,0},
+    {"loot.beams_armor",View::LootBeams,0,content::RowKind::Toggle,"Body armor",0,0},
+    {"loot.beams_weapons",View::LootBeams,0,content::RowKind::Toggle,"Weapons",0,0},
+    {"loot.beams_helms",View::LootBeams,0,content::RowKind::Toggle,"Helms",0,0},
+    {"loot.beams_shields",View::LootBeams,0,content::RowKind::Toggle,"Shields",0,0},
+    {"loot.beams_normal",View::LootBeams,0,content::RowKind::Toggle,"Normal",0,0},
+    {"loot.beams_exceptional",View::LootBeams,0,content::RowKind::Toggle,"Exceptional",0,0},
+    {"loot.beams_elite",View::LootBeams,0,content::RowKind::Toggle,"Elite",0,0},
+    {"loot.beams_runeword_only",View::LootBeams,0,content::RowKind::Toggle,"Runewords only",0,0},
+    {"loot.beams_popular",View::LootBeams,0,content::RowKind::Toggle,"Sought-after bases",0,0},
+    {"loot.beams_popular_normal",View::LootBeams,0,content::RowKind::Toggle,"Normal",0,0},
+    {"loot.beams_popular_exceptional",View::LootBeams,0,content::RowKind::Toggle,"Exceptional",0,0},
+    {"loot.beams_popular_elite",View::LootBeams,0,content::RowKind::Toggle,"Elite",0,0},
+    {"loot.beams_class",View::LootBeams,0,content::RowKind::Filter,"Class gear",0,0},
+    {"loot.beams_class_amazon",View::LootBeams,0,content::RowKind::Toggle,"Amazon",0,0},
+    {"loot.beams_class_sorceress",View::LootBeams,0,content::RowKind::Toggle,"Sorceress",0,0},
+    {"loot.beams_class_necromancer",View::LootBeams,0,content::RowKind::Toggle,"Necromancer",0,0},
+    {"loot.beams_class_paladin",View::LootBeams,0,content::RowKind::Toggle,"Paladin",0,0},
+    {"loot.beams_class_barbarian",View::LootBeams,0,content::RowKind::Toggle,"Barbarian",0,0},
+    {"loot.beams_class_druid",View::LootBeams,0,content::RowKind::Toggle,"Druid",0,0},
+    {"loot.beams_class_assassin",View::LootBeams,0,content::RowKind::Toggle,"Assassin",0,0},
+    {"loot.beams_class_warlock",View::LootBeams,0,content::RowKind::Toggle,"Warlock",0,0},
+
     {"gameplay.target_outline_pct",View::Outlines,0,content::RowKind::Slider,"Monster outline",0,1},
     {"gameplay.aim_highlights",View::Outlines,0,content::RowKind::Choice,"Outlines shown",2,0},
     {"gameplay.highlight_left_hue",View::Outlines,0,content::RowKind::Swatch,"Left hand outline color",0,1},
@@ -282,7 +300,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==145,"existing settings plus ten optional loot beam controls");
+        Check(tables.rowCount==162,"existing settings plus expanded loot beam controls");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};
@@ -290,7 +308,7 @@ int main(int argc,char** argv){
             {content::Group::Gameplay,"Gameplay",{"Combat","Targeting","Shield","Monsters","Physics","Voice"}},
             {content::Group::Comfort,"Comfort",{"Moving","Body"}},
             {content::Group::Controls,"Controls",{"Hands","Vibration"}},
-            {content::Group::Interface,"Interface",{"Wrist","Menus","Labels","Outlines","Warnings"}},
+            {content::Group::Interface,"Interface",{"Wrist","Menus","Labels","Loot beams","Outlines","Warnings"}},
             {content::Group::Graphics,"Graphics",{"Performance","Frames","Environment","Effects"}}};
         Check(std::size(content::GroupTable)==rail.size(),"five groups");
         for(size_t g=0;g<rail.size()&&g<std::size(content::GroupTable);++g){
@@ -314,10 +332,51 @@ int main(int argc,char** argv){
         Check(readouts==2&&L::HasReadout(View::Performance)&&L::HasReadout(View::Frames),"the frame times on Performance and Frames, nowhere else");
     }
     for(Key head:{LootBeamMagicBrightness,LootBeamBaseBrightness}){
-        Check(L::FilterOf(head).count==4,"four independent switches per new filter");
-        Model m;m.Open(Ready());m.view=View::Labels;m.popoverKey=head;m.popoverAt=0;
+        Check(L::FilterOf(head).count==(head==LootBeamBaseBrightness?8:4),"four independent switches per new filter");
+        Model m;m.Open(Ready());m.view=View::LootBeams;m.popoverKey=head;m.popoverAt=0;
         L::LayoutInput in;in.nowMs=1000;CheckLayout(L::Build(m,{},in),"new loot filter card");
         for(int i=1;i<=4;++i)Check(m.Get()[int(head)+i]==0,"new filters default off");
+    }
+    {
+        Model m;m.Open(Ready());m.view=View::LootBeams;const auto before=m.Get();
+        L::LayoutInput in;in.nowMs=1000;auto page=L::Build(m,{},in);
+        for(const auto& e:page.elements)Check(e.text!="Overall vibration","unrelated vibration help excluded from loot page");
+        in.card=NoHelp;
+        bool question=false;for(const auto& e:page.elements)if(e.text=="Configure"&&e.hit==Hit{Kind::Popover,LootBeamPopular})question=true;
+        Check(question,"sought-after bases has an explicit Configure button");
+        L::Press(m,{Kind::Popover,LootBeamPopular},1000);in.nowMs=1400;
+        const auto shown=L::Build(m,{},in);CheckLayout(shown,"sought-after base list");
+        const auto* body=FindRole(shown,L::Role::PopoverHint);Check(body!=nullptr,"base list body visible");
+        if(body){for(const auto& base:framevr::lootbeams::PopularBases)Check(body->text.find(base.name)!=std::string::npos,std::string("help lists ")+base.name);
+            for(const char* rule:{"ALL four elements","Zero sockets","ethereal","No inferior","Independent"})Check(body->text.find(rule)!=std::string::npos,rule);}
+        Check(L::FilterOf(LootBeamPopular).count==3,"sought-after has three independent tiers");
+        L::Press(m,{Kind::Set,LootBeamPopularNormal,0,0},1400);
+        Check(m.popoverKey==LootBeamPopular&&m.Get()[LootBeamPopularNormal]==0,"tier toggle keeps list open");
+        const auto filtered=L::Build(m,{},in);
+        const auto* filteredBody=FindRole(filtered,L::Role::PopoverHint);
+        Check(filteredBody&&filteredBody->text.find("Crystal Sword")==std::string::npos&&filteredBody->text.find("Monarch")!=std::string::npos,"list excludes deselected normal bases and retains elite bases");
+        L::Press(m,{Kind::Set,LootBeamPopularNormal,0,1},1450);
+        L::Press(m,{Kind::PopoverClose},1500);Check(m.popoverKey<0&&m.Get()==before,"help closes with restored filters");
+    }
+    {
+        Model m;m.Open(Ready());m.view=View::LootBeams;m.Set(LootBeamArmor,1);
+        m.popoverKey=LootBeamBaseBrightness;m.popoverAt=0;
+        L::Press(m,{Kind::Set,LootBeamRunewordOnly,0,1},1000);
+        Check(L::Editable(m,LootBeamArmor)&&L::Editable(m,LootBeamElite),"runeword compatibility keeps types and tiers editable");
+        L::Press(m,{Kind::Set,LootBeamArmor,0,0},1100);
+        Check(m.Get()[LootBeamArmor]==0,"type changes apply with runeword compatibility enabled");
+        Check(L::FilterSummary(LootBeamBaseBrightness,m.Get())=="Off: none","no selected types means no socketed bases");
+        L::LayoutInput in;in.nowMs=1200;CheckLayout(L::Build(m,{},in),"combined runeword filter");
+        L::Press(m,{Kind::Set,LootBeamRunewordOnly,0,0},1300);
+        Check(L::Editable(m,LootBeamArmor)&&m.Get()[LootBeamArmor]==0,"turning compatibility off preserves selected types");
+        m.popoverKey=LootBeamClass;m.popoverAt=0;
+        Check(L::FilterOf(LootBeamClass).count==8,"all eight classes selectable");
+        for(int i=0;i<8;++i){
+            Check(m.Get()[LootBeamClassAmazon+i]==0,"classes default off");
+            L::Press(m,{Kind::Set,LootBeamClassAmazon+i,0,1},1400+i);
+        }
+        Check(L::FilterSummary(LootBeamClass,m.Get())=="8 classes selected","multiple classes retained together");
+        CheckLayout(L::Build(m,{},in),"eight-class filter");
     }
     // ---- golden: the merged rows equal the table they replaced ----
     {
@@ -752,7 +811,7 @@ int main(int argc,char** argv){
             // slider and a Filter button; the card holds four switches, each flipping its own
             // setting, and stays open between presses.
             const Key B=LootBeamBrightness;
-            Model f;f.Open(Ready());L::Press(f,{Kind::Open,int(View::Labels),-1},0);
+            Model f;f.Open(Ready());L::Press(f,{Kind::Open,int(View::LootBeams),-1},0);
             const auto page=L::Build(f,{},{});CheckLayout(page,"interface: loot beams row");
             int rows=0;for(const auto& e:page.elements)if(e.role==L::Role::Row&&(e.key==B||e.key==LootBeamUnique||e.key==LootBeamSet||e.key==LootBeamRare||e.key==LootBeamRunes))++rows;
             Check(rows==1&&FindRole(page,L::Role::Row,B),"Loot beams: one row, the brightness slider's");
@@ -766,7 +825,7 @@ int main(int argc,char** argv){
             L::Press(f,{Kind::Change,B,-1},10);Check(f.Get()[B]==90,"- lowers the brightness a step (10%)");
             for(int i=0;i<12;++i)L::Press(f,{Kind::Change,B,-1},20);Check(f.Get()[B]==10,"and stops at 10%");
             L::Press(f,{Kind::Undo,B},30);Check(f.Get()[B]==100&&!f.Dirty(),"Undo: back to 100%");
-            const auto keys=L::RowsOf(View::Labels,f.Get(),{});bool all[5]={};
+            const auto keys=L::RowsOf(View::LootBeams,f.Get(),{});bool all[5]={};
             for(int i=0;i<keys.count;++i){const Key k=keys.keys[size_t(i)];if(k==B)all[4]=true;for(int b=0;b<4;++b)if(k==LootBeamUnique+b)all[b]=true;}
             Check(all[0]&&all[1]&&all[2]&&all[3]&&all[4],"the page's keys hold all five (Reset page resets them)");
             L::Press(f,button->hit,1000);Check(f.popoverKey==B,"Filter opens the card");
@@ -814,14 +873,14 @@ int main(int argc,char** argv){
             const auto closed=L::Build(f,{},{});
             const auto* summary=FindRole(closed,L::Role::Label,B);
             Check(summary&&summary->sub=="Set, Runes"&&summary->Has(L::Changed),"the row: what shows now, marked changed");
-            Check(L::ChangedCount(f,View::Labels,{})==3,"three changes on the page");
+            Check(L::ChangedCount(f,View::LootBeams,{})==3,"three changes on the page");
             L::Press(f,button->hit,2000);L::Press(f,{Kind::Set,LootBeamSet,0,0},2400);L::Press(f,{Kind::Set,LootBeamRunes,0,0},2500);
             L::Press(f,{Kind::Close},2600);Check(f.popoverKey<0&&f.open,"Right B closes the card first");
             const auto none=L::Build(f,{},{});
             Check(FindRole(none,L::Role::Label,B)->sub=="Off: none","all four Off: none");
             L::Press(f,{Kind::ResetPage},3000);
             Check(f.Get()[B]==100&&f.Get()[LootBeamUnique]==1&&f.Get()[LootBeamSet]==1&&f.Get()[LootBeamRare]==1&&f.Get()[LootBeamRunes]==1,"Reset page: 100%, all four On");
-            Model g;g.Open(Ready());L::Press(g,{Kind::Open,int(View::Labels),-1},0);L::Press(g,{Kind::Popover,B},100);
+            Model g;g.Open(Ready());L::Press(g,{Kind::Open,int(View::LootBeams),-1},0);L::Press(g,{Kind::Popover,B},100);
             L::Press(g,{Kind::Set,ProjectileAimAssist,0,1},500);Check(g.popoverKey<0&&g.Get()[ProjectileAimAssist]!=1,"a setting outside the card only closes it");
         }
         // A grid: 9 named choices in two columns (a made-up list for Offline difficulty).
