@@ -16,6 +16,9 @@ struct Stain {
     uint64_t hit=0,touch=0,rub=0,seen=0;
     math::Vec start{},last{},direction{};
     int durability=-1;
+    uint64_t identity=0;
+    int saved=-1;
+    bool restored=false;
 };
 inline constexpr float HitsToSaturate=120.f;
 // A shield beside the striking weapon catches some of the spray; a shield bash
@@ -56,12 +59,18 @@ inline Stain& Entry(uint64_t session,uint32_t item){
     *entry={item};
     return *entry;
 }
-inline void Condition(uint64_t session,uint32_t item,int current,int maximum){
-    if(!session||!item||maximum<=0||current<0||current>maximum)return;
+inline void Condition(uint64_t session,uint32_t item,int current,int maximum,uint64_t identity=0){
+    if(!session||!item||(!identity&&maximum<=0))return;
     std::lock_guard lock(guard);
     auto& s=Entry(session,item);
-    if(current==maximum&&s.durability>=0&&s.durability<current)s={item};
-    s.durability=current;
+    if(identity&&s.identity&&identity!=s.identity)s={item};
+    if(identity)s.identity=identity;
+    if(maximum>0&&current>=0&&current<=maximum){
+        if(current==maximum&&s.durability>=0&&s.durability<current){
+            s.amount=0;s.touch=0;s.restored=true;
+        }
+        s.durability=current;
+    }
     s.seen=++sequence;
 }
 inline void Hit(uint64_t session,uint32_t item,uint64_t now,float share=1.f){

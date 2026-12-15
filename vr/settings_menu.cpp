@@ -5,6 +5,7 @@
 #include <cwchar>
 #include <cstdlib>
 #include "settings_menu.h"
+#include "../steamvr/weapon_blood.h"
 #include "../steamvr/body_calibration.h"
 #include "../cleanroom/camera/monster_bars.h"
 namespace vrsettings {
@@ -17,6 +18,44 @@ bool busy=false;
 std::wstring requestedCharacter;
 // Only Poll accesses the active key and profile files.
 std::wstring activeCharacter;
+// Persist by item, including transfers through shared stash. Keep disk I/O
+// on the settings worker and outside the pose/game thread lock.
+void PollStains(const wchar_t* path){
+    using namespace framevr::weaponblood;
+    if(!path||!*path)return;
+    decltype(stains) snapshot;
+    uint64_t session;
+    {
+        std::lock_guard lock(guard);
+        snapshot=stains;
+        session=owner;
+    }
+    for(size_t i=0;i<snapshot.size();++i){
+        auto& s=snapshot[i];
+        if(!s.identity)continue;
+        auto units=[](float amount){return int(amount*10000.f+.5f);};
+        if(s.restored&&units(s.amount)==s.saved)continue;
+        const auto file=std::wstring(path)+L".blood.ini";
+        const auto key=std::to_wstring(s.identity);
+        auto& live=stains[i];
+        if(!s.restored){
+            const auto prior=GetPrivateProfileIntW(L"stains",key.c_str(),0,file.c_str());
+            std::lock_guard lock(guard);
+            if(session!=owner||live.identity!=s.identity||live.restored)continue;
+            live.saved=prior<=10000?int(prior):0;
+            live.amount=std::min(1.f,live.amount+live.saved*.0001f);
+            live.restored=true;
+            s=live;
+        }
+        const int amount=units(s.amount);
+        if(amount==s.saved)continue;
+        const auto value=std::to_wstring(amount);
+        if(WritePrivateProfileStringW(L"stains",key.c_str(),amount?value.c_str():nullptr,file.c_str())){
+            std::lock_guard lock(guard);
+            if(session==owner&&live.identity==s.identity)live.saved=amount;
+        }
+    }
+}
 bool LootKey(int i){return (i>=LootBeamUnique&&i<=LootBeamBrightness)||i==LootBeamRuneMin||(i>=LootBeamMagicBrightness&&i<=LootBeamShields);}
 const wchar_t* Section(int i){return LootKey(i)&&!activeCharacter.empty()?activeCharacter.c_str():Definitions[i].section;}
 std::atomic<bool> depthActive{true},legacyHighlight{false};
@@ -127,6 +166,7 @@ void SelectLootCharacter(const char* name,int cls,int bank){
     std::lock_guard lock(mutex);requestedCharacter=key;
 }
 bool Poll(const wchar_t* path){
+    PollStains(path);
     using namespace framevr::settings;
     Request request;bool characterChanged=false;uint64_t profile=0;
     {std::lock_guard lock(mutex);request=queued;queued={};profile=published.lootProfile;

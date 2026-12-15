@@ -8598,7 +8598,9 @@ bool KeepDepth(ID3D12GraphicsCommandList* list,int eye) {
 // other eye drawn THIS frame, never this eye's stale depth after a head turn.
 std::atomic<bool> stainedWeaponVisible{false};
 bool DirtyWeapon(){
-    if(!weaponblood::enabled.load(std::memory_order_relaxed)||!motionInput.active||InShapeForm()||gamestate::MenuOpen())return false;
+    const bool leather=leatherOn.load()&&gamestate::LeatherMenuOpen();
+    if(!weaponblood::enabled.load(std::memory_order_relaxed)||InShapeForm()||
+       (!leather&&(!motionInput.active||gamestate::MenuOpen())))return false;
     const auto gear=gamestate::MeleeEquipment();
     const auto session=gamestate::LocalPlayer();
     return weaponblood::Dirty(session,weaponblood::Item(gear,0))||weaponblood::Dirty(session,weaponblood::OffItem(gear));
@@ -8624,8 +8626,8 @@ void PaintBlades(ID3D12GraphicsCommandList* list,ID3D12Resource* src,unsigned ey
         // shield is the off-hand item whichever wrist holds it.
         const auto base=part.attachment*unit;
         const auto& in=interactionInput;
-        int hand=part.hand<0?0:part.hand;
-        if(part.hand<0&&(part.offhand||weaponblood::Item(gear,1))){
+        int hand=part.offhand?1:part.hand<0?0:part.hand;
+        if(!part.offhand&&part.hand<0&&weaponblood::Item(gear,1)){
             if(!in.stage.known||!in.tracked[0]||!in.tracked[1])continue;
             const auto right=base-in.stage.World(in.hand[0].p),left=base-in.stage.World(in.hand[1].p);
             hand=math::Dot(left,left)<math::Dot(right,right);
@@ -8633,7 +8635,7 @@ void PaintBlades(ID3D12GraphicsCommandList* list,ID3D12Resource* src,unsigned ey
         const int other=hand^1;
         const auto palm=in.stage.World(in.hand[other].p);
         math::Vec point{};
-        const bool touching=in.stage.known&&in.tracked[other]&&!interactionOutput.Holding(other)&&
+        const bool touching=motionInput.active&&!gamestate::MenuOpen()&&in.stage.known&&in.tracked[other]&&!interactionOutput.Holding(other)&&
             weaponblood::Contact(part,unit,palm,point);
         const uint32_t item=part.offhand?weaponblood::ShieldItem(gear):weaponblood::Item(gear,hand);
         math::Vec stroke{0,0,0};
@@ -8644,7 +8646,8 @@ void PaintBlades(ID3D12GraphicsCommandList* list,ID3D12Resource* src,unsigned ey
             const auto* m=part.world.data();
             auto axis=[&](int i){return math::Normalized(math::Vec{m[i],m[i+1],m[i+2]});};
             const auto way=axis(0)*stroke.x+axis(4)*stroke.y+axis(8)*stroke.z;
-            wipeDust.Burst(session,now,in.hand[other].p,math::Rotate(math::Conjugate(in.stage.base),way),amount+weaponblood::RubShare);
+            const auto roomWay=math::Rotate(math::Conjugate(in.stage.base),way);
+            wipeDust.Burst(session,now,in.hand[other].p+roomWay*.045f,roomWay,amount+weaponblood::RubShare);
         }
         if(!amount)continue;
         weaponblood::Draw draw;draw.mesh=part.mesh;

@@ -64,7 +64,7 @@ public:
             l.p.frame=uint32_t(Uniform()*4)%4;l.p.seed=Uniform()*100;l.p.rotation=Range(0,8*EighthTurn);
             l.p.p=where+Ball(.025f);
             l.p.v=way*Range(.25f,.60f)+Ball(.35f)+Up*Range(.05f,.25f);   // flung on along the stroke, a little up
-            l.lifetime=Range(.55f,1.f);l.size0=l.size1=Range(.0025f,.0055f);
+            l.lifetime=Range(.55f,1.f);l.size0=l.size1=Range(.004f,.0059f);
             l.turn=Range(-14,14);l.drag=2.5f;l.fall=Gravity;l.stepped=true;
             Add(l);
         }
@@ -73,8 +73,8 @@ public:
             l.p.kind=elements::Dust;l.p.blend=1;l.p.aspect=1;l.p.intensity=Range(.5f,.8f)*(.6f+.4f*stain);
             l.p.frame=uint32_t(Uniform()*4)%4;l.p.seed=Uniform()*100;l.p.rotation=Range(0,8*EighthTurn);
             l.p.p=where+Ball(.02f);
-            l.p.v=way*Range(.08f,.18f)+Ball(.05f);
-            l.lifetime=Range(.7f,1.1f);l.size0=Range(.010f,.014f);l.size1=Range(.030f,.042f);
+            l.p.v=way*Range(.17f,.29f)+Ball(.09f)+Up*.07f;
+            l.lifetime=Range(.7f,1.1f);l.size0=Range(.025f,.034f);l.size1=Range(.052f,.078f);
             l.turn=Range(-.6f,.6f);l.drag=3.5f;l.fall=.04f;
             Add(l);
         }

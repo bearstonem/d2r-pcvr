@@ -192,8 +192,9 @@ def weapon_transforms(assets, dictionary, index):
     import math
     rows, units = [], {}
     for line in index.splitlines():
-        code, _ = line.split()
-        path = 'data/hd/items/weapon/'+dictionary[code]['asset']+'.json'
+        code, mesh = line.split()
+        folder = 'armor' if mesh.startswith('offhand_') else 'weapon'
+        path = 'data/hd/items/'+folder+'/'+dictionary[code]['asset']+'.json'
         try:
             if path not in units:
                 units[path] = json.loads(assets.read(path))
@@ -202,9 +203,12 @@ def weapon_transforms(assets, dictionary, index):
                     for cls, pose in component.get('playerClassTransforms', {}).items():
                         sx, sy, sz = (pose['scale'][k] for k in 'xyz')
                         tx, ty, tz = (pose['translation'][k] for k in 'xyz')
-                        yaw = math.radians(pose['rotation']['y'])
-                        c, s = math.cos(yaw), math.sin(yaw)
-                        values = (sx*c,0,-sx*s, 0,sy,0, sz*s,0,sz*c, tx,ty,tz)
+                        x,y,z = (math.radians(pose['rotation'][k]) for k in 'xyz')
+                        a,b,c = map(math.cos,(x,y,z))
+                        u,v,w = map(math.sin,(x,y,z))
+                        values = (sx*b*c,sx*b*w,-sx*v,
+                                  sy*(u*v*c-a*w),sy*(u*v*w+a*c),sy*u*b,
+                                  sz*(a*v*c+u*w),sz*(a*v*w-u*c),sz*a*b,tx,ty,tz)
                         rows.append(f'{code} {cls} '+' '.join(map(str,values))+'\n')
         except (KeyError, ValueError, OSError, TypeError):
             continue
@@ -216,10 +220,13 @@ def weapon_index(dictionary, surfaces):
     # shape names have a numeric suffix (axe1, spiked_club19).
     import re
     names = {re.sub(r'[0-9]*shape\.wmesh$', '', name[7:]):name[:-6] for name in surfaces if name.startswith('weapon_')}
+    shields = {re.sub(r'[0-9]*shape\.wmesh$', '', name.removeprefix('offhand_').removeprefix('armor_')):name[:-6]
+               for name in surfaces if name.startswith('offhand_')}
     rows = []
     for code, item in dictionary.items():
         asset = item.get('asset', '') if isinstance(item, dict) else ''
-        mesh = names.get((asset or '').rsplit('/', 1)[-1].lower())
+        table = shields if (asset or '').startswith('shield/') else names
+        mesh = table.get((asset or '').rsplit('/', 1)[-1].lower())
         if mesh and re.fullmatch('[a-zA-Z0-9]{3}', code):
             rows.append(f'{code} {mesh}\n')
     return ''.join(sorted(rows))

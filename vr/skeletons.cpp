@@ -70,7 +70,7 @@
 #include "../steamvr/limb_board.h"
 #include "../steamvr/look_at.h"
 #include "wall_cells.h"
-namespace gamestate {uint32_t SurfaceCode(int);framevr::dualwield::Equipment MeleeEquipment();uint64_t LocalPlayer();uint32_t HandsKey();uint32_t WeaponSet();uint32_t Flails();}
+namespace gamestate {uint32_t ShieldCode();uint32_t SurfaceCode(int);framevr::dualwield::Equipment MeleeEquipment();uint64_t LocalPlayer();uint32_t HandsKey();uint32_t WeaponSet();uint32_t Flails();}
 namespace gamedraw {bool Now(uint32_t* serial);}   // vrcam: the game draw being posed for (a stereo pair's two passes are one), false outside one
 #endif
 
@@ -6152,11 +6152,18 @@ std::vector<framevr::weaponblood::Surface> WeaponSurfaces(uint32_t equipment) {
 #ifdef D2RVR_NATIVE_OPENXR
     // A renderer-only held item need not have an ECS skeleton child. A shield
     // found there alone still takes the weapons from the posed grips.
-    if(std::any_of(parts.begin(),parts.end(),[](const auto& part){return !part.offhand;}))return parts;
+    const bool weaponFound=std::any_of(parts.begin(),parts.end(),[](const auto& part){return !part.offhand;});
+    const bool shieldFound=std::any_of(parts.begin(),parts.end(),[](const auto& part){return part.offhand;});
     AcquireSRWLockShared(&g_gunBoneLock);
     const auto pose=g_gunBone;
+    const auto shield=g_shieldContext;
+    const auto shieldAt=g_shieldAt;
     ReleaseSRWLockShared(&g_gunBoneLock);
-    if(!pose.haveMelee||GetTickCount64()-pose.at>250)return parts;
+    const auto now=GetTickCount64();
+    const auto shieldCode=!shieldFound&&shieldAt&&now-shieldAt<=250&&shield.session==gamestate::LocalPlayer()&&
+        shield.equipment==gamestate::HandsKey()?gamestate::ShieldCode():0;
+    const bool needWeapon=!weaponFound&&pose.haveMelee&&now-pose.at<=250;
+    if(!needWeapon&&!shieldCode)return parts;
     static const auto names=[]{
         std::map<std::string,std::string> entries;
         if(BloodFolder().empty())return entries;
@@ -6183,7 +6190,8 @@ std::vector<framevr::weaponblood::Surface> WeaponSurfaces(uint32_t equipment) {
     struct Cached {uint32_t code=0;std::shared_ptr<const BloodMesh> mesh;};
     static Cached cache[2];
     for(int h=0;h<2;++h){
-        const auto code=pose.bloodCode[h];
+        const bool plate=h==1&&shieldCode;
+        const auto code=plate?shieldCode:needWeapon?pose.bloodCode[h]:0;
         if(!code)continue;
         auto& c=cache[h];
         if(c.code!=code){
@@ -6195,9 +6203,10 @@ std::vector<framevr::weaponblood::Surface> WeaponSurfaces(uint32_t equipment) {
         }
         if(!c.mesh)continue;
         const auto offset=offsets.find({code,pose.bloodClass});
-        const auto world=offset==offsets.end()?pose.bloodGrip[h]:Mul(offset->second,pose.bloodGrip[h]);
+        const auto& grip=plate?shield.attach:pose.bloodGrip[h];
+        const auto world=offset==offsets.end()?grip:Mul(offset->second,grip);
         const auto* m=world.m;
-        framevr::weaponblood::Surface part;part.mesh=c.mesh;part.hand=h;
+        framevr::weaponblood::Surface part;part.mesh=c.mesh;part.hand=h;part.offhand=plate;
         std::copy_n(m,16,part.world.data());
         part.attachment={m[12],m[13],m[14]};
         parts.push_back(std::move(part));

@@ -703,7 +703,7 @@ def main():
         else:
             # Bone Armor's pieces are optional (bone_pieces.py): copied when the cache made them.
             bone_files = [code + '.pvr' for code in BONE_CODES if (Path(temporary) / (code + '.pvr')).is_file()]
-            surfaces = [p.name for p in Path(temporary).glob('weapon_*.wmesh')]
+            surfaces = [p.name for prefix in ('weapon_', 'offhand_') for p in Path(temporary).glob(prefix+'*.wmesh')]
             if (Path(temporary)/'weapon_index.txt').is_file():
                 surfaces.append('weapon_index.txt')
             if (Path(temporary)/'weapon_pose.txt').is_file():

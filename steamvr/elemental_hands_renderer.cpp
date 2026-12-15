@@ -244,13 +244,18 @@ float4 PS(Pixel i):SV_Target {
         color=ramp(3,.25+.45*v)*.95;
     } else if(q.kind==Grit) {   // a wiped weapon's flake of dried blood (wipe_dust.h): an ice chunk's outline cut hard, matte, no twinkle
         v=flakes.Sample(edge,cell(uv,q.frame*2+1,2,4)).a;
-        alpha=smoothstep(.30,.45,v)*q.intensity*saturate((1-life)*4);
+        // Preserve a readable core even on sparse atlas frames.
+        float2 grit=(uv-.5)*float2(2.6,2.1);
+        float coreMask=1-smoothstep(.38,.82,dot(grit,grit));
+        alpha=max(coreMask,smoothstep(.22,.40,v))*q.intensity*saturate((1-life)*4);
         const float tone=frac(q.seed*3.7),shade=.75+.25*frac(q.seed*7.13);
         color=lerp(float3(.11,.018,.011),float3(.30,.026,.015),tone)*shade;   // dried brown-red to fresh
     } else if(q.kind==Dust) {   // the grime puffed off with them: the game's smoke, dun and thin, reddish at first
         v=smoke.Sample(edge,cell(uv,q.frame,2,2));
-        alpha=saturate(v*q.intensity*fade*.22);
-        color=lerp(float3(.19,.14,.09),float3(.20,.06,.035),saturate(1-life*3));
+        float2 puff=2*uv-1;
+        float falloff=saturate(1-dot(puff,puff));
+        alpha=saturate((.38+.62*v)*falloff*falloff*q.intensity*(1-life)*.85);
+        color=lerp(float3(.51,.39,.27),float3(.32,.092,.043),saturate(1-life*3));
     } else if(q.kind==Flake||q.kind==Chunk) {   // snowflakes in the left column, ice chunks in the right
         const float twinkle=.7+.3*sin(t*9+q.seed*7);
         v=flakes.Sample(edge,cell(uv,q.frame*2+(q.kind==Chunk?1:0),2,4)).a*q.intensity*fade*twinkle;
