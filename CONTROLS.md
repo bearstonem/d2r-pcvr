@@ -867,7 +867,8 @@ Both wheels share one assignment, remembered by item type across restocks and
 sessions. The displayed count includes carried inventory items or tome charges;
 belt items keep their existing potion controls. Stash and cube contents are not
 included. Use follows the native game's restrictions. Identify opens inventory
-for target selection. A long press edits without spending an item. Move the
+for target selection; while it waits for a target the laser ends in the game's
+identify cursor instead of its dot. A long press edits without spending an item. Move the
 pointer away before releasing to cancel a short press. If the item changed,
 ran out, or tracking was lost, the use is discarded rather than retried.
 

@@ -7,6 +7,7 @@
 #include "glyph_trail.h"
 #include "grab_hint.h"
 #include "guard_strain.h"
+#include "identify_cursor.h"
 #include "notice_card.h"
 #include "stash_buttons.h"
 #include "stash_tab_highlight.h"
@@ -103,6 +104,8 @@ constexpr Region Settings{0,0,settings::Width,settings::Height};
 static_assert(Settings.w==settings::draw::CanvasWidth&&Settings.h==settings::draw::CanvasHeight,
     "VR Settings' painted canvas must equal its shared-atlas region");
 constexpr Region Glyph{Settings.x+Settings.w+Gap,0,glyphtrail::Size,glyphtrail::Size};   // glyph casting's trail
+// Right of the trail: identify's cursor for the laser's tip (identify_cursor.h), repainted when the game's changes.
+constexpr Region Cursor{Glyph.x+Glyph.w+Gap,0,identifycursor::Side,identifycursor::Side};
 constexpr Region Blood{0,Settings.h+Gap,blood::Size,blood::Size};
 constexpr Region Strain{Blood.x+Blood.w+Gap,Blood.y,strain::Size,strain::Size};
 constexpr Region Notice{Strain.x+Strain.w+Gap,Blood.y,notice::Width,notice::Height};
