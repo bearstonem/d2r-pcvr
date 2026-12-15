@@ -49,7 +49,7 @@
 #include "../steamvr/weapon_heft.h"
 #include "../steamvr/hit_reactions.h"
 #include "../steamvr/haptic_impact.h"
-namespace gamestate {framevr::dualwield::Equipment MeleeEquipment();uint64_t LocalPlayer();bool MenuOpen();uint32_t HandsKey();uint32_t WeaponSet();
+namespace gamestate {framevr::dualwield::Equipment MeleeEquipment();uint64_t LocalPlayer();bool MenuOpen();bool LeftShield();uint32_t HandsKey();uint32_t WeaponSet();
     int32_t LeftDurability();bool RestoreLeftDurability(const D2RL::PluginContext*,int32_t);}
 namespace melee {
 namespace {
@@ -1129,6 +1129,9 @@ void ResolveContacts(const Request* batch,size_t n,const Server& local,uintptr_t
                             } else shieldCast=framevr::RequestShieldSkill(r.sample,header[2],pos*.5f);
                             if(shieldCast) {
                                 shieldHits.Insert(r.session,r.sweep.stroke,UINT32_MAX);++contacts;++shieldRequests;
+                                // The bash drives the shield's own face into the body (weapon_blood.h).
+                                if(!remoteInput)framevr::weaponblood::Hit(r.session,framevr::weaponblood::ShieldItem(gamestate::MeleeEquipment()),
+                                                                         GetTickCount64(),framevr::weaponblood::BashShare);
                             }
                             break;
                         }
@@ -1346,8 +1349,13 @@ void ResolveContacts(const Request* batch,size_t n,const Server& local,uintptr_t
                         combat::PhysicalSwing(swing);
                         combat::NativeRolls(rolls);
                         if(contact.accepted)++accepted;else if(contact.resolved)++missed;else ++rejected;
-                        if(contact.accepted&&!remoteInput&&!claws&&!r.sample.bowBash)
-                            framevr::weaponblood::Hit(r.session,framevr::weaponblood::Item(gamestate::MeleeEquipment(),hand),GetTickCount64());
+                        if(contact.accepted&&!remoteInput&&!claws&&!r.sample.bowBash) {
+                            const auto gear=gamestate::MeleeEquipment();const auto stained=GetTickCount64();
+                            framevr::weaponblood::Hit(r.session,framevr::weaponblood::Item(gear,hand),stained);
+                            // A shield beside the striking weapon catches some of the spray.
+                            if(!dual&&gamestate::LeftShield())
+                                framevr::weaponblood::Hit(r.session,framevr::weaponblood::OffItem(gear),stained,framevr::weaponblood::SpatterShare);
+                        }
                         if(dual&&contact.accepted)++dualLanded[hand];
                         if(claws&&contact.accepted)++clawLanded[hand];
                         if(contact.resolved&&attackSpeed.load()){localCombat.cadence.Landed(r.session,r.at,cycle);landed.Insert(r.session,r.sweep.stroke,0);}

@@ -14,7 +14,7 @@ from game_assets import open_assets
 from potion_assets import Granny, texture
 import bone_pieces
 
-VERSION = 6   # 6 adds held weapon geometry; 2 adds the arrow, 3 the thrown traps, 4 the throwing potions, 5 Bone Armor's pieces
+VERSION = 7   # 7 adds held shield geometry; 6 held weapon geometry; 2 adds the arrow, 3 the thrown traps, 4 the throwing potions, 5 Bone Armor's pieces
 FORMAT = 1    # each .pvr file's layout
 CODES = tuple(f'{kind}p{tier}' for kind in 'hm' for tier in range(1, 6)) + ('rvs','rvl','yps','wms','vps')
 # The gas and oil potions thrown by hand (#292): each flies as its own bottle
@@ -120,6 +120,14 @@ def unit_model(assets, unit_path):
     return model.replace('.model', '_lod0.model'), albedo
 
 
+# Shields as the plugin knows them (shield_surface.h ShieldMesh, skeletons.cpp CaptureShield): their
+# folder, else a family name in the mesh's. Cached as offhand_<mesh name>, so blood can stain them too.
+SHIELD_FOLDER = 'data/hd/items/armor/shield/'
+SHIELD_LABELS = ('shield', 'buckler', 'targe', 'rondache', 'bverrit_keep', 'taebaek', 'lance_guard', 'lidless_wall',
+                 'mosers_blessed_circle', 'pelta_lunata', 'steelclash', 'stormchaser', 'stormguild', 'swordback_hold',
+                 'the_ward', 'umbral_disk', 'wall_of_the_eyeless')
+
+
 def weapon_surfaces(assets, previous=None):
     """Rigid local models only. The renderer can discard the CPU buffers after upload."""
     import re
@@ -128,16 +136,18 @@ def weapon_surfaces(assets, previous=None):
             manifest = json.loads((previous/'cache.json').read_text())
             hashes = manifest['surfaces']
             if hashes and manifest['version'] == VERSION and manifest['build'] == assets.build_hash:
-                cached = {n:(previous/n).read_bytes() for n in hashes if re.fullmatch(r'weapon_[a-z0-9_]{1,87}\.wmesh', n)}
+                cached = {n:(previous/n).read_bytes() for n in hashes if re.fullmatch(r'(weapon|offhand)_[a-z0-9_]{1,87}\.wmesh', n)}
                 if len(cached) == len(hashes) and all(hashlib.sha256(data).hexdigest() == hashes[n] for n,data in cached.items()):
                     yield from cached.items()
                     return
         except (OSError, KeyError, TypeError, ValueError):
             pass
     for path in sorted(getattr(assets, "files", ())):
-        if not path.startswith('data/hd/items/weapon/') or not path.endswith('_lod0.model'):
+        if not path.endswith('_lod0.model') or any(s in path for s in ('_monsters', 'dropped')):
             continue
-        if any(s in path for s in ('/bow/', 'crossbow', '_monsters', 'dropped')):
+        weapon = path.startswith('data/hd/items/weapon/')
+        armor = path.startswith('data/hd/items/armor/')
+        if not (weapon or armor) or (weapon and any(s in path for s in ('/bow/', 'crossbow'))):
             continue
         try:
             g = Granny(assets.read(path))
@@ -146,8 +156,15 @@ def weapon_surfaces(assets, previous=None):
                 if len(bindings) != 1:
                     continue
                 name = g.string(g.ptr(mesh['Name'][3])).lower()
-                if not re.fullmatch('weapon_[a-z0-9_]{1,87}', name):
-                    continue
+                if weapon:
+                    if not re.fullmatch('weapon_[a-z0-9_]{1,87}', name):
+                        continue
+                    cached_name = name
+                else:
+                    shield = path.startswith(SHIELD_FOLDER) or any(label in name for label in SHIELD_LABELS)
+                    if not shield or 'weapon_' in name or not re.fullmatch('[a-z0-9_]{1,79}', name):
+                        continue
+                    cached_name = 'offhand_' + name
                 ext = mesh['ExtendedData'][3]
                 scale, = g.scalar(g.fields(g.ptr(ext, 8), g.ptr(ext))['VertexScale'])
                 field = g.reference(mesh['PrimaryVertexData'])['Vertices'][3]
@@ -165,7 +182,7 @@ def weapon_surfaces(assets, previous=None):
                 sec, start = g.ptr(indices, 4)
                 ix = g.sections[sec][start:start+2*ni]
                 if len(positions) == nv*6 and len(ix) == ni*2:
-                    yield name+'.wmesh', struct.pack('<IIf', nv, ni, scale)+positions+ix
+                    yield cached_name+'.wmesh', struct.pack('<IIf', nv, ni, scale)+positions+ix
         except (ValueError, KeyError, OSError, IndexError, TypeError, struct.error):
             continue
 
@@ -198,7 +215,7 @@ def weapon_index(dictionary, surfaces):
     # All tiers sharing a model use the same local mesh. Some authored
     # shape names have a numeric suffix (axe1, spiked_club19).
     import re
-    names = {re.sub(r'[0-9]*shape\.wmesh$', '', name[7:]):name[:-6] for name in surfaces}
+    names = {re.sub(r'[0-9]*shape\.wmesh$', '', name[7:]):name[:-6] for name in surfaces if name.startswith('weapon_')}
     rows = []
     for code, item in dictionary.items():
         asset = item.get('asset', '') if isinstance(item, dict) else ''

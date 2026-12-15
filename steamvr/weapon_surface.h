@@ -26,9 +26,10 @@ struct Surface {
     std::array<float,16> world{};
     math::Vec attachment{};
     int hand=-1;
+    bool offhand=false;   // a shield: stained and wiped as the off-hand item (weapon_blood.h OffItem)
 };
 }
 namespace skel {
-// Only rigid meshes belonging to an equipped weapon of the local hero.
+// Only rigid meshes belonging to an equipped weapon or shield of the local hero.
 std::vector<framevr::weaponblood::Surface> WeaponSurfaces(uint32_t equipment);
 }

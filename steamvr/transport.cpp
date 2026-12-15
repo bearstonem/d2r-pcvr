@@ -161,6 +161,7 @@
 #include "ui_blit.h"
 #include "turn_warp.h"
 #include "weapon_blood.h"
+#include "wipe_dust.h"
 #include "turn_capture.h"
 #include "dxgi_views.h"
 #include "scene_depth.h"
@@ -1428,6 +1429,8 @@ elements::State elementalState;
 elements::Scene psychicWardScene,cycloneMistScene,assassinChargeScene;elements::Effects psychicWardEffects,cycloneMistEffects;
 elements::Scene elementalScene;
 elements::Effects elementalEffects;   // the hands' particles, stepped once a frame into elementalScene.drawn
+// What wiping a bloodied weapon or shield knocks off (wipe_dust.h): burst by PaintBlades, stepped and drawn with the hands'.
+weaponblood::Dust wipeDust;elements::Scene wipeDustScene;
 // Each spell hand's element (elements::Element), opacity and when (ms; 0 none), for its light on the world
 // (vrcam, another thread: ElementalHandLight).
 std::atomic<int> elementalLightElement[2]{};std::atomic<float> elementalLightOpacity[2]{};std::atomic<uint64_t> elementalLightAt[2]{};
@@ -1784,7 +1787,7 @@ void ClearInput() {
     interactions.Reset();interactionOutput={};interactionstate::Cancel();skel::SetInteractionHidden(0);
     potionScene={};if(droppedBottles)droppedBottles->Reset();
     bodyStepper.Reset();bodyNow={};   // posted to its worker; the hook eases the bodies' last answers out
-    elementalState.Reset();elementalScene={};elementalEffects.Reset();psychicWardScene={};psychicWardEffects.Reset();cycloneMistScene={};cycloneMistEffects.Reset();assassinChargeScene={};
+    elementalState.Reset();elementalScene={};elementalEffects.Reset();psychicWardScene={};psychicWardEffects.Reset();cycloneMistScene={};cycloneMistEffects.Reset();assassinChargeScene={};wipeDust.Reset();wipeDustScene={};
     journalPlacement.LoseTracking();
     meleePoses.Clear();offhandPoses.Clear();CancelShieldCast();
     bowNeedsWorld=bowHasShot=leftNeedsWorld=leftHasShot=false;
@@ -8598,7 +8601,7 @@ bool DirtyWeapon(){
     if(!weaponblood::enabled.load(std::memory_order_relaxed)||!motionInput.active||InShapeForm()||gamestate::MenuOpen())return false;
     const auto gear=gamestate::MeleeEquipment();
     const auto session=gamestate::LocalPlayer();
-    return weaponblood::Dirty(session,weaponblood::Item(gear,0))||weaponblood::Dirty(session,weaponblood::Item(gear,1));
+    return weaponblood::Dirty(session,weaponblood::Item(gear,0))||weaponblood::Dirty(session,weaponblood::OffItem(gear));
 }
 void PaintBlades(ID3D12GraphicsCommandList* list,ID3D12Resource* src,unsigned eye){
     const auto& world=viewWorld[eye];const auto& depth=turnDepths[eye];
@@ -8617,11 +8620,12 @@ void PaintBlades(ID3D12GraphicsCommandList* list,ID3D12Resource* src,unsigned ey
     std::vector<weaponblood::Draw> draws;
     for(const auto& part:skel::WeaponSurfaces(motionInput.equipment)){
         // A single equipped weapon always belongs to the main role. The
-        // melee collider is transient and may be absent while wiping.
+        // melee collider is transient and may be absent while wiping. A
+        // shield is the off-hand item whichever wrist holds it.
         const auto base=part.attachment*unit;
         const auto& in=interactionInput;
         int hand=part.hand<0?0:part.hand;
-        if(part.hand<0&&weaponblood::Item(gear,1)){
+        if(part.hand<0&&(part.offhand||weaponblood::Item(gear,1))){
             if(!in.stage.known||!in.tracked[0]||!in.tracked[1])continue;
             const auto right=base-in.stage.World(in.hand[0].p),left=base-in.stage.World(in.hand[1].p);
             hand=math::Dot(left,left)<math::Dot(right,right);
@@ -8631,13 +8635,23 @@ void PaintBlades(ID3D12GraphicsCommandList* list,ID3D12Resource* src,unsigned ey
         math::Vec point{};
         const bool touching=in.stage.known&&in.tracked[other]&&!interactionOutput.Holding(other)&&
             weaponblood::Contact(part,unit,palm,point);
-        const auto amount=weaponblood::Sample(session,weaponblood::Item(gear,hand),now,touching?&point:nullptr);
+        const uint32_t item=part.offhand?weaponblood::ShieldItem(gear):weaponblood::Item(gear,hand);
+        math::Vec stroke{0,0,0};
+        const auto amount=weaponblood::Sample(session,item,now,touching?&point:nullptr,&stroke);
+        if(math::Dot(stroke,stroke)>0){
+            // A counted stroke: flakes and grime off where the wiping hand is, flung on along its way
+            // (the weapon's axes to the room).
+            const auto* m=part.world.data();
+            auto axis=[&](int i){return math::Normalized(math::Vec{m[i],m[i+1],m[i+2]});};
+            const auto way=axis(0)*stroke.x+axis(4)*stroke.y+axis(8)*stroke.z;
+            wipeDust.Burst(session,now,in.hand[other].p,math::Rotate(math::Conjugate(in.stage.base),way),amount+weaponblood::RubShare);
+        }
         if(!amount)continue;
         weaponblood::Draw draw;draw.mesh=part.mesh;
         auto& k=draw.constants;
         k={projection[0],projection[5],-projection[8],-projection[9],
            float(desc.Width)*depth.scale[0]/float(target.Width),float(desc.Height)*depth.scale[1]/float(target.Height),
-           world.nearPlane*unit,gamestate::EtherealWeapon(weaponblood::Item(gear,hand))?-amount:amount};
+           world.nearPlane*unit,gamestate::EtherealWeapon(item)?-amount:amount};
         for(int i=0;i<4;++i){
             const auto* row=part.world.data()+4*i;
             const auto p=math::Rotate(inv,(math::Vec{row[0],row[1],row[2]}-(i==3?world.at:math::Vec{}))*unit);
@@ -8858,6 +8872,10 @@ bool TurnEye(int i) {
        elements::Current(assassinChargeScene,gamestate::LocalPlayer(),GetTickCount64()))
         elementalRenderer.Render(e.commands.Get(),image,unsigned(i),{V(now.pose.position),Q(now.pose.orientation)},
             {now.fov.angleLeft,now.fov.angleRight,now.fov.angleDown,now.fov.angleUp},assassinChargeScene);
+    if(!panelMode&&!spatialMode&&!settingsModel.open&&interactionInput.active&&elementalRenderer.Sprites()&&
+       elements::Current(wipeDustScene,gamestate::LocalPlayer(),GetTickCount64()))
+        elementalRenderer.Render(e.commands.Get(),image,unsigned(i),{V(now.pose.position),Q(now.pose.orientation)},
+            {now.fov.angleLeft,now.fov.angleRight,now.fov.angleDown,now.fov.angleUp},wipeDustScene);
     if(!Hr(e.commands->Close(),"close turn list")||!turned){failed=true;return false;}
     ID3D12CommandList* lists[]={e.commands.Get()};queue->ExecuteCommandLists(1,lists);
     if(!Hr(queue->Signal(fence.Get(),++fenceValue),"signal turn fence")){failed=true;return false;}
@@ -9054,6 +9072,7 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     stainedWeaponVisible.store(blood,std::memory_order_relaxed);
     turnDepths[eye].ok=((keepDepth&&keepTurns)||IceArmorDepthWanted()||blood)&&KeepDepth(e.commands.Get(),int(eye));
     if(blood)PaintBlades(e.commands.Get(),src,eye);
+    wipeDust.Step(gamestate::LocalPlayer(),GetTickCount64(),wipeDustScene);
     turnKept[eye]=keepTurns&&KeepTurn(e.commands.Get(),src,int(eye),D3D12_RESOURCE_STATE_COPY_SOURCE);
     // and where the game's effects were in it (TurnDepth::keepEffects)
     if(keepDepth&&turnDepths[eye].ok)KeepEffects(e.commands.Get(),int(eye));else turnWarp.ForgetEffects(int(eye));
@@ -9112,6 +9131,13 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
         const auto& v=views[eye];
         elementalRenderer.Render(e.commands.Get(),dest,eye,{V(v.pose.position),Q(v.pose.orientation)},
             {v.fov.angleLeft,v.fov.angleRight,v.fov.angleDown,v.fov.angleUp},assassinChargeScene);
+    }
+    // Without the game's sprites the fallback would draw them as coloured orbs: none then.
+    if(!panelMode&&!spatialMode&&!settingsModel.open&&interactionInput.active&&elementalRenderer.Sprites()&&
+       elements::Current(wipeDustScene,gamestate::LocalPlayer(),GetTickCount64())) {
+        const auto& v=views[eye];
+        elementalRenderer.Render(e.commands.Get(),dest,eye,{V(v.pose.position),Q(v.pose.orientation)},
+            {v.fov.angleLeft,v.fov.angleRight,v.fov.angleDown,v.fov.angleUp},wipeDustScene);
     }
     if(gpu){
         e.commands->EndQuery(gpuProfile.heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,eye*5+4);
@@ -11793,7 +11819,7 @@ void SetBowWorldEpoch(uint32_t epoch) {
     std::lock_guard lock(mutex);
     if(bowWorldEpoch==epoch)return;
     bowWorldEpoch=epoch;bowNeedsWorld=bowHasShot=leftNeedsWorld=leftHasShot=false;CancelShieldCast();
-    elementalState.Reset();elementalScene={};elementalEffects.Reset();psychicWardScene={};psychicWardEffects.Reset();cycloneMistScene={};cycloneMistEffects.Reset();assassinChargeScene={};
+    elementalState.Reset();elementalScene={};elementalEffects.Reset();psychicWardScene={};psychicWardEffects.Reset();cycloneMistScene={};cycloneMistEffects.Reset();assassinChargeScene={};wipeDust.Reset();wipeDustScene={};
     if(motionInput.weapon==gameplay::Weapon::Bow||motionInput.weapon==gameplay::Weapon::Javelin){motion.Cancel();motionOutput={};}
 }
 uint64_t BowRenderTime(){return bowRenderTime.load();}
@@ -12021,7 +12047,7 @@ void Shutdown(bool preserveResolution) {
     // when ordinary frame submission uses queue ordering without a CPU wait.
     if(fence&&!WaitGpu())failed=true;
     if(uiEye.chain&&pDestroySwapchain)pDestroySwapchain(uiEye.chain);uiEye={};journalMode=spatialMode=workspacePlaced=leatherMode=false;leatherShown=false;uiworld::ShowWorldBehindMenu(false);hud::UiFrame(false,false,0);uiSupported=false;uiBlit={};potionModels.Reset();potionScene={};
-    elementalRenderer.Reset();elementalState.Reset();elementalScene={};elementalEffects.Reset();psychicWardScene={};psychicWardEffects.Reset();cycloneMistScene={};cycloneMistEffects.Reset();assassinChargeScene={};
+    elementalRenderer.Reset();elementalState.Reset();elementalScene={};elementalEffects.Reset();psychicWardScene={};psychicWardEffects.Reset();cycloneMistScene={};cycloneMistEffects.Reset();assassinChargeScene={};wipeDust.Reset();wipeDustScene={};
     if(mapEye.chain&&pDestroySwapchain)pDestroySwapchain(mapEye.chain);mapEye={};mapSupported=false;mapBlit={};gamestate::MenuMap(false);hud::MenuMapCapture(false);
     CancelChatTyping();chatModel.Close();chatShown=chatConsumes=chatAtlasPending=chatImageReady=chatNativeCaptured=false;chatPaintKey.clear();
     wristchatnative::Want(false,0);wristchatnative::Tick();hud::ChatFrame(false);

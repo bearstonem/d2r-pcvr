@@ -47,10 +47,11 @@ class PotionTests(unittest.TestCase):
         for code in TOSS:self.assertIn(code+'.pvr',FILES)
         self.assertEqual(sorted(TOSS),['tbs','tfb','tst','tsw','twk'])
         # The six throwing potions (#292) fly as their own bottles: cache v4;
-        # v5 adds Bone Armor's optional pieces (bone_pieces.py), outside FILES.
+        # v5 adds Bone Armor's optional pieces (bone_pieces.py), outside FILES;
+        # v6 the held weapons' and v7 the held shields' geometry (weapon_surfaces).
         for code in THROWN:self.assertIn(code+'.pvr',FILES)
         self.assertEqual(THROWN,('gps','gpm','gpl','ops','opm','opl'))
-        self.assertEqual(VERSION,5)
+        self.assertEqual(VERSION,7)
         for code in ('bn1','bn2','bn3'):self.assertNotIn(code+'.pvr',FILES)
         with self.assertRaises(ValueError):encode_toss([('point',[(0,0,0,0,1,0,0,0)]*3,[0,1,2])],(4,4,78,[bytes(16)]))
 

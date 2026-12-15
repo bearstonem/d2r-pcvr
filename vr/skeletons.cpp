@@ -5985,6 +5985,7 @@ struct BloodPart {
     int bone;
     Mat inverseBind;
     std::shared_ptr<const BloodMesh> mesh;
+    bool offhand=false;   // a shield's (weapon_surface.h Surface::offhand)
 };
 
 // Packed Granny rigid weapon layout. Reject unsupported vertex formats,
@@ -6029,7 +6030,8 @@ const std::filesystem::path& BloodFolder(){
 }
 std::shared_ptr<const BloodMesh> CachedBloodMesh(std::string name) {
     for(char& c:name)if(c>='A'&&c<='Z')c+='a'-'A';
-    if(name.rfind("weapon_",0)!=0||name.find_first_not_of("abcdefghijklmnopqrstuvwxyz_0123456789")!=std::string::npos)return {};
+    // prepare_potions.py caches weapons under their own mesh name, shields as offhand_<mesh name>.
+    if((name.rfind("weapon_",0)!=0&&name.rfind("offhand_",0)!=0)||name.find_first_not_of("abcdefghijklmnopqrstuvwxyz_0123456789")!=std::string::npos)return {};
     const auto& folder=BloodFolder();
     if(folder.empty())return {};
     std::ifstream file(folder/(name+".wmesh"),std::ios::binary);
@@ -6052,25 +6054,31 @@ void LearnBloodParts(std::vector<BloodPart>& parts,uint32_t entity,uintptr_t sel
     if(!self||!Get(self+8,&model)||!model||!Get(model+8,&rig)||!rig||
        !Get(rig+8,&count)||count<1||count>64||!Get(rig+12,&bones)||!bones)return;
     const auto before=parts.size();
-    auto add=[&](int j,std::shared_ptr<const BloodMesh> geometry){
+    auto add=[&](int j,std::shared_ptr<const BloodMesh> geometry,bool offhand=false){
         Mat inverse{};
         if(!geometry||!SafeCopy(&inverse,reinterpret_cast<const void*>(bones+j*0xa4+0x50),sizeof inverse))return;
-        parts.push_back({entity,self,model,bones,j,inverse,geometry});
+        parts.push_back({entity,self,model,bones,j,inverse,geometry,offhand});
     };
+    // A shield is recognised as CaptureShield does: its item path, else its mesh's name.
+    uintptr_t nameObject=0,pathPointer=0;
+    const bool shieldPath=Get(self,&nameObject)&&nameObject&&Get(nameObject+8,&pathPointer)&&pathPointer&&
+        Str(pathPointer).find("/items/armor/shield/")!=std::string::npos;
     if(!Get(model+0x54,&num)||num<1||num>16||!Get(model+0x58,&bindings)||!bindings)num=0;
     for(int i=0;i<num;++i){
         uintptr_t mesh=0,bound=0,label=0,name=0;
         int n=0;
         if(!Get(bindings+i*8,&mesh)||!mesh||!Get(mesh+0x30,&n)||n!=1||
            !Get(mesh+0x34,&bound)||!bound||!Get(bound,&label)||!label||!Get(mesh,&name))continue;
-        const auto boneName=Str(label);
-        if(boneName.empty()||(boneName.find("weapon_")==std::string::npos&&Str(name).find("weapon_")==std::string::npos))continue;
+        const auto boneName=Str(label),meshName=Str(name);
+        const bool weapon=boneName.find("weapon_")!=std::string::npos||meshName.find("weapon_")!=std::string::npos;
+        const bool shield=!weapon&&(shieldPath||framevr::guard::ShieldMesh(meshName));
+        if(boneName.empty()||(!weapon&&!shield))continue;
         for(int j=0;j<count;++j){
             uintptr_t bone=0;
             if(!Get(bones+j*0xa4,&bone)||Str(bone)!=boneName)continue;
             auto geometry=ReadBloodMesh(mesh);
-            if(!geometry)geometry=CachedBloodMesh(Str(name));
-            add(j,geometry);
+            if(!geometry)geometry=CachedBloodMesh(shield?"offhand_"+meshName:meshName);
+            add(j,geometry,shield);
             break;
         }
     }
@@ -6129,7 +6137,7 @@ static std::vector<framevr::weaponblood::Surface> EntitySurfaces(uint32_t equipm
         auto final=Mul(Mul(part.inverseBind,bone),item);
         if(!std::all_of(final.m,final.m+16,[](float f){return std::isfinite(f);}))continue;
         framevr::weaponblood::Surface surface;
-        surface.mesh=part.mesh;
+        surface.mesh=part.mesh;surface.offhand=part.offhand;
         std::copy_n(final.m,16,surface.world.data());
         const auto grip=Mul(bone,item);
         surface.attachment={grip.m[12],grip.m[13],grip.m[14]};
@@ -6142,8 +6150,9 @@ static std::vector<framevr::weaponblood::Surface> EntitySurfaces(uint32_t equipm
 std::vector<framevr::weaponblood::Surface> WeaponSurfaces(uint32_t equipment) {
     auto parts=EntitySurfaces(equipment);
 #ifdef D2RVR_NATIVE_OPENXR
-    // A renderer-only held item need not have an ECS skeleton child.
-    if(!parts.empty())return parts;
+    // A renderer-only held item need not have an ECS skeleton child. A shield
+    // found there alone still takes the weapons from the posed grips.
+    if(std::any_of(parts.begin(),parts.end(),[](const auto& part){return !part.offhand;}))return parts;
     AcquireSRWLockShared(&g_gunBoneLock);
     const auto pose=g_gunBone;
     ReleaseSRWLockShared(&g_gunBoneLock);

@@ -18,6 +18,10 @@ struct Stain {
     int durability=-1;
 };
 inline constexpr float HitsToSaturate=120.f;
+// A shield beside the striking weapon catches some of the spray; a shield bash
+// drives its own face into the body. In hits, as Hit's share.
+inline constexpr float SpatterShare=.35f,BashShare=3.f;
+inline constexpr float RubShare=.0625f;   // one counted stroke takes this much off
 inline std::atomic<bool> enabled{true},rubSound{false};
 inline std::mutex guard;
 inline std::array<Stain,16> stains{};
@@ -27,6 +31,18 @@ inline uint32_t Item(const dualwield::Equipment& gear,int hand) {
     if(hand)return 0;
     // The main weapon can occupy slot 5 when the shield occupies slot 4.
     return gear.id[1]&&gear.type[1]&&!gear.type[0]?gear.id[1]:(gear.id[0]?gear.id[0]:gear.id[1]);
+}
+// The other weapon-slot item: a shield, or the second weapon of a pair.
+inline uint32_t OffItem(const dualwield::Equipment& gear) {
+    const uint32_t main=Item(gear,0);
+    if(gear.displayed[1]&&gear.displayed[1]!=main)return gear.displayed[1];
+    const uint32_t other=gear.id[0]==main?gear.id[1]:gear.id[0];
+    return other!=main?other:0;
+}
+// A shield held alone (fists) is the only item, which Item names for hand 0.
+inline uint32_t ShieldItem(const dualwield::Equipment& gear) {
+    const uint32_t off=OffItem(gear);
+    return off?off:Item(gear,0);
 }
 // Remember condition even before the first hit. A slot change is not a
 // repair. Only a previously damaged item returning to full clears its film.
@@ -48,11 +64,11 @@ inline void Condition(uint64_t session,uint32_t item,int current,int maximum){
     s.durability=current;
     s.seen=++sequence;
 }
-inline void Hit(uint64_t session,uint32_t item,uint64_t now){
-    if(!session||!item||!enabled.load(std::memory_order_relaxed))return;
+inline void Hit(uint64_t session,uint32_t item,uint64_t now,float share=1.f){
+    if(!session||!item||!(share>0)||!enabled.load(std::memory_order_relaxed))return;
     std::lock_guard lock(guard);
     auto* entry=&Entry(session,item);
-    entry->amount=std::min(1.f,entry->amount+1.f/HitsToSaturate);
+    entry->amount=std::min(1.f,entry->amount+std::min(share,HitsToSaturate)/HitsToSaturate);
     entry->seen=++sequence;entry->hit=now;entry->touch=0;entry->direction={};
 }
 inline bool Dirty(uint64_t session,uint32_t item){
@@ -97,7 +113,9 @@ inline bool Contact(const Surface& part,float unit,math::Vec palm,math::Vec& poi
     }
     return false;
 }
-inline float Sample(uint64_t session,uint32_t item,uint64_t now,const math::Vec* point){
+// stroke: on a counted stroke, its way in the weapon's axes (unit length);
+// left as it was otherwise.
+inline float Sample(uint64_t session,uint32_t item,uint64_t now,const math::Vec* point,math::Vec* stroke=nullptr){
     std::lock_guard lock(guard);
     if(!session||owner!=session||!item)return 0;
     for(auto& s:stains)if(s.item==item&&s.amount>0){
@@ -116,7 +134,8 @@ inline float Sample(uint64_t session,uint32_t item,uint64_t now,const math::Vec*
         else if(now-s.rub>=140&&Dot(travel,travel)>=.07f*.07f&&
                 (Dot(s.direction,s.direction)<.5f||along<-.03f)){
             s.direction=Normalized(travel);s.start=*point;s.rub=now;
-            s.amount=std::max(0.f,s.amount-.0625f);
+            s.amount=std::max(0.f,s.amount-RubShare);
+            if(stroke)*stroke=s.direction;
             rubSound.store(true,std::memory_order_relaxed);
         }
         return s.amount;

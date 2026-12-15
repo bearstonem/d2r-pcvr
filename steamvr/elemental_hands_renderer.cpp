@@ -157,7 +157,7 @@ SamplerState tiled:register(s0);
 SamplerState edge:register(s1);
 static const float Tau=6.2831853;
 // The kinds (elemental_hands.h Kind).
-static const uint Flame=0,Ember=1,Glow=2,Smoke=3,Arc=4,Bolt=5,Spark=6,Mist=7,Flake=8,Chunk=9,Orb=10,Flare=11,Core=12,Plasma=13,PsychicMist=14,WhiteMist=15,ChargeOrb=16;
+static const uint Flame=0,Ember=1,Glow=2,Smoke=3,Arc=4,Bolt=5,Spark=6,Mist=7,Flake=8,Chunk=9,Orb=10,Flare=11,Core=12,Plasma=13,PsychicMist=14,WhiteMist=15,ChargeOrb=16,Grit=17,Dust=18;
 float3 rotate(float4 q,float3 p){return p+2*cross(q.xyz,cross(q.xyz,p)+q.w*p);}
 struct Pixel {float4 position:SV_Position;float2 uv:TEXCOORD0;nointerpolation uint index:TEXCOORD1;};
 Pixel VS(uint vertex:SV_VertexID,uint instance:SV_InstanceID) {
@@ -242,6 +242,15 @@ float4 PS(Pixel i):SV_Target {
         v=wisp.Sample(edge,cell(uv,q.frame,2,2));
         alpha=saturate(v*q.intensity*fade*.40);
         color=ramp(3,.25+.45*v)*.95;
+    } else if(q.kind==Grit) {   // a wiped weapon's flake of dried blood (wipe_dust.h): an ice chunk's outline cut hard, matte, no twinkle
+        v=flakes.Sample(edge,cell(uv,q.frame*2+1,2,4)).a;
+        alpha=smoothstep(.30,.45,v)*q.intensity*saturate((1-life)*4);
+        const float tone=frac(q.seed*3.7),shade=.75+.25*frac(q.seed*7.13);
+        color=lerp(float3(.11,.018,.011),float3(.30,.026,.015),tone)*shade;   // dried brown-red to fresh
+    } else if(q.kind==Dust) {   // the grime puffed off with them: the game's smoke, dun and thin, reddish at first
+        v=smoke.Sample(edge,cell(uv,q.frame,2,2));
+        alpha=saturate(v*q.intensity*fade*.22);
+        color=lerp(float3(.19,.14,.09),float3(.20,.06,.035),saturate(1-life*3));
     } else if(q.kind==Flake||q.kind==Chunk) {   // snowflakes in the left column, ice chunks in the right
         const float twinkle=.7+.3*sin(t*9+q.seed*7);
         v=flakes.Sample(edge,cell(uv,q.frame*2+(q.kind==Chunk?1:0),2,4)).a*q.intensity*fade*twinkle;
