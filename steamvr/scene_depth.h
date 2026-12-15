@@ -49,6 +49,10 @@ public:
     void Clear() {
         for(auto& e:entries)if(e.resource)Erase(e);
     }
+    // Every resource tracked now, for Reset: a resize retires them all.
+    template<class F> void ForEach(F f) const {
+        for(const auto& e:entries)if(e.resource)f(e.device,e.resource);
+    }
     void EndEye(uintptr_t device) {
         for(auto& e:entries)if(e.resource&&e.device==device) {if(!e.binds)Erase(e);else e.binds=0;}
     }
@@ -80,5 +84,12 @@ void Bind(reshade::api::effect_runtime*,reshade::api::command_list*,bool enabled
 // readable format and the part of it the scene was drawn into (DLSS: a corner).
 struct Kept {uint64_t resource=0;uint32_t format=0;float scale[2]{1,1};};
 bool Take(Kept& out);
+// The game resized its swapchain (a new Render resolution, a window resize):
+// forget every depth seen so far and never pick one of them again, since the
+// game retires its old-size targets over the next frames while they may still
+// be bound. No copy is made for the next few presents, so only targets bound
+// after the resize can be picked. Take returns nothing meanwhile (By turns then
+// draws both eyes, as before its first depth).
+void Reset();
 void Shutdown();
 }

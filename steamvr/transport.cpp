@@ -1189,6 +1189,10 @@ XrSession session=XR_NULL_HANDLE;
 XrSpace space=XR_NULL_HANDLE, headSpace=XR_NULL_HANDLE;
 XrSessionState state=XR_SESSION_STATE_UNKNOWN;
 bool running=false, frame=false, valid=false, render=false, registered=false, failed=false, pairDrawing=false;
+// The game resized its swapchain (a new Render resolution): the session was shut down in the resize, and the next
+// Initialize first lets the game's queue finish every frame drawn at the old size (Prepare). Owner 2026-12-14: a
+// live change from 1536 to 2048 rebuilt the session and the game's next Present failed (D2Prism assert).
+bool rebuildFlush=false;
 XrFrameState frameState{XR_TYPE_FRAME_STATE};
 // The late wait (late_wait.h). waitOwed: the frame is open for the mod (frame), its head and hands found for
 // frameState's time, but xrWaitFrame and xrBeginFrame are still to come (SettleFrame). frameDisplayTime is the
@@ -10133,7 +10137,8 @@ void Capture(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
     auto* src=reinterpret_cast<ID3D12Resource*>(swap->get_current_back_buffer().handle);
     const auto desc=src->GetDesc();
     if(desc.Width!=width||desc.Height!=height||desc.Format!=format) {
-        Say("Frame OpenXR: window resized; recreating eye swapchains");Shutdown(true);failed=false;return;
+        Say("Frame OpenXR: window resized; recreating eye swapchains");
+        scenedepth::Reset();rq->wait_idle();Shutdown(true);failed=false;rebuildFlush=true;return;
     }
     if(frameGenRebuild.exchange(false)) {   // frame generation turned on, or it failed: a new instance names OFXR Bridge
         Say("Frame generation: restarting the OpenXR session for OFXR Bridge");Shutdown(true);failed=false;return;
@@ -10194,9 +10199,15 @@ void Capture(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
 void Prepare(reshade::api::command_queue* rq,reshade::api::swapchain* swap,const reshade::api::rect*,const reshade::api::rect*,uint32_t,const reshade::api::rect*) {
     static bool once=false;if(!once){once=true;Say("Frame OpenXR: first game Present callback");}
     std::lock_guard lock(mutex);
-    if(!failed&&!session&&GetTickCount64()>=retryAt&&!Initialize(rq,swap)){
-        Shutdown();retryAt=GetTickCount64()+5000;
-        Say("Frame OpenXR: initialization deferred; retrying in 5 seconds");
+    if(!failed&&!session&&GetTickCount64()>=retryAt) {
+        // After a resize: nothing of the old size may still be in flight on the game's queue while the new
+        // session's device objects, eye images and copies are made (a safe point: the game's frame is not
+        // presented yet, and its targets of the old size are only now being retired).
+        if(rebuildFlush){rebuildFlush=false;rq->wait_idle();Say("Frame OpenXR: the game's queue finished its old-size frames; rebuilding the session");}
+        if(!Initialize(rq,swap)){
+            Shutdown();retryAt=GetTickCount64()+5000;
+            Say("Frame OpenXR: initialization deferred; retrying in 5 seconds");
+        }
     }
     if(gameSwapchain==swap&&session&&running)resolution::Update(static_cast<HWND>(swap->get_hwnd()),!failed,
         recommendedResolution,maximumResolution,{width,height},int(vrsettings::Read().values[settings::RenderResolution]));
@@ -10241,7 +10252,12 @@ void AfterEffects(reshade::api::effect_runtime* rt) {
     }
 }
 void DestroySwap(reshade::api::swapchain* swap,bool resize) {
-    std::lock_guard lock(mutex);if(swap==gameSwapchain){Shutdown(resize);failed=false;}
+    std::lock_guard lock(mutex);
+    if(swap!=gameSwapchain)return;
+    // A resize: the game's targets of the old size go over the next frames. The scene-depth copy must not pick
+    // one of them again, and the next session waits for the game's queue (Prepare).
+    if(resize){scenedepth::Reset();rebuildFlush=true;}
+    Shutdown(resize);failed=false;
 }
 } // namespace
 
