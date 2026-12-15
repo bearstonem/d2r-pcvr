@@ -4,6 +4,7 @@ namespace reshade::api { struct effect_runtime; }
 #include "melee_contact.h"
 #include "bow_flight.h"
 #include "sewer_prompt.h"
+#include "npc_menu_clearance.h"
 
 // Called by the existing game-side stereo draw hook and ReShade integration.
 // The OpenXR session uses the game's D3D12 device/queue.
@@ -115,6 +116,8 @@ void ConfigureLeatherMenu(bool on,float menuWidth,float tilt,bool world,bool bac
 // the world's effects (sky, fog, cave ceiling) stay on as for the spatial menus.
 bool LeatherMenuWorld();   // also: the left stick walks while the leather is out (vrcam DirectWalkNow)
 void PublishSewerPrompt(const sewerprompt::Target&); // Values only; XR follows no game pointers.
+// The last NPC A was offered (npc_menu_clearance.h): its conversation's menu stands in front of it.
+void PublishNpcTarget(const npcmenu::Npc&);          // Values only, like the sewer prompt.
 // Current motion-combat aim in the existing head-yaw-relative hand frame.
 bool SettingsOpen();
 // A Sorceress's spell hand lit (elements::Element, its opacity), fresh within 150 ms: vrcam lays its light
