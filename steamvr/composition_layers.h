@@ -51,6 +51,9 @@ inline Place PlaceOf(const XrCompositionLayerBaseHeader* layer) {
     if(layer->type==XR_TYPE_COMPOSITION_LAYER_QUAD) {
         const auto& q=*reinterpret_cast<const XrCompositionLayerQuad*>(layer);
         p.chain=q.subImage.swapchain;p.rect=q.subImage.imageRect;
+    } else if(layer->type==XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR) {   // the curved cinema screen
+        const auto& c=*reinterpret_cast<const XrCompositionLayerCylinderKHR*>(layer);
+        p.chain=c.subImage.swapchain;p.rect=c.subImage.imageRect;
     } else if(layer->type==XR_TYPE_COMPOSITION_LAYER_PROJECTION) {
         const auto& s=*reinterpret_cast<const XrCompositionLayerProjection*>(layer);
         if(s.viewCount&&s.views){p.chain=s.views[0].subImage.swapchain;p.rect=s.views[0].subImage.imageRect;}

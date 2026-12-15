@@ -1,5 +1,6 @@
 #include "cinema_screen.h"
 #include "native_panels.h"
+#include "panel_input_mode.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -172,6 +173,64 @@ int main(int argc,char** argv){
         cinema::ToFrame(.25f,2,cinema::MovieBand(2560,1440),2560,1440,x,y);Check(Near(x,.25)&&Near(y,1),"a 16:9 frame maps one to one, clamped");
         cinema::ToFrame(.3f,.7f,{},0,0,x,y);Check(Near(x,.3f)&&Near(y,.7f),"no frame: as hit");
     }
+    {   // The cause of the clipping (owner 2026-12-12): MoviePlayerWidget's frame helper fits the film into the
+        // canvas query's size, the physical window unless the hook answers it. Now it gets the interface's band.
+        Check(panels::MovieFitCaller(0x667ff1)&&panels::MovieFitCaller(0x668003),"both of the movie fit's size calls");
+        Check(!panels::MovieFitCaller(0x846239)&&!panels::UiCanvasCaller(0x667ff1)&&!panels::UiCanvasCaller(0x668003),
+              "kept apart from the interface's audited callers (their own guard)");
+        // The owner's 2026-12-11 session: a 2560x1440 window, a 1536x1536 frame.
+        auto band=cinema::MovieBand(1536,1536,2560,1440);
+        Check(band.w==1536&&band.h==1440,"unfitted: the frame's width only - the film's right 40% was never in the picture");
+        // Fitted, the film is fitted into resolution::MovieCanvas: the band of whatever VR source is applied,
+        // whatever the window. Every VR resolution choice, and windows of every shape, give the whole film.
+        for(const resolution::Size frame:{resolution::Size{1536,1536},{2048,2048},{2560,2560},{3072,3072},{4096,4096},{2112,2304},{2160,2160},{2448,2448}}) {
+            const auto canvas=resolution::UiCanvas(frame);
+            band=cinema::MovieBand(frame.w,frame.h,canvas.w,canvas.h);
+            Check(band.x==0&&band.y==0&&band.w==frame.w&&band.h==canvas.h&&band.h<=frame.h,"fitted: the band at the frame's top, the whole film");
+            const auto s=cinema::ScreenSize(band,6);Check(Near(s.height,6*9/16.,.01),"a 16:9 screen at every VR size");
+        }
+        band=cinema::MovieBand(1536,1536,1536,864);Check(band.w==1536&&band.h==864,"the owner's 1536 square: 1536x864, not 1536x1440");
+        // Desktop (no VR source applied): the film is fitted into the window, which is the frame - all of it, any shape.
+        band=cinema::MovieBand(1920,1200,1920,1200);Check(band.w==1920&&band.h==1200,"a 16:10 desktop: the whole frame (the film letterboxed in it)");
+        band=cinema::MovieBand(3440,1440,3440,1440);Check(band.w==3440&&band.h==1440,"an ultrawide desktop: the whole frame");
+        const auto screen=cinema::ScreenSize(cinema::MovieBand(1536,1536,1536,864),6);
+        Check(Near(screen.width,6)&&Near(screen.height,3.375),"a 16:9 film, 6 x 3.375 m");
+    }
+    {   // The film's edges: a few texels in on every side, never more than a sliver.
+        auto c=cinema::Inset({0,0,1536,864},cinema::EdgeTexels);
+        Check(c.x==2&&c.y==2&&c.w==1532&&c.h==860,"two texels off each edge");
+        c=cinema::Inset({0,0,6,6},2);Check(c.w==6&&c.h==6,"too small to trim: left whole");
+        Check(cinema::EdgeTexels*2*100<864,"under half a percent of the film");
+    }
+    {   // Only the film: the band less the game's bars round a film of another shape.
+        auto f=cinema::FilmIn({0,0,1536,864},1920,800);   // a 2.4:1 film in a 16:9 band: bars above and below
+        Check(f.x==0&&f.w==1536&&f.y==112&&f.h==640,"2.4:1: 1536x640, 112 rows of bar above and below left off");
+        f=cinema::FilmIn({0,0,1536,864},1920,1080);Check(f.y==0&&f.h==864&&f.w==1536,"16:9: all of the band");
+        f=cinema::FilmIn({0,0,1536,864},1440,1080);Check(f.y==0&&f.h==864&&f.x==192&&f.w==1152,"4:3: bars left and right left off");
+        f=cinema::FilmIn({0,0,1537,864},1920,1080);Check(f.w==1537&&f.h==864,"a pixel off 16:9: all of it");
+        f=cinema::FilmIn({0,0,2112,1188},2048,858);Check(f.y==152&&f.y+f.h<=1188-151&&f.w==2112,"other sources: inside the bars");
+        f=cinema::FilmIn({0,0,1536,864},0,0);Check(f.h==864,"no video size known: the band, as before");
+        const auto s=cinema::ScreenSize(cinema::Inset(cinema::FilmIn({0,0,1536,864},1920,800),cinema::EdgeTexels),6);
+        Check(Near(s.height,6*636/1532.,1e-3),"the screen takes the film's own shape");
+    }
+    {   // The curved screen.
+        Check(cinema::Screen{}.curved&&cinema::Clamped(5,6).curved,"curved by default");
+        const auto c=cinema::Curved({6,3.375f},5);
+        Check(Near(c.radius,5)&&Near(c.angle,1.2)&&Near(c.aspect,6/3.375,1e-3)&&Near(c.height,3.375),"6 m of arc at 5 m: 69 degrees, the film's shape");
+        Check(Near(c.radius*c.angle/c.aspect,3.375,1e-3),"the runtime's height (radius x angle / aspect) is the film's");
+        const auto wide=cinema::Curved({48,27},2);Check(wide.angle<6.2832f&&Near(wide.radius*wide.angle/wide.aspect,27,1e-3),"never a full turn, the shape kept");
+        Check(cinema::Curved({6,3},0).radius==0&&cinema::Curved({0,3},5).radius==0,"nothing to curve: none");
+        cinema::CurveHit h{};
+        Check(cinema::IntersectCurve(0,0,0,0,0,-1,c,h)&&Near(h.u,.5)&&Near(h.v,.5)&&Near(h.t,5),"straight ahead from the axis: the film's middle, 5 m");
+        const float th=.3f;
+        Check(cinema::IntersectCurve(0,0,0,std::sin(th),0,-std::cos(th),c,h)&&Near(h.u,.5+.3/1.2,1e-4)&&Near(h.t,5,1e-3),"to the right: further right along the arc");
+        Check(cinema::IntersectCurve(0,0,0,-std::sin(th),0,-std::cos(th),c,h)&&Near(h.u,.5-.3/1.2,1e-4),"to the left: left");
+        Check(cinema::IntersectCurve(0,0,0,0,.3f,-1,c,h)&&h.v<.5f&&Near(h.v,.5-(.3*5/std::sqrt(1.0))/3.375,1e-3),"up: towards the top");
+        Check(cinema::IntersectCurve(.2f,-.1f,.3f,0,0,-1,c,h)&&h.t>4.5f,"a hand off the axis still hits the inner wall ahead");
+        Check(!cinema::IntersectCurve(0,0,0,std::sin(1.f),0,-std::cos(1.f),c,h),"past the arc's edge: off the screen");
+        Check(!cinema::IntersectCurve(0,0,0,0,0,1,c,h),"behind you: no screen there");
+        Check(!cinema::IntersectCurve(0,0,0,0,1,0,c,h),"straight up: none");
+    }
     {   // Wiring: the cinematic reaches every place that decides what the headset shows.
         const std::string transport=Slurp(argv[1]),vrcam=Slurp(argv[2]),gamestate=Slurp(argv[3]);
         Check(!transport.empty()&&!vrcam.empty()&&!gamestate.empty(),"sources read");
@@ -183,12 +242,21 @@ int main(int argc,char** argv){
         Has(vrcam,"vrcam.cpp","hud::SetMenuOpen(gamestate::MenuOpen() || !g_inWorld.load() || gamestate::CinemaPlaying());","no toolbar strip cleared out of the movie");
         Has(vrcam,"vrcam.cpp","if (!depth) gamestate::CinemaWorldDrawn(GetTickCount64());","the world drawn again is seen");
         Has(vrcam,"vrcam.cpp","gamestate::CinemaTick(nowMs);","the cap is ticked");
-        Has(vrcam,"vrcam.cpp","framevr::SetCinemaScreen(screen.distance, screen.width);","[cinema] distance and width reach the transport");
+        Has(vrcam,"vrcam.cpp","framevr::SetCinemaScreen(screen.distance, screen.width, IniB(L\"cinema\", L\"curved\", true));","[cinema] distance, width and curved reach the transport");
         Has(transport,"transport.cpp","const bool spatial=!cinema&&SpatialMenu();","never the spatial menus over a world not drawn");
         Has(transport,"transport.cpp","const bool panel=cinema||(","in a game too, the flat panel");
         Has(transport,"transport.cpp","bool SpatialMenu(){return !gamestate::CinemaPlaying()&&","vrcam's stereo checks agree");
         Has(transport,"transport.cpp","quad.subImage.imageRect=flat.rect;","the quad shows the movie band only");
-        Has(transport,"transport.cpp","cinema::MovieBand(width,height,window.w,window.h)","the movie at the window's own size, top left");
+        Has(transport,"transport.cpp","const auto window=resolution::MovieFitted()?resolution::MovieCanvas():resolution::WindowClient();","the film's own canvas once fitted, else the window's size");
+        Has(transport,"transport.cpp","enabled.push_back(XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME);","cylinder layers asked for where the runtime has them");
+        Has(transport,"transport.cpp","cylinder.radius=curve.radius;cylinder.centralAngle=curve.angle;cylinder.aspectRatio=curve.aspect;","the curved screen is a cylinder layer");
+        Has(transport,"transport.cpp","else if(l&&l->type==XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR) {","the cylinder keeps the eyes' steady place");
+        Has(transport,"transport.cpp","pointerHit=cinema::IntersectCurve(","the laser hits the curve, not the flat quad's plane");
+        Has(transport,"transport.cpp","if(cinemaMode&&gameSwapchain==swap&&session&&!failed){capturedAtPresent=true;Capture(rq,swap);}","the film taken before ReShade's effects and overlay");
+        Has(transport,"transport.cpp","if(capturedAtPresent)capturedAtPresent=false;","and not taken again after them");
+        Has(transport,"transport.cpp","band=cinema::FilmIn(band,vw,vh);","only the film, not the bars round it");
+        Has(transport,"transport.cpp","band=cinema::Inset(band,cinema::EdgeTexels);","the edge texels left off");
+        Has(transport,"transport.cpp","if(cinemaMode&&!spatialMode&&layer&&count) {","nothing but the film (and the laser on it) while one plays");
         Has(transport,"transport.cpp","menuPose=PanelPose(menuBase);menuPlaced=true;","placed once, world-locked, at its own distance (not the menus' grab limits)");
     }
     std::puts("cinema-screen-test: ok");
