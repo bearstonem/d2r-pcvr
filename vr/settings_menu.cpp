@@ -17,7 +17,8 @@ bool busy=false;
 std::wstring requestedCharacter;
 // Only Poll accesses the active key and profile files.
 std::wstring activeCharacter;
-bool LootKey(int i){return (i>=LootBeamUnique&&i<=LootBeamBrightness)||i==LootBeamRuneMin||i>=LootBeamMagicBrightness;}
+// The loot filters end where the diagnostics keys begin: those stay in [debug] for every character.
+bool LootKey(int i){return (i>=LootBeamUnique&&i<=LootBeamBrightness)||i==LootBeamRuneMin||(i>=LootBeamMagicBrightness&&i<GpuCrashReport);}
 const wchar_t* Section(int i){return LootKey(i)&&!activeCharacter.empty()?activeCharacter.c_str():Definitions[i].section;}
 std::atomic<bool> depthActive{true},legacyHighlight{false};
 float Value(const wchar_t* path,const wchar_t* section,const wchar_t* key,float fallback){
