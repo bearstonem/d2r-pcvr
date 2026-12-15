@@ -351,8 +351,8 @@ static void Run() {
     {   // both grips cast spells: a grip grabs only alone
         spellmotion::SoloGrips g;double t=0;
         auto step=[&](float r,float l,double dt){t+=dt;const float v[2]={r,l};g.Step(t,v);};
-        step(1,0,.01);Check(!g.solo[0],"a grip alone grabs only after a moment...");
-        step(1,0,.11);Check(g.solo[0],"...held alone 0.1 s, it grabs");
+        step(1,0,.01);Check(!g.solo[0]&&g.pressed[0]&&!g.pressed[1],"a grip alone grabs only after a moment (its press seen)...");
+        step(1,0,.11);Check(g.solo[0]&&!g.pressed[0],"...held alone 0.1 s, it grabs (no new press)");
         step(1,1,.01);Check(g.solo[0]&&!g.solo[1],"the other pressed after: the first keeps its grab, the other never");
         step(.5f,1,.2);Check(g.solo[0]&&!g.solo[1],"a squeeze dipping to .5 is still held");
         step(0,1,.01);step(0,1,.2);Check(!g.solo[0]&&!g.solo[1],"let go: nothing");

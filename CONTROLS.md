@@ -218,6 +218,8 @@ Both grips held are for the class motions only: while you hold them, and for
 0.4 seconds after you let go, a skill on A only casts (the game does not turn its
 press into a pick-up, a door or a talk), so a motion whose skill sits on A casts
 that skill even next to loot. A button holding Interact still interacts.
+Hands passing the belt with both grips held take no potion. To take two potions
+at once, put each hand at its potion first, then press both grips.
 
 **VR Settings > Interface > Labels > Loot pick** (On by default): with several items on
 the floor, Interact takes the one you point at, not the nearest. Hold your

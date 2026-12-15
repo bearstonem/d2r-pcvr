@@ -739,6 +739,7 @@ class Engine {
     shoulder::Gesture shoulderSwap;
     leather::Reach leatherReach;
     spellmotion::SoloGrips soloGrips;
+    bool beltGrip[2]{};   // spell grips: each grip pressed with its hand at a belt bottle, until let go
     vitals::PalmReveal palmReveal;
     std::array<Skill,128> choices{};
     std::array<int,128> choiceIndices{};
@@ -932,9 +933,12 @@ public:
             }
             return item;
         };
-        // Two distinct bottles within reach take precedence over a grip spell.
+        // Two distinct bottles within reach take precedence over a grip spell, when each grip was pressed with
+        // its hand already at its bottle. Grips held for a motion keep their spell as the hands pass the belt
+        // (owner, 2026-12-14: holding both grips to cast, potions were often picked up by accident).
         const auto rightBottle=beltReach(0),leftBottle=beltReach(1);
-        const bool potionGrips=AnyBottle()||(rightBottle.handle&&leftBottle.handle&&rightBottle!=leftBottle);
+        for(int h=0;h<2;++h){if(!soloGrips.held[h])beltGrip[h]=false;else if(soloGrips.pressed[h])beltGrip[h]=(h==0?rightBottle:leftBottle).handle!=0;}
+        const bool potionGrips=AnyBottle()||(rightBottle.handle&&leftBottle.handle&&rightBottle!=leftBottle&&beltGrip[0]&&beltGrip[1]);
         const bool grips[2]={in.spellGrips&&!potionGrips?soloGrips.solo[0]:in.grip[0]>.6f,
                             in.spellGrips&&!potionGrips?soloGrips.solo[1]:in.grip[1]>.6f};
         const uint64_t now=in.at;
