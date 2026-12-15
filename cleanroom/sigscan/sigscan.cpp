@@ -589,6 +589,13 @@ bool LoaderStub(uint64_t rva, const void* expectedBytes, uint32_t size, std::vec
 	}
 	return false;
 }
+// The loader's own hook, not a jump into D2RCore.dll: a `jmp rel32` to its trampoline outside every module. Its hook
+// engine refuses a second hook there (MH_ERROR_ALREADY_CREATED; the panel dispatch under 1.4.x).
+bool LoaderHook(uint64_t rva, const std::vector<uint8_t>& live) {
+	if (live.size() < 5 || live[0] != 0xE9) return false;
+	const uintptr_t target = g_base + rva + 5 + static_cast<int32_t>(live[1] | live[2] << 8 | live[3] << 16 | uint32_t(live[4]) << 24);
+	return !InModule(target, L"D2RCore.dll") && PrivateCode(target);
+}
 // Addresses accepted through the loader's jump, with the bytes that were there: later checks of the same address hand
 // the loader those (a hot reader such as the stat function is checked thousands of times a minute).
 struct Accepted { uint64_t rva; std::vector<uint8_t> live; };
@@ -608,14 +615,15 @@ void Accept(uint64_t rva, const std::vector<uint8_t>& live) {
 	if (!found) g_accepted.push_back({rva, live});
 	ReleaseSRWLockExclusive(&g_acceptedLock);
 }
+// Once per address and message (a check and then a hook at one address say different things).
 void SayStub(uint64_t rva, const char* what) {
 	static SRWLOCK lock = SRWLOCK_INIT;
-	static std::vector<uint64_t> told;
+	static std::vector<std::pair<uint64_t, const char*>> told;
 	AcquireSRWLockExclusive(&lock);
-	const bool first = std::find(told.begin(), told.end(), rva) == told.end();
-	if (first) told.push_back(rva);
+	const bool first = std::find(told.begin(), told.end(), std::make_pair(rva, what)) == told.end();
+	if (first) told.emplace_back(rva, what);
 	ReleaseSRWLockExclusive(&lock);
-	if (first) Logf(false, "game code: RVA 0x%llX %s through D2RLoader's own jump there", static_cast<unsigned long long>(rva), what);
+	if (first) Logf(false, "game code: RVA 0x%llX %s", static_cast<unsigned long long>(rva), what);
 }
 }   // namespace
 
@@ -635,7 +643,7 @@ bool Check(uint64_t rva, const void* expected, uint32_t size) {
 		std::vector<uint8_t> live;
 		if (LoaderStub(rva, expected, size, live) && g_ctx->CheckExpectedBytes(rva, live.data(), size)) {
 			Accept(rva, live);
-			SayStub(rva, "accepted");
+			SayStub(rva, "accepted through D2RLoader's own jump there");
 			return true;
 		}
 	}
@@ -659,15 +667,21 @@ bool HookAt(uint64_t rva, const void* expected, uint32_t size, void* detour, voi
 bool Hook(uint64_t rva, const void* expected, uint32_t size, void* detour, void** original) {
 	if (g_ctx == nullptr) return false;
 	if (WasHookedWith(rva, expected, size)) return false;   // hooked here already: a patch on a patch is never asked for
-	bool ok = HookAt(rva, expected, size, detour, original);
-	if (!ok) {
-		const int i = Index(rva);
-		std::vector<uint8_t> live;
-		if ((i < 0 || !Moved(i)) && LoaderStub(rva, expected, size, live) &&
-		    g_ctx->InstallInlineHook(rva, live.data(), size, detour, original)) {
-			SayStub(rva, "hooked");
-			ok = true;
+	// The loader's own jump is looked for first, with a check that logs nothing: asked to hook over bytes that are not
+	// there, D2RLoader logs an error for each refusal, which made every player's log show refused hooks that then went
+	// in through its jump. Over its own hook nothing is asked for; the caller takes its other way.
+	const int i = Index(rva);
+	std::vector<uint8_t> live;
+	bool ok;
+	if ((i < 0 || !Moved(i)) && !g_ctx->CheckExpectedBytes(rva, expected, size) && LoaderStub(rva, expected, size, live)) {
+		if (LoaderHook(rva, live)) {
+			SayStub(rva, "left to D2RLoader's own hook there (it refuses a second one)");
+			return false;
 		}
+		ok = g_ctx->InstallInlineHook(rva, live.data(), size, detour, original);
+		if (ok) SayStub(rva, "hooked through D2RLoader's own jump there");
+	} else {
+		ok = HookAt(rva, expected, size, detour, original);
 	}
 	if (ok) NoteHooked(rva, expected, size);
 	else ReportMismatch(rva, expected, size);
