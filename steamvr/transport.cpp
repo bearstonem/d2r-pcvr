@@ -31,9 +31,11 @@
 #include "transport.h"
 #include "../vr/bow.h"
 #include "../vr/crossbow.h"
+#include "../vr/death_camera.h"
 #include "../vr/melee.h"
 #include "../vr/billboards.h"
 #include "frame_math.h"
+#include "death_look.h"
 #include "armor_graft.h"
 #include "composition_layers.h"
 #include "layer_slots.h"
@@ -1386,8 +1388,14 @@ struct TurnCapture {
 } turnCapture;
 std::atomic<int> turnCaptureWriting{0},turnCaptureWritten{0},turnCaptureFailed{0};
 std::atomic<bool> uiSupported{false};
-bool journalMode=false,spatialMode=false,workspacePlaced=false,opaqueMenuMode=false,upperBandMenuMode=false;
+bool journalMode=false,spatialMode=false,workspacePlaced=false,opaqueMenuMode=false,upperBandMenuMode=false,deathMenuMode=false;
 bool npcChoicesMode=false;
+deathcam::Camera deathView;uint64_t deathViewFrame=0;math::Quat deathViewBase{0,0,0,1};
+std::atomic<bool> deathCameraOn{true};
+// The death screen's look (death_look.h): [gameplay] death_drain_pct and death_spotlight_pct (ini only), 0..1; the corpse and the death's start, from DeathView.
+std::atomic<float> deathDrain{.7f},deathSpotlight{.6f};
+math::Vec deathCorpse{};float deathCorpseUpm=0;bool deathCorpseOk=false;ULONGLONG deathLookStart=0;   // VR Settings > Comfort > Moving > Death cam; Off: the death menu over the view where you fell
+float deathViewUpm=0,deathViewCeiling=0;   // DeathView's, for DeathEye
 UiBlit uiBlit;
 UiBlit mapBlit; // Own descriptors: native menu and map copies may share a frame.
 potions::Models potionModels;
@@ -3162,7 +3170,7 @@ panels::Size PlacedSurfaceSize() {
     // The campfire's menu board: the menu's lower strip only (hud's workspace band), its own width.
     if(campfirePointer.load()&&uiCrop[2]>0&&uiCrop[3]>0){const float w=campfireMenuWidth.load();return {w,w*float(uiCrop[3])/float(uiCrop[2])};}
     // The stash window is scaled on its own (SetStashScale); other native menus fit Width.
-    const float maxWidth=panels::Width*(gamestate::StashButtonsShown()?stashScale.load():1.f);
+    const float maxWidth=panels::Width*(!deathMenuMode&&gamestate::StashButtonsShown()?stashScale.load():1.f);
     return panels::Fit(uiCrop[2]>0?unsigned(uiCrop[2]):0,uiCrop[3]>0?unsigned(uiCrop[3]):0,maxWidth);
 }
 XrPosef UiSurfacePose() {
@@ -6241,6 +6249,8 @@ void Input() {
     // (below, off by default). The push is owned either way, so it never snap-turns.
     interactionInput.reservedLeft=(controls.buttons&OwnStickClick(1))!=0;interactionInput.trigger=handOutput.wheel==0?controls.lt/255.f:controls.rt/255.f;interactionInput.hover=motionInput.hover;
     const auto hudSettings=vrsettings::Read();
+    deathCameraOn.store(hudSettings.values[settings::DeathCamera]>.5f);
+    deathDrain.store(hudSettings.values[settings::DeathDrain]*.01f);deathSpotlight.store(hudSettings.values[settings::DeathSpotlight]*.01f);
     interactionInput.clickToDrink=hudSettings.values[settings::ClickToDrink]>.5f;
     // Drinking owns the raw pull even if a previously armed mercenary chord
     // withheld it from the game's controls before this frame's bottle update.
@@ -8617,11 +8627,22 @@ bool Begin(bool pair=false) {
     // A cinematic: the world is not drawn (cinema_screen.h) - its frame on the cinema screen, never the spatial menus.
     const bool cinema=gamestate::CinemaPlaying();
     const bool spatial=!cinema&&SpatialMenu();
-    const bool book=spatial&&gamestate::JournalOnly();
+    const bool death=spatial&&gamestate::DeathMenuOpen();
+    const bool book=spatial&&!death&&gamestate::JournalOnly();
     const bool npc=spatial&&gamestate::NpcChoicesOnly();
     // The tabbed menu (any page) and a cube opened from it: on the leather in the left hand.
-    const bool sheet=spatial&&!book&&leatherOn.load()&&gamestate::LeatherMenuOpen();
-    const bool surfaceChanged=spatial!=spatialMode||book!=journalMode||sheet!=leatherMode;
+    const bool sheet=spatial&&!death&&!book&&leatherOn.load()&&gamestate::LeatherMenuOpen();
+    const bool surfaceChanged=spatial!=spatialMode||book!=journalMode||sheet!=leatherMode||death!=deathMenuMode;
+    static panels::Offset beforeDeathOffset{};
+    if(death!=deathMenuMode) {
+        deathView.Reset();deathViewFrame=0;deathcamera::followingAt.store(0);
+        deathCorpseOk=false;deathLookStart=GetTickCount64();
+        // A death never inherits a grabbed inventory position or tilt. Return
+        // the ordinary menus to their previous offset after dismissal.
+        if(death){beforeDeathOffset=menuOffset;menuOffset={};}
+        else menuOffset=beforeDeathOffset;
+    }
+    deathMenuMode=death;
     if(surfaceChanged) {
         workspacePlaced=false;uiMissingFrames=0;std::fill_n(uiCrop,4,0);npcMenuPull=1;
         if(book)journalPlacement.Open();
@@ -8640,12 +8661,12 @@ bool Begin(bool pair=false) {
     // Rearm pointer input when story/choices change, keeping the same anchored
     // canvas. A trigger that dismisses speech must not also choose an option.
     if(surfaceChanged||npc!=npcChoicesMode){ReleasePanelInput();panelMouse.Suspend();}
-    const bool opaque=spatial&&gamestate::OpaqueMenuOpen()&&!sheet;
+    const bool opaque=spatial&&!death&&gamestate::OpaqueMenuOpen()&&!sheet;
     if(opaque!=opaqueMenuMode)Say(opaque?"Frame panels: shared black menu background":"Frame panels: spatial background restored");
     leatherMode=sheet;leatherShown=sheet&&leatherWorld.load();
     // The game's stencil hole behind its menu, filled - on the leather, and at the campfire: its
     // menu's boxes cut dark holes into the scene there (where the board's strip is drawn by the game).
-    uiworld::ShowWorldBehindMenu(leatherShown.load()||campfirePointer.load()||StashMenuWorld());
+    uiworld::ShowWorldBehindMenu(death||leatherShown.load()||campfirePointer.load()||StashMenuWorld());
     spatialMode=spatial;journalMode=book;npcChoicesMode=npc;opaqueMenuMode=opaque;upperBandMenuMode=spatial&&gamestate::UpperBandMenuOpen();uiEye.copied=false;
     mapEye.copied=false;hud::MapFrame();hud::ChatFrame(chatSourceRequested||chatShown||wristchatnative::Ready(),chatModel.editing&&wristchatnative::Typing(),chatShown,chatModel.session);
     // The campfire draws no pair (no BeginEye): this frame begins at the present, after the menu
@@ -8889,6 +8910,10 @@ bool TurnTarget(ID3D12Resource* image) {
 // world. Hands and weapons sit within the first; the ground at the feet,
 // even looking straight down, past the second.
 constexpr float CarriedNear=1.0f,CarriedFar=1.6f;
+bool DeathPlateWanted();
+bool LayDeathPlate(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state);
+bool DeathLookWanted();
+bool LayDeathLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state);
 bool TurnEye(int i) {
     auto& e=eyes[i];
     // All of a swapchain's images are alike: checked before one is acquired,
@@ -8951,7 +8976,9 @@ bool TurnEye(int i) {
     // is turned into turnTarget, its interface laid over it there as the game
     // blends it (UNORM), and then it goes to its swapchain image.
     ID3D12Resource* image=e.images[e.index].texture;
-    const bool layered=layerKept[i]&&TurnTarget(image);
+    const bool plate=DeathPlateWanted();   // the killer's plate goes over the turned eye too
+    const bool look=DeathLookWanted();     // and the death screen's look under it
+    const bool layered=(layerKept[i]||plate||look)&&TurnTarget(image);
     turnWarp.Sharpen(turnsSharp.load());turnWarp.Fill(turnsFill.load());turnWarp.Rims(turnsRims.load());
     const bool turned=turnWarp.Render(device.Get(),e.commands.Get(),turnImages[i].Get(),layered?turnTarget.Get():image,h,i,moving,fromDrawn);
     if(turnCapture.left>0){auto& c=turnCapture;c.noted=true;c.fromDrawn=fromDrawn;c.moved=moving;c.other=other;c.own=depth;c.turn=h;}
@@ -8961,7 +8988,9 @@ bool TurnEye(int i) {
         // Its own interface as its pass drew it, turned as its picture was:
         // each label where this eye last saw it, at its own depth, never moved
         // with the scene behind it or cut along a monster's edge.
-        LayInterface(e.commands.Get(),turnLayers[i].Get(),turnTarget.Get(),h,i*2,D3D12_RESOURCE_STATE_RENDER_TARGET);
+        if(look)LayDeathLook(e.commands.Get(),turnTarget.Get(),i,D3D12_RESOURCE_STATE_RENDER_TARGET);
+        if(layerKept[i])LayInterface(e.commands.Get(),turnLayers[i].Get(),turnTarget.Get(),h,i*2,D3D12_RESOURCE_STATE_RENDER_TARGET);
+        if(plate)LayDeathPlate(e.commands.Get(),turnTarget.Get(),i,D3D12_RESOURCE_STATE_RENDER_TARGET);
         D3D12_RESOURCE_BARRIER c[2]{};
         for(auto& x:c){x.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;x.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;}
         c[0].Transition.pResource=turnTarget.Get();c[0].Transition.StateBefore=D3D12_RESOURCE_STATE_RENDER_TARGET;c[0].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE;
@@ -9160,6 +9189,183 @@ void CaptureTurn(int turned) {
     ++turnCaptureWriting;
     try{std::thread(WriteTurnCapture,std::move(job)).detach();}catch(...){--turnCaptureWriting;skip("no thread to write it");}
 }
+// Where DeathView puts an eye (eye<0: the head) this frame: the camera's
+// point, headset orientation and the physical eye separation live on top of
+// it. Room walking cannot push the observer through a roof. False before
+// DeathView ran in this death.
+bool DeathEye(int eye,math::Vec& at,math::Quat& turn) {
+    if(deathMenuMode&&!deathCameraOn.load()&&eye>=0&&viewWorld[eye&1].ok) {   // no death camera: the eye where View drew it
+        at=viewWorld[eye&1].at;turn=viewWorld[eye&1].turn;
+        return true;
+    }
+    if(!deathMenuMode||!deathView.active||deathViewUpm<=0)return false;
+    const auto& pose=eye<0?head:views[eye&1].pose;
+    at=deathView.Eye()+math::Rotate(deathViewBase,V(pose.position)-V(head.position))*deathViewUpm;
+    at.y=std::min(at.y,deathViewCeiling);
+    turn=math::Multiply(deathViewBase,Q(pose.orientation));
+    return true;
+}
+// The death camera's killer plate (d2rcam::SetDeathPlateUnit). The left eye's
+// UI pass draws it parked under the death menu's 16:9 band, which the menu
+// panel never shows. The box round that point goes over each eye's picture
+// with the parked point at the killer's head as that eye sees it: at the
+// monster's own depth in both eyes, the plate's own size as in play, and still
+// while the menu panel and the head move. The head point is smoothed a little
+// (DeathPlateFollow), so a step's bob does not shake the plate.
+constexpr int PlateBoxW=1024,PlateBoxH=480,PlateAbove=260;   // UI pixels round the parked point: room for the plate and its immunity lines whichever way the game hangs them
+ComPtr<ID3D12Resource> deathPlate;
+TurnWarp plateWarp;   // its own descriptors: never one an eye's interface or the turned eye uses this frame
+bool plateWarpTried=false;
+struct DeathPlateFollow {math::Vec at{};ULONGLONG time=0;unsigned frame=~0u;bool ok=false;} plateFollow;
+// The plate's and the look's own TurnWarp, built at the first death.
+bool PlateWarpReady() {
+    if(!plateWarpTried) {
+        plateWarpTried=true;
+        if(!plateWarp.Initialize(device.Get(),turnFormat,nullptr)||!plateWarp.InterfaceReady())
+            Say("Frame death camera: the killer's plate cannot be laid over the eyes (no interface pipeline); it is left off the menu");
+        if(plateWarp.Ready()&&!plateWarp.LookReady())Say("Frame death camera: no death screen look (its shader did not build); the death screen stays as the game draws it");
+    }
+    return plateWarp.Ready();
+}
+// A world point in this eye's picture as DeathEye places it: uv (down from
+// the top) and its distance along the view. False behind the eye.
+bool DeathEyeUv(int eye,math::Vec world,float& u,float& v,float& depth) {
+    math::Vec at{};math::Quat turn{0,0,0,1};
+    if(!DeathEye(eye,at,turn))return false;
+    const auto d=math::Rotate(math::Conjugate(turn),world-at);
+    const auto& f=views[eye&1].fov;
+    const float l=std::tan(f.angleLeft),r=std::tan(f.angleRight),down=std::tan(f.angleDown),up=std::tan(f.angleUp);
+    if(!(r>l&&up>down)||d.z>-1e-3f)return false;
+    depth=-d.z;u=(d.x/depth-l)/(r-l);v=(up-d.y/depth)/(up-down);
+    return true;
+}
+std::array<ComPtr<ID3D12Resource>,2> deathLookCopy;   // each eye's picture, read while the look is drawn over it
+bool DeathLookWanted() {return deathMenuMode&&deathCorpseOk&&deathCorpseUpm>0;}
+// target in `state` (and left so): an eye's picture, UNORM-compatible. The
+// world drained and darkened round the killer's pool.
+bool LayDeathLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state) {
+    if(!DeathLookWanted()||!PlateWarpReady()||!plateWarp.LookReady())return false;
+    const auto now=GetTickCount64();
+    const float seconds=float(now>=deathLookStart?now-deathLookStart:0)*.001f,ramp=deathlook::Ramp(seconds),upm=deathCorpseUpm;
+    std::array<float,TurnWarp::LookConstants> k{};
+    k[0]=std::clamp(deathDrain.load(),0.f,1.f)*ramp;k[1]=std::clamp(deathSpotlight.load(),0.f,1.f)*ramp;k[3]=deathlook::Darken;k[7]=deathlook::Lift;
+    const auto& f=views[eye&1].fov;
+    k[8]=std::tan(f.angleRight)-std::tan(f.angleLeft);k[9]=std::tan(f.angleUp)-std::tan(f.angleDown);
+    if(!(k[8]>0&&k[9]>0))return false;
+    float u=0,v=0,depth=0;
+    const auto killer=deathcamera::Latest(now);
+    if(deathcam::Fresh(killer,gamestate::LocalPlayer(),now)&&
+       DeathEyeUv(eye,killer.position+math::Vec{0,deathlook::PoolUpM*upm,0},u,v,depth)){k[2]=1;k[4]=u;k[5]=v;k[6]=deathlook::PoolM*upm/depth;}
+    if(!(k[0]>0||k[1]*k[2]>0))return false;
+    const auto desc=target->GetDesc();
+    auto& copy=deathLookCopy[eye&1];
+    if(copy) {
+        const auto c=copy->GetDesc();
+        if(c.Width!=desc.Width||c.Height!=desc.Height||c.Format!=desc.Format){if(!WaitGpu())return false;copy.Reset();}
+    }
+    if(!copy) {
+        D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;
+        auto d=desc;d.Alignment=0;d.Flags=D3D12_RESOURCE_FLAG_NONE;d.MipLevels=1;d.DepthOrArraySize=1;
+        if(!Hr(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&d,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,nullptr,IID_PPV_ARGS(&copy)),"create death screen look copy"))return false;
+    }
+    D3D12_RESOURCE_BARRIER b[2]{};
+    for(auto& x:b){x.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;x.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;}
+    b[0].Transition.pResource=copy.Get();b[0].Transition.StateBefore=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_DEST;
+    b[1].Transition.pResource=target;b[1].Transition.StateBefore=state;b[1].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE;
+    const UINT toCopy=state==D3D12_RESOURCE_STATE_COPY_SOURCE?1:2;
+    list->ResourceBarrier(toCopy,b);
+    list->CopyResource(copy.Get(),target);
+    b[0].Transition.StateBefore=D3D12_RESOURCE_STATE_COPY_DEST;b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    b[1].Transition.StateBefore=D3D12_RESOURCE_STATE_COPY_SOURCE;b[1].Transition.StateAfter=D3D12_RESOURCE_STATE_RENDER_TARGET;
+    list->ResourceBarrier(2,b);
+    const bool drawn=plateWarp.Look(device.Get(),list,copy.Get(),target,k,(eye&1)*2+int(frameSerial&1));
+    if(state!=D3D12_RESOURCE_STATE_RENDER_TARGET) {
+        b[1].Transition.StateBefore=D3D12_RESOURCE_STATE_RENDER_TARGET;b[1].Transition.StateAfter=state;
+        list->ResourceBarrier(1,&b[1]);
+    }
+    static bool told=false;
+    if(drawn&&!told){told=true;Say("Frame death camera: the death screen's look drawn over each eye (first frame)");}
+    return drawn;
+}
+bool DeathPlateWanted() {
+    d2rcam::DeathPlate p;
+    return deathMenuMode&&d2rcam::LatestDeathPlate(p)&&GetTickCount64()-p.at<=d2rcam::DeathPlateFreshMs;
+}
+// target in `state` (and left so): an eye's picture, UNORM-compatible, as LayInterface takes it.
+bool LayDeathPlate(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state) {
+    d2rcam::DeathPlate p;const auto now=GetTickCount64();
+    if(!deathMenuMode||!d2rcam::LatestDeathPlate(p)||now-p.at>d2rcam::DeathPlateFreshMs||!(p.canvas[0]>0&&p.canvas[1]>0)){plateFollow.ok=false;return false;}
+    if(!RenderTargetCompatible(target->GetDesc().Format,UnormView(turnFormat)))return false;
+    if(!PlateWarpReady()||!plateWarp.InterfaceReady())return false;
+    uint32_t w=0,h=0;int32_t crop[4]{};
+    auto* ui=reinterpret_cast<ID3D12Resource*>(hud::UiTexture(w,h,crop));
+    if(!ui||w<64||h<64)return false;
+    // Once a headset frame: the head point, eased (a step or a death throe's bob
+    // stays out of the plate; a jump of more than a few metres is taken at once).
+    const math::Vec anchor{p.world[0],p.world[1],p.world[2]};
+    if(plateFollow.frame!=frameSerial) {
+        const float dt=plateFollow.ok?float(std::min<ULONGLONG>(now-plateFollow.time,100))*.001f:0.f;
+        const auto gap=anchor-plateFollow.at;
+        if(!plateFollow.ok||math::Dot(gap,gap)>40.f*40.f)plateFollow.at=anchor;
+        else {
+            const float across=1-std::exp(-24*dt),up=1-std::exp(-10*dt);
+            plateFollow.at=plateFollow.at+math::Vec{gap.x*across,gap.y*up,gap.z*across};
+        }
+        plateFollow.time=now;plateFollow.frame=frameSerial;plateFollow.ok=true;
+    }
+    math::Vec at{};math::Quat turn{0,0,0,1};
+    if(!DeathEye(eye,at,turn))return false;
+    // The head point in this eye's picture (uv, down from the top), as Projection draws it.
+    const auto d=math::Rotate(math::Conjugate(turn),plateFollow.at-at);
+    if(d.z>-1e-3f)return false;   // behind this eye
+    const auto& f=views[eye&1].fov;
+    const float l=std::tan(f.angleLeft),r=std::tan(f.angleRight),down=std::tan(f.angleDown),up=std::tan(f.angleUp);
+    if(!(r>l&&up>down))return false;
+    const float eu=(d.x/-d.z-l)/(r-l),ev=(up-d.y/-d.z)/(up-down);
+    if(eu<-.5f||eu>1.5f||ev<-.5f||ev>1.5f)return false;   // the plate could not reach the picture
+    // The parked point in the UI image, and the box round it: under the band the
+    // menu panel shows (crop), so none of the menu comes along.
+    const float px=p.park[0]*float(w)/p.canvas[0],py=p.park[1]*float(h)/p.canvas[1];
+    const int bw=std::min<int>(PlateBoxW,int(w)),bh=std::min<int>(PlateBoxH,int(h));
+    const int bandBottom=crop[3]>0?std::clamp(int(crop[1]+crop[3]),0,int(h)):0;
+    const int bx=std::clamp(int(px)-bw/2,0,int(w)-bw),by=std::clamp(std::max(int(py)-PlateAbove,bandBottom),0,int(h)-bh);
+    if(deathPlate) {
+        const auto k=deathPlate->GetDesc();
+        if(k.Width!=UINT64(bw)||k.Height!=UINT(bh)||k.Format!=ui->GetDesc().Format){if(!WaitGpu())return false;deathPlate.Reset();}
+    }
+    if(!deathPlate) {
+        D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;
+        auto desc=ui->GetDesc();desc.Alignment=0;desc.Width=UINT64(bw);desc.Height=UINT(bh);desc.Flags=D3D12_RESOURCE_FLAG_NONE;desc.MipLevels=1;desc.DepthOrArraySize=1;
+        if(!Hr(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,nullptr,IID_PPV_ARGS(&deathPlate)),"create death camera plate"))return false;
+    }
+    constexpr auto readable=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE|D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    D3D12_RESOURCE_BARRIER b[2]{};
+    for(auto& x:b){x.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;x.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;}
+    b[0].Transition.pResource=ui;b[0].Transition.StateBefore=readable;b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE;
+    b[1].Transition.pResource=deathPlate.Get();b[1].Transition.StateBefore=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;b[1].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_DEST;
+    list->ResourceBarrier(2,b);
+    D3D12_TEXTURE_COPY_LOCATION to{},from{};
+    to.pResource=deathPlate.Get();to.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;to.SubresourceIndex=0;
+    from.pResource=ui;from.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;from.SubresourceIndex=0;
+    const D3D12_BOX box{UINT(bx),UINT(by),0,UINT(bx+bw),UINT(by+bh),1};
+    list->CopyTextureRegion(&to,0,0,0,&from,&box);
+    for(auto& x:b)std::swap(x.Transition.StateBefore,x.Transition.StateAfter);
+    list->ResourceBarrier(2,b);
+    // This picture's uv to the box's: the UI image lies over the picture uv for
+    // uv (as the game lays it in play), moved so the parked point is the head point.
+    const float fw=float(w),fh=float(h);
+    const std::array<float,9> homography{fw/bw,0,(px-eu*fw-bx)/bw, 0,fh/bh,(py-ev*fh-by)/bh, 0,0,1};
+    D3D12_RESOURCE_BARRIER t{};t.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    t.Transition={target,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,state,D3D12_RESOURCE_STATE_RENDER_TARGET};
+    const bool moved=state!=D3D12_RESOURCE_STATE_RENDER_TARGET;
+    if(moved)list->ResourceBarrier(1,&t);
+    const bool laid=plateWarp.Interface(device.Get(),list,deathPlate.Get(),target,homography,(eye&1)*2+int(frameSerial&1),true);   // the death dim round it lifted out: the plate alone
+    std::swap(t.Transition.StateBefore,t.Transition.StateAfter);
+    if(moved)list->ResourceBarrier(1,&t);
+    static bool told=false;
+    if(laid&&!told){told=true;Say("Frame death camera: the killer's plate laid over each eye at its head (first frame)");}
+    return laid;
+}
 bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     // The runtime orders images on our bound D3D12 queue. Our allocator has a
     // separate lifetime: never reset it until its own previous copy completed.
@@ -9189,6 +9395,8 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     turnDepths[eye].ok=((keepDepth&&turnKept[eye])||IceArmorDepthWanted())&&KeepDepth(e.commands.Get(),int(eye));
     // and where the game's effects were in it (TurnDepth::keepEffects)
     if(keepDepth&&turnDepths[eye].ok)KeepEffects(e.commands.Get(),int(eye));else turnWarp.ForgetEffects(int(eye));
+    // The death screen's look, on the world only: under the game's interface and the killer's plate.
+    if(deathMenuMode)LayDeathLook(e.commands.Get(),src,int(eye),D3D12_RESOURCE_STATE_COPY_SOURCE);
     // By turns the game's interface was taken out of its picture: laid back as
     // the game lays it, before the headset and the window get the picture.
     uint32_t layerWidth=0,layerHeight=0;
@@ -9198,6 +9406,7 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
         layersFailed=true;layerKept={};
         Say("Frame OpenXR: by turns - the game's interface could not be laid back; from the next frame it stays in the picture");
     }
+    if(deathMenuMode)LayDeathPlate(e.commands.Get(),src,int(eye),D3D12_RESOURCE_STATE_COPY_SOURCE);
     e.commands->CopyResource(dest,src);
     const bool pairLeft=!turnFrame&&mirrorSupported&&eyes[0].acquired&&eyes[0].copied;
     if(eye==1&&mirrorMono&&(pairLeft||(turnFrame&&turnKept[0]))) {
@@ -10026,11 +10235,13 @@ bool CopyUi(reshade::api::command_queue* rq) {
     }
     completeNpcLogged=npcChoicesMode;
     // On the leather only the menu's 16:9 band: nothing beyond it leaves the sheet.
-    if(leatherMode) {
+    if(leatherMode||deathMenuMode) {
+        // The native death title, subtitle and Continue button all occupy the
+        // 16:9 layout (HD y=700/900/1100). Keep the entire layout together.
         const auto band=leather::Band(int(w),int(h));   // the tabbed menu's and the cube's band alike
         crop[0]=band.x;crop[1]=band.y;crop[2]=band.w;crop[3]=band.h;
         static int told[4]{};   // once per change: which part of the canvas is on the sheet
-        if(told[0]!=band.x||told[1]!=band.y||told[2]!=band.w||told[3]!=band.h) {
+        if(leatherMode&&(told[0]!=band.x||told[1]!=band.y||told[2]!=band.w||told[3]!=band.h)) {
             char line[160];std::snprintf(line,sizeof line,"Frame leather: menu band %d,%d %dx%d of the %ux%u canvas",
                 band.x,band.y,band.w,band.h,w,h);
             Say(line);told[0]=band.x;told[1]=band.y;told[2]=band.w;told[3]=band.h;
@@ -10412,7 +10623,7 @@ bool CollectionCoversStash(){
 }
 // The stash keeps the world behind it (stash_world) like the leather: the game's own
 // black backdrop behind management menus must then be lifted round the stash.
-bool StashMenuWorld(){return stashWorld.load()&&gamestate::StashButtonsShown();}
+bool StashMenuWorld(){return !gamestate::DeathMenuOpen()&&stashWorld.load()&&gamestate::StashButtonsShown();}
 void SetCampfireCaption(bool on,const float rect[4],float width,float distance,float rise){
     for(int i=0;i<4;++i)campfireCaptionRect[i].store(rect[i]);
     campfireCaptionWidth.store(width);campfireCaptionDistance.store(distance);campfireCaptionRise.store(rise);campfireCaption.store(on);
@@ -11254,7 +11465,7 @@ void EndPair() {
     // Blood is inserted before the wheel; both fit only the single D slot,
     // so submitting both made the open wheel disappear at low health.
     XrCompositionLayerQuad bloodQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    if(inWorld&&inWorld()&&gamestate::LocalPlayer()&&!campfirePointer.load()&&bloodImageReady&&bloodShown&&bloodOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
+    if(inWorld&&inWorld()&&gamestate::LocalPlayer()&&!campfirePointer.load()&&bloodImageReady&&!deathMenuMode&&bloodShown&&bloodOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
        !bodyCalibration.Active()&&headSpace&&count<contentLimit) {
         const auto extent=blood::VisorExtent(
             {views[0].fov.angleLeft,views[0].fov.angleRight,views[0].fov.angleDown,views[0].fov.angleUp},
@@ -11405,13 +11616,13 @@ void EndPair() {
     // Least of all the frame's pictures (owner, 2026-12-12: "if cant show it dont show it rather than pushing out
     // something important"): added last, only into a layer still free, and on the steady places only into a
     // place nothing else of the frame took (PlaceInSlots' optional tail: left out without a word).
-    // Never over a cinematic (the film on black and nothing else, above).
+    // Never over a cinematic (the film on black and nothing else, above) or the death screen (like the blood).
     std::array<XrCompositionLayerQuad,hitdir::Slots> hitQuads{};uint32_t hitShown=0;
     {
         const auto now=GetTickCount64();
         std::array<hitdir::Hit,hitdir::Slots> live{};int n=0;
         {std::lock_guard lock(hitMutex);n=hitBoard.Live(now,live);}
-        if(n&&vrsettings::Read().values[settings::HitIndicator]>.5f&&gameplayChain&&layer&&!(cinemaMode&&!spatialMode)&&!panelMode&&!blackMenu&&!settingsModel.open&&!bodyCalibration.Active()&&headSpace&&
+        if(n&&vrsettings::Read().values[settings::HitIndicator]>.5f&&gameplayChain&&layer&&!(cinemaMode&&!spatialMode)&&!deathMenuMode&&!panelMode&&!blackMenu&&!settingsModel.open&&!bodyCalibration.Active()&&headSpace&&
            stageWorld.valid&&now>=stageWorld.at&&now-stageWorld.at<=250) {
             for(int i=0;i<n&&count<contentLimit;++i) {
                 float bearing=0;
@@ -12233,6 +12444,31 @@ bool View(float out[16],const float hero[3],float eyeHeight,float userEyeHeight,
     }
     math::View(position,turn,out);return true;
 }
+bool DeathView(float out[16],const float corpse[3],float standing,float upm,float heading,float ceiling,int eye) {
+    std::lock_guard lock(mutex);
+    if(!Active()||!deathMenuMode||!std::isfinite(ceiling)||upm<=0)return false;
+    if(std::isfinite(corpse[0]+corpse[1]+corpse[2])){deathCorpse={corpse[0],corpse[1],corpse[2]};deathCorpseUpm=upm;deathCorpseOk=true;}
+    if(!deathCameraOn.load()) {   // Death cam Off: the ordinary view where you fell (View); the killer's plate still over it
+        if(deathView.active)deathView.Reset();
+        const auto now=GetTickCount64();
+        deathcamera::followingAt.store(deathcam::Fresh(deathcamera::Latest(now),gamestate::LocalPlayer(),now)?now:0);
+        return false;
+    }
+    if(!deathView.active||deathViewFrame!=frameSerial) {
+        const auto now=GetTickCount64();
+        const float facing=heading+math::Heading(Q(head.orientation));
+        deathViewBase=deathView.Step(gamestate::LocalPlayer(),now,{corpse[0],corpse[1],corpse[2]},
+            Q(head.orientation),facing,standing,upm,ceiling,deathcamera::Latest(now));
+        deathcamera::followingAt.store(deathView.following?now:0);
+        deathViewFrame=frameSerial;
+    }
+    deathViewUpm=upm;deathViewCeiling=ceiling;
+    math::Vec position{};math::Quat turn{0,0,0,1};
+    DeathEye(eye,position,turn);
+    if(eye>=0){viewBase[eye&1]=deathViewBase;auto& w=viewWorld[eye&1];w.at=position;w.turn=turn;w.ok=true;w.hero={corpse[0],corpse[1],corpse[2]};}
+    if(eye==0){const auto apart=math::Rotate(math::Conjugate(Q(views[0].pose.orientation)),V(views[1].pose.position)-V(views[0].pose.position));replayShift=apart.x*upm;}
+    math::View(position,turn,out);return true;
+}
 bool Projection(float out[16],float nearWorld,int eye,bool stale) {
     std::lock_guard lock(mutex);
     if(!Active()) {   // stale: the last field of view, while no headset frame is open
@@ -12304,7 +12540,7 @@ void Shutdown(bool preserveResolution) {
     for(auto& e:eyes){if(e.chain&&pDestroySwapchain)pDestroySwapchain(e.chain);e={};}
     mirrorSupported=mirrorMono=false;
     turnFrame=keepTurns=keepDepth=false;lastEyes={};viewBase={{{0,0,0,1},{0,0,0,1}}};viewWorld={};turnDepths={};turnCounts={};turnImages={};turnKept={};turnImagesFailed=turnWarpTried=false;turnWarp={};
-    turnLayers={};layerKept={};turnTarget.Reset();layersFailed=false;placesKept={};placesKeptCount=0;
+    turnLayers={};layerKept={};turnTarget.Reset();layersFailed=false;deathPlate.Reset();plateWarp={};plateWarpTried=false;plateFollow={};deathLookCopy={};deathCorpseOk=false;placesKept={};placesKeptCount=0;
     turnCapture.left=0;turnCapture.buffer.Reset();turnCapture.size=0;turnCapture.list.Reset();turnCapture.allocator.Reset();
     for(auto& s:handSpaces){if(s&&pDestroySpace)pDestroySpace(s);s=XR_NULL_HANDLE;}
     if(headSpace&&pDestroySpace)pDestroySpace(headSpace);if(space&&pDestroySpace)pDestroySpace(space);

@@ -22,6 +22,8 @@ int ObservedGait(uint64_t& at,bool* tired=nullptr);
 void ConfigureCombatWalk(int ms);
 void CombatWalk(int source);   // any thread
 bool CombatWalking(uint64_t now,int* source=nullptr);
+// Signature-checked missile owner; owning game thread only.
+uintptr_t Owner(uintptr_t missile);
 void Install();
 void Report();
 bool Ready();

@@ -29,6 +29,7 @@ int NativeBlock(uintptr_t game,uintptr_t,uintptr_t,int avoid,int block) {
 }
 namespace gamestate {uint64_t LocalPlayer(){return fixture::session;}int32_t LeftDurability(){return -1;}}
 namespace projectiles {void CombatWalk(int){}}
+namespace deathcamera {Source SourceOf(uintptr_t){return {};}void KilledBy(Source){}}
 namespace d2rsig {
 uint64_t Rva(uint64_t rva){return rva?rva+fixture::relocation:0;}
 uintptr_t Addr(uint64_t rva){return rva?fixture::imageBase+Rva(rva):0;}

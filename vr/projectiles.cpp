@@ -347,6 +347,10 @@ void Release(uintptr_t assets,uintptr_t definition,uint32_t entity,uintptr_t uni
     originalRelease(assets,definition,entity,unit);
 }
 }
+uintptr_t Owner(uintptr_t missile) {
+    if(!missile||!d2rsig::Check(OwnerRva,OwnerSig,sizeof OwnerSig))return 0;
+    return reinterpret_cast<uintptr_t(*)(uintptr_t)>(d2rsig::Addr(OwnerRva))(missile);
+}
 bool Ready(){return allReady.load();}
 uintptr_t CreateVisual(uintptr_t params){return originalClient?Client(params,0):0;}
 void Configure(bool motionControls,float multiplier,bool directRelease) {

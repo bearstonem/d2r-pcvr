@@ -11,6 +11,7 @@
 #include <cstring>
 #include <mutex>
 #include "combat.h"
+#include "death_camera.h"
 #include "../steamvr/client_hit_feedback.h"
 #include "../steamvr/shield_debug.h"
 #include "combat_rules.h"
@@ -1102,6 +1103,9 @@ void NoteIncomingHit(uintptr_t attacker,uintptr_t defender,uintptr_t damage,bool
     framevr::HitFrom(source,a[0]==3,(ax-px)*.5f,(az-pz)*.5f);   // GridPosition is in half cells
 }
 uint64_t ObservedDamage(uintptr_t game,uintptr_t attacker,uintptr_t defender,int flag,uintptr_t damage){
+ uint32_t player=0,d[3]{};int before=0;
+ const bool incoming=!remotePlayer&&LocalPlayerId(player)&&Read(defender,d)&&d[0]==0&&d[2]==player&&UnitStat(defender,6,before)&&before>0;
+ const auto source=incoming?deathcamera::SourceOf(attacker):deathcamera::Source{};
  framevr::clienthit::LifeLoss life{defender};
  const auto previous=observedLife;observedLife=&life;
  struct RestoreLife{framevr::clienthit::LifeLoss*previous;~RestoreLife(){observedLife=previous;}} restore{previous};
@@ -1111,6 +1115,8 @@ uint64_t ObservedDamage(uintptr_t game,uintptr_t attacker,uintptr_t defender,int
   [&]{return life.lost;},
   [](uint32_t player,uint32_t target){if(const auto fn=clientHitObserver.load())fn(player,target);});
  if(!remotePlayer)NoteIncomingHit(attacker,defender,damage,life.lost);
+ int after=0;
+ if(incoming&&UnitStat(defender,6,after)&&after<=0)deathcamera::KilledBy(source);
  return result;
 }
 

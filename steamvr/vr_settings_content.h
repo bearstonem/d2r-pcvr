@@ -243,7 +243,7 @@ inline constexpr ContentPage PageTable[]={
     {View::Monsters,"Monsters",Group::Gameplay,Icon::Survival,"How tough offline monsters are, your mercenary and your summons. Outline and health bars: Interface.",true},
     {View::Physics,"Physics",Group::Gameplay,Icon::World,"Things your hands and weapons can knock, roll and push.",true},
     {View::Voice,"Voice",Group::Gameplay,Icon::Controls,"Record a sound, choose a skill, then save. Six bindings per character. Test your voice here without casting.",false},
-    {View::Moving,"Moving",Group::Comfort,Icon::Fast,"Turning and how fast you move.",true},
+    {View::Moving,"Moving",Group::Comfort,Icon::Fast,"Turning, how fast you move, and the death cam.",true},
     {View::Body,"Body",Group::Comfort,Icon::Body,"Your height, arm span, play space and potion belt.",true},
     {View::Hands,"Hands",Group::Controls,Icon::Controls,"Your hands and controllers: which hand does what, and whose button names.",true},
     {View::Vibration,"Vibration",Group::Controls,Icon::Haptics,"Controller vibration. Feel it uses the strength shown here, before you apply.",true},
@@ -299,7 +299,7 @@ inline constexpr ContentSection SectionTable[]={
     {View::Shield,"Bash and block"},{View::Shield,"Fit on the arm"},
     {View::Monsters,"Offline difficulty"},{View::Monsters,"Mercenary"},{View::Monsters,"Summons"},
     {View::Physics,"Props"},{View::Physics,"Monsters and townsfolk"},{View::Physics,"Struck monsters"},
-    {View::Moving,"Turning"},{View::Moving,"Speed"},
+    {View::Moving,"Turning"},{View::Moving,"Speed"},{View::Moving,"Death cam"},
     {View::Body,"Play space"},{View::Body,"Potion belt"},
     {View::Hands,"Hands and buttons"},
     {View::Vibration,"Strength"},
@@ -615,6 +615,11 @@ inline constexpr Override Overrides[]={
     {.id="gameplay.run_speed_pct",.page=View::Moving,.section="Speed",.kind=RowKind::Slider,.label="Movement speed",
      .help="Walk, or run from Base run (your class's run, no speed bonus) up to Full run (default: your gear's and skills' speed). Movement skills keep their own speed.",
      FRAMEVR_NAMES(RunSpeedNames)},
+    // Moving: Death cam
+    {.id="gameplay.death_camera",.page=View::Moving,.section="Death cam",.kind=RowKind::Toggle,.label="Lift and follow killer",
+     .help="On: after you die, the camera lifts above your body and follows the monster that killed you. Off: the view stays where you fell."},
+    // The death screen's look, Gray world and Killer spotlight (death_look.h): ini only.
+    {.id="gameplay.death_drain_pct",.page=NotInMenu},{.id="gameplay.death_spotlight_pct",.page=NotInMenu},
     // Body: Play space
 
     {.id="interactions.seated",.page=View::Body,.section="Play space",.kind=RowKind::Toggle,.label="Seated play",

@@ -339,7 +339,7 @@ std::atomic<uint32_t> g_menu{0};
 std::atomic<uint32_t> g_menuEpoch{0};
 std::atomic<bool> g_journalOnly{false};
 std::atomic<bool> g_opaqueMenu{false};
-std::atomic<bool> g_upperBandMenu{false};
+std::atomic<bool> g_upperBandMenu{false},g_deathMenu{false};
 std::atomic<bool> g_leatherMenu{false};
 std::atomic<bool> g_stashButtons{false};
 std::atomic<bool> g_statsButton{false};   // the tabbed menu alone: its Advanced Stats button (stats_button.h)
@@ -1203,6 +1203,7 @@ SharedEvents::UiMessageAction __cdecl OnUiMessage(const PluginContext* ctx, cons
                 [](const auto& name) { return name.find("Gold") != std::string::npos; });
             if (g_goldBox.exchange(gold) != gold) Log(gold ? "gamestate: a gold box is up (the gold pad shows)" : "gamestate: the gold box is gone");
         }
+        g_deathMenu.store(g_panels.count(framevr::panels::DeathMenu)!=0);
         g_upperBandMenu.store(std::any_of(g_panels.begin(),g_panels.end(),
             [](const auto& name){return framevr::panels::UpperBand(name);}));
         g_opaqueMenu.store(std::any_of(g_panels.begin(),g_panels.end(),
@@ -1514,6 +1515,7 @@ bool NoticeText(int kind,char* out,uint32_t size) {
 bool JournalOnly(){return g_journalOnly.load();}
 bool OpaqueMenuOpen(){return g_opaqueMenu.load();}
 bool UpperBandMenuOpen(){return g_upperBandMenu.load();}
+bool DeathMenuOpen(){return g_deathMenu.load();}
 bool LeatherMenuOpen(){return g_leatherMenu.load();}
 bool StashButtonsShown(){return g_stashButtons.load();}
 // All WidgetHandle values stay inside the SDK. Draw the persistent marks as

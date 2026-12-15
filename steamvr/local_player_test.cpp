@@ -1,4 +1,5 @@
 #include "../vr/combat.h"
+#include "../vr/death_camera.h"
 #include "../vr/melee.h"
 #include <windows.h>
 #include <atomic>
@@ -21,6 +22,7 @@ namespace framevr {void ShieldParryMiss(){}bool GuardBroken(){return false;}void
 namespace melee {bool QueueParry(uint32_t,int){return false;}uint64_t AttackStart(uint32_t){return 0;}uint64_t ParryOpens(uint32_t){return 0;}void QueueBlockSound(){}void QueueClientDurability(uint32_t,int){}void NoteAttackRolled(uint32_t){}void QueueParrySwing(){}ButtonStroke ButtonHit(uint32_t){return {};}}
 namespace gamestate {int32_t LeftDurability(){return -1;}}
 namespace projectiles {void CombatWalk(int){}}
+namespace deathcamera {Source SourceOf(uintptr_t){return {};}void KilledBy(Source){}}
 int main() {
     uint32_t outdoors[]={0,3,0},cave[]={0,3,0},monster[]={1,3,0};
     uintptr_t unit=0;uint32_t id=99;

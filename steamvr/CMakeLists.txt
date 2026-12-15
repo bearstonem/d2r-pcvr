@@ -145,7 +145,7 @@ target_compile_options(upper-body-wire-test PRIVATE -UNDEBUG)
 add_test(NAME upper-body-wire-test COMMAND upper-body-wire-test)
 
 target_sources(d2rl-pcvr PRIVATE ${ROOT}/vr/loot_beam_scan.cpp)   # loot beams: the items on the floor that get one
-target_sources(d2rl-pcvr PRIVATE ${ROOT}/vr/monster_immunity.cpp)
+target_sources(d2rl-pcvr PRIVATE ${ROOT}/vr/monster_immunity.cpp ${ROOT}/vr/death_camera.cpp)
 target_sources(d2rl-pcvr PRIVATE ${ROOT}/vr/collection_scan.cpp ${ROOT}/vr/collection_tab.cpp ${ROOT}/vr/collection_store.cpp ${ROOT}/vr/collection_tooltip_provider.cpp)   # collection tabs: the catalog scan, the catalog, affinity and the tooltip provider (collection_model.h)
 target_sources(d2rl-pcvr PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/collection_draw.cpp ${CMAKE_CURRENT_SOURCE_DIR}/collection_tooltip.cpp)   # collection tabs: the panel's own painting and its tooltip (collection_draw.h, collection_tooltip.h)
 add_executable(monster-immunity-test monster_immunity_test.cpp)
@@ -464,6 +464,7 @@ add_executable(controller-bindings-test controller_bindings_test.cpp)
 target_link_libraries(interaction-test PRIVATE framevr-runtime)
 
 add_executable(journal-test journal_test.cpp)
+add_executable(death-camera-test death_camera_test.cpp)
 add_executable(native-panels-test native_panels_test.cpp)
 add_executable(npc-menu-clearance-test npc_menu_clearance_test.cpp)   # the NPC's Talk / Trade menu stands in front of the NPC
 add_executable(cinema-screen-test cinema_screen_test.cpp)
@@ -645,7 +646,7 @@ set_tests_properties(cinema-screen-test PROPERTIES TIMEOUT 30)
 add_test(NAME light-bounds-test COMMAND light-bounds-test)
 set_tests_properties(light-bounds-test PROPERTIES TIMEOUT 30)
 
-foreach(test_target IN ITEMS client-combat-test native-client-input-test memory-test biome-list-test hook-metrics-test active-keys-test resource-descriptions-test latest-worker-test haptic-pulse-test thread-stats-test draw-sampler-test game-patch-plan-test cull-volume-test
+foreach(test_target IN ITEMS death-camera-test client-combat-test native-client-input-test memory-test biome-list-test hook-metrics-test active-keys-test resource-descriptions-test latest-worker-test haptic-pulse-test thread-stats-test draw-sampler-test game-patch-plan-test cull-volume-test
     spell-impacts-test
     gameplay-test weapon-skills-test quick-cast-test hand-controls-test hand-role-test hand-swap-mirror-test hand-text-test elemental-hands-test elemental-particles-test skill-pad-test interact-press-test sewer-interaction-test notice-card-test mod-layout-test spell-aim-test bow-pose-test crossbow-pose-test body-tracking-test hand-reach-test shapeshift-form-test head-shadow-test head-skip-test shield-steady-test body-calibration-test shoulder-swap-test blood-screen-test
     portal-billboard-test shrine-trace-test shrine-placement-test overlay-view-test bone-armor-height-test composition-layers-test projectile-rules-test environment-cutaway-test roof-materials-test game-ceiling-test stereo-prop-physics-test dropped-bottles-test props-test prop-heft-test prop-rest-cost-test limb-rig-test aged-cache-test ecs-storage-test look-at-test limb-physics-test limb-worker-test leather-menu-test stash-buttons-test stats-button-test menu-alerts-test stats-scroll-test menu-drop-test arcane-decay-test respec-button-test vr-keyboard-test
