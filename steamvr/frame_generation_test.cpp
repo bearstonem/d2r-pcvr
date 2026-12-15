@@ -12,7 +12,7 @@ int main() {
     // The name the layer negotiates as since 0.3; 0.2.1's, for an install Setup has not updated.
     assert(std::strcmp(LayerName,"XR_APILAYER_OFXRBridge")==0&&std::strcmp(OldLayerName,"XR_APILAYER_XRFrameBridge_diagnostic")==0);
 
-    // 0.4.0's own files, written before the instance: its default pacing (no [tray] pacing; the legacy presenter hung
+    // Its own files (0.4.0 and later), written before the instance: its default pacing (no [tray] pacing; the legacy presenter hung
     // the GPU here), flow quality and scale kept (AdvancedMode); optical flow at 2X, its meter off, the backend asked for.
     assert(GlobalSettings()=="[ofxr]\r\nAdvancedMode=1\r\n");
     {
@@ -20,9 +20,9 @@ int main() {
         const auto nvidia=ProfileSettings({Mode::Nvidia,2,1});
         assert(nvidia.rfind("[ofxr]\r\n",0)==0);
         for(const char* line:{"AdvancedMode=1","enabled=1","independent_pacing=1","frame_generation=0","backend=1",
-                              "motion_vectors=0","preset=2","scale=1","backward=0","frame_multiplier=2","triple_frame_gen=0",
+                              "motion_vectors=0","preset=2","scale=1","backward=0","frame_multiplier=2","auto_multiplier=0","triple_frame_gen=0",
                               "nr_enabled=0","r19_camera=0","ofr_enabled=0","diagnostics=0",
-                              "status_json=0","overlay_enabled=0","overlay_position=0"})
+                              "status_json=0","status_json_default_revision=1","benchmark_csv=0","overlay_enabled=0","overlay_position=0"})
             assert(has(nvidia,line));
         for(const char* key:{"pacing_mode=","lower_vram=","separate_synthesis=","pacing="})   // its defaults
             assert(nvidia.find(std::string("\r\n")+key)==std::string::npos);

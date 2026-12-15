@@ -256,7 +256,7 @@ VR Settings > Graphics > Frames > **Frame generation** (experimental, Off by def
 [OFXR Bridge](https://github.com/tig3rmast3r/OFXR-Bridge) by tig3rmast3r
 (GPL-3.0-or-later), an OpenXR API layer that adds a frame made by optical flow
 between two the game draws. On native Windows, Setup downloads its pinned
-0.4.0 release (build v1185; the SHA-256 is in `install.py`) and installs the
+0.5.0 release (build v1301; the SHA-256 is in `install.py`) and installs the
 layer's folder (the layer and the DLLs it loads), its licenses, a layer manifest
 and `ofxr_bridge.ini` in `mods\D2R-PCVR\d2rloader\plugins\ofxr`. Its tray program
 is not installed and nothing is registered: while the setting is on, the mod

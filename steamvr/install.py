@@ -70,13 +70,13 @@ COMPILER_HASH = '3bd6d7acfe8a0a84acd166fba1a537ce68bd21c8edce2bd9bb863cfa034136d
 # downloaded for it, and its tray app, 32-bit layer and RIFE tools stay out: no
 # registry entry, as the mod names the layer for its own process
 # (steamvr/frame_generation.h).
-OFXR_URL = 'https://github.com/tig3rmast3r/OFXR-Bridge/releases/download/v0.4.0/OFXR-BRIDGE-0.4.0-v1185.zip'
-OFXR_HASH = 'a7c4d9bcfbcac2ffbaa6e38b82556bafef9e5e3c092c1bd49072ec8e9b6ec64a'
-OFXR_ARCHIVE = 'OFXR-BRIDGE-0.4.0-v1185.zip'
-OFXR_ROOT = 'OFXR-BRIDGE-0.4.0-v1185/'   # the archive's one top folder
+OFXR_URL = 'https://github.com/tig3rmast3r/OFXR-Bridge/releases/download/v0.5.0/OFXR-BRIDGE-0.5.0-v1301-signed.zip'
+OFXR_HASH = 'dbb039c530355439d992a4664706cb4689fb389c680fe8eef11f0cbaa4129bc1'
+OFXR_ARCHIVE = 'OFXR-BRIDGE-0.5.0-v1301-signed.zip'
+OFXR_ROOT = 'OFXR-BRIDGE-0.5.0-v1301/'   # the archive's one top folder
 OFXR_LAYER = 'XR_APILAYER_XRFrameBridge_diagnostic'   # the layer's file name
 OFXR_LAYER_NAME = 'XR_APILAYER_OFXRBridge'   # the name it negotiates as since 0.3
-OFXR_BUILD = 1185
+OFXR_BUILD = 1301
 OFXR_DIR = mod_identity.PLUGIN.parent / 'ofxr'
 OFXR_SETTINGS = OFXR_DIR / 'ofxr_bridge.ini'
 # The layer reads this beside its DLL. No control_event key: that is the tray's
@@ -667,7 +667,7 @@ def main():
     frame_generation = frame_generation_files(ofxr)
     if frame_generation:
         payload.update(frame_generation)
-        print('Prepared OFXR Bridge 0.4.0 for VR Settings > Graphics > Frames > Frame generation (experimental, off by default).')
+        print('Prepared OFXR Bridge 0.5.0 for VR Settings > Graphics > Frames > Frame generation (experimental, off by default).')
     # The launcher's descriptor of this mod (the D2R VR Launcher lists mods\*\vrmod-manifest.json). It is journaled like
     # every other file, so a restore or removal takes it away with the mod.
     payload[mod_identity.MOD_DIR / 'vrmod-manifest.json'] = (ROOT / 'vrmod-manifest.json').read_bytes()

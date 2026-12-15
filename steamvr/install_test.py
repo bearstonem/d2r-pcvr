@@ -812,7 +812,7 @@ class FrameGenerationTests(unittest.TestCase):
     """OFXR Bridge (VR Settings > Graphics > Frames > Frame generation): optional, pinned,
     and only its layer, licenses and our manifest reach the game folder."""
 
-    # The release's layout (0.4.0): one top folder; the layer's folder holds the DLLs it loads.
+    # The release's layout (0.4.0 and 0.5.0): one top folder; the layer's folder holds the DLLs it loads.
     LAYER_FOLDER = (f'{install.OFXR_LAYER}.dll', 'ofxr_amd_fidelityfx_framegeneration_dx12.dll', 'nvngx_dlssg.dll',
                     'nvngx.dll_dlssg.dll', 'nvngx.dll_dlssnr.dll', 'OFXR_vulkan_queue_layer.dll', 'PDAFWPlugin.dll')
 
@@ -855,7 +855,7 @@ class FrameGenerationTests(unittest.TestCase):
         # 0.3 and later negotiate as XR_APILAYER_OFXRBridge; the file keeps its old name.
         self.assertEqual(layer['name'], 'XR_APILAYER_OFXRBridge')
         self.assertEqual(layer['library_path'], './XR_APILAYER_XRFrameBridge_diagnostic.dll')
-        self.assertEqual((layer['api_version'], layer['implementation_version']), ('1.0', '1185'))
+        self.assertEqual((layer['api_version'], layer['implementation_version']), ('1.0', '1301'))
         # No tray switch: the layer stays armed while the mod names it; no FPS number in the headset.
         self.assertNotIn(b'control_event', install.OFXR_DEFAULT_SETTINGS)
         self.assertIn(b'[overlay]\r\nposition=off', install.OFXR_DEFAULT_SETTINGS)
@@ -889,7 +889,7 @@ class FrameGenerationTests(unittest.TestCase):
                 self.assertTrue(install.download_frame_generation(archive))
             self.assertEqual(archive.read_bytes(), release)
             self.assertEqual(install.OFXR_URL,
-                             'https://github.com/tig3rmast3r/OFXR-Bridge/releases/download/v0.4.0/OFXR-BRIDGE-0.4.0-v1185.zip')
+                             'https://github.com/tig3rmast3r/OFXR-Bridge/releases/download/v0.5.0/OFXR-BRIDGE-0.5.0-v1301-signed.zip')
 
 
 class DependencyDownloadTests(unittest.TestCase):

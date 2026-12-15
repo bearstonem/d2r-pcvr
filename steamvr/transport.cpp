@@ -1906,7 +1906,7 @@ const char* FrameGenListed() {
         if(std::any_of(layers.begin(),layers.end(),[&](const auto& l){return !std::strcmp(l.layerName,name);}))return name;
     return nullptr;
 }
-// OFXR Bridge 0.4.0's settings, written before each instance that loads it
+// OFXR Bridge's settings (0.4.0 and later), written before each instance that loads it
 // (framegen::GlobalSettings, ProfileSettings), and their folder named to it for this
 // process only. Without them it would make its own, with the pacing that copies every
 // swapchain, so false leaves it out.

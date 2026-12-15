@@ -8,7 +8,7 @@
 // Frame generation (experimental, issue #308): OFXR Bridge by tig3rmast3r
 // (GPL-3.0-or-later since 0.3, https://github.com/tig3rmast3r/OFXR-Bridge), an
 // OpenXR API layer that puts an optical-flow frame between two rendered ones.
-// Setup fetches its pinned release (0.4.0, build 1185; steamvr/install.py) and
+// Setup fetches its pinned release (0.5.0, build 1301; steamvr/install.py) and
 // puts the layer's folder (the layer and the DLLs it loads), its licenses, an
 // explicit layer manifest and its ofxr_bridge.ini in the mod's
 // d2rloader\plugins\ofxr. No tray app and no registry entry: with [render]
@@ -58,7 +58,7 @@ inline constexpr wchar_t LibraryFile[]=L"XR_APILAYER_XRFrameBridge_diagnostic.dl
 inline constexpr wchar_t ProfileFolder[]=L"profile";   // in Folder: OFXR_BRIDGE_PROFILE_DIR
 inline constexpr wchar_t GlobalFile[]=L"ofxr-bridge.ini";
 
-// OFXR's provider_api.hpp, V1 (release 0.2.1, build V116; unchanged in 0.4.0): the
+// OFXR's provider_api.hpp, V1 (release 0.2.1, build V116; unchanged in 0.4.0 and 0.5.0): the
 // layer exports these; a larger struct_size is accepted, a smaller one refused.
 // backend 0 FidelityFX optical flow, 1 NVIDIA optical flow (0.4.0 calls it its
 // reference engine: 0.2.1's).
@@ -98,7 +98,7 @@ inline ControlSettingsV1 Control(const Options& o,bool bothEyes=true){
     ControlSettingsV1 c;c.enabled=o.On()&&bothEyes;c.backend=o.mode==Mode::Nvidia;c.preset=o.preset;c.scale=o.scale;
     return c;
 }
-// OFXR Bridge 0.4.0's global file (in ProfileFolder): AdvancedMode keeps the
+// OFXR Bridge's global file (0.4.0 and later; in ProfileFolder): AdvancedMode keeps the
 // profile's flow quality and scale (its basic mode sets them by its own rules);
 // its pacing stays its default (no [tray] pacing: Auto).
 inline std::string GlobalSettings(){return "[ofxr]\r\nAdvancedMode=1\r\n";}
@@ -106,16 +106,21 @@ inline std::string GlobalSettings(){return "[ofxr]\r\nAdvancedMode=1\r\n";}
 // default Independent pacing, optical flow at 2X with the backend, quality and scale
 // asked for, no game motion vectors, no Neural Rendering, no alternate-eye
 // generation, no status file, its meter and FPS counter off (overlay_position 0).
+// 0.5.0 (autonomous_control.cpp load_settings): frame_generation and motion_vectors default
+// to its Hybrid engine with game guides, so both stay written; status_json=0 holds only
+// beside status_json_default_revision=1 (else it migrates the profile to on); its
+// automatic multiplier stays off (a fixed 2X) and so does its benchmark CSV.
 // bridgeLog: its own flight log ([render] frame_generation_bridge_log, off unless
 // set; written beside the layer). Numbers only: the layer skips any other value.
 inline std::string ProfileSettings(const Options& o,bool bothEyes=true,bool bridgeLog=false){
     const auto c=Control(o,bothEyes);
-    char text[640];
+    char text[768];
     std::snprintf(text,sizeof text,
         "[ofxr]\r\nAdvancedMode=1\r\nenabled=%d\r\nindependent_pacing=1\r\nframe_generation=0\r\n"
-        "backend=%d\r\nmotion_vectors=0\r\npreset=%d\r\nscale=%d\r\nbackward=0\r\nframe_multiplier=2\r\n"
+        "backend=%d\r\nmotion_vectors=0\r\npreset=%d\r\nscale=%d\r\nbackward=0\r\nframe_multiplier=2\r\nauto_multiplier=0\r\n"
         "triple_frame_gen=0\r\nnr_enabled=0\r\nr19_camera=0\r\nofr_enabled=0\r\n"
-        "diagnostics=%d\r\nstatus_json=0\r\noverlay_enabled=0\r\noverlay_position=0\r\n",
+        "diagnostics=%d\r\nstatus_json=0\r\nstatus_json_default_revision=1\r\nbenchmark_csv=0\r\n"
+        "overlay_enabled=0\r\noverlay_position=0\r\n",
         int(c.enabled),int(c.backend),int(c.preset),int(c.scale),int(bridgeLog));
     return text;
 }

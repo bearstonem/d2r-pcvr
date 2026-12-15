@@ -83,11 +83,11 @@ and **ReShade 6.8.0 with full add-on support** from [reshade.me](https://reshade
 These binaries are not bundled in the release ZIP. The original dependency
 licenses and terms govern them. Pinned archive checksums are in `steamvr/install.py`.
 
-On native Windows the installer also downloads **OFXR Bridge 0.4.0 (build v1185)**
+On native Windows the installer also downloads **OFXR Bridge 0.5.0 (build v1301)**
 by tig3rmast3r, an experimental OpenXR API layer for frame generation, from its
-[GitHub release](https://github.com/tig3rmast3r/OFXR-Bridge/releases/tag/v0.4.0).
+[GitHub release](https://github.com/tig3rmast3r/OFXR-Bridge/releases/tag/v0.5.0).
 Source: [tig3rmast3r/OFXR-Bridge](https://github.com/tig3rmast3r/OFXR-Bridge),
-release commit `665fcf4a8302d94ca6c95b14d3f9b217399d0413`. OFXR Bridge is
+release commit `6570f74afe6c93e10325d7899d15558bfe9f6f8f`. OFXR Bridge is
 licensed under GPL-3.0-or-later (0.2.1 and earlier were LGPL-3.0-or-later); it
 links AMD FidelityFX Optical Flow (MIT) and uses NVIDIA's Optical Flow SDK
 headers. Its release's layer folder also carries AMD FidelityFX frame generation
