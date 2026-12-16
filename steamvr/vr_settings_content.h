@@ -308,7 +308,7 @@ inline constexpr ContentSection SectionTable[]={
     {View::Performance,"Image"},{View::Performance,"Draw distance"},
     {View::Frames,"Frame generation"},
     {View::Environment,"Sky and dungeons"},{View::Environment,"Glow"},
-    {View::Effects,"Equipment"},{View::Effects,"Armor"},{View::Effects,"Auras"},{View::Effects,"Shouts"},
+    {View::Effects,"Armor and equipment"},{View::Effects,"Auras"},{View::Effects,"Shouts"},
 };
 
 // ---- options and value words (ini order: option i has value min + i) ----
@@ -903,13 +903,13 @@ inline constexpr Override Overrides[]={
      .help="How much +Light Radius items and skills widen your light in dungeons. 100% is about the game's own amount; more is easier to see in VR.",
      .format={.unit="%"}},
     // Graphics > Effects. Unknown recipients and enemy auras remain visible.
-    {.id="hud.weapon_blood",.page=View::Effects,.section="Equipment",.kind=RowKind::Toggle,.label="Equipment blood and wear",
-     .help="Monster stains wash off by hand, in rain or beside wells. Durability below 75% shows scratches, below 45% chips and below 20% cracks. Repair to clear wear."},
-    {.id="render.ice_armor_visual",.page=View::Effects,.section="Armor",.label="Ice Armor",.help="Choose your armor visuals. Protection stays active in every mode.",FRAMEVR_OPTIONS(IceArmorOptions)},
-    {.id="render.cyclone_armor_visual",.page=View::Effects,.section="Armor",.label="Cyclone Armor",.help="Show original wind, replace it with white mist around your forearms, or hide it. Damage absorption is unchanged.",FRAMEVR_OPTIONS(CycloneArmorOptions)},
-    {.id="render.psychic_ward_mode",.page=View::Effects,.section="Armor",.label="Psychic Ward",.help="Show the original ward, replace it with purple mist around both hands, or hide it. Protection is unchanged. Other units keep their effects.",FRAMEVR_OPTIONS(PsychicWardOptions)},
-    {.id="render.bone_armor_visual",.page=View::Effects,.section="Armor",.label="Bone Armor",.help="Hide or show your forearm bones. Damage absorption is unchanged.",FRAMEVR_OPTIONS(BoneArmorOptions)},
-    {.id="render.assassin_charges_visual",.page=View::Effects,.section="Armor",.label="Assassin charges",.help="Tiger, Cobra, Fire, Thunder, Ice and Phoenix charges. Orbs shows native 1/2/3 counts. Unknown counts keep original visuals.",FRAMEVR_OPTIONS(AssassinChargeOptions)},
+    {.id="render.ice_armor_visual",.page=View::Effects,.section="Armor and equipment",.label="Ice Armor",.help="Choose your armor visuals. Protection stays active in every mode.",FRAMEVR_OPTIONS(IceArmorOptions)},
+    {.id="render.cyclone_armor_visual",.page=View::Effects,.section="Armor and equipment",.label="Cyclone Armor",.help="Show original wind, replace it with white mist around your forearms, or hide it. Damage absorption is unchanged.",FRAMEVR_OPTIONS(CycloneArmorOptions)},
+    {.id="render.psychic_ward_mode",.page=View::Effects,.section="Armor and equipment",.label="Psychic Ward",.help="Show the original ward, replace it with purple mist around both hands, or hide it. Protection is unchanged. Other units keep their effects.",FRAMEVR_OPTIONS(PsychicWardOptions)},
+    {.id="render.bone_armor_visual",.page=View::Effects,.section="Armor and equipment",.label="Bone Armor",.help="Hide or show your forearm bones. Damage absorption is unchanged.",FRAMEVR_OPTIONS(BoneArmorOptions)},
+    {.id="hud.weapon_blood",.page=View::Effects,.section="Armor and equipment",.kind=RowKind::Toggle,.label="Equipment blood and wear",
+     .help="Monster stains wash off by hand, in rain or beside wells. Durability below 75% shows scratches, below 45% chips and below 20% cracks. Repair to clear wear.",.beside=true,.besideLabel="Blood and wear"},
+    {.id="render.assassin_charges_visual",.page=View::Effects,.section="Armor and equipment",.label="Assassin charges",.help="Tiger, Cobra, Fire, Thunder, Ice and Phoenix charges. Orbs shows native 1/2/3 counts. Unknown counts keep original visuals.",FRAMEVR_OPTIONS(AssassinChargeOptions)},
     {.id="render.player_aura_visual",.page=View::Effects,.section="Auras",.kind=RowKind::Choice,.label="Your auras",.help="Show or hide recognized persistent aura visuals on your character. Enemy auras, curses and unknown effects remain visible; gameplay is unchanged.",FRAMEVR_OPTIONS(AuraVisualOptions)},
     {.id="render.summon_aura_visual",.page=View::Effects,.section="Auras",.kind=RowKind::Toggle,.label="Friendly auras",.help="Aura visuals on your summons and mercenary. Enemy and unknown recipients remain visible; gameplay is unchanged.",.beside=true,.besideLabel="Friendly"},
     {.id="render.player_shout_visual",.page=View::Effects,.section="Shouts",.kind=RowKind::Choice,.label="Your shout buffs",.help="Shout, Battle Orders and Battle Command visuals on you. Independent of auras. Bonuses stay active; enemy and unknown effects stay visible.",FRAMEVR_OPTIONS(ShoutVisualOptions)},
