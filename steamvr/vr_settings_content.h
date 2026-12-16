@@ -291,7 +291,7 @@ constexpr const ContentGroup* GroupOf(Group g){
 // Every settings page's sections, in page order; a row's `section` counts
 // within its page.
 inline constexpr ContentSection SectionTable[]={
-    {View::Combat,"Melee"},{View::Combat,"Skills and throws"},{View::Combat,"Weapon effects"},
+    {View::Combat,"Melee"},{View::Combat,"Skills and throws"},
     {View::Targeting,"Target selection"},{View::Targeting,"Aiming"},{View::Targeting,"Ground targeting"},
     {View::Shield,"Bash and block"},{View::Shield,"Fit on the arm"},
     {View::Monsters,"Offline difficulty"},{View::Monsters,"Mercenary"},{View::Monsters,"Summons"},
@@ -308,7 +308,7 @@ inline constexpr ContentSection SectionTable[]={
     {View::Performance,"Image"},{View::Performance,"Draw distance"},
     {View::Frames,"Frame generation"},
     {View::Environment,"Sky and dungeons"},{View::Environment,"Glow"},
-    {View::Effects,"Armor"},{View::Effects,"Auras"},{View::Effects,"Shouts"},
+    {View::Effects,"Equipment"},{View::Effects,"Armor"},{View::Effects,"Auras"},{View::Effects,"Shouts"},
 };
 
 // ---- options and value words (ini order: option i has value min + i) ----
@@ -501,8 +501,6 @@ inline constexpr Override Overrides[]={
     {.id="gameplay.teleport_skill_aiming",.page=View::Combat,.section="Skills and throws",.kind=RowKind::Choice,.label="Movement skill aiming",
      .help="Grip aims Teleport, Leap, Leap Attack, Blade Warp and Whirlwind at the marker. Continuous Whirlwind keeps joystick steering. Off keeps existing aim.",
      FRAMEVR_OPTIONS(GripAimOptions)},
-    {.id="hud.weapon_blood",.page=View::Combat,.section="Weapon effects",.kind=RowKind::Toggle,.label="Equipment blood and wear",
-     .help="Monster stains wash off by hand, in rain or beside wells. Durability below 75% shows scratches, below 45% chips and below 20% cracks. Repair to clear wear."},
     // Targeting: Target selection
     {.id="gameplay.spell_lock",.page=View::Targeting,.section="Target selection",.kind=RowKind::Choice,.label="Skills go to the aimed monster",
      .help="Casts go to the monster your hand points at, else the other hand's, else the one you look at, and stay on it until you let go.",
@@ -905,6 +903,8 @@ inline constexpr Override Overrides[]={
      .help="How much +Light Radius items and skills widen your light in dungeons. 100% is about the game's own amount; more is easier to see in VR.",
      .format={.unit="%"}},
     // Graphics > Effects. Unknown recipients and enemy auras remain visible.
+    {.id="hud.weapon_blood",.page=View::Effects,.section="Equipment",.kind=RowKind::Toggle,.label="Equipment blood and wear",
+     .help="Monster stains wash off by hand, in rain or beside wells. Durability below 75% shows scratches, below 45% chips and below 20% cracks. Repair to clear wear."},
     {.id="render.ice_armor_visual",.page=View::Effects,.section="Armor",.label="Ice Armor",.help="Choose your armor visuals. Protection stays active in every mode.",FRAMEVR_OPTIONS(IceArmorOptions)},
     {.id="render.cyclone_armor_visual",.page=View::Effects,.section="Armor",.label="Cyclone Armor",.help="Show original wind, replace it with white mist around your forearms, or hide it. Damage absorption is unchanged.",FRAMEVR_OPTIONS(CycloneArmorOptions)},
     {.id="render.psychic_ward_mode",.page=View::Effects,.section="Armor",.label="Psychic Ward",.help="Show the original ward, replace it with purple mist around both hands, or hide it. Protection is unchanged. Other units keep their effects.",FRAMEVR_OPTIONS(PsychicWardOptions)},
