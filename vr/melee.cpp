@@ -177,21 +177,26 @@ uint64_t OpensAt(const AttackSeen& a) {   // attackMutex held
 template<class T> bool Read(uintptr_t p,T& out) {
     return p>0x10000&&framevr::ReadMemory(&out,reinterpret_cast<const void*>(p),sizeof out);
 }
-// A native lookup on the game pointer cached in `server`. That game can be
-// freed under the cache: leaving or recreating a game frees it before
-// gamestate's next poll moves LocalPlayer() on, so the session check alone
-// still passes. A user's crash (2026-12-08, loader "game recreation") was the
-// native lookup (LookupRva) reading a freed game at +0x2238 for player 1,
-// called from this plugin. The lookup's first read is the game's unit table
-// slot: game+0x2230, 0x400 a unit type, (id&0x7f)*8 (HashObjectsSig: objects
-// at +0x2a30; the lookup's own type 5 at +0x3630). That slot is read safely
-// first; a game whose memory is gone gives 0, as no game does. A game freed
-// but still mapped is not caught here.
+// A cached game may be destroyed between polls. Do not preflight a bucket
+// and then let LookupRva dereference it again. Mirror its chain using guarded
+// reads throughout. Only cached player and monster lookups use this path.
 uintptr_t CachedLookup(uintptr_t game,int type,uint32_t id) {
-    if(!originalLookup||!game)return 0;
-    uint64_t slot=0;
-    if(type>=0&&type<=5&&!Read(game+0x2230+uintptr_t(type)*0x400+uintptr_t(id&0x7f)*8,slot))return 0;
-    return originalLookup(game,type,id);
+    if(!originalLookup||game<=0x10000||(type!=0&&type!=1))return 0;
+    const auto bucket=game+0x2230+uintptr_t(type)*0x400+uintptr_t(id&0x7f)*8;
+    uintptr_t unit=0;
+    if(!Read(bucket,unit))return 0;
+    for(unsigned hops=0;unit&&hops<256;++hops) {
+        uint32_t header[3]{};
+        if(!Read(unit,header)||header[0]!=uint32_t(type))return 0;
+        if(header[2]==id) {
+            uintptr_t owner=0;
+            return Read(unit+0xd8,owner)&&owner==game?unit:0;
+        }
+        uintptr_t next=0;
+        if(!Read(unit+0x158,next)||next==unit)return 0;
+        unit=next;
+    }
+    return 0;
 }
 // [gameplay] player_flinch (0, the default; Unleashed only, Classic always
 // flinches natively; applied live): in Unleashed the local hero never enters
@@ -1936,7 +1941,7 @@ bool PlayerTargets(uint32_t playerId,targetlock::Snapshot& out) {
     out.count=framevr::servertarget::Scan(local.game,playerId,out.targets,framevr::targetcone::MaxTargets,
         framevr::aimreach::CornerCells+4,out.heroX,out.heroY,
         [](uintptr_t a,void* b,size_t n){return framevr::ReadMemory(b,reinterpret_cast<const void*>(a),n);},
-        [](uintptr_t g,int t,uint32_t id){return originalLookup(g,t,id);},
+        CachedLookup,
         [](uintptr_t g,uintptr_t viewer,uintptr_t monster){return reinterpret_cast<int(*)(uintptr_t,uintptr_t,uintptr_t)>(d2rsig::Addr(RelationRva))(g,viewer,monster);},
         [](uintptr_t viewer,uintptr_t monster,int mask){return reinterpret_cast<int(*)(uintptr_t,uintptr_t,int)>(d2rsig::Addr(LineRva))(viewer,monster,mask);},
         [](uintptr_t unit){return targetLevel(reinterpret_cast<const void*>(unit));});
