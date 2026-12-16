@@ -1,104 +1,115 @@
-# D2R VR Unleashed v0.4.1 - Windows preview
+# D2R VR Unleashed v0.4.2 - Windows preview
 
-A fix release for D2RLoader 1.4.1: Setup installs again, and the laser menu and
-motion casts work under the new loader. The Assassin's martial arts now cast
-from claw strikes, and arrows hit monsters above or below you. The wrist map's
-zoom is back, and the floor map, the leather menu's walking, item comparisons
-and the movement skill marker are fixed.
+This update brings a death cam that shows you who killed you, a red glow on the
+side a hit came from, and loot beams for the bases and class gear you are
+hunting. NPC menus confirm with A straight away, cinematics play whole, and
+frame generation moves to OFXR Bridge 0.5.0. Two crashes are fixed, and potions
+stay on your belt while you hold both grips for a motion.
 
-## D2RLoader 1.4.1
+## Gameplay and combat
 
-- **Setup installs again:** D2RLoader 1.4.1-beta came out on 6 December, and the
-  download Setup 0.4.0 used for 1.4.0 began giving 1.4.1, so Setup stopped at
-  its checksum. Setup now installs 1.4.1-beta from its GitHub release, which
-  always gives that one version, so the next D2RLoader release can't break it
-  the same way.
-- **The laser and motion casts under 1.4.1:** with D2RLoader 1.4.1, a laser
-  click closed the tabbed menu on the leather, and motion casts such as Blessed
-  Hammer did nothing. Both work again. The mod still runs under 1.4.0 as well.
-- **Control Flow Guard:** D2RLoader still needs it. With it off, 1.4.1 shows a
-  window saying how to turn it on, where 1.4.0 closed at once without a
-  message. Setup's **Turn on CFG for D2RLoader** button still does it for you.
+- **The death cam - contributed by ptkk73:** when you die, the view lifts off
+  your body and turns to the monster that killed you, following it if it leaves
+  the view. The world turns gray and a pool of light picks out your killer. The
+  death screen now shows centred in front of you. To keep the view where you
+  fell, turn off **VR Settings > Comfort > Moving > Death cam > Lift and follow
+  killer**.
+- **See where hits come from - contributed by ptkk73:** when a monster or its
+  missile takes your life, a soft red glow shows on the side the hit came from,
+  mostly for hits from the sides and from behind. It is on by default: **VR
+  Settings > Interface > Warnings > When hit > Hit direction glow**.
+- **Potions stay on your belt during motions:** with both grips held for a
+  motion or gesture, hands passing your belt no longer take a potion. To take
+  two potions at once, put each hand at its potion first, then press both
+  grips.
+- **Red portals are easier to enter - contributed by ptkk73:** the red portal
+  from Act IV to Harrogath and Tyrael's portals after Baal now work from close
+  in front of them, like a town portal, instead of from one exact spot.
 
-## Combat
+## Controls and interface
 
-- **The Assassin's martial arts as strikes:** put Tiger Strike, Cobra Strike,
-  Phoenix Strike, Fists of Fire, Claws of Thunder, Blades of Ice, Dragon Claw
-  or Dragon Tail on a hand's trigger, and a landed claw swing casts it on the
-  monster you hit. The charge-ups add a charge with each landed cast, up to
-  three, and Dragon Claw and Dragon Tail release them. With a claw in each
-  hand, Fists of Fire, Claws of Thunder, Blades of Ice and Dragon Claw hit once
-  with each claw, as Double Swing does: the second claw's hit costs no mana.
-  Your charges show as the game's spinning stars; **VR Settings > Effects >
-  Armor > Assassin charges > Orbs** shows them as small orbs circling your
-  forearms instead. Dragon Talon and Dragon Flight stay trigger buttons.
-- **Arrows hit monsters above and below you - contributed by ptkk73:** arrows
-  and bolts now hit monsters on stairs, platforms and lower floors, as in
-  Travincal and the Arcane Sanctuary, where they used to always miss.
+- **Loot beams for bases and class gear - contributed by ptkk73:** loot beams
+  have their own page, **VR Settings > Interface > Loot beams**, with new
+  filters:
+  - **Sought-after white bases** for runewords, such as Monarchs and Threshers,
+    ethereal ones included, with normal, exceptional and elite tiers to choose;
+  - **Runewords only**, for socketed bases that fit a runeword;
+  - **Class gear**: white and magic items for the classes you pick, such as
+    wands for a Necromancer or pelts for a Druid.
+- **NPC menus - contributed by ptkk73:** A confirms a merchant's or NPC's choice
+  straight away, without moving the stick first, and the laser keeps working
+  beside it, in the repair menu too. NPC dialogs no longer get cut off at the
+  edge of the view when you look at them from an angle.
+- **The identify cursor - contributed by ptkk73:** after you read a Scroll of
+  Identify, the cursor and laser show the identify icon until you use it.
+- **Voice casting help - contributed by ptkk73:** the Voice page has a **How to
+  use** page on recording sounds and testing them. A new character no longer
+  sees "microphone not found" before recording its first sound.
+- **Diagnostics - contributed by ptkk73:** **VR Settings > Graphics >
+  Diagnostics**, all off by default, can write a GPU crash report, log slow
+  frames and show graphics memory, for players helping chase a crash or a
+  slowdown.
 
-## Maps and interface
+## Visuals and stability
 
-- **The wrist map's zoom is back:** with **Map view** set to Full map or Full
-  top-down, the wrist's full map zooms again under D2RLoader 1.4.
-- **The floor map keeps its north - contributed by geekstreetstudios:** turning
-  no longer rotates the dungeon layout on the floor map. The player arrow turns
-  to show which way your character faces.
-- **No drifting with the leather menu - contributed by ptkk73:** with the
-  leather menu open, your character stops when you stop moving.
-- **Mercenary Advanced Stats - contributed by ptkk73:** the Advanced Stats
-  button works on your mercenary's page too, and scrolls the same way.
-- **Item comparisons stay in view - contributed by ptkk73:** comparing an item
-  with what you wear no longer pushes the tooltips off the edge of the view.
-- **The movement skill marker stays on the floor - contributed by ptkk73:** when
-  you aim Teleport, Leap or another movement skill, the marker no longer shows
-  on ceilings and walls, and it finds the floor better where floors are at
-  different heights, as in the Arcane Sanctuary.
+- **Cinematics play whole - contributed by ptkk73:** the act cinematics show
+  centred on a curved screen in front of you at any resolution, no longer cut
+  off.
+- **Frame generation on OFXR Bridge 0.5.0:** Setup now installs OFXR Bridge
+  0.5.0, a full release, in place of 0.2.1. It runs on the bridge's own pacing,
+  and on SteamVR it ran without hitches or black frames in our test. Frame
+  generation is still off by default: **VR Settings > Graphics > Frames > Frame
+  generation**.
+- **Two crashes fixed - contributed by ptkk73:** changing **Render resolution**
+  in the game and pressing Apply no longer closes the game, and a crash when
+  leaving a game, found in a player's crash report, is fixed.
+- **Lighter low life and low mana effects - contributed by ptkk73:** the blood
+  on your visor at low life no longer slows the game, no longer darkens over
+  time, no longer hides the VR Settings wheel, and stays off the character
+  screen. The low-mana Arcane Decay tint takes about a seventh of the time to
+  draw.
 
 ## Updating
 
-Download **D2R-PCVR-Setup-0.4.1.exe** for graphical installation, or
+Download **D2R-PCVR-Setup-0.4.2.exe** for graphical installation, or
 **d2r-pcvr-windows.zip** for portable setup. Close the game and fully exit Steam
 first. Existing users should choose **Update / repair and keep calibration and
-video settings**. Setup replaces D2RLoader 1.4.0 with 1.4.1-beta in your game
-folder, and installs the shaders the movement skill marker needs.
+video settings**. Setup installs the updated voice helper and OFXR Bridge 0.5.0.
+If you only copy the new plugin, VR Settings asks you to run Setup.
 
-Coming from 0.4.0, your saves need nothing. **Coming from a 0.3 release, back up
-your saves first:** a character played under D2RLoader 1.4 is saved in a format
-1.3.1 cannot read. Copy your `Saved Games\Diablo II Resurrected` folder somewhere
-safe before you update.
+Setup includes **D2R VR Launcher 0.3.8**, which knows D2RLoader 1.4.1-beta: its
+old warning that D2RLoader's files are not the reviewed ones is gone.
 
-If you put the D2RLoader 1.4.0 ZIP in Setup's folder to get Setup 0.4.0
-working, there is nothing to undo: Setup 0.4.1 downloads 1.4.1 itself.
+Coming from 0.4.0 or 0.4.1, your saves need nothing. **Coming from a 0.3
+release, back up your saves first:** a character played under D2RLoader 1.4 is
+saved in a format 1.3.1 cannot read. Copy your `Saved Games\Diablo II
+Resurrected` folder somewhere safe before you update.
 
 ## Verification and known issues
 
 Automated: the native Windows build and its tests pass, with the release notes,
-identity and installer staging checks and the Setup suites. Setup's own download
-fetched and verified D2RLoader 1.4.1 from its GitHub release.
+identity and installer staging checks and the Setup suites. Setup's installer
+code prepared OFXR Bridge 0.5.0's files from its release archive.
 
 Tried in the headset on the development build (one PC, Steam Frame, SteamVR,
-offline, D2RLoader 1.4.1):
-- **The tabbed menu** stays open at laser clicks, and **Blessed Hammer** casts
-  by motion.
-- The log shows the town and mana voice lines and the wrist map's zoom set up
-  again.
-- **The Assassin's martial arts:** charges build, and Dragon Claw hits with
-  both claws.
+120 Hz, offline, D2RLoader 1.4.1):
+- **Frame generation on OFXR Bridge 0.5.0** with NVIDIA optical flow: no GPU
+  hang, no black freezes, and no SteamVR layer flashes in play.
 
-Contributors tried their own work in their headsets: the floor map, the leather
-menu's walking, the mercenary's Advanced Stats, the movement skill marker, item
-comparisons and arrows at different heights.
+This release's other changes were in that build, but not each tried in it.
+Contributors tried their own work in their headsets: the death cam, the hit
+direction glow, the loot beam filters, NPC menus and dialogs, the identify
+cursor, red portals, cinematics, voice help, diagnostics and the visor and mana
+effects.
 
 Not yet tried in a headset:
-- Setup 0.4.1 from start to finish, and VR Settings' **Download and install
-  D2RLoader** button;
-- each martial art on its own, with one claw, and with attack speed bonuses;
-- this release's combined build.
+- Setup 0.4.2 from start to finish;
+- potions with both grips held, and taking two potions at once;
+- the two crash fixes: the crash when leaving a game was fixed from a player's
+  crash report, and the resolution change crash could not be brought back to
+  check the fix.
 
 Known issues:
-- **D2R VR Launcher 0.3.5** says D2RLoader's files "are not the reviewed
-  1.3.1-beta ones". The warning is out of date: this release uses 1.4.1-beta.
-  Play works; don't use the launcher's Repair for D2RLoader.
 - **The biggest fights** can still crash the game in rare cases, when the game's
   own upload memory runs out.
 - **Multiplayer is experimental.** Let the first connection finish before you
@@ -106,8 +117,8 @@ Known issues:
 - **Battle.net remains experimental.**
 - **A Paladin's shield whose shape could not be measured:** a weapon can sink
   40-60 cm into it before it is pushed back.
-- **Frame generation is experimental.** It uses a pre-release bridge. Expect
-  artifacts around moving monsters and during fast head turns.
+- **Frame generation is experimental.** Expect artifacts around moving monsters
+  and during fast head turns.
 - **Left-handed** is experimental.
 - **By turns:** small bits of texture can flicker along some edges.
 - **Virtual Desktop freezes:** the game freezes for about a tenth of a second
@@ -115,14 +126,13 @@ Known issues:
 
 ## Special thanks
 
-Thanks to these contributors:
-- **ptkk73** for the leather menu's walking, the mercenary's Advanced Stats,
-  the movement skill marker, item comparisons and arrows at different heights;
-- **geekstreetstudios** for the floor map.
+Thanks to **ptkk73** for the death cam, the hit direction glow, the loot beam
+filters, NPC menus, cinematics, diagnostics, voice help, red portals, the
+identify cursor, two crash fixes and lighter visor and mana effects.
 
-Thanks also to the players who reported the failing Setup after D2RLoader's
-update, the player who asked for the Assassin's martial arts as strikes, and
-everyone testing, reporting bugs and helping improve the mod!
+Thanks also to the player whose crash report found the crash when leaving a
+game, to OFXR Bridge's author for 0.5.0, and to everyone testing, reporting bugs
+and helping improve the mod!
 
 D2R VR Unleashed is a mod by **monkeylashes**, with contributions from the
 community. From v0.3.29 its source is under the Mozilla Public License 2.0;
@@ -130,29 +140,35 @@ releases up to 0.3.28 stay available under the MIT license.
 
 ## Downloads and links
 
-- [Windows installer, portable ZIP and checksums](https://github.com/bearstonem/d2r-pcvr/releases/tag/v0.4.1-windows-preview)
-- [Installation instructions](https://github.com/bearstonem/d2r-pcvr/blob/v0.4.1-windows-preview/INSTALL-WINDOWS.md)
-- [Controls](https://github.com/bearstonem/d2r-pcvr/blob/v0.4.1-windows-preview/CONTROLS.md)
-- [Full source comparison](https://github.com/bearstonem/d2r-pcvr/compare/v0.4.0-windows-preview...v0.4.1-windows-preview)
+- [Windows installer, portable ZIP and checksums](https://github.com/bearstonem/d2r-pcvr/releases/tag/v0.4.2-windows-preview)
+- [Installation instructions](https://github.com/bearstonem/d2r-pcvr/blob/v0.4.2-windows-preview/INSTALL-WINDOWS.md)
+- [Controls](https://github.com/bearstonem/d2r-pcvr/blob/v0.4.2-windows-preview/CONTROLS.md)
+- [Full source comparison](https://github.com/bearstonem/d2r-pcvr/compare/v0.4.1-windows-preview...v0.4.2-windows-preview)
 - [Project on GitHub](https://github.com/bearstonem/d2r-pcvr)
 - [Discord](https://discord.gg/DmbFfJAnnm)
 - [Support](https://ko-fi.com/bearstonem)
 
 <!-- PCVR_IN_HEADSET_NOTES
-release: v0.4.1-windows-preview
-credits: ptkk73, geekstreetstudios.
-- D2RLOADER 1.4.1: Setup installs it again, from its GitHub release.
-- Under 1.4.1, a laser click no longer closes the tabbed menu.
-- Under 1.4.1, motion casts such as Blessed Hammer work again.
-- CFG off? D2RLoader 1.4.1 says so; Setup's button turns it on for the loader.
-- ASSASSIN: martial arts cast from claw strikes; Dragon Claw and Tail release charges.
-- With two claws, Fists of Fire, Thunder, Ice and Dragon Claw hit with each claw.
-- Charges as orbs on your forearms: Effects > Armor > Assassin charges > Orbs.
-- Arrows and bolts hit monsters above and below you - by ptkk73.
-- The wrist map's zoom works again under D2RLoader 1.4.
-- The floor map keeps its north; the arrow shows your facing - by geekstreetstudios.
-- No drifting while the leather menu is open - by ptkk73.
-- Advanced Stats on your mercenary's page too - by ptkk73.
-- Item comparisons stay in view - by ptkk73.
-- The movement skill marker stays off ceilings and walls - by ptkk73.
+release: v0.4.2-windows-preview
+credits: ptkk73.
+- DEATH CAM: the view lifts off your body and follows your killer - by ptkk73.
+- The world turns gray and a light picks out your killer - by ptkk73.
+- Death cam off: Comfort > Moving > Death cam > Lift and follow killer.
+- The death screen shows centred in front of you - by ptkk73.
+- A red glow shows the side a hit came from - by ptkk73.
+- Hit glow: Interface > Warnings > When hit > Hit direction glow (on).
+- Both grips held for a motion: hands passing the belt take no potion.
+- LOOT BEAMS: their own page, Interface > Loot beams - by ptkk73.
+- Beams for sought-after runeword bases by tier, and class gear - by ptkk73.
+- A confirms NPC and merchant choices at once; the laser still works - by ptkk73.
+- NPC dialogs stay in view from any angle - by ptkk73.
+- After reading Identify, the cursor and laser show its icon - by ptkk73.
+- Red portals to Harrogath and after Baal are easier to enter - by ptkk73.
+- Cinematics play whole on a curved screen - by ptkk73.
+- Voice: a How to use page, no false "microphone not found" - by ptkk73.
+- Graphics > Diagnostics: GPU crash report, slow frames, memory - by ptkk73.
+- Frame generation uses OFXR Bridge 0.5.0 (still off by default).
+- Fixed: a crash when changing Render resolution in the game - by ptkk73.
+- Fixed: a crash when leaving a game - by ptkk73.
+- Lighter low life blood and low mana Arcane Decay effects - by ptkk73.
 PCVR_IN_HEADSET_NOTES -->
