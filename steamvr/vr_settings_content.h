@@ -291,7 +291,7 @@ constexpr const ContentGroup* GroupOf(Group g){
 // Every settings page's sections, in page order; a row's `section` counts
 // within its page.
 inline constexpr ContentSection SectionTable[]={
-    {View::Combat,"Melee"},{View::Combat,"Skills and throws"},
+    {View::Combat,"Melee"},{View::Combat,"Skills and throws"},{View::Combat,"Weapon effects"},
     {View::Targeting,"Target selection"},{View::Targeting,"Aiming"},{View::Targeting,"Ground targeting"},
     {View::Shield,"Bash and block"},{View::Shield,"Fit on the arm"},
     {View::Monsters,"Offline difficulty"},{View::Monsters,"Mercenary"},{View::Monsters,"Summons"},
@@ -472,7 +472,7 @@ inline constexpr Override Overrides[]={
      .format={.unit="m/s",.decimals=2}},
     {.id="gameplay.melee_thrust_speed",.page=View::Combat,.section="Melee",.kind=RowKind::Slider,.label="Stab speed to hit",
      .help="How fast a forward stab along the blade must move to strike. Pull back before you stab again.",
-     .format={.unit="m/s",.decimals=2}},
+     .format={.unit="m/s",.decimals=2},.beside=true,.besideLabel="Stab speed"},
     // Melee reach (Discord, 2026-11-08: hits "not registering because my body is desynchronized just slightly ...
     // needlessly tight"): [gameplay] melee_reach_cm pads each monster's body for weapon and fist contacts. 0 by default.
     {.id="gameplay.melee_reach_cm",.page=View::Combat,.section="Melee",.kind=RowKind::Slider,.label="Melee reach",
@@ -501,6 +501,8 @@ inline constexpr Override Overrides[]={
     {.id="gameplay.teleport_skill_aiming",.page=View::Combat,.section="Skills and throws",.kind=RowKind::Choice,.label="Movement skill aiming",
      .help="Grip aims Teleport, Leap, Leap Attack, Blade Warp and Whirlwind at the marker. Continuous Whirlwind keeps joystick steering. Off keeps existing aim.",
      FRAMEVR_OPTIONS(GripAimOptions)},
+    {.id="hud.weapon_blood",.page=View::Combat,.section="Weapon effects",.kind=RowKind::Toggle,.label="Weapon and shield blood",
+     .help="Melee hits leave stains. Rub back and forth to clean them. Turn off to hide stains and stop buildup, wiping, dust and sound."},
     // Targeting: Target selection
     {.id="gameplay.spell_lock",.page=View::Targeting,.section="Target selection",.kind=RowKind::Choice,.label="Skills go to the aimed monster",
      .help="Casts go to the monster your hand points at, else the other hand's, else the one you look at, and stay on it until you let go.",
@@ -810,9 +812,6 @@ inline constexpr Override Overrides[]={
      .beside=true,.besideLabel="Felt"},
     {.id="hud.blood_visor",.page=View::Warnings,.section="Low life",.kind=RowKind::Toggle,.label="Blood on visor",
      .help="Blood splashes the edges of your view as life drops below 60%, 40% and 20%. Healing back up fades it."},
-    {.id="hud.weapon_blood",.page=View::Warnings,.section="Low life",.kind=RowKind::Toggle,.label="Blood on weapons",
-     .help="Melee hits stain your weapon and shield. Slide your other hand along to wipe the blood away.",
-     .beside=true,.besideLabel="Weapons"},
     {.id="hud.blood_wipe",.page=View::Warnings,.section="Low life",.kind=RowKind::Toggle,.label="Wipe blood by hand",
      .help="Wave a hand side to side in front of your face, trigger released, to wipe the blood away. It does not heal you."},
     // Warnings: Low mana

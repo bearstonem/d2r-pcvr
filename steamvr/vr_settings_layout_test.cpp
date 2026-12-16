@@ -43,6 +43,7 @@ static const GoldenRow Golden[]={
     {"interactions.weapon_skill_indicators",View::Combat,1,content::RowKind::Toggle,"Skill icons on weapons",0,0},
     {"gameplay.throw_lift_deg",View::Combat,1,content::RowKind::Stepper,"Thrown weapon lift",0,1},
     {"gameplay.teleport_skill_aiming",View::Combat,1,content::RowKind::Choice,"Movement skill aiming",3,0},
+    {"hud.weapon_blood",View::Combat,2,content::RowKind::Toggle,"Weapon and shield blood",0,0},
     {"gameplay.spell_lock",View::Targeting,0,content::RowKind::Choice,"Skills go to the aimed monster",4,0},
     {"gameplay.projectile_aim_assist",View::Targeting,0,content::RowKind::Choice,"Spell aim assist",3,0},
     {"gameplay.planar_spell_aim",View::Targeting,1,content::RowKind::Toggle,"Keep spell shots level",0,0},

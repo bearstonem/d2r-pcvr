@@ -6,8 +6,8 @@ folder is behind; dev_sync.py (Sync-Dev.cmd) checks a developer's game folder an
 Bump it, in both files, whenever Setup installs or changes anything the DLL alone does not carry.
 """
 
-CURRENT = 5
-NEEDS = 'D2RLoader 1.4.1-beta and complete shield geometry including multi-bone shields'
+CURRENT = 9
+NEEDS = 'D2RLoader 1.4.1-beta and updated weapon and shield geometry for blood stains'
 KEY = 'setup_generation'
 
 

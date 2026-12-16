@@ -6028,7 +6028,7 @@ const std::filesystem::path& BloodFolder(){
     }();
     return folder;
 }
-std::shared_ptr<const BloodMesh> CachedBloodMesh(std::string name) {
+std::shared_ptr<const BloodMesh> CachedBloodMesh(std::string name,std::string* joint=nullptr) {
     for(char& c:name)if(c>='A'&&c<='Z')c+='a'-'A';
     // Weapon keys are mesh names. Whole shields use their asset folder.
     if((name.rfind("weapon_",0)!=0&&name.rfind("offhand_",0)!=0)||name.find_first_not_of("abcdefghijklmnopqrstuvwxyz_0123456789")!=std::string::npos)return {};
@@ -6042,6 +6042,11 @@ std::shared_ptr<const BloodMesh> CachedBloodMesh(std::string name) {
     auto result=std::make_shared<BloodMesh>();
     result->indices.resize(ni);
     if(!read(xyz.data(),nv*6)||!read(result->indices.data(),ni*2))return {};
+    if(joint){
+        char label[96]{};
+        if(!file.getline(label,sizeof label,'\0')||!label[0])return {};
+        *joint=label;
+    }
     for(auto index:result->indices)if(index>=nv)return {};
     const float unit=scale/32767.f;
     result->vertices.reserve(nv);
@@ -6070,9 +6075,19 @@ void LearnBloodParts(std::vector<BloodPart>& parts,uint32_t entity,uintptr_t sel
     for(int i=0;i<num;++i){
         uintptr_t mesh=0,bound=0,label=0,name=0;
         int n=0;
-        if(!Get(bindings+i*8,&mesh)||!mesh||!Get(mesh+0x30,&n)||n!=1||
-           !Get(mesh+0x34,&bound)||!bound||!Get(bound,&label)||!label||!Get(mesh,&name))continue;
-        const auto boneName=Str(label),meshName=Str(name);
+        if(!Get(bindings+i*8,&mesh)||!mesh||!Get(mesh+0x30,&n)||!Get(mesh,&name))continue;
+        const auto meshName=Str(name);
+        if(n>1&&meshName.find("flail")!=std::string::npos){
+            std::string joint;
+            auto geometry=CachedBloodMesh("weapon_joint_"+meshName,&joint);
+            if(geometry)for(int j=0;j<count;++j){
+                uintptr_t bone=0;
+                if(Get(bones+j*0xa4,&bone)&&Str(bone)==joint){add(j,geometry);break;}
+            }
+            continue;
+        }
+        if(n!=1||!Get(mesh+0x34,&bound)||!bound||!Get(bound,&label)||!label)continue;
+        const auto boneName=Str(label);
         const bool weapon=boneName.find("weapon_")!=std::string::npos||meshName.find("weapon_")!=std::string::npos;
         const bool shield=!weapon&&(shieldPath||framevr::guard::ShieldMesh(meshName));
         if(boneName.empty()||(!weapon&&!shield))continue;

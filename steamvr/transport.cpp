@@ -6259,7 +6259,12 @@ void Input() {
     {
         blood::Input in;
         in.time=interactionInput.time;in.session=interactionInput.session;in.epoch=interactionInput.epoch;
-        weaponblood::enabled.store(hudSettings.values[settings::WeaponBlood]>.5f,std::memory_order_relaxed);
+        const bool stainsOn=hudSettings.values[settings::WeaponBlood]>.5f;
+        if(weaponblood::enabled.exchange(stainsOn,std::memory_order_relaxed)&&!stainsOn){
+            wipeDust.Reset();wipeDustScene={};
+            weaponblood::rubSound.store(false,std::memory_order_relaxed);
+            rubStream.Stop();
+        }
         in.enabled=hudSettings.values[settings::BloodVisor]>.5f;
         in.wipe=hudSettings.values[settings::BloodWipe]>.5f;
         in.active=interactionInput.active&&!interactionOutput.wheel&&!interactionOutput.settings;
@@ -9081,7 +9086,8 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     stainedWeaponVisible.store(blood,std::memory_order_relaxed);
     turnDepths[eye].ok=((keepDepth&&keepTurns)||IceArmorDepthWanted()||blood)&&KeepDepth(e.commands.Get(),int(eye));
     if(blood)PaintBlades(e.commands.Get(),src,eye);
-    wipeDust.Step(gamestate::LocalPlayer(),GetTickCount64(),wipeDustScene);
+    if(weaponblood::enabled.load(std::memory_order_relaxed))
+        wipeDust.Step(gamestate::LocalPlayer(),GetTickCount64(),wipeDustScene);
     turnKept[eye]=keepTurns&&KeepTurn(e.commands.Get(),src,int(eye),D3D12_RESOURCE_STATE_COPY_SOURCE);
     // and where the game's effects were in it (TurnDepth::keepEffects)
     if(keepDepth&&turnDepths[eye].ok)KeepEffects(e.commands.Get(),int(eye));else turnWarp.ForgetEffects(int(eye));

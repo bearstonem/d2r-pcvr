@@ -57,7 +57,7 @@ public:
         const float length=math::Dot(along,along);
         const math::Vec way=std::isfinite(length)&&length>1e-8f?along*(1/std::sqrt(length)):math::Vec{0,0,0};
         // A light film gives a pinch, a caked blade a shower.
-        const int flakes=3+int(std::lround(9*stain)),puffs=1+int(std::lround(2*stain));
+        const int flakes=3+int(std::lround(9*stain)),puffs=2+int(std::lround(2*stain));
         for(int i=0;i<flakes;++i) {
             Live l;
             l.p.kind=elements::Grit;l.p.blend=1;l.p.aspect=Range(.6f,1.f);l.p.intensity=Range(.75f,1.f);

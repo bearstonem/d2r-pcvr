@@ -5,6 +5,7 @@ Standard-library Python; Battle.net also needs CascLib on Windows. Cache contain
 assets and stays in the user's installation, never in the mod's release.
 """
 import argparse
+from collections import Counter
 import hashlib
 import json
 import os
@@ -14,7 +15,7 @@ from game_assets import open_assets
 from potion_assets import Granny, texture
 import bone_pieces
 
-VERSION = 8   # 8 combines skinned shields; 7 adds held shield geometry; 6 held weapon geometry; 2 adds the arrow, 3 the thrown traps, 4 the throwing potions, 5 Bone Armor's pieces
+VERSION = 9   # 9 indexes weapon folders and moving flail parts; 8 combines skinned shields; 7 adds held shield geometry; 6 held weapon geometry; 2 adds the arrow, 3 the thrown traps, 4 the throwing potions, 5 Bone Armor's pieces
 FORMAT = 1    # each .pvr file's layout
 CODES = tuple(f'{kind}p{tier}' for kind in 'hm' for tier in range(1, 6)) + ('rvs','rvl','yps','wms','vps')
 # The gas and oil potions thrown by hand (#292): each flies as its own bottle
@@ -146,7 +147,7 @@ def shield_variants(assets):
             continue
 
 
-def shield_surface(parts):
+def combined_surface(parts):
     # Granny positions are already in model bind space. Combine submeshes
     # once, retaining a single indexed draw and one contact surface.
     nv, ni = sum(p[0] for p in parts), sum(p[1] for p in parts)
@@ -170,7 +171,7 @@ def shield_surface(parts):
 
 
 def weapon_surfaces(assets, previous=None):
-    """Rigid weapons and whole shields in their rest pose. The renderer can discard the CPU buffers after upload."""
+    """Cache asset-level geometry and rigid pieces for live bone attachment."""
     import re
     if previous:
         try:
@@ -189,19 +190,17 @@ def weapon_surfaces(assets, previous=None):
         weapon = path.startswith('data/hd/items/weapon/')
         armor = path.startswith(ARMOR) and path[len(ARMOR):].startswith(SHIELD_DIRS)
         parts = []
-        if not (weapon or armor) or (weapon and any(s in path for s in ('/bow/', 'crossbow'))):
+        model = path.split('/')[-2]
+        flail = weapon and model in ('flail', 'khalim_flail', 'super_khalim_flail')
+        if not (weapon or armor) or (weapon and any(s in path for s in ('/bow/', '/potion/', 'crossbow'))):
             continue
         try:
             g = Granny(assets.read(path))
             meshes = g.array(g.root['Meshes'])
             for mesh in meshes:
                 if weapon:
-                    if len(g.array(mesh['BoneBindings'])) != 1:
-                        continue
+                    bindings = g.array(mesh['BoneBindings'])
                     name = g.string(g.ptr(mesh['Name'][3])).lower()
-                    if not re.fullmatch('weapon_[a-z0-9_]{1,87}', name):
-                        continue
-                    cached_name = name
                 ext = mesh['ExtendedData'][3]
                 scale, = g.scalar(g.fields(g.ptr(ext, 8), g.ptr(ext))['VertexScale'])
                 field = g.reference(mesh['PrimaryVertexData'])['Vertices'][3]
@@ -216,18 +215,38 @@ def weapon_surfaces(assets, previous=None):
                 sec, start = g.ptr(field, 12)
                 data = g.sections[sec]
                 positions = b''.join(data[i:i+6] for i in range(start, start+nv*stride, stride))
-                sec, start = g.ptr(indices, 4)
-                ix = g.sections[sec][start:start+2*ni]
+                sec, index_start = g.ptr(indices, 4)
+                ix = g.sections[sec][index_start:index_start+2*ni]
                 if len(positions) == nv*6 and len(ix) == ni*2:
-                    if armor:
-                        parts.append((nv, ni, scale, positions, ix))
-                    else:
-                        yield cached_name+'.wmesh', struct.pack('<IIf', nv, ni, scale)+positions+ix
-            if armor and len(parts) == len(meshes):
-                model = path.split('/')[-2]
-                data = shield_surface(parts)
-                if data and re.fullmatch('[a-z0-9_]{1,79}', model):
-                    yield 'offhand_'+model+'.wmesh', data
+                    if flail:
+                        # Each ball shares a mesh with its moving chain. Extract
+                        # only triangles carried by the dominant joint, once.
+                        if (bindings and [v[0] for v in layout[1:3]] == ['BoneWeights','BoneIndices']
+                                and re.fullmatch('[a-z0-9_]{1,75}', name)):
+                            weights, joints = layout[1][4], layout[2][4]
+                            owners = [data[i+joints+max(range(4), key=lambda k:data[i+weights+k])]
+                                      for i in range(start, start+nv*stride, stride)]
+                            joint = Counter(owners).most_common(1)[0][0]
+                            if joint < len(bindings):
+                                bone = g.string(g.ptr(bindings[joint]['BoneName'][3])).encode('ascii')
+                                tris = b''.join(struct.pack('<HHH', *tri) for tri in struct.iter_unpack('<HHH', ix)
+                                                if all(j<nv and owners[j]==joint for j in tri))
+                                if tris and 0<len(bone)<96:
+                                    yield ('weapon_joint_'+name+'.wmesh',
+                                           struct.pack('<IIf', nv, len(tris)//2, scale)+positions+tris+bone+b'\0')
+                        if 'ball' in name:
+                            continue
+                    parts.append((nv, ni, scale, positions, ix))
+                    if weapon and len(bindings)==1 and re.fullmatch('weapon_[a-z0-9_]{1,87}', name):
+                        yield name+'.wmesh', struct.pack('<IIf', nv, ni, scale)+positions+ix
+            # Reuse an existing rigid cache when its authored name matches.
+            if (weapon and len(meshes)==1 and len(bindings)==1 and
+                    re.fullmatch('weapon_'+re.escape(model)+r'[0-9]*shape', name)):
+                continue
+            if (flail or len(parts)==len(meshes)) and re.fullmatch('[a-z0-9_]{1,79}', model):
+                data = combined_surface(parts)
+                if data:
+                    yield ('offhand_' if armor else 'weapon_asset_')+model+'.wmesh', data
         except (ValueError, KeyError, OSError, IndexError, TypeError, struct.error):
             continue
 
@@ -264,7 +283,11 @@ def weapon_index(dictionary, surfaces):
     # All tiers sharing a model use the same local mesh. Some authored
     # shape names have a numeric suffix (axe1, spiked_club19).
     import re
-    names = {re.sub(r'[0-9]*shape\.wmesh$', '', name[7:]):name[:-6] for name in surfaces if name.startswith('weapon_')}
+    names = {re.sub(r'[0-9]*shape\.wmesh$', '', name[7:]):name[:-6] for name in surfaces
+             if name.startswith('weapon_') and not name.startswith(('weapon_asset_', 'weapon_joint_'))}
+    # Asset names are stable across tiers even where the authored mesh
+    # is misspelled (Flamberge), split into pieces or lacks a weapon prefix.
+    names.update({name[len('weapon_asset_'):-6]:name[:-6] for name in surfaces if name.startswith('weapon_asset_')})
     shields = {name[8:-6]:name[:-6] for name in surfaces if name.startswith('offhand_')}
     rows = []
     for code, item in dictionary.items():

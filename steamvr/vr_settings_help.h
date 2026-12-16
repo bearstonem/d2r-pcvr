@@ -118,7 +118,7 @@ inline const char* WrittenHelpText(int id) {
         case HapticInteraction:return "Strength of feedback for interactions such as loot, potion handling and menu actions. Feel it tests each controller at the strength shown here before Apply.";
         case HapticAlert:return "Strength of low-health and low-mana warning vibration on the left controller. Actual warnings also require Interface > Warnings > Low life and mana alert to be On. Feel it plays it even when warnings are off.";
         case BloodVisor:return "Shows peripheral blood splatters as life falls below 60%, 40% and 20%. Healing back above each threshold fades that layer. Face wipe gesture lets you clear splatters by hand.";
-        case WeaponBlood:return "Melee hits gradually stain the equipped weapon. Slide your other hand along it to wipe it clean.";
+        case WeaponBlood:return "Melee hits stain weapons and shields. Rub back and forth to clean them. Turn off to hide stains and stop buildup, wiping, dust and sound.";
         case BloodWipe:return "With blood on the visor, move either hand side to side in front of your face with that hand's trigger released. Successful wipes remove blood with vibration. This does not restore health.";
         case ArcaneDecay:return "Subtle spectral visual warning around the screen edges when mana falls below the configured percentage. Dark gothic Diablo atmosphere without obstructing central vision.";
         case ArcaneFade:return "Smoothly fades the spectral arcane vignette in and out with delta-time exponential smoothing rather than jumping instantly when mana changes.";
