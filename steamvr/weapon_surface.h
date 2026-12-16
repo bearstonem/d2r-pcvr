@@ -19,7 +19,7 @@ struct Mesh {
 };
 struct Draw {
     std::shared_ptr<const Mesh> mesh;
-    std::array<float,20> constants{};
+    std::array<float,24> constants{};
 };
 struct Surface {
     std::shared_ptr<const Mesh> mesh;

@@ -19,6 +19,7 @@ struct Stain {
     unsigned passes=0;
     float removal=0;
     int durability=-1;
+    float wear=0; // live condition only, never persisted with blood
     uint64_t identity=0;
     int saved=-1;
     bool restored=false;
@@ -76,7 +77,7 @@ inline Stain& Entry(uint64_t session,uint32_t item){
     return *entry;
 }
 inline void Condition(uint64_t session,uint32_t item,int current,int maximum,uint64_t identity=0,uint64_t fingerprint=0){
-    if(!session||!item||(!identity&&!fingerprint&&maximum<=0))return;
+    if(!session||!item)return;
     std::lock_guard lock(guard);
     auto& s=Entry(session,item);
     if(!identity&&fingerprint&&profileSession==session)
@@ -88,6 +89,9 @@ inline void Condition(uint64_t session,uint32_t item,int current,int maximum,uin
             s.amount=0;s.touch=0;s.removal=0;s.restored=true;
         }
         s.durability=current;
+        s.wear=current*4<maximum*3?1.f-float(current)/float(maximum):0.f;
+    }else{
+        s.durability=-1;s.wear=0;
     }
     s.seen=++sequence;
 }
@@ -98,11 +102,16 @@ inline void Hit(uint64_t session,uint32_t item,uint64_t now,float share=1.f){
     entry->amount=std::min(1.f,entry->amount+std::min(share,HitsToSaturate)/HitsToSaturate);
     entry->seen=++sequence;entry->hit=now;entry->touch=0;entry->removal=0;entry->direction={};
 }
-inline bool Dirty(uint64_t session,uint32_t item){
+struct Appearance {
+    bool stained=false;
+    float wear=0;
+    explicit operator bool() const {return stained||wear>0;}
+};
+inline Appearance Inspect(uint64_t session,uint32_t item){
     std::lock_guard lock(guard);
-    if(!session||owner!=session||!item)return false;
-    for(const auto& s:stains)if(s.item==item&&s.amount>=VisibleAt)return true;
-    return false;
+    if(session&&owner==session&&item)
+        for(const auto& s:stains)if(s.item==item)return {s.amount>=VisibleAt,s.wear};
+    return {};
 }
 // Work in the weapon's moving axes, in metres. Include the whole mesh:
 // heads, guards, short blades and the part behind the gripping hand.

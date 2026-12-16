@@ -67,7 +67,7 @@ float4 Layer(Pixel p):SV_Target {
 // weapon-local pattern, including when the player turns their wrist.
 constexpr char BloodShader[]=R"(
 Texture2D<float> scene : register(t0);
-cbuffer WeaponFilm : register(b0) {float4 lens,depthInfo,viewX,viewY,viewZ;};
+cbuffer WeaponFilm : register(b0) {float4 lens,depthInfo,viewX,viewY,viewZ,conditionInfo;};
 float hashCell(float3 c) {
     c=frac(c*float3(.1031,.1030,.0973));
     c+=dot(c,c.yzx+33.33);
@@ -98,9 +98,43 @@ float4 Blood(Painted input):SV_Target {
     // Opaque stains must coincide with the visible surface. Ethereal
     // models can leave only the background in the depth buffer.
     float delta=depthInfo.z/max(d,1e-7)-depthInfo.z/input.pos.z;
-    if(delta<-.005 || (depthInfo.w>0 && (d<=0 || delta>.012)))discard;
-    float amount=abs(depthInfo.w);
+    bool ethereal=conditionInfo.y>.5;
+    if(delta<-.005 || (!ethereal && (d<=0 || delta>.012)))discard;
+    float amount=depthInfo.w;
     float3 p=input.bindPos*float3(9,7,9);
+    // Material-local grooves with a narrow polished lip. No camera-space
+    // randomness, so the marks stay put between eyes and during a wipe.
+    float wear=conditionInfo.x;
+    float cut=0,lip=0;
+    [branch] if(wear>0){
+        float3 grain=float3(p.x+.32*p.y,p.y-.32*p.x,p.z+.21*p.y);
+        float fine=noiseAt(grain*float3(3.8,.46,3.8));
+        float nick=noiseAt(p*1.35);
+        float groove=fine-.5;
+        float aa=clamp(fwidth(groove)*.6,.009,.12);
+        float width=.018+.023*wear;
+        float scratches=smoothstep(.70-.25*wear,.83-.25*wear,nick);
+        cut=scratches*(1-smoothstep(width,width+aa,abs(groove)));
+        lip=scratches*(1-smoothstep(.009,.009+aa,abs(groove-width-aa)));
+        [branch] if(wear>.55){
+            float pits=smoothstep(.78-.12*(wear-.55),.85-.12*(wear-.55),.76*nick+.24*fine);
+            cut=max(cut,pits);
+            lip=max(lip,4*pits*(1-pits)*.65);
+        }
+        [branch] if(wear>.8){
+            float fracture=noiseAt(p*.62)-.52+.17*(nick-.5)+.055*groove;
+            float edge=clamp(fwidth(fracture)*.55,.004,.055);
+            float gap=.009+.065*(wear-.8);
+            float split=1-smoothstep(gap,gap+edge,abs(fracture));
+            cut=max(cut,split);
+            lip=max(lip,1-smoothstep(.005,.005+edge,abs(fracture-gap-edge)));
+        }
+    }
+    float strength=(.25+.58*wear)*(ethereal?.58:1);
+    float dark=cut*strength,shine=lip*(1-cut)*strength*.6;
+    float3 worn=dark*float3(.025,.018,.014)+shine*float3(.76,.67,.53);
+    float transmission=1-dark-shine;
+    [branch] if(amount<=0)return float4(worn,transmission);
     float patchiness=noiseAt(p*.56);
     float drops=noiseAt(p*2.35);
     float mist=noiseAt(p*5.7);
@@ -110,11 +144,13 @@ float4 Blood(Painted input):SV_Target {
     float spray=smoothstep(.84-.10*wet,.91-.10*wet,mist);
     float cover=max(pools,max(.82*specks,.52*spray));
     float3 red=lerp(float3(.105,.032,.026),float3(.305,.068,.046),drops);
-    float opacity=cover*(.40+.25*wet)*(depthInfo.w<0?.58:1);
-    return float4(red*opacity,1-opacity);
+    float opacity=cover*(.40+.25*wet)*(ethereal?.58:1);
+    // Blood covers the damage. Cleaning reveals it without changing durability.
+    float reveal=(1-opacity)*(1-.68*wet);
+    return float4(red*opacity+worn*reveal,1-opacity-(1-transmission)*reveal);
 }
 )";
-constexpr UINT TurnConstants=20;
+constexpr UINT TurnConstants=std::tuple_size<decltype(weaponblood::Draw::constants)>::value;
 // The grid with the scene's depth (TurnDepth).
 constexpr char DepthShader[]=R"(
 Texture2D<float4> drawn : register(t0);

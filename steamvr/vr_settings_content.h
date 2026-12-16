@@ -501,8 +501,8 @@ inline constexpr Override Overrides[]={
     {.id="gameplay.teleport_skill_aiming",.page=View::Combat,.section="Skills and throws",.kind=RowKind::Choice,.label="Movement skill aiming",
      .help="Grip aims Teleport, Leap, Leap Attack, Blade Warp and Whirlwind at the marker. Continuous Whirlwind keeps joystick steering. Off keeps existing aim.",
      FRAMEVR_OPTIONS(GripAimOptions)},
-    {.id="hud.weapon_blood",.page=View::Combat,.section="Weapon effects",.kind=RowKind::Toggle,.label="Weapon and shield blood",
-     .help="Melee hits leave stains. Rub back and forth to clean them. Turn off to hide stains and stop buildup, wiping, dust and sound."},
+    {.id="hud.weapon_blood",.page=View::Combat,.section="Weapon effects",.kind=RowKind::Toggle,.label="Equipment blood and wear",
+     .help="Rub off blood to inspect durability. Below 75% look for scratches, below 45% chips, below 20% cracks. Repairs clear wear. Off hides both effects."},
     // Targeting: Target selection
     {.id="gameplay.spell_lock",.page=View::Targeting,.section="Target selection",.kind=RowKind::Choice,.label="Skills go to the aimed monster",
      .help="Casts go to the monster your hand points at, else the other hand's, else the one you look at, and stay on it until you let go.",

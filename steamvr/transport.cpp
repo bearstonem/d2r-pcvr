@@ -8612,7 +8612,7 @@ bool DirtyWeapon(){
        (!leather&&((!motionInput.active&&!bottle)||gamestate::MenuOpen())))return false;
     const auto gear=gamestate::MeleeEquipment();
     const auto session=gamestate::LocalPlayer();
-    return weaponblood::Dirty(session,weaponblood::Item(gear,0))||weaponblood::Dirty(session,weaponblood::OffItem(gear));
+    return weaponblood::Inspect(session,weaponblood::Item(gear,0))||weaponblood::Inspect(session,weaponblood::OffItem(gear));
 }
 void PaintBlades(ID3D12GraphicsCommandList* list,ID3D12Resource* src,unsigned eye){
     const auto& world=viewWorld[eye];const auto& depth=turnDepths[eye];
@@ -8643,14 +8643,15 @@ void PaintBlades(ID3D12GraphicsCommandList* list,ID3D12Resource* src,unsigned ey
         }
         if(interactionOutput.BottleMask()&(1u<<hand))continue;
         const uint32_t item=part.offhand?weaponblood::ShieldItem(gear):weaponblood::Item(gear,hand);
-        if(!weaponblood::Dirty(session,item))continue;
+        const auto appearance=weaponblood::Inspect(session,item);
+        if(!appearance)continue;
         const int other=hand^1;
         const auto palm=in.stage.World(in.hand[other].p);
         math::Vec point{};
-        const bool touching=motionInput.active&&!gamestate::MenuOpen()&&in.stage.known&&in.tracked[hand]&&in.tracked[other]&&!interactionOutput.Holding(other)&&
+        const bool touching=appearance.stained&&motionInput.active&&!gamestate::MenuOpen()&&in.stage.known&&in.tracked[hand]&&in.tracked[other]&&!interactionOutput.Holding(other)&&
             weaponblood::Contact(part,unit,palm,point);
         math::Vec stroke{0,0,0};
-        const auto amount=weaponblood::Sample(session,item,now,touching?&point:nullptr,&stroke,in.hand[hand].p,&in.hand[other].p);
+        const float amount=appearance.stained?weaponblood::Sample(session,item,now,touching?&point:nullptr,&stroke,in.hand[hand].p,&in.hand[other].p):0.f;
         if(math::Dot(stroke,stroke)>0){
             // A counted stroke: flakes and grime off where the wiping hand is, flung on along its way
             // (the weapon's axes to the room).
@@ -8660,12 +8661,14 @@ void PaintBlades(ID3D12GraphicsCommandList* list,ID3D12Resource* src,unsigned ey
             const auto roomWay=math::Rotate(math::Conjugate(in.stage.base),way);
             wipeDust.Burst(session,now,in.hand[other].p+roomWay*.045f,roomWay,amount+weaponblood::RubShare);
         }
-        if(!amount)continue;
+        if(!amount&&!appearance.wear)continue;
         weaponblood::Draw draw;draw.mesh=part.mesh;
         auto& k=draw.constants;
         k={projection[0],projection[5],-projection[8],-projection[9],
            float(desc.Width)*depth.scale[0]/float(target.Width),float(desc.Height)*depth.scale[1]/float(target.Height),
-           world.nearPlane*unit,gamestate::EtherealWeapon(item)?-amount:amount};
+           world.nearPlane*unit,amount};
+        k[20]=appearance.wear;
+        k[21]=gamestate::EtherealWeapon(item)?1.f:0.f;
         for(int i=0;i<4;++i){
             const auto* row=part.world.data()+4*i;
             const auto p=math::Rotate(inv,(math::Vec{row[0],row[1],row[2]}-(i==3?world.at:math::Vec{}))*unit);
