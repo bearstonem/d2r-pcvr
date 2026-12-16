@@ -484,6 +484,24 @@ void EffectRenderEnabled(void* output,const void* args){
         logger("Frame effect visibility: selected emitter rendering disabled through native bool output; scene flags and other recipients unchanged");
 #endif
 }
+// The native frame maps index, vertex and simulation buffers before scheduling
+// workers. Its debug assertions can fall through on a failed map. A slice then
+// passes the capacity check and publishes nullptr + cursor as a writable span.
+// Reject the batch through the same bool result used for exhausted capacity.
+using Allocate = bool (*)(void*,const void*,const void*);
+Allocate originalAllocate=nullptr;
+bool AllocateBatch(void* batch,const void* frame,const void* request) {
+    uintptr_t bases[3]{};
+    if(frame)std::memcpy(bases,static_cast<const unsigned char*>(frame)+0x40,sizeof bases);
+    if(!bases[0]||!bases[1]||!bases[2]) {
+        static std::atomic<bool> reportedMapFailure{false};
+        if(!reportedMapFailure.exchange(true)&&logger)
+            logger("VR particles: rejected batch with missing mapped output before scheduling billboard writes");
+        return false;
+    }
+    return originalAllocate(batch,frame,request);
+}
+
 void ScreenAlign(void* self,const void* view,void* batch) {
     if(!wanted||!wanted()||!viewAligned||!view||!batch){original(self,view,batch);return;}
     alignas(16) float local[16];float eye[3];ULONGLONG at;
@@ -552,6 +570,24 @@ void SetGameForward(const float forward[3]) {
 #endif
 }
 void Install(void (*log)(const char*),bool (*active)()) {
+    // Separate from view alignment and the once-per-pair simulation settings.
+    if(!originalAllocate) {
+        using namespace signatures;
+        // Installation is retried as game code becomes readable. Avoid a loader
+        // error on every tick for a pending page or unsupported layout.
+        auto matches=[](uint64_t rva,const auto& sig){
+            uint8_t live[sizeof sig];
+            const auto address=d2rsig::Addr(rva);
+            return address&&Read(live,reinterpret_cast<const void*>(address),sizeof live)&&
+                   std::memcmp(live,sig,sizeof live)==0;
+        };
+        if(matches(AllocateRva,AllocateSig)&&matches(IndexMapRva,IndexMapSig)&&
+           matches(VertexMapRva,VertexMapSig)&&matches(SimMapRva,SimMapSig)&&
+           matches(VertexSliceRva,VertexSliceSig)&&
+           d2rsig::Hook(AllocateRva,AllocateSig,sizeof AllocateSig,
+               reinterpret_cast<void*>(&AllocateBatch),reinterpret_cast<void**>(&originalAllocate))&&log)
+            log("VR particles: mapped output guard installed");
+    }
     if(installed&&portalReady.load()&&originalLocalPosition&&originalRenderEnabled)return;logger=log;wanted=active;
     using namespace signatures;
     if(!portalReady.load()&&

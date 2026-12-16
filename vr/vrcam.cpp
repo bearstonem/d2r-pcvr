@@ -8058,8 +8058,15 @@ void ApplyBackgroundSleep() {
     const bool want = g_set.bgFullSpeed.load();
     int done = 0;
     for (uint64_t rva : kSites) {
-        if (Matches(rva, want ? kZero : kTen, 5) || Matches(rva, kNops, 5)) { ++done; continue; }
-        if (Matches(rva, want ? kTen : kZero, 5) && d2rsig::Patch(rva, want ? kTen : kZero, 5, want ? kZero : kTen, 5)) ++done;
+        // The loader logs each failed CheckExpectedBytes, even for an expected
+        // alternative. Inspect once and let Patch verify the source before writing.
+        uint8_t live[5]{};
+        const auto address = d2rsig::Addr(rva);
+        if (!address || !SafeRead(live, reinterpret_cast<const void*>(address), sizeof live)) continue;
+        const auto* target = want ? kZero : kTen;
+        const auto* source = want ? kTen : kZero;
+        if (!std::memcmp(live, target, sizeof live) || !std::memcmp(live, kNops, sizeof live)) ++done;
+        else if (!std::memcmp(live, source, sizeof live) && d2rsig::Patch(rva, source, 5, target, 5)) ++done;
     }
     const int state = done == 2 ? (want ? 1 : 0) : 2;
     if (state != told) {
