@@ -8669,6 +8669,7 @@ void PaintBlades(ID3D12GraphicsCommandList* list,ID3D12Resource* src,unsigned ey
            world.nearPlane*unit,amount};
         k[20]=appearance.wear;
         k[21]=gamestate::EtherealWeapon(item)?1.f:0.f;
+        k[24]=appearance.mix.x;k[25]=appearance.mix.y;k[26]=appearance.mix.z;
         for(int i=0;i<4;++i){
             const auto* row=part.world.data()+4*i;
             const auto p=math::Rotate(inv,(math::Vec{row[0],row[1],row[2]}-(i==3?world.at:math::Vec{}))*unit);

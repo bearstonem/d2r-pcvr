@@ -52,6 +52,7 @@
 namespace gamestate {framevr::dualwield::Equipment MeleeEquipment();uint64_t LocalPlayer();bool MenuOpen();bool LeftShield();uint32_t HandsKey();uint32_t WeaponSet();
     int32_t LeftDurability();bool RestoreLeftDurability(const D2RL::PluginContext*,int32_t);}
 namespace melee {
+uint32_t MonsterFlags(uintptr_t unit);
 namespace {
 using namespace framevr::melee;
 constexpr uint64_t AttackRva=0x42feb0,TargetRva=0x48fe20,LookupRva=0x48fe80,RangeRva=0x348650;
@@ -1119,6 +1120,8 @@ void ResolveContacts(const Request* batch,size_t n,const Server& local,uintptr_t
                         if(reinterpret_cast<int(*)(uintptr_t,uintptr_t,int)>(d2rsig::Addr(LineRva))(player,unit,0x804)!=0){++walls;continue;}
                         // A bow's swing (bow_bash.h): the stagger alone; no native attack, recovery or cleave state.
                         if(r.sample.bowBash){BowBash(r,local.game,unit,header[1],header[2]);continue;}
+                        // Capture before the native strike can remove a killed unit.
+                        const auto residue=framevr::weaponblood::Residue(header[1],MonsterFlags(unit));
                         if(r.sample.shield) {
                             if(!smiteReady.load()||shieldHits.Contains(r.session,r.sweep.stroke,UINT32_MAX))continue;
                             bool shieldCast=false;
@@ -1131,7 +1134,7 @@ void ResolveContacts(const Request* batch,size_t n,const Server& local,uintptr_t
                                 shieldHits.Insert(r.session,r.sweep.stroke,UINT32_MAX);++contacts;++shieldRequests;
                                 // The bash drives the shield's own face into the body (weapon_blood.h).
                                 if(!remoteInput)framevr::weaponblood::Hit(r.session,framevr::weaponblood::ShieldItem(gamestate::MeleeEquipment()),
-                                                                         GetTickCount64(),framevr::weaponblood::BashShare);
+                                                                         GetTickCount64(),framevr::weaponblood::BashShare,residue);
                             }
                             break;
                         }
@@ -1351,10 +1354,10 @@ void ResolveContacts(const Request* batch,size_t n,const Server& local,uintptr_t
                         if(contact.accepted)++accepted;else if(contact.resolved)++missed;else ++rejected;
                         if(contact.accepted&&!remoteInput&&!claws&&!r.sample.bowBash) {
                             const auto gear=gamestate::MeleeEquipment();const auto stained=GetTickCount64();
-                            framevr::weaponblood::Hit(r.session,framevr::weaponblood::Item(gear,hand),stained);
+                            framevr::weaponblood::Hit(r.session,framevr::weaponblood::Item(gear,hand),stained,1.f,residue);
                             // A shield beside the striking weapon catches some of the spray.
                             if(!dual&&gamestate::LeftShield())
-                                framevr::weaponblood::Hit(r.session,framevr::weaponblood::OffItem(gear),stained,framevr::weaponblood::SpatterShare);
+                                framevr::weaponblood::Hit(r.session,framevr::weaponblood::OffItem(gear),stained,framevr::weaponblood::SpatterShare,residue);
                         }
                         if(dual&&contact.accepted)++dualLanded[hand];
                         if(claws&&contact.accepted)++clawLanded[hand];

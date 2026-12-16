@@ -9,6 +9,7 @@
 #include <map>
 #include <string>
 #include "native_ui.h"
+#include "../steamvr/weapon_blood.h"
 #include "journal_ui.h"
 #include "area_banner.h"
 #include "native_ui_signatures.h"
@@ -310,6 +311,74 @@ framevr::partyroster::Snapshot PartyRoster(uint64_t session,uint64_t now) {
     std::lock_guard lock(partyMutex);
     return partySnapshot.Current(session,now)?partySnapshot:framevr::partyroster::Snapshot{};
 }
+// Same validated room links and fixed-point coordinates as sewer_interaction.h.
+// Only water sources from Objects.txt, excluding blood pools and shrine effects.
+static bool AtWater(uintptr_t player){
+    uintptr_t path=0,room=0,nearby=0;
+    uint32_t xy[2]{},count=0;
+    if(!Read(player+0x38,path)||!Read(path,xy)||!Read(path+0x20,room)||
+       !Read(room,nearby)||!Read(room+0x40,count)||count>64)return false;
+    // Wells are static. A stationary player can reuse the last proximity check.
+    static uintptr_t cachedRoom=0;
+    static uint32_t cachedX=0,cachedY=0;
+    static uint64_t checkedAt=0;
+    static bool found=false;
+    const auto now=GetTickCount64();
+    if(room==cachedRoom&&xy[0]==cachedX&&xy[1]==cachedY&&now-checkedAt<3000)return found;
+    cachedRoom=room;cachedX=xy[0];cachedY=xy[1];checkedAt=now;found=false;
+    unsigned budget=256;
+    for(unsigned r=0;r<=count&&budget;++r){
+        uintptr_t here=room,u=0;
+        if(r&&(!Read(nearby+8*(r-1),here)||here==room))continue;
+        if(!Read(here+0xa8,u))continue;
+        while(u&&budget){
+            --budget;
+            // One guarded read for the room link and object class together.
+            struct RoomUnit {uint32_t type,cls;char unused[0x158];uintptr_t next;} unit{};
+            static_assert(offsetof(RoomUnit,next)==0x160);
+            if(!Read(u,unit))break;
+            const auto next=unit.next;
+            if(unit.type==2)switch(unit.cls){
+                case 12:case 111:case 113:case 115:case 118:case 130:case 132:
+                case 137:case 138:case 212:case 322:case 426:case 493:case 498:
+                case 513:case 519:{
+                    uintptr_t fixed=0,ownerRoom=0;uint32_t pos[2]{};
+                    if(Read(u+0x38,fixed)&&Read(fixed,ownerRoom)&&ownerRoom==here&&
+                       Read(fixed+0x10,pos)&&pos[0]&&pos[1]){
+                        const float dx=xy[0]/65536.f-float(pos[0]),dy=xy[1]/65536.f-float(pos[1]);
+                        if(dx*dx+dy*dy<=9.f){found=true;return true;}
+                    }
+                    break;
+                }
+            }
+            if(next==u)break;
+            u=next;
+        }
+    }
+    return false;
+}
+static void WashEquipment(uintptr_t player,uint64_t session,int level,uint32_t mode){
+    namespace wb=framevr::weaponblood;
+    static uint64_t previous=0,lastSession=0,rainUntil=0;
+    static int lastLevel=0;
+    const auto now=GetTickCount64();
+    if(session!=lastSession||level!=lastLevel){
+        lastSession=session;lastLevel=level;rainUntil=0;previous=now;
+    }
+    if(now-previous<500)return;
+    const auto elapsed=now-previous;previous=now;
+    // The looping HD rain channel reports starts only. Limit exposure to
+    // this area and a finite interval even if the sound ends early.
+    const auto rain=wb::rainStarted.exchange(0,std::memory_order_relaxed);
+    if(rain&&now>=rain&&now-rain<3000)rainUntil=rain+45000;
+    if(!level||elapsed>1500||mode==0||mode==17||gamestate::MenuOpen()||!wb::enabled.load())return;
+    const auto gear=gamestate::MeleeEquipment();
+    const auto main=wb::Item(gear,0),off=wb::OffItem(gear);
+    if(!wb::HasResidue(session,main,off))return;
+    const bool water=AtWater(player);
+    if(water||now<rainUntil)
+        wb::Wash(session,main,off,float(elapsed)/(water?12000.f:120000.f));
+}
 void Capture(framevr::interaction::Snapshot& s) {
     areabanner::Install();
     bool allyRead=false;
@@ -360,6 +429,7 @@ void Capture(framevr::interaction::Snapshot& s) {
     // loading gaps and language changes cannot reuse a previous area's label.
     {
         const int level=getLevelId?getLevelId(reinterpret_cast<const void*>(player)):0;
+        WashEquipment(player,s.session,level,h[3]);
         D2RL::DataTables::RowView row{};row.structSize=sizeof row;
         auto result=D2RL::DataTables::Result::Unavailable;
         if(level>0&&tables&&tables->findRowById)

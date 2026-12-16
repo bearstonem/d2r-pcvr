@@ -67,7 +67,7 @@ float4 Layer(Pixel p):SV_Target {
 // weapon-local pattern, including when the player turns their wrist.
 constexpr char BloodShader[]=R"(
 Texture2D<float> scene : register(t0);
-cbuffer WeaponFilm : register(b0) {float4 lens,depthInfo,viewX,viewY,viewZ,conditionInfo;};
+cbuffer WeaponFilm : register(b0) {float4 lens,depthInfo,viewX,viewY,viewZ,conditionInfo,residueMix;};
 float hashCell(float3 c) {
     c=frac(c*float3(.1031,.1030,.0973));
     c+=dot(c,c.yzx+33.33);
@@ -143,7 +143,13 @@ float4 Blood(Painted input):SV_Target {
     float specks=smoothstep(.79-.14*wet,.86-.14*wet,drops+.24*(patchiness-.5));
     float spray=smoothstep(.84-.10*wet,.91-.10*wet,mist);
     float cover=max(pools,max(.82*specks,.52*spray));
+    // Give each local patch a stable pigment, so a second monster's
+    // residue can coexist with the first without tinting the whole mesh.
+    float pigment=hashCell(floor(p*1.6+float3(mist,drops,patchiness)*.45)+17.5);
     float3 red=lerp(float3(.105,.032,.026),float3(.305,.068,.046),drops);
+    if(pigment<residueMix.x)red=lerp(float3(.052,.006,.010),float3(.235,.012,.027),drops);
+    else if(pigment<residueMix.x+residueMix.y)red=lerp(float3(.073,.064,.046),float3(.36,.315,.216),mist);
+    else if(pigment<residueMix.x+residueMix.y+residueMix.z)red=lerp(float3(.044,.075,.009),float3(.315,.39,.048),drops);
     float opacity=cover*(.40+.25*wet)*(ethereal?.58:1);
     // Blood covers the damage. Cleaning reveals it without changing durability.
     float reveal=(1-opacity)*(1-.68*wet);

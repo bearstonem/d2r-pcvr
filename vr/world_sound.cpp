@@ -38,6 +38,7 @@
 #include "settings_menu.h"
 #include "../steamvr/memory.h"
 #include "../steamvr/world_sound.h"
+#include "../steamvr/weapon_blood.h"
 
 namespace worldsound {
 namespace {
@@ -76,6 +77,7 @@ inline constexpr size_t TableRow = 0x98, RowName = 0x00, RowGroup = 0x88;
 
 inline constexpr uint32_t MaxGroups = 128;
 std::atomic<uint32_t> g_started[MaxGroups];
+std::atomic<uint32_t> rainGroup{MaxGroups};
 std::atomic<uint32_t> g_startedOther{0};
 
 std::atomic<int> g_echo{ws::EchoDefault};
@@ -145,8 +147,12 @@ uintptr_t PlayHook(void* engine, void* instance) {
     if (instance && framevr::ReadMemory(&ref, instance, sizeof ref) && ref &&
         framevr::ReadMemory(&impl, reinterpret_cast<const void*>(ref + 0x10), sizeof impl) && impl &&
         framevr::ReadMemory(&group, reinterpret_cast<const void*>(impl + 8), sizeof group) && group < MaxGroups)
-        g_started[group].fetch_add(1, std::memory_order_relaxed);
-    else g_startedOther.fetch_add(1, std::memory_order_relaxed);
+    {
+        if(group==rainGroup.load(std::memory_order_relaxed))
+            framevr::weaponblood::rainStarted.store(GetTickCount64(),std::memory_order_relaxed);
+        if(g_soundLog.load(std::memory_order_relaxed))g_started[group].fetch_add(1, std::memory_order_relaxed);
+    }
+    else if(g_soundLog.load(std::memory_order_relaxed))g_startedOther.fetch_add(1, std::memory_order_relaxed);
     return g_playOrig(engine, instance);
 }
 
@@ -242,7 +248,15 @@ void Poll() {
     if (!since) since = now;
     if (!readAt || now - readAt > 250) { readAt = now; ReadEcho(); }
     // The game's code is decrypted as it first runs: looked for every 2 s until it is there.
-    const bool wantPlay = g_soundLog.load();
+    const bool wantRain = g_headset.load() && framevr::weaponblood::enabled.load(std::memory_order_relaxed);
+    const bool wantPlay = g_soundLog.load() || wantRain;
+    static uint64_t nextRainLookup=0;
+    if(wantRain&&rainGroup.load()==MaxGroups&&now>=nextRainLookup){
+        nextRainLookup=now+3000;
+        g_names=ChannelNames();
+        for(size_t i=0;i<g_names.size();++i)
+            if(g_names[i]=="sfx/ambient/rain_hd"){rainGroup.store(uint32_t(i));break;}
+    }
     if ((!g_reverbIn || (wantPlay && !g_playIn)) && (!triedAt || now - triedAt >= 2000)) {
         triedAt = now;
         if (!g_reverbIn && d2rsig::Check(ReverbRva, ReverbSig, sizeof ReverbSig))
@@ -256,7 +270,7 @@ void Poll() {
         }
         if (wantPlay && !g_playIn && d2rsig::Check(PlayRva, PlaySig, sizeof PlaySig))
             g_playIn = d2rsig::Hook(PlayRva, PlaySig, sizeof PlaySig, reinterpret_cast<void*>(&PlayHook), reinterpret_cast<void**>(&g_playOrig));
-        if (g_playIn && !g_playTold) { g_playTold = true; Log("Frame audio: counting the sounds the game starts by channel (a line every 10 s with sound; [audio] sound_log=0 turns it off)"); }
+        if (g_playIn && g_soundLog.load() && !g_playTold) { g_playTold = true; Log("Frame audio: counting the sounds the game starts by channel (a line every 10 s with sound; [audio] sound_log=0 turns it off)"); }
     }
     // Not found a minute in: say so once, and keep looking.
     if (!toldMissing && now - since > 60000 && (!g_reverbIn || (wantPlay && !g_playIn))) {
@@ -274,6 +288,6 @@ void Poll() {
         if (stale && g_threads && g_threads->runOnUiThread && !g_resendQueued.exchange(true) &&
             g_threads->runOnUiThread(g_ctx, &Resend, nullptr) != D2RL::Threads::Result::Success) g_resendQueued.store(false);
     }
-    if (g_playIn) TellCounts();
+    if (g_playIn && g_soundLog.load()) TellCounts();
 }
 }   // namespace worldsound

@@ -502,7 +502,7 @@ inline constexpr Override Overrides[]={
      .help="Grip aims Teleport, Leap, Leap Attack, Blade Warp and Whirlwind at the marker. Continuous Whirlwind keeps joystick steering. Off keeps existing aim.",
      FRAMEVR_OPTIONS(GripAimOptions)},
     {.id="hud.weapon_blood",.page=View::Combat,.section="Weapon effects",.kind=RowKind::Toggle,.label="Equipment blood and wear",
-     .help="Rub off blood to inspect durability. Below 75% look for scratches, below 45% chips, below 20% cracks. Repairs clear wear. Off hides both effects."},
+     .help="Monster stains wash off by hand, in rain or beside wells. Durability below 75% shows scratches, below 45% chips and below 20% cracks. Repair to clear wear."},
     // Targeting: Target selection
     {.id="gameplay.spell_lock",.page=View::Targeting,.section="Target selection",.kind=RowKind::Choice,.label="Skills go to the aimed monster",
      .help="Casts go to the monster your hand points at, else the other hand's, else the one you look at, and stay on it until you let go.",

@@ -10,9 +10,24 @@
 namespace framevr::weaponblood {
 // Only the game thread deposits a stain. The local pose thread owns wiping.
 // A small per-character cache keeps a swapped-out weapon dirty.
+// Fractions of demon blood, undead grime and insect ichor. The remainder
+// is ordinary blood. Keep the mix separate from coverage while wiping.
+inline math::Vec Residue(uint32_t cls,uint32_t flags){
+    // MonStats hcIdx families include their guest variants in later acts.
+    if((cls>=68&&cls<=72)||(cls>=87&&cls<=95)||(cls>=114&&cls<=117)||
+       (cls>=122&&cls<=126)||(cls>=180&&cls<=184)||(cls>=190&&cls<=194)||
+       cls==227||cls==268||(cls>=284&&cls<=288)||cls==339||(cls>=551&&cls<=555)||
+       cls==654||cls==655||(cls>=679&&cls<=681)||cls==685||(cls>=715&&cls<=718))
+        return {0,0,1};
+    if(flags&0x1800u)return {0,1,0};
+    if(flags&0x2000u)return {1,0,0};
+    return {};
+}
 struct Stain {
     uint32_t item=0;
     float amount=0;
+    math::Vec mix{};
+    int savedMix=0;
     uint64_t hit=0,touch=0,rub=0,seen=0;
     math::Vec start{},last{},direction{},holderStart{},wiperStart{};
     uint64_t began=0;
@@ -95,23 +110,47 @@ inline void Condition(uint64_t session,uint32_t item,int current,int maximum,uin
     }
     s.seen=++sequence;
 }
-inline void Hit(uint64_t session,uint32_t item,uint64_t now,float share=1.f){
+inline void Deposit(Stain& s,float delta,math::Vec mix){
+    if(delta<=0)return;
+    const float weight=delta/(s.amount+delta);
+    s.mix=s.mix+(mix-s.mix)*weight;
+    s.amount=std::min(1.f,s.amount+delta);
+}
+inline void Hit(uint64_t session,uint32_t item,uint64_t now,float share=1.f,math::Vec mix={}){
     if(!session||!item||!(share>0)||!enabled.load(std::memory_order_relaxed))return;
     std::lock_guard lock(guard);
     auto* entry=&Entry(session,item);
-    entry->amount=std::min(1.f,entry->amount+std::min(share,HitsToSaturate)/HitsToSaturate);
+    Deposit(*entry,std::min(share,HitsToSaturate)/HitsToSaturate,mix);
     entry->seen=++sequence;entry->hit=now;entry->touch=0;entry->removal=0;entry->direction={};
 }
 struct Appearance {
     bool stained=false;
+    math::Vec mix{};
     float wear=0;
     explicit operator bool() const {return stained||wear>0;}
 };
 inline Appearance Inspect(uint64_t session,uint32_t item){
     std::lock_guard lock(guard);
     if(session&&owner==session&&item)
-        for(const auto& s:stains)if(s.item==item)return {s.amount>=VisibleAt,s.wear};
+        for(const auto& s:stains)if(s.item==item)return {s.amount>=VisibleAt,s.mix,s.wear};
     return {};
+}
+// Only equipped items see water. Washing never changes durability, sound
+// or gesture progress. Rain events come from the HD rain audio channel.
+inline std::atomic<uint64_t> rainStarted{0};
+inline bool HasResidue(uint64_t session,uint32_t main,uint32_t off){
+    std::lock_guard lock(guard);
+    if(session&&session==owner)
+        for(const auto& s:stains)if(s.item&&(s.item==main||s.item==off)&&s.amount>0)return true;
+    return false;
+}
+inline void Wash(uint64_t session,uint32_t main,uint32_t off,float amount){
+    std::lock_guard lock(guard);
+    if(!session||session!=owner||!enabled.load(std::memory_order_relaxed))return;
+    for(auto& s:stains)if(s.item&&(s.item==main||s.item==off)&&s.amount>0){
+        s.amount=std::max(0.f,s.amount-amount);
+        if(s.amount<VisibleAt){s.removal=0;s.touch=0;}
+    }
 }
 // Work in the weapon's moving axes, in metres. Include the whole mesh:
 // heads, guards, short blades and the part behind the gripping hand.
