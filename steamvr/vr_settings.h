@@ -339,7 +339,7 @@ inline constexpr std::array<Definition,Count> Definitions{{
     {"Weapons", "Saved separately for each character",L"loot",L"beams_weapons",0,0,1,1},
     {"Helms", "Saved separately for each character",L"loot",L"beams_helms",0,0,1,1},
     {"Shields", "Saved separately for each character",L"loot",L"beams_shields",0,0,1,1},
-    {"Equipment blood and wear","Rub away blood to see wear from lost durability. Repairs clear wear.",L"hud",L"weapon_blood",1,0,1,1},
+    {"Weapon stains and wear","Rub away blood to see wear from lost durability. Repairs clear wear.",L"hud",L"weapon_blood",1,0,1,1},
 }};
 using Values=std::array<float,Count>;
 // The setting holding the skill on glyph shape i (glyph_recognizer.h order): the right hand's (0), or the left's (1).

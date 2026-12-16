@@ -307,8 +307,8 @@ inline constexpr ContentSection SectionTable[]={
     {View::Warnings,"Low life"},{View::Warnings,"Low mana"},
     {View::Performance,"Image"},{View::Performance,"Draw distance"},
     {View::Frames,"Frame generation"},
-    {View::Environment,"Sky and dungeons"},{View::Environment,"Glow"},
-    {View::Effects,"Armor and equipment"},{View::Effects,"Auras"},{View::Effects,"Shouts"},
+    {View::Environment,"Sky and dungeons"},{View::Environment,"Glow and equipment"},
+    {View::Effects,"Armor"},{View::Effects,"Auras"},{View::Effects,"Shouts"},
 };
 
 // ---- options and value words (ini order: option i has value min + i) ----
@@ -890,26 +890,26 @@ inline constexpr Override Overrides[]={
      FRAMEVR_OPTIONS(EchoOptions)},
     // Environment: Glow. Spell glow on hands left the page and the settings on 2026-11-04: always on for a
     // Sorceress (the owner; [interactions] elemental_hands is ignored).
-    {.id="torch.flame",.page=View::Environment,.section="Glow",.kind=RowKind::Toggle,.label="Torch flame",
+    {.id="torch.flame",.page=View::Environment,.section="Glow and equipment",.kind=RowKind::Toggle,.label="Torch flame",
      .help="A one-handed club with fire damage is a torch that lights the dark around you. This shows or hides its flame; the light stays either way."},
     // Spell hand light (owner, 2026-11-06: "too bright ... it makes the surrounding area even darker looking in
     // contrast ... at least make it adjustable"): [torch] spell_hands_pct, 40% by default (it was full).
-    {.id="torch.spell_hands_pct",.page=View::Environment,.section="Glow",.kind=RowKind::Slider,.label="Spell hand light",
+    {.id="torch.spell_hands_pct",.page=View::Environment,.section="Glow and equipment",.kind=RowKind::Slider,.label="Spell hand light",
      .help="How brightly the spells in a Sorceress's hands light the dark around you. Lower it if the light dazzles; Off and they only glow.",
      .format={.unit="%"},FRAMEVR_NAMES(OffAtZero),.classes=Sorceress},
     // Light Radius boost (#440: "if it did it could even be buffed a bit for the sake of VR"): [light]
     // radius_boost_pct, how much each Light Radius point widens the mod's dungeon light (light_radius.h).
-    {.id="light.radius_boost_pct",.page=View::Environment,.section="Glow",.kind=RowKind::Slider,.label="Light Radius boost",
+    {.id="light.radius_boost_pct",.page=View::Environment,.section="Glow and equipment",.kind=RowKind::Slider,.label="Light Radius boost",
      .help="How much +Light Radius items and skills widen your light in dungeons. 100% is about the game's own amount; more is easier to see in VR.",
      .format={.unit="%"}},
+    {.id="hud.weapon_blood",.page=View::Environment,.section="Glow and equipment",.kind=RowKind::Toggle,.label="Weapon stains and wear",
+     .help="Monster stains wash off by hand, in rain or beside wells. Durability below 75% shows scratches, below 45% chips and below 20% cracks. Repair to clear wear."},
     // Graphics > Effects. Unknown recipients and enemy auras remain visible.
-    {.id="render.ice_armor_visual",.page=View::Effects,.section="Armor and equipment",.label="Ice Armor",.help="Choose your armor visuals. Protection stays active in every mode.",FRAMEVR_OPTIONS(IceArmorOptions)},
-    {.id="render.cyclone_armor_visual",.page=View::Effects,.section="Armor and equipment",.label="Cyclone Armor",.help="Show original wind, replace it with white mist around your forearms, or hide it. Damage absorption is unchanged.",FRAMEVR_OPTIONS(CycloneArmorOptions)},
-    {.id="render.psychic_ward_mode",.page=View::Effects,.section="Armor and equipment",.label="Psychic Ward",.help="Show the original ward, replace it with purple mist around both hands, or hide it. Protection is unchanged. Other units keep their effects.",FRAMEVR_OPTIONS(PsychicWardOptions)},
-    {.id="render.bone_armor_visual",.page=View::Effects,.section="Armor and equipment",.label="Bone Armor",.help="Hide or show your forearm bones. Damage absorption is unchanged.",FRAMEVR_OPTIONS(BoneArmorOptions)},
-    {.id="hud.weapon_blood",.page=View::Effects,.section="Armor and equipment",.kind=RowKind::Toggle,.label="Equipment blood and wear",
-     .help="Monster stains wash off by hand, in rain or beside wells. Durability below 75% shows scratches, below 45% chips and below 20% cracks. Repair to clear wear.",.beside=true,.besideLabel="Blood and wear"},
-    {.id="render.assassin_charges_visual",.page=View::Effects,.section="Armor and equipment",.label="Assassin charges",.help="Tiger, Cobra, Fire, Thunder, Ice and Phoenix charges. Orbs shows native 1/2/3 counts. Unknown counts keep original visuals.",FRAMEVR_OPTIONS(AssassinChargeOptions)},
+    {.id="render.ice_armor_visual",.page=View::Effects,.section="Armor",.label="Ice Armor",.help="Choose your armor visuals. Protection stays active in every mode.",FRAMEVR_OPTIONS(IceArmorOptions)},
+    {.id="render.cyclone_armor_visual",.page=View::Effects,.section="Armor",.label="Cyclone Armor",.help="Show original wind, replace it with white mist around your forearms, or hide it. Damage absorption is unchanged.",FRAMEVR_OPTIONS(CycloneArmorOptions)},
+    {.id="render.psychic_ward_mode",.page=View::Effects,.section="Armor",.label="Psychic Ward",.help="Show the original ward, replace it with purple mist around both hands, or hide it. Protection is unchanged. Other units keep their effects.",FRAMEVR_OPTIONS(PsychicWardOptions)},
+    {.id="render.bone_armor_visual",.page=View::Effects,.section="Armor",.label="Bone Armor",.help="Hide or show your forearm bones. Damage absorption is unchanged.",FRAMEVR_OPTIONS(BoneArmorOptions)},
+    {.id="render.assassin_charges_visual",.page=View::Effects,.section="Armor",.label="Assassin charges",.help="Tiger, Cobra, Fire, Thunder, Ice and Phoenix charges. Orbs shows native 1/2/3 counts. Unknown counts keep original visuals.",FRAMEVR_OPTIONS(AssassinChargeOptions)},
     {.id="render.player_aura_visual",.page=View::Effects,.section="Auras",.kind=RowKind::Choice,.label="Your auras",.help="Show or hide recognized persistent aura visuals on your character. Enemy auras, curses and unknown effects remain visible; gameplay is unchanged.",FRAMEVR_OPTIONS(AuraVisualOptions)},
     {.id="render.summon_aura_visual",.page=View::Effects,.section="Auras",.kind=RowKind::Toggle,.label="Friendly auras",.help="Aura visuals on your summons and mercenary. Enemy and unknown recipients remain visible; gameplay is unchanged.",.beside=true,.besideLabel="Friendly"},
     {.id="render.player_shout_visual",.page=View::Effects,.section="Shouts",.kind=RowKind::Choice,.label="Your shout buffs",.help="Shout, Battle Orders and Battle Command visuals on you. Independent of auras. Bonuses stay active; enemy and unknown effects stay visible.",FRAMEVR_OPTIONS(ShoutVisualOptions)},

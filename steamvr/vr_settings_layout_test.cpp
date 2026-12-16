@@ -169,11 +169,11 @@ static const GoldenRow Golden[]={
     {"torch.flame",View::Environment,1,content::RowKind::Toggle,"Torch flame",0,0},
     {"torch.spell_hands_pct",View::Environment,1,content::RowKind::Slider,"Spell hand light",0,1},   // a Sorceress's (2026-11-06)
     {"light.radius_boost_pct",View::Environment,1,content::RowKind::Slider,"Light Radius boost",0,0},   // #440
+    {"hud.weapon_blood",View::Environment,1,content::RowKind::Toggle,"Weapon stains and wear",0,0},
     {"render.ice_armor_visual",View::Effects,0,content::RowKind::Choice,"Ice Armor",3,0},
     {"render.cyclone_armor_visual",View::Effects,0,content::RowKind::Choice,"Cyclone Armor",3,0},
     {"render.psychic_ward_mode",View::Effects,0,content::RowKind::Choice,"Psychic Ward",3,0},
     {"render.bone_armor_visual",View::Effects,0,content::RowKind::Choice,"Bone Armor",2,0},
-    {"hud.weapon_blood",View::Effects,0,content::RowKind::Toggle,"Equipment blood and wear",0,0},
     {"render.assassin_charges_visual",View::Effects,0,content::RowKind::Choice,"Assassin charges",3,0},
     {"render.player_aura_visual",View::Effects,1,content::RowKind::Choice,"Your auras",2,0},
     {"render.summon_aura_visual",View::Effects,1,content::RowKind::Toggle,"Friendly auras",0,0},
