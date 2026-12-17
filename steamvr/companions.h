@@ -35,6 +35,19 @@ inline constexpr Definition Definitions[]={
     {20,373,"Demons"},{21,382,"Bound"},{7,-1,"Mercenary"}
 };
 constexpr uint32_t Bit(int type){return type>0&&type<Types?1u<<type:0;}
+// Include item-granted summons regardless of hero class. Hirelings have their
+// own HUD and the invisible helper (9) is never an inspection target.
+inline constexpr uint32_t InspectableMask=[] {
+    uint32_t mask=0;
+    for(const auto& d:Definitions)if(d.type!=7)mask|=Bit(d.type);
+    return mask;
+}();
+inline const char* PetName(unsigned type) {
+    constexpr const char* names[]={"","","Valkyrie","Golem","Skeleton","Skeletal Mage","Revive","","Decoy","",
+        "Raven","Spirit Wolf","Dire Wolf","Spirit","Vine","Grizzly","Shadow","Sentry","Trap","Hydra","Demon","Bound Demon"};
+    static_assert(sizeof(names)/sizeof(*names)==Types);
+    return type<Types?names[type]:"";
+}
 inline int SkillType(int skill) {
     switch(skill) {
     case 70:return 4;case 80:return 5;case 75:case 85:case 90:case 94:return 3;case 95:return 6;

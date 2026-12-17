@@ -1747,7 +1747,7 @@ void PickPets(const std::array<targetlock::PetRay,2>& rays,std::array<targetlock
     namespace pets=framevr::companions;
     uintptr_t game=0,self=0;
     if(!LocalServer(game,self))return;
-    constexpr auto mask=pets::Bit(3)|pets::Bit(4)|pets::Bit(5)|pets::Bit(6)|pets::Bit(20)|pets::Bit(21);
+    constexpr auto mask=pets::InspectableMask;
     std::array<pets::AlivePet,pets::MaxAlivePets> roster{};
     const auto count=pets::CollectAlivePets(self,pets::Types,mask,roster,[](uintptr_t p,auto& v){return Read(p,v);});
     for(size_t i=0;i<count;++i) {
@@ -1775,10 +1775,8 @@ void PickPets(const std::array<targetlock::PetRay,2>& rays,std::array<targetlock
             framevr::allyhealth::Entry bar{};
             bar.id=pet.unitId;bar.positionKnown=bar.gridPosition=true;bar.world=p*.5f;
             bar.health=unitstats::GetStat(unit,6,0)/256.f;bar.maxHealth=unitstats::GetStat(unit,7,0)/256.f;
-            const char* name=pet.petType==3?"Golem":pet.petType==4?"Skeleton":pet.petType==5?"Skeletal Mage":
-                pet.petType==6?"Revive":pet.petType==20?"Demon":"Bound Demon";
-            std::snprintf(bar.name.data(),bar.name.size(),"%s",name);
-            if(bar.Valid()&&bar.health>0)picks[h]={bar,pet.petType>=20,score};
+            std::snprintf(bar.name.data(),bar.name.size(),"%s",pets::PetName(pet.petType));
+            if(bar.Valid()&&bar.health>0)picks[h]={bar,pet.petType==20||pet.petType==21,score,h};
         }
     }
 }

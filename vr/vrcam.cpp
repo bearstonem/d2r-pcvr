@@ -5005,11 +5005,20 @@ int ShownTargets(Shown out[2]) {
     };
     const bool both = AimOn(framevr::settings::AimHighlights);
     const int dominant = OutlineDominant();
+    // Display only. Never put a friendly ID in g_pick, g_held or the
+    // hostile snapshot used by spell, melee, bow and tactical targeting.
+    const auto pet=framevr::InspectSummon()?targetlock::PointedPet(gamestate::LocalPlayer(),now,framevr::CastButtonHand()):targetlock::PetPick{};
     int n = 0;
     uint32_t first = 0;
     for (int k = 0; k < 2; ++k) {
         const int h = k == 0 ? dominant : 1 - dominant;
         if (!both && h != dominant) continue;
+        if(pet.bar.id&&pet.hand==h) {
+            const auto& p=pet.bar.world;
+            out[n++]={p.x,p.z,std::hypot(p.x-s.heroX,p.z-s.heroY),h,pet.bar.id};
+            first=pet.bar.id;
+            continue;
+        }
         const uint32_t id = idOf(h);
         if (id && id != first && fill(id, h, out[n])) { first = id; ++n; }
     }
@@ -5100,8 +5109,7 @@ bool RulesAimCast() {
 // Kept only while something uses a target: the outline or a spell lock.
 namespace mobaim {
 bool PetAim() {
-    const int cls=skel::HeroClass();
-    return (cls==2||cls==7)&&g_enabled.load()&&g_inWorld.load()&&!gamestate::MenuOpen();
+    return g_enabled.load()&&g_inWorld.load()&&!gamestate::MenuOpen();
 }
 bool Wanted() {
     const bool tacticalActive = companionai::IsTacticalCommandsEnabled();
@@ -5112,6 +5120,8 @@ bool Wanted() {
 }
 void Tick() {
     const bool wanted = Wanted();
+    // Keep the pick through button-down while the game resolves the skill.
+    // Only the display and the two pet-specific skill queries consume it.
     const bool pets=PetAim();
     // an aimed throw's sigil takes the monster under it (toss.h): the list is kept fresh while the trap is in hand
     if (framevr::TossAiming()) targetlock::Pump(true);

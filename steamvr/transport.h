@@ -132,6 +132,7 @@ bool LeftHandAiming();
 bool CrossbowAiming();
 bool NativeAimOwnership(); // hand casting or wheel: preserve locomotion, suppress legacy aim modes
 bool NativeSkillCasting(); // any active trigger/quick cast; retain native locomotion input
+bool InspectSummon();
 // Any thread, lock-free (vrcam): the game carries the hero itself for the next `milliseconds` - a Leap's cast and
 // take-off, then each pose his model is in the air. Room follows you pauses meanwhile (room_steps.h Pause::Carried);
 // it lapses on its own however the Leap ends (landed, cut short, never taken off, a death, another area).

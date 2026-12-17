@@ -66,7 +66,7 @@ void __cdecl Refresh(const PluginContext*,void*) noexcept {
     {std::lock_guard lock(mutex);latest=s;
         if(owner==petSession){petPicks=picks;petAt=s.at;}
     }
-    near_=n>0||aiming;
+    near_=n>0||picks[0].bar.id||picks[1].bar.id;
     QueryPerformanceCounter(&ended);QueryPerformanceFrequency(&frequency);
     const double ms=frequency.QuadPart?double(ended.QuadPart-began.QuadPart)*1000./double(frequency.QuadPart):0;
     ++cost.scans;cost.sum+=ms;if(ms>cost.most)cost.most=ms;

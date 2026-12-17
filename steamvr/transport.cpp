@@ -8130,7 +8130,7 @@ void Input() {
         allyCurrent=mode?allyhealthstate::Current(interactionInput.session,now):allyhealth::List{};
         if(!allyCurrent.Current(interactionInput.session,now))allyCurrent={};
         wristAllyCount=allyCurrent.count;
-        if(allyCurrent.count<allyhealth::Capacity) {
+        if(allyCurrent.count<allyhealth::Capacity&&InspectSummon()) {
             const auto pet=targetlock::PointedPet(interactionInput.session,now,handOutput.slot>=0?handOutput.hand:-1);
             if(pet.bar.id) {
                 allyCurrent.session=interactionInput.session;
@@ -11947,6 +11947,12 @@ bool NativeAimOwnership() {
     const bool physical=motionInput.active&&!motionOutput.block&&GetTickCount64()-motionAt<100&&
         (handOutput.spells[0]>=0||handOutput.spells[1]>=0);
     return motionControls.load()&&(physical||interactionOutput.wheel||gameplay::CastingSkill(motionInput,motionOutput,GetTickCount64()-motionAt)||RecordCastRow());
+}
+bool InspectSummon() {
+    std::lock_guard lock(mutex);
+    if(!NativeAimOwnership())return true;
+    const int skill=AimRulesSkill();
+    return skill==3||skill==381; // Unsummon and Consume only
 }
 int NativeCastSkill() {
     std::lock_guard lock(mutex);
