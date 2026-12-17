@@ -8511,7 +8511,7 @@ uintptr_t HookDrawGameScreen(int a) {
     gamepatches::EyePass(gamepatches::Pass::First);    // [game_patches] shadows_once, cull_once, present_once: the first of this frame's two draws
     if (replay) gamepatches::KeepPresent();            // a replayed right eye is not a second draw: this pass's present is the pair's
     const uintptr_t leftR = OrigDrawGameScreen(a);
-    gamepatches::EyePass(gamepatches::Pass::Alone);
+    gamepatches::EyePass(gamepatches::Pass::Alone, true);
 #ifdef D2RVR_NATIVE_OPENXR
     framevr::drawsampler::LeavePass();
 #endif

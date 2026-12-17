@@ -1291,6 +1291,8 @@ ComPtr<ID3D12CommandQueue> queue;
 ComPtr<ID3D12Fence> fence;
 HANDLE fenceEvent=nullptr;
 uint64_t fenceValue=0;
+std::array<uint64_t,24> paletteRetirement{}; // eight pools, three native frame lists each
+std::atomic<uint32_t> palettePending{0};
 ULONGLONG retryAt=0;
 struct Eye {
     XrSwapchain chain=XR_NULL_HANDLE;
@@ -10693,6 +10695,33 @@ void DestroySwap(reshade::api::swapchain* swap,bool resize) {
 }
 } // namespace
 
+// The native fence covers the allocating eye. A borrowed palette needs the
+// later eye's completion too. One queue signal covers every borrower in a pair.
+void SealPaletteReads(uint32_t slots) {
+    RenderScope lock;
+    if(!queue||!fence||failed)return;
+    if(!SignalCopy("signal shared palette reads")&&!SignalCopy("retry shared palette reads"))return;
+    for(unsigned i=0;i<paletteRetirement.size();++i)
+        if(slots&(1u<<i))paletteRetirement[i]=fenceValue;
+    palettePending.fetch_or(slots,std::memory_order_release);
+}
+void RetirePaletteSlot(unsigned slot) {
+    if(slot>=paletteRetirement.size())return;
+    const auto bit=1u<<slot;
+    if(!(palettePending.load(std::memory_order_acquire)&bit))return;
+    RenderScope lock;
+    if(!(palettePending.load()&bit))return;
+    const auto value=paletteRetirement[slot];
+    if(!WaitGpuValue(value)){
+        failed=true;
+        // A timeout alone does not release ownership. A removed device
+        // cannot execute more draws, otherwise finish before native reuse.
+        if(fence&&fence->GetCompletedValue()<value)
+            Hr(RenderWait("palette retirement",[&]{return fence->SetEventOnCompletion(value,nullptr);}),"retire shared palette");
+    }
+    palettePending.fetch_and(~bit);
+}
+
 void CaptureEffects(reshade::api::effect_runtime* rt){AfterEffects(rt);}
 void* GameSwapchainNative(){return gameSwapchainNative.load(std::memory_order_relaxed);}
 bool HandleWindowFocusMessage(void* window,uint32_t message,uint64_t token,int64_t deadline) {
@@ -12609,7 +12638,13 @@ void Shutdown(bool preserveResolution) {
 
     // Completion is mandatory before destroying our commands/resources, even
     // when ordinary frame submission uses queue ordering without a CPU wait.
+    // Include the last world draws and mask uploads, even if capture did
+    // not submit another eye copy after them.
+    foveation::StopUploads();
+    if(fence&&queue)SignalCopy("signal final world work");
     if(fence&&!WaitGpu())failed=true;
+    palettePending.store(0);
+    paletteRetirement.fill(0);
     if(uiEye.chain&&pDestroySwapchain)pDestroySwapchain(uiEye.chain);uiEye={};journalMode=spatialMode=workspacePlaced=leatherMode=false;leatherShown=false;uiworld::ShowWorldBehindMenu(false);hud::UiFrame(false,false,0);uiSupported=false;uiBlit={};potionModels.Reset();potionScene={};
     elementalRenderer.Reset();elementalState.Reset();elementalScene={};elementalEffects.Reset();psychicWardScene={};psychicWardEffects.Reset();cycloneMistScene={};cycloneMistEffects.Reset();assassinChargeScene={};
     if(mapEye.chain&&pDestroySwapchain)pDestroySwapchain(mapEye.chain);mapEye={};mapSupported=false;mapBlit={};gamestate::MenuMap(false);hud::MenuMapCapture(false);

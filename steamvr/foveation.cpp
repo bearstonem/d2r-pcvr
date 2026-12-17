@@ -38,7 +38,8 @@ std::atomic<uint32_t> shadedDraws{0},fullDraws{0};
 std::array<std::atomic<uint32_t>,CoverageCount> worldDraws{};
 ComPtr<ID3D12Device> nativeDevice;
 ComPtr<ID3D12CommandQueue> nativeQueue;
-uint32_t screenW=0,screenH=0,tile=0;
+std::atomic<uint32_t> screenW{0},screenH{0};
+uint32_t tile=0;
 // Why a pipeline keeps full quality; zero is eligible. Depth writes are not
 // required: D2R lays down depth in one opaque pass, then shades the visible
 // colour in a second, depth-tested pass that does not write depth.
@@ -76,7 +77,7 @@ struct State {
     uint32_t w=0,h=0;
     viewport vp{};
     ID3D12Resource* applied=nullptr;
-    ID3D12Resource* cached=nullptr;
+    ComPtr<ID3D12Resource> cached;
     uint64_t epoch=0;
     uint64_t appliedEpoch=0,pipeline=0,pipelineEpoch=0;
     uint64_t followed=0;   // TrackingSwitch stamp of its last reset
@@ -105,7 +106,6 @@ bool Hr(HRESULT hr,const char* what) {
 ID3D12Resource* GetGazeMask(const State& state) {
     const auto& vp=state.vp;const float radius=gazeInner.load()+GazeQuantizationMargin;
     const int index=GazeCell(centerX.load(),centerY.load());const uint8_t rate=PeripheralRate();
-    std::lock_guard lock(maskLock);
     for(auto& b:gazeBanks)if(b.w==state.w&&b.h==state.h&&b.vx==vp.x&&b.vy==vp.y&&b.vw==vp.width&&b.vh==vp.height&&b.radius==radius&&b.rate==rate)return b.textures[index].Get();
     // Bound resource lifetime without unsafe eviction of GPU-referenced images.
     if(gazeBanks.size()>=4){static bool warned=false;if(!warned){Say("Frame foveation: gaze viewport cache full; new viewports use full quality until restart");warned=true;}return nullptr;}
@@ -130,6 +130,7 @@ ID3D12Resource* GetGazeMask(const State& state) {
         if(!Hr(nativeDevice->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&d,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&b.textures[i])),"create gaze rate image")){
             b.upload->Unmap(0,nullptr);return nullptr;
         }
+        b.textures[i]->SetName(L"d2rvr gaze shading rate image");
         auto part=fp;part.Offset+=stride*i;
         for(uint32_t y=0;y<d.Height;++y)for(uint32_t x=0;x<d.Width;++x)
             data[part.Offset+y*part.Footprint.RowPitch+x]=FixedRate(x,y,tile,vp.x,vp.y,vp.width,vp.height,
@@ -149,7 +150,6 @@ ID3D12Resource* GetGazeMask(const State& state) {
 ID3D12Resource* GetMask(const State& state) {
     if(gazeDriven.load())return GetGazeMask(state);
     const auto& vp=state.vp;const float radius=inner.load(),cx=centerX.load(),cy=centerY.load();const int e=eye.load();const uint8_t rate=PeripheralRate();
-    std::lock_guard lock(maskLock);
     for(auto& m:masks)if(m.w==state.w&&m.h==state.h&&m.eye==e&&m.vx==vp.x&&m.vy==vp.y&&m.vw==vp.width&&m.vh==vp.height&&m.cx==cx&&m.cy==cy&&m.radius==radius&&m.rate==rate)return m.texture.Get();
     if(masks.size()>=32){Say("Frame foveation: viewport cache limit reached; using full quality until restart");ready=false;return nullptr;}
     Mask m;m.w=state.w;m.h=state.h;m.eye=e;m.vx=vp.x;m.vy=vp.y;m.vw=vp.width;m.vh=vp.height;m.cx=cx;m.cy=cy;m.radius=radius;m.rate=rate;
@@ -157,6 +157,7 @@ ID3D12Resource* GetMask(const State& state) {
     d.DepthOrArraySize=d.MipLevels=d.SampleDesc.Count=1;d.Format=DXGI_FORMAT_R8_UINT;
     D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;
     if(!Hr(nativeDevice->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&d,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&m.texture)),"create rate image"))return nullptr;
+    m.texture->SetName(L"d2rvr fixed shading rate image");
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};UINT64 bytes=0;
     nativeDevice->GetCopyableFootprints(&d,0,1,0,&fp,nullptr,nullptr,&bytes);
     D3D12_RESOURCE_DESC u{};u.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;u.Width=bytes;u.Height=u.DepthOrArraySize=u.MipLevels=u.SampleDesc.Count=1;u.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
@@ -196,7 +197,22 @@ void Apply(command_list* cl,State& s) {
     }
     if(!s.native)return;
     ID3D12Resource* image=nullptr;
-    if(want){const auto current=maskEpoch.load();if(s.epoch!=current){s.cached=GetMask(s);s.epoch=current;}image=s.cached;}
+    if(want){
+        const auto current=maskEpoch.load();
+        if(s.epoch!=current){
+            // Take a reference before releasing the cache lock. Shutdown
+            // closes admission under the same lock before draining the queue.
+            std::lock_guard lock(maskLock);
+            if(ready&&worldDrawing&&current==maskEpoch.load()){
+                s.cached=GetMask(s);
+                s.epoch=current;
+            }else{
+                s.cached.Reset();
+                s.dirty=true;
+            }
+        }
+        image=s.cached.Get();
+    }
     s.hasMask=image!=nullptr;
     if(s.applied==image)return;
     const vrs::Combiner combines[]={vrs::Combiner::passthrough,image?vrs::Combiner::overrideRate:vrs::Combiner::passthrough};
@@ -248,7 +264,15 @@ void BindTargets(command_list* cl,uint32_t count,const resource_view* rtvs,resou
         const auto depth=resources::Describe(dev,resources::Resolve(dev,dsv));
         s.w=color.texture.width;s.h=color.texture.height;
         s.world=color.type==resource_type::texture_2d&&s.w>=screenW*.45f&&s.h>=screenH*.45f&&std::abs(float(s.w)/s.h-float(screenW)/screenH)<.04f;
-        s.targets=s.world&&color.texture.samples==1&&depth.texture.width==s.w&&depth.texture.height==s.h;
+        s.targets=s.world&&color.texture.samples==1&&depth.type==resource_type::texture_2d&&
+            depth.texture.samples==1&&depth.texture.width==s.w&&depth.texture.height==s.h;
+        // The image must cover all bound outputs, including auxiliary MRTs.
+        for(uint32_t i=1;s.targets&&i<count;++i){
+            if(!rtvs[i].handle)continue;
+            const auto target=resources::Describe(dev,resources::Resolve(dev,rtvs[i]));
+            s.targets=target.type==resource_type::texture_2d&&target.texture.samples==1&&
+                target.texture.width==s.w&&target.texture.height==s.h;
+        }
     }
     if(s.w!=oldW||s.h!=oldH)s.epoch=0;
     s.dirty=true;
@@ -309,7 +333,7 @@ bool Indirect(command_list* cl,indirect_command type,resource,uint64_t,uint32_t,
     const auto reject=s.reject;s.reject=RejectUnknown;Apply(cl,s);Count(s);s.reject=reject;s.dirty=true;return false;
 }
 bool Mesh(command_list* cl,uint32_t,uint32_t,uint32_t){return Indirect(cl,indirect_command::dispatch_mesh,{},0,0,0);}
-void Reset(command_list* cl){auto& s=*Get(cl);s.targets=s.world=s.hasMask=false;s.reject=RejectUnknown;s.w=s.h=0;s.vp={};s.applied=s.cached=nullptr;s.epoch=s.appliedEpoch=s.pipeline=s.pipelineEpoch=0;s.dirty=true;s.followed=following.Stamp();}
+void Reset(command_list* cl){auto& s=*Get(cl);s.targets=s.world=s.hasMask=false;s.reject=RejectUnknown;s.w=s.h=0;s.vp={};s.applied=nullptr;s.cached.Reset();s.epoch=s.appliedEpoch=s.pipeline=s.pipelineEpoch=0;s.dirty=true;s.followed=following.Stamp();}
 void Destroy(command_list* cl){
     uint64_t ptr=0;cl->get_private_data(reinterpret_cast<const uint8_t*>(&stateId),&ptr);
     cl->set_private_data(reinterpret_cast<const uint8_t*>(&stateId),0);
@@ -350,10 +374,11 @@ void Configure(bool on,float radius,float gazeRadius,int peripheral){
     }
 }
 void Initialize(ID3D12Device* dev,ID3D12CommandQueue* q,uint32_t w,uint32_t h){
+    std::lock_guard lock(maskLock);
     nativeDevice=dev;nativeQueue=q;screenW=w;screenH=h;vrs::Features f{};
-    ready=SUCCEEDED(dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6,&f,sizeof f))&&f.tier>=2&&(f.tile==8||f.tile==16||f.tile==32);
-    additionalRates=ready&&f.additionalRates;
-    tile=f.tile;++maskEpoch;char line[200];std::snprintf(line,sizeof line,"Frame foveation: fixed VRS %s; tier %u tile %u; 1x1 center / %s periphery for opaque depth-tested world passes",
+    const bool supported=SUCCEEDED(dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6,&f,sizeof f))&&f.tier>=2&&(f.tile==8||f.tile==16||f.tile==32);
+    additionalRates=supported&&f.additionalRates;
+    tile=f.tile;++maskEpoch;ready=supported;char line[200];std::snprintf(line,sizeof line,"Frame foveation: fixed VRS %s; tier %u tile %u; 1x1 center / %s periphery for opaque depth-tested world passes",
         ready?"available":"unavailable",f.tier,tile,RateName(PeripheralRate()));Say(line);
     Say("Frame foveation: cached command-list state, deferred rate binding, batched draw statistics");
 }
@@ -367,5 +392,12 @@ Stats TakeStats(){
 }
 bool Available(){return ready.load();}
 bool Counting(){return following.On();}
-void Shutdown(){ready=false;worldDrawing=false;++maskEpoch;std::lock_guard lock(maskLock);masks.clear();gazeBanks.clear();nativeQueue.Reset();nativeDevice.Reset();}
+void StopUploads(){
+    std::lock_guard lock(maskLock);
+    ready=false;worldDrawing=false;++maskEpoch;
+}
+void Shutdown(){
+    std::lock_guard lock(maskLock);
+    masks.clear();gazeBanks.clear();nativeQueue.Reset();nativeDevice.Reset();
+}
 }
