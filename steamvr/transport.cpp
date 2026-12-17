@@ -1172,19 +1172,9 @@ struct RenderScope {
     }
     ~RenderScope(){owner=previous;}
 };
-template<class F> auto RenderWait(const char* operation,F call) {
-    auto* scope=RenderScope::owner;
-    if(!scope||!scope->state.owns_lock())return call();
+template<class F> auto TimedWait(const char* operation,F call) {
     const auto start=GetTickCount64();
-    struct Resume {
-        RenderScope& scope;
-        ~Resume(){scope.state.lock();}
-    };
-    auto result=[&]{
-        scope->state.unlock();
-        Resume resume{*scope};
-        return call();
-    }();
+    auto result=call();
     const auto elapsed=GetTickCount64()-start;
     if(elapsed>=250){
         char line[160];
@@ -1192,6 +1182,27 @@ template<class F> auto RenderWait(const char* operation,F call) {
         Say(line);
     }
     return result;
+}
+template<class F> auto RenderWait(const char* operation,F call) {
+    auto* scope=RenderScope::owner;
+    if(!scope||!scope->state.owns_lock())return call();
+    struct Resume {
+        RenderScope& scope;
+        ~Resume(){scope.state.lock();}
+    };
+    return TimedWait(operation,[&]{
+        scope->state.unlock();
+        Resume resume{*scope};
+        return call();
+    });
+}
+
+// OFXR owns the frame from wait through submission. Preserve the original
+// transport lock across its calls, including the live bypass transition.
+// D3D12 fence waits still release the input lock via RenderWait.
+template<class F> auto XrWait(const char* operation,F call) {
+    if(frameGenWanted.load(std::memory_order_relaxed)<100)return RenderWait(operation,call);
+    return TimedWait(operation,call);
 }
 std::atomic<bool> rightPickHeld{false};   // RightPickHeld
 std::atomic<bool> campfirePointer{false};std::atomic<float> campfirePointerM{4.f};   // SetCampfirePointer
@@ -2376,7 +2387,7 @@ bool UploadAtlas(XrSwapchain& chain,DXGI_FORMAT eyeFormat,int atlasWidth,int atl
     uint32_t index=0;XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
     if(!Check(pAcquireSwapchainImage(chain,&ai,&index),"acquire static atlas atlas"))return false;
     XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};wi.timeout=XR_INFINITE_DURATION;
-    if(!Check(RenderWait("xrWaitSwapchainImage",[&]{return pWaitSwapchainImage(chain,&wi);}),"wait static atlas atlas"))return false;
+    if(!Check(XrWait("xrWaitSwapchainImage",[&]{return pWaitSwapchainImage(chain,&wi);}),"wait static atlas atlas"))return false;
     stage(atlasTiming.image);
     if(index>=images->images.size())return false;
     std::array<atlasdirty::Rect,AtlasMaxRects> rects{};
@@ -2551,7 +2562,7 @@ bool FlushShared() {
     if(!Check(pAcquireSwapchainImage(sharedChain,&ai,&index),"acquire shared panel atlas")){sharedSeen={};return false;}
     XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};wi.timeout=XR_INFINITE_DURATION;
     XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-    if(!Check(RenderWait("xrWaitSwapchainImage",[&]{return pWaitSwapchainImage(sharedChain,&wi);}),"wait shared panel atlas")||index>=sharedImages.size()||index>=sharedLag.Images()||
+    if(!Check(XrWait("xrWaitSwapchainImage",[&]{return pWaitSwapchainImage(sharedChain,&wi);}),"wait shared panel atlas")||index>=sharedImages.size()||index>=sharedLag.Images()||
        !WaitGpuValue(sharedFence)||FAILED(sharedAllocator->Reset())||FAILED(sharedCommands->Reset(sharedAllocator.Get(),nullptr))) {
         pReleaseSwapchainImage(sharedChain,&ri);sharedSeen={};return false;
     }
@@ -2613,7 +2624,7 @@ bool CopySlots(const SlotCopy* copies,size_t n) {
     if(!Check(pAcquireSwapchainImage(slotChain,&ai,&index),"acquire layer places"))return false;
     XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};wi.timeout=XR_INFINITE_DURATION;
     XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-    if(!Check(RenderWait("xrWaitSwapchainImage",[&]{return pWaitSwapchainImage(slotChain,&wi);}),"wait layer places")||index>=slotImages.size()){pReleaseSwapchainImage(slotChain,&ri);return false;}
+    if(!Check(XrWait("xrWaitSwapchainImage",[&]{return pWaitSwapchainImage(slotChain,&wi);}),"wait layer places")||index>=slotImages.size()){pReleaseSwapchainImage(slotChain,&ri);return false;}
     // Keep ownership with the runtime's acquired image, never with the last
     // frame: each swapchain image needs its own first copy and later revisions.
     std::array<SlotCopy,layerslots::PlaceCount> dirty{};
@@ -8699,9 +8710,9 @@ bool SettleFrame() {
     XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};XrFrameState waited{XR_TYPE_FRAME_STATE};
     const double waitStart=Milliseconds();
     timing.sinceEndMs=lastEndAtMs>0?waitStart-lastEndAtMs:0;
-    const auto result=RenderWait("xrWaitFrame",[&]{return pWaitFrame(session,&wi,&waited);});timing.waitFrameMs=Milliseconds()-waitStart;
+    const auto result=XrWait("xrWaitFrame",[&]{return pWaitFrame(session,&wi,&waited);});timing.waitFrameMs=Milliseconds()-waitStart;
     XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};
-    if(!Check(result,"wait frame")||!Check(RenderWait("xrBeginFrame",[&]{return pBeginFrame(session,&bi);}),"begin frame")) {
+    if(!Check(result,"wait frame")||!Check(XrWait("xrBeginFrame",[&]{return pBeginFrame(session,&bi);}),"begin frame")) {
         lateWait.Failed();lastTiming=timing;frame=false;return false;
     }
     lateWait.Waited(waited.predictedDisplayTime,waited.predictedDisplayPeriod,waited.shouldRender);
@@ -8726,11 +8737,11 @@ bool Begin(bool pair=false) {
     } else {
         XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};XrFrameState nextFrame{XR_TYPE_FRAME_STATE};
         timing.sinceEndMs=lastEndAtMs>0?waitStart-lastEndAtMs:0;
-        const auto waited=RenderWait("xrWaitFrame",[&]{return pWaitFrame(session,&wi,&nextFrame);});frameState=nextFrame;timing.waitFrameMs=Milliseconds()-waitStart;
+        const auto waited=XrWait("xrWaitFrame",[&]{return pWaitFrame(session,&wi,&nextFrame);});frameState=nextFrame;timing.waitFrameMs=Milliseconds()-waitStart;
         if(!Check(waited,"wait frame")){lateWait.Failed();return false;}
         timing.displayPeriodMs=double(frameState.predictedDisplayPeriod)*1e-6;
         XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};
-        if(!Check(RenderWait("xrBeginFrame",[&]{return pBeginFrame(session,&bi);}),"begin frame")){lateWait.Failed();return false;}
+        if(!Check(XrWait("xrBeginFrame",[&]{return pBeginFrame(session,&bi);}),"begin frame")){lateWait.Failed();return false;}
         lateWait.Waited(frameState.predictedDisplayTime,frameState.predictedDisplayPeriod,frameState.shouldRender);
         frameDisplayTime=frameState.predictedDisplayTime;
     }
@@ -8868,7 +8879,7 @@ bool Acquire(Eye& e) {
     if(!Check(pAcquireSwapchainImage(e.chain,&ai,&e.index),"acquire eye"))return false;
     e.acquired=true;
     XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};wi.timeout=XR_INFINITE_DURATION;
-    return Check(RenderWait("xrWaitSwapchainImage",[&]{return pWaitSwapchainImage(e.chain,&wi);}),"wait eye");
+    return Check(XrWait("xrWaitSwapchainImage",[&]{return pWaitSwapchainImage(e.chain,&wi);}),"wait eye");
 }
 bool WaitGpu() {
     if(unsignalledCopy&&!SignalCopy("recover copy fence"))return false;
@@ -11838,7 +11849,7 @@ void EndPair() {
     FrameGenCommit();
     double returned=0;
     const double start=Milliseconds();
-    const auto submitted=RenderWait("xrEndFrame",[&]{
+    const auto submitted=XrWait("xrEndFrame",[&]{
         const auto result=pEndFrame(session,&ei);
         returned=Milliseconds();
         return result;
