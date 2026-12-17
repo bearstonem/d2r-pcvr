@@ -236,6 +236,7 @@ framegen::SnapshotFn frameGenSnapshot=nullptr;
 framegen::RequestFn frameGenRequest=nullptr;
 std::wstring frameGenFolder;   // plugins\ofxr beside this plugin
 framegen::Readout frameGenReadout;bool frameGenRead=false,frameGenInstalled=false;
+bool frameGenOptionsPending=false;   // guarded by frameGenMutex
 bool frameGenRunAsked=true;   // the layer was last asked to run (Both eyes), not to step aside
 ULONGLONG frameGenReadAt=0,frameGenInstalledAt=0;
 // On, installed and with Both eyes, but this instance has no OFXR Bridge (it was off at
@@ -1157,6 +1158,45 @@ std::atomic<bool> captureRequested{false};
 bool capturePair=false;
 uint32_t captureEyes=0,captureSerial=0;
 std::recursive_mutex mutex;
+// Keep the session, swapchains and queues exclusive through driver waits.
+// Nested calls (Prepare -> Capture -> EndPair) share one state lock so that
+// dropping it actually lets the update thread read the last input sample.
+std::recursive_mutex renderMutex;
+struct RenderScope {
+    std::lock_guard<std::recursive_mutex> renderLock{renderMutex};
+    std::unique_lock<std::recursive_mutex> state{mutex,std::defer_lock};
+    inline static thread_local RenderScope* owner=nullptr;
+    RenderScope* previous=owner;
+    RenderScope(){
+        if(!previous||!previous->state.owns_lock()){state.lock();owner=this;}
+    }
+    ~RenderScope(){owner=previous;}
+};
+template<class F> auto TimedWait(const char* operation,F call) {
+    const auto start=GetTickCount64();
+    auto result=call();
+    const auto elapsed=GetTickCount64()-start;
+    if(elapsed>=250){
+        char line[160];
+        std::snprintf(line,sizeof line,"Frame stall: %s took %llu ms",operation,(unsigned long long)elapsed);
+        Say(line);
+    }
+    return result;
+}
+template<class F> auto RenderWait(const char* operation,F call) {
+    auto* scope=RenderScope::owner;
+    if(!scope||!scope->state.owns_lock())return call();
+    struct Resume {
+        RenderScope& scope;
+        ~Resume(){scope.state.lock();}
+    };
+    return TimedWait(operation,[&]{
+        scope->state.unlock();
+        Resume resume{*scope};
+        return call();
+    });
+}
+
 std::atomic<bool> rightPickHeld{false};   // RightPickHeld
 std::atomic<bool> campfirePointer{false};std::atomic<float> campfirePointerM{4.f};   // SetCampfirePointer
 std::atomic<float> campfireMenuWidth{1.1f},campfireMenuDistance{1.0f},campfireMenuDrop{.9f};   // SetCampfireMenu
@@ -1256,6 +1296,8 @@ ComPtr<ID3D12CommandQueue> queue;
 ComPtr<ID3D12Fence> fence;
 HANDLE fenceEvent=nullptr;
 uint64_t fenceValue=0;
+std::array<uint64_t,24> paletteRetirement{}; // eight pools, three native frame lists each
+std::atomic<uint32_t> palettePending{0};
 ULONGLONG retryAt=0;
 struct Eye {
     XrSwapchain chain=XR_NULL_HANDLE;
@@ -1973,10 +2015,9 @@ void FrameGenCheckPanelImages(XrSwapchain chain,const std::vector<XrSwapchainIma
 }
 // Asks the loaded layer for the settings (caller holds frameGenMutex); live: not as
 // the instance starts, so a failure to run is retried with a new session.
-void FrameGenAsk(const framegen::Options& o,bool live=true) {
+void FrameGenAsk(const framegen::Options& o,bool bothEyes,bool live=true) {
     if(!frameGenRequest)return;
     // Both eyes only: by turns each eye would get a quarter of the frames.
-    const bool bothEyes=StereoRendering()==0;
     const auto control=framegen::Control(o,bothEyes);
     frameGenRunAsked=bothEyes;frameGenRetry=live&&control.enabled;
     const bool saved=frameGenRequest(&control)!=0;
@@ -1984,6 +2025,26 @@ void FrameGenAsk(const framegen::Options& o,bool live=true) {
                            framegen::Describe(control.backend,control.preset,control.scale);
     char line[200];std::snprintf(line,sizeof line,"Frame generation: asked OFXR Bridge for %s%s",what.c_str(),saved?"":" (not saved to its ofxr_bridge.ini)");Say(line);
     frameGenReadAt=0;
+}
+// OFXR applies revisions at xrEndFrame, but xrReleaseSwapchainImage already
+// checks the requested state to decide whether to capture each image. Keep
+// one request through both releases and EndFrame, including cached panels.
+void FrameGenCommit(bool bothEyes) {
+    std::lock_guard lock(frameGenMutex);
+    if(!frameGenRequest)return;
+    const auto wanted=FrameGenWanted();
+    if(!frameGenOptionsPending&&(!wanted.On()||bothEyes==frameGenRunAsked))return;
+    frameGenOptionsPending=false;
+    frameGenRead=false;
+    frameGenHalving={};
+    lateWait.Reset();
+    if(wanted.On()&&bothEyes&&!frameGenRunAsked) {
+        // Capture tears down outside frameGenMutex. FrameGenAttach starts
+        // a fresh presenter with the current stereo mode.
+        frameGenRebuild.store(true);
+        return;
+    }
+    FrameGenAsk(wanted,bothEyes);
 }
 // The layer in the instance's chain: its control API, then the settings now.
 framegen::Start FrameGenAttach() {
@@ -1997,7 +2058,8 @@ framegen::Start FrameGenAttach() {
     }
     std::lock_guard lock(frameGenMutex);
     frameGenSnapshot=snapshot;frameGenRequest=request;
-    FrameGenAsk(FrameGenWanted(),false);
+    frameGenOptionsPending=false;
+    FrameGenAsk(FrameGenWanted(),StereoRendering()==0,false);
     return framegen::Start::Loaded;
 }
 // What the readout and the log say of frame generation. The layer is asked
@@ -2009,9 +2071,13 @@ framegen::Readout FrameGenNow(ULONGLONG now,float predictedHz=0) {
     if(frameGenRead&&now-frameGenReadAt<500)return frameGenReadout;
     frameGenReadAt=now;
     const auto wanted=FrameGenWanted();
-    // Stereo rendering switched: run with Both eyes, step aside by turns, live.
     const bool bothEyes=StereoRendering()==0;
-    if(frameGenRequest&&wanted.On()&&bothEyes!=frameGenRunAsked)FrameGenAsk(wanted);
+    // Only the render thread submits controls. A snapshot of the old mode
+    // must not schedule recovery while a new mode is pending.
+    if(frameGenRequest&&(frameGenOptionsPending||(wanted.On()&&bothEyes!=frameGenRunAsked))){
+        frameGenReadAt=0;
+        return frameGenReadout;
+    }
     // Installed since the start? Its manifest, at most every 5 s, only while it matters.
     if(wanted.On()&&frameGenStart!=framegen::Start::Loaded&&(!frameGenInstalledAt||now-frameGenInstalledAt>=5000)) {
         frameGenInstalled=!frameGenFolder.empty()&&GetFileAttributesW((frameGenFolder+L"\\"+framegen::ManifestFile).c_str())!=INVALID_FILE_ATTRIBUTES;
@@ -2239,8 +2305,28 @@ bool SetupActions() {
     gazeAimSupport.store(!gazeExtension?0:gazeReady&&gazeSpace?2:1);
     return true;
 }
+// Publish only accepted queue signals. A failed submission leaves work
+// untracked, so never treat the previous fence as covering that work.
+bool unsignalledCopy=false;
+bool SignalCopy(const char* name) {
+    if(!Hr(queue->Signal(fence.Get(),fenceValue+1),name)){
+        failed=true;unsignalledCopy=true;return false;
+    }
+    ++fenceValue;unsignalledCopy=false;
+    return true;
+}
 bool WaitGpu();
 bool WaitGpuValue(uint64_t value);
+// D3D12 signals every fence to UINT64_MAX on removal. This is not a
+// completion point at which allocators or mapped uploads can be reused.
+bool CopyComplete(uint64_t value) {
+    if(!fence)return !value;
+    const auto done=fence->GetCompletedValue();
+    if(done!=UINT64_MAX)return done>=value;
+    if(!failed&&device)Hr(device->GetDeviceRemovedReason(),"device removed at copy fence");
+    failed=true;
+    return false;
+}
 // The hand map's surface given up for the native menus' panel or the shared
 // panels (swapchainsShort); false while this frame still holds one of its images.
 // It is made again once they close.
@@ -2299,7 +2385,7 @@ bool UploadAtlas(XrSwapchain& chain,DXGI_FORMAT eyeFormat,int atlasWidth,int atl
     uint32_t index=0;XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
     if(!Check(pAcquireSwapchainImage(chain,&ai,&index),"acquire static atlas atlas"))return false;
     XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};wi.timeout=XR_INFINITE_DURATION;
-    if(!Check(pWaitSwapchainImage(chain,&wi),"wait static atlas atlas"))return false;
+    if(!Check(RenderWait("xrWaitSwapchainImage",[&]{return pWaitSwapchainImage(chain,&wi);}),"wait static atlas atlas"))return false;
     stage(atlasTiming.image);
     if(index>=images->images.size())return false;
     std::array<atlasdirty::Rect,AtlasMaxRects> rects{};
@@ -2402,7 +2488,7 @@ bool RecordUpload(ID3D12Resource* dest,int x,int y,const uint8_t* pixels,int str
     if(!Hr(list->Close(),"close static atlas list"))return false;
     stage(atlasTiming.record);
     ID3D12CommandList* lists[]={list};queue->ExecuteCommandLists(1,lists);
-    if(!Hr(queue->Signal(fence.Get(),++fenceValue),"signal atlas fence"))return false;
+    if(!SignalCopy("signal atlas fence"))return false;
     stage(atlasTiming.submit);
     return true;
 }
@@ -2474,7 +2560,7 @@ bool FlushShared() {
     if(!Check(pAcquireSwapchainImage(sharedChain,&ai,&index),"acquire shared panel atlas")){sharedSeen={};return false;}
     XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};wi.timeout=XR_INFINITE_DURATION;
     XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-    if(!Check(pWaitSwapchainImage(sharedChain,&wi),"wait shared panel atlas")||index>=sharedImages.size()||index>=sharedLag.Images()||
+    if(!Check(RenderWait("xrWaitSwapchainImage",[&]{return pWaitSwapchainImage(sharedChain,&wi);}),"wait shared panel atlas")||index>=sharedImages.size()||index>=sharedLag.Images()||
        !WaitGpuValue(sharedFence)||FAILED(sharedAllocator->Reset())||FAILED(sharedCommands->Reset(sharedAllocator.Get(),nullptr))) {
         pReleaseSwapchainImage(sharedChain,&ri);sharedSeen={};return false;
     }
@@ -2505,7 +2591,7 @@ bool FlushShared() {
     for(auto& x:b)std::swap(x.Transition.StateBefore,x.Transition.StateAfter);
     sharedCommands->ResourceBarrier(2,b);
     bool ok=Closed(sharedCommands.Get(),"close shared atlas copy list");
-    if(ok){ID3D12CommandList* lists[]={sharedCommands.Get()};queue->ExecuteCommandLists(1,lists);ok=SUCCEEDED(queue->Signal(fence.Get(),++fenceValue));}
+    if(ok){ID3D12CommandList* lists[]={sharedCommands.Get()};queue->ExecuteCommandLists(1,lists);ok=SignalCopy("signal shared atlas");}
     if(ok) {
         sharedFence=fenceValue;sharedLag.Done(index);
         for(auto& upload:atlasUploads)if(upload.queued){upload.queued=false;upload.fence=fenceValue;}
@@ -2536,7 +2622,7 @@ bool CopySlots(const SlotCopy* copies,size_t n) {
     if(!Check(pAcquireSwapchainImage(slotChain,&ai,&index),"acquire layer places"))return false;
     XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};wi.timeout=XR_INFINITE_DURATION;
     XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-    if(!Check(pWaitSwapchainImage(slotChain,&wi),"wait layer places")||index>=slotImages.size()){pReleaseSwapchainImage(slotChain,&ri);return false;}
+    if(!Check(RenderWait("xrWaitSwapchainImage",[&]{return pWaitSwapchainImage(slotChain,&wi);}),"wait layer places")||index>=slotImages.size()){pReleaseSwapchainImage(slotChain,&ri);return false;}
     // Keep ownership with the runtime's acquired image, never with the last
     // frame: each swapchain image needs its own first copy and later revisions.
     std::array<SlotCopy,layerslots::PlaceCount> dirty{};
@@ -2577,7 +2663,7 @@ bool CopySlots(const SlotCopy* copies,size_t n) {
             for(size_t s=0;s<1+sourceCount;++s)std::swap(b[s].Transition.StateBefore,b[s].Transition.StateAfter);
             slotCommands->ResourceBarrier(UINT(1+sourceCount),b.data());
             ok=Closed(slotCommands.Get(),"close layer places copy list");
-            if(ok){ID3D12CommandList* lists[]={slotCommands.Get()};queue->ExecuteCommandLists(1,lists);ok=SUCCEEDED(queue->Signal(fence.Get(),++fenceValue));}
+            if(ok){ID3D12CommandList* lists[]={slotCommands.Get()};queue->ExecuteCommandLists(1,lists);ok=SignalCopy("signal slot atlas");}
             if(ok)slotFence=fenceValue;
         }
     }
@@ -5950,7 +6036,7 @@ void Input() {
     };
     SampleGaze();
     for(auto upload=atlasUploads.begin();upload!=atlasUploads.end();) {
-        if(upload->queued||fence->GetCompletedValue()<upload->fence){++upload;continue;}
+        if(upload->queued||!CopyComplete(upload->fence)){++upload;continue;}
         if(atlasStagingFree.size()<AtlasStagingKept)atlasStagingFree.push_back(std::move(upload->staging));
         upload=atlasUploads.erase(upload);
     }
@@ -8622,9 +8708,9 @@ bool SettleFrame() {
     XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};XrFrameState waited{XR_TYPE_FRAME_STATE};
     const double waitStart=Milliseconds();
     timing.sinceEndMs=lastEndAtMs>0?waitStart-lastEndAtMs:0;
-    const auto result=pWaitFrame(session,&wi,&waited);timing.waitFrameMs=Milliseconds()-waitStart;
+    const auto result=RenderWait("xrWaitFrame",[&]{return pWaitFrame(session,&wi,&waited);});timing.waitFrameMs=Milliseconds()-waitStart;
     XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};
-    if(!Check(result,"wait frame")||!Check(pBeginFrame(session,&bi),"begin frame")) {
+    if(!Check(result,"wait frame")||!Check(RenderWait("xrBeginFrame",[&]{return pBeginFrame(session,&bi);}),"begin frame")) {
         lateWait.Failed();lastTiming=timing;frame=false;return false;
     }
     lateWait.Waited(waited.predictedDisplayTime,waited.predictedDisplayPeriod,waited.shouldRender);
@@ -8639,6 +8725,9 @@ bool Begin(bool pair=false) {
     if(!session||frame) return frame;
     ++frameSerial;
     Events();if(!running)return false;
+    // BeginPair latched keepTurns before Input can change the setting.
+    // It also covers the initial two-eye seed frame in By turns.
+    FrameGenCommit(pair?!keepTurns:StereoRendering()==0);
     timing={};const double waitStart=Milliseconds();
     // The late wait (late_wait.h): the head and hands for the time this frame's wait should give; the wait
     // itself comes with SettleFrame. Else, and always with the key off, the wait first.
@@ -8647,13 +8736,13 @@ bool Begin(bool pair=false) {
         frameState.shouldRender=XR_TRUE;frameDisplayTime=plan.time;
         waitOwed=true;timing.lateWait=true;timing.displayPeriodMs=double(plan.period)*1e-6;
     } else {
-        XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};frameState={XR_TYPE_FRAME_STATE};
+        XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};XrFrameState nextFrame{XR_TYPE_FRAME_STATE};
         timing.sinceEndMs=lastEndAtMs>0?waitStart-lastEndAtMs:0;
-        const auto waited=pWaitFrame(session,&wi,&frameState);timing.waitFrameMs=Milliseconds()-waitStart;
+        const auto waited=RenderWait("xrWaitFrame",[&]{return pWaitFrame(session,&wi,&nextFrame);});frameState=nextFrame;timing.waitFrameMs=Milliseconds()-waitStart;
         if(!Check(waited,"wait frame")){lateWait.Failed();return false;}
         timing.displayPeriodMs=double(frameState.predictedDisplayPeriod)*1e-6;
         XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};
-        if(!Check(pBeginFrame(session,&bi),"begin frame")){lateWait.Failed();return false;}
+        if(!Check(RenderWait("xrBeginFrame",[&]{return pBeginFrame(session,&bi);}),"begin frame")){lateWait.Failed();return false;}
         lateWait.Waited(frameState.predictedDisplayTime,frameState.predictedDisplayPeriod,frameState.shouldRender);
         frameDisplayTime=frameState.predictedDisplayTime;
     }
@@ -8791,19 +8880,36 @@ bool Acquire(Eye& e) {
     if(!Check(pAcquireSwapchainImage(e.chain,&ai,&e.index),"acquire eye"))return false;
     e.acquired=true;
     XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};wi.timeout=XR_INFINITE_DURATION;
-    return Check(pWaitSwapchainImage(e.chain,&wi),"wait eye");
+    return Check(RenderWait("xrWaitSwapchainImage",[&]{return pWaitSwapchainImage(e.chain,&wi);}),"wait eye");
 }
 bool WaitGpu() {
+    if(unsignalledCopy&&!SignalCopy("recover copy fence"))return false;
     return WaitGpuValue(fenceValue);
 }
 bool WaitGpuValue(uint64_t value) {
-    if(!value||!fence||fence->GetCompletedValue()>=value)return true;
-    if(!Hr(fence->SetEventOnCompletion(value,fenceEvent),"fence completion"))return false;
-    // Bounded: a device loss must not hang the game's render thread forever.
-    const double start=Milliseconds();const auto result=WaitForSingleObject(fenceEvent,5000);
+    if(CopyComplete(value))return true;
+    if(!fence||fence->GetCompletedValue()==UINT64_MAX)return false;
+    const double start=Milliseconds();
+    const auto hr=RenderWait("D3D12 copy fence",[&]{
+        const auto deadline=GetTickCount64()+5000;
+        const HRESULT armed=fence->SetEventOnCompletion(value,fenceEvent);
+        if(FAILED(armed))return armed;
+        // A timed-out registration can signal our auto-reset event later.
+        // Only the fence value confirms completion. Never restart the budget.
+        for(;;){
+            const auto done=fence->GetCompletedValue();
+            if(done==UINT64_MAX)return DXGI_ERROR_DEVICE_REMOVED;
+            if(done>=value)return S_OK;
+            const auto now=GetTickCount64();
+            if(now>=deadline)return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+            if(WaitForSingleObject(fenceEvent,DWORD(deadline-now))==WAIT_FAILED)
+                return HRESULT_FROM_WIN32(GetLastError());
+        }
+    });
     timing.waitGpuMs+=Milliseconds()-start;
-    if(result!=WAIT_OBJECT_0) {Say("Frame D3D12: GPU copy fence timed out");return false;}
-    return true;
+    if(CopyComplete(value))return true;
+    Hr(hr,"copy fence completion");
+    return false;
 }
 bool KeepTurn(ID3D12GraphicsCommandList* list,ID3D12Resource* shown,int eye,D3D12_RESOURCE_STATES state=D3D12_RESOURCE_STATE_RENDER_TARGET) {
     if(turnImagesFailed)return false;
@@ -9064,7 +9170,7 @@ bool TurnEye(int i) {
             {now.fov.angleLeft,now.fov.angleRight,now.fov.angleDown,now.fov.angleUp},assassinChargeScene);
     if(!Hr(e.commands->Close(),"close turn list")||!turned){failed=true;return false;}
     ID3D12CommandList* lists[]={e.commands.Get()};queue->ExecuteCommandLists(1,lists);
-    if(!Hr(queue->Signal(fence.Get(),++fenceValue),"signal turn fence")){failed=true;return false;}
+    if(!SignalCopy("signal turn fence")){failed=true;return false;}
     e.copyFence=fenceValue;
     if(moving)++turnCounts.moved;else ++turnCounts.turned;
     if(fromDrawn)++turnCounts.drawn;
@@ -9182,7 +9288,7 @@ void CaptureTurn(int turned) {
     if(!Hr(c.list->Close(),"close turn capture list")){skip("no command list");return;}
     const double start=Milliseconds();
     ID3D12CommandList* lists[]={c.list.Get()};queue->ExecuteCommandLists(1,lists);
-    if(!Hr(queue->Signal(fence.Get(),++fenceValue),"signal turn capture")||!WaitGpu()){failed=true;skip("the GPU did not finish");return;}
+    if(!SignalCopy("signal turn capture")||!WaitGpu()){failed=true;skip("the GPU did not finish");return;}
     const double waited=Milliseconds()-start;
     void* mapped=nullptr;const D3D12_RANGE range{0,SIZE_T(total)};
     if(!Hr(c.buffer->Map(0,&range,&mapped),"map turn capture readback")){skip("the readback did not map");return;}
@@ -9501,7 +9607,7 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     }
     if(!Hr(e.commands->Close(),"close copy list"))return false;
     ID3D12CommandList* lists[]={e.commands.Get()};queue->ExecuteCommandLists(1,lists);
-    if(!Hr(queue->Signal(fence.Get(),++fenceValue),"signal copy fence"))return false;
+    if(!SignalCopy("signal copy fence"))return false;
     e.copyFence=fenceValue;
     timing.copySubmitMs[eye]+=Milliseconds()-copyStart;
     e.copied=true;return true;
@@ -9607,7 +9713,7 @@ bool CopyMap(reshade::api::command_queue* rq) {
     }
     if(!Closed(e.commands.Get(),"close map copy list"))return false;
     ID3D12CommandList* lists[]={e.commands.Get()};queue->ExecuteCommandLists(1,lists);
-    if(FAILED(queue->Signal(fence.Get(),++fenceValue)))return false;
+    if(!SignalCopy("signal map fence"))return false;
     e.copyFence=fenceValue;e.copied=true;mapCopyOwn=own;return true;
 }
 // Variant B: the Collection page copied into the game's UI image (dest, w x h, the quad shows
@@ -9831,7 +9937,7 @@ bool ShotSized(uint32_t w,uint32_t h,const int32_t crop[4]) {
 // recording this frame's.
 void CollectStashReads() {
     for(auto& r:stashReads) {
-        if(!r.pending||fence->GetCompletedValue()<r.fence)continue;
+        if(!r.pending||!CopyComplete(r.fence))continue;
         r.pending=false;
         const auto read=[](StashStrip& s,std::vector<uint8_t>& out)->bool{
             // The whole buffer: its last row is only as long as the strip, so a range of full row
@@ -10389,7 +10495,7 @@ bool CopyUi(reshade::api::command_queue* rq) {
     }   // not frozen
     if(!Closed(e.commands.Get(),"close UI copy list"))return false;
     ID3D12CommandList* lists[]={e.commands.Get()};queue->ExecuteCommandLists(1,lists);
-    if(FAILED(queue->Signal(fence.Get(),++fenceValue)))return false;
+    if(!SignalCopy("signal UI fence"))return false;
     if(stashReadRecorded>=0){auto& r=stashReads[size_t(stashReadRecorded)];r.fence=fenceValue;r.pending=true;stashReadRecorded=-1;}
     e.copyFence=fenceValue;e.copied=true;std::copy_n(crop,4,uiCrop);if(chat)chatNativeCaptured=true;return true;
 }
@@ -10442,7 +10548,7 @@ void TakeUiShot(reshade::api::command_queue* rq) {
     list->ResourceBarrier(1,&b);
     Closed(list.Get(),"close UI shot list");   // submitted either way, as before
     ID3D12CommandList* lists[]={list.Get()};queue->ExecuteCommandLists(1,lists);
-    queue->Signal(fence.Get(),++fenceValue);
+    if(!SignalCopy("signal UI shot"))return;
     if(!WaitGpu()){Say("Frame UI shot: the GPU did not finish");return;}
     void* mapped=nullptr;const D3D12_RANGE range{0,SIZE_T(total)};
     if(FAILED(readback->Map(0,&range,&mapped))){Say("Frame UI shot: the readback did not map");return;}
@@ -10490,7 +10596,7 @@ void TakeUiShot(reshade::api::command_queue* rq) {
     char line[96];std::snprintf(line,sizeof line,"Frame UI shot: saved %dx%d (crop %d,%d)",int(cw),int(ch),int(x0),int(y0));Say(line);
 }
 void Capture(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
-    std::lock_guard lock(mutex);
+    RenderScope lock;
     if(failed)return;
     if(!session)return; // Prepare owns initialization and its bounded retry interval.
     if(swap!=gameSwapchain)return;
@@ -10498,7 +10604,7 @@ void Capture(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
     const auto desc=src->GetDesc();
     if(desc.Width!=width||desc.Height!=height||desc.Format!=format) {
         Say("Frame OpenXR: window resized; recreating eye swapchains");
-        scenedepth::Reset();rq->wait_idle();Shutdown(true);failed=false;rebuildFlush=true;return;
+        scenedepth::Reset();RenderWait("queue idle",[&]{rq->wait_idle();return true;});Shutdown(true);failed=false;rebuildFlush=true;return;
     }
     if(frameGenRebuild.exchange(false)) {   // frame generation turned on, or it failed: a new instance names OFXR Bridge
         Say("Frame generation: restarting the OpenXR session for OFXR Bridge");Shutdown(true);failed=false;return;
@@ -10558,12 +10664,12 @@ void Capture(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
 }
 void Prepare(reshade::api::command_queue* rq,reshade::api::swapchain* swap,const reshade::api::rect*,const reshade::api::rect*,uint32_t,const reshade::api::rect*) {
     static bool once=false;if(!once){once=true;Say("Frame OpenXR: first game Present callback");}
-    std::lock_guard lock(mutex);
+    RenderScope lock;
     if(!failed&&!session&&GetTickCount64()>=retryAt) {
         // After a resize: nothing of the old size may still be in flight on the game's queue while the new
         // session's device objects, eye images and copies are made (a safe point: the game's frame is not
         // presented yet, and its targets of the old size are only now being retired).
-        if(rebuildFlush){rebuildFlush=false;rq->wait_idle();Say("Frame OpenXR: the game's queue finished its old-size frames; rebuilding the session");}
+        if(rebuildFlush){rebuildFlush=false;RenderWait("queue idle",[&]{rq->wait_idle();return true;});Say("Frame OpenXR: the game's queue finished its old-size frames; rebuilding the session");}
         if(!Initialize(rq,swap)){
             Shutdown();retryAt=GetTickCount64()+5000;
             Say("Frame OpenXR: initialization deferred; retrying in 5 seconds");
@@ -10581,7 +10687,7 @@ void AfterEffects(reshade::api::effect_runtime* rt) {
     // ReShade's 'present' event is BEFORE its effects. Capture at its later
     // 'reshade_present' event so the sky/fog/HUD edits are included.
     static bool once=false;if(!once){once=true;Say("Frame OpenXR: first effects callback");}
-    std::lock_guard lock(mutex);
+    RenderScope lock;
     gameWindow=static_cast<HWND>(rt->get_hwnd());
     // At start-up the game takes the focus, as any game does: under D2RLoader 1.4.0 its own start-up window closes after
     // the game's is up and Windows leaves the focus elsewhere, so the mod's own key and mouse input (SendInput) went to
@@ -10612,7 +10718,7 @@ void AfterEffects(reshade::api::effect_runtime* rt) {
     }
 }
 void DestroySwap(reshade::api::swapchain* swap,bool resize) {
-    std::lock_guard lock(mutex);
+    RenderScope lock;
     if(swap!=gameSwapchain)return;
     // A resize: the game's targets of the old size go over the next frames. The scene-depth copy must not pick
     // one of them again, and the next session waits for the game's queue (Prepare).
@@ -10620,6 +10726,33 @@ void DestroySwap(reshade::api::swapchain* swap,bool resize) {
     Shutdown(resize);failed=false;
 }
 } // namespace
+
+// The native fence covers the allocating eye. A borrowed palette needs the
+// later eye's completion too. One queue signal covers every borrower in a pair.
+void SealPaletteReads(uint32_t slots) {
+    RenderScope lock;
+    if(!queue||!fence||failed)return;
+    if(!SignalCopy("signal shared palette reads")&&!SignalCopy("retry shared palette reads"))return;
+    for(unsigned i=0;i<paletteRetirement.size();++i)
+        if(slots&(1u<<i))paletteRetirement[i]=fenceValue;
+    palettePending.fetch_or(slots,std::memory_order_release);
+}
+void RetirePaletteSlot(unsigned slot) {
+    if(slot>=paletteRetirement.size())return;
+    const auto bit=1u<<slot;
+    if(!(palettePending.load(std::memory_order_acquire)&bit))return;
+    RenderScope lock;
+    if(!(palettePending.load()&bit))return;
+    const auto value=paletteRetirement[slot];
+    if(!WaitGpuValue(value)){
+        failed=true;
+        // A timeout alone does not release ownership. A removed device
+        // cannot execute more draws, otherwise finish before native reuse.
+        if(fence&&fence->GetCompletedValue()<value)
+            Hr(RenderWait("palette retirement",[&]{return fence->SetEventOnCompletion(value,nullptr);}),"retire shared palette");
+    }
+    palettePending.fetch_and(~bit);
+}
 
 void CaptureEffects(reshade::api::effect_runtime* rt){AfterEffects(rt);}
 void* GameSwapchainNative(){return gameSwapchainNative.load(std::memory_order_relaxed);}
@@ -10646,7 +10779,7 @@ bool RightPickHeld(){return rightPickHeld.load();}
 // The campfire draws no pair, so nothing opened the headset's frame before an eye's camera was built: the first
 // eye was drawn at the frame before's poses and sent at the new frame's, and jumped with every turn of the head
 // (owner, 2026-11-10). The camera opens the frame itself (vrcam CampfireView), as BeginPair does in play.
-void OpenCampfireFrame(){std::lock_guard lock(mutex);if(session&&running&&!failed&&!panelMode&&!frame)Begin();}
+void OpenCampfireFrame(){RenderScope lock;if(session&&running&&!failed&&!panelMode&&!frame)Begin();}
 void SetCampfirePointer(bool on,float metres){campfirePointer.store(on);campfirePointerM.store(metres);if(!on){campfireMenuHit.store(false);campfireBoardFailed.store(false);}}
 void SetCinemaScreen(float distance,float width,bool curved){const auto screen=cinema::Clamped(distance,width);cinemaDistance.store(screen.distance);cinemaWidth.store(screen.width);cinemaCurved.store(curved);}
 void SetCampfireMenu(float width,float distance,float drop){campfireMenuWidth.store(width);campfireMenuDistance.store(distance);campfireMenuDrop.store(drop);}
@@ -10711,7 +10844,7 @@ void ConfigureFrameGeneration(float mode,float preset,float scale) {
     if(was==packed)return;
     const bool wasOn=was>=0&&was/100!=0;
     std::lock_guard lock(frameGenMutex);
-    if(frameGenRequest){FrameGenAsk(o);return;}   // loaded: live, Off bypasses it
+    if(frameGenRequest){frameGenOptionsPending=true;return;}
     frameGenReadAt=0;
     if(was<0){if(o.On())Say("Frame generation: on (OFXR Bridge, experimental); it starts with OpenXR");return;}
     if(o.On()==wasOn)return;
@@ -10776,7 +10909,7 @@ bool GazeAimLocal(float local[3],uint64_t& at) {
 }
 void BeginEye(int eye) {
     hud::UiFrame(spatialMode,!journalMode,eye);
-    std::lock_guard lock(mutex);
+    RenderScope lock;
     // By turns the game's interface comes out of the picture: Copy and TurnEye lay it back.
     hud::TakeInterface(Active()&&keepDepth&&!layersFailed&&turnWarp.InterfaceReady()&&
         RenderTargetCompatible(format,UnormView(turnFormat))&&TypelessFamily(turnFormat)!=DXGI_FORMAT_UNKNOWN);
@@ -10860,7 +10993,7 @@ bool TurnReady() {
     return lastEyes[0].ok&&lastEyes[1].ok&&!captureRequested.load()&&!d2rcam::LabelCapturePending();
 }
 void BeginPair(bool byTurns,bool replay) {
-    std::lock_guard lock(mutex);
+    RenderScope lock;
     lastTiming={};
     if(session&&!failed){
         if(frame)EndPair();
@@ -10892,7 +11025,7 @@ void EndPair() {
     groundstencil::SetActive(false);
     foveation::EndWorld();
     d2rcam::SetStereoUiEye(-1);
-    std::lock_guard lock(mutex);pairDrawing=false;const bool turn=turnFrame;turnFrame=false;replayPair=false;if(!frame||!session)return;
+    RenderScope lock;pairDrawing=false;const bool turn=turnFrame;turnFrame=false;replayPair=false;if(!frame||!session)return;
     // Held until the character is in the world and Calibrate body, which every character load opens, is done with:
     // on the title screen it came and went before the headset was on, and the loading screen covered it (owner
     // 2026-12-03: "move it to after the vr body calibration menu that shows up at first character start"). A second
@@ -11714,8 +11847,15 @@ void EndPair() {
         }
     }
     ei.layerCount=count;ei.layers=count?layers.data():nullptr;
-    const double start=Milliseconds();const auto submitted=pEndFrame(session,&ei);Check(submitted,"end frame");
-    lastEndAtMs=Milliseconds();
+    double returned=0;
+    const double start=Milliseconds();
+    const auto submitted=RenderWait("xrEndFrame",[&]{
+        const auto result=pEndFrame(session,&ei);
+        returned=Milliseconds();
+        return result;
+    });
+    lastEndAtMs=returned;
+    Check(submitted,"end frame");
     if(XR_SUCCEEDED(submitted)) {
         static uint32_t remade=0,most=0,standInsMost=0;static ULONGLONG reportAt=0;
         for(uint32_t j=0;j<count;++j) {
@@ -11786,7 +11926,7 @@ void EndPair() {
             reportAt=now+3000;
         }
     }
-    timing.submitMs=Milliseconds()-start;timing.layers=count;
+    timing.submitMs=returned-start;timing.layers=count;
     timing.pipelines=pipelineCreates.exchange(0);timing.maxPipelineMs=maxPipelineMs.exchange(0);
     lastTiming=timing;frame=false;
 }
@@ -12524,7 +12664,7 @@ bool Projection(float out[16],float nearWorld,int eye,bool stale) {
     math::Projection(f.angleLeft,f.angleRight,f.angleDown,f.angleUp,nearWorld,out);return true;
 }
 void Shutdown(bool preserveResolution) {
-    std::lock_guard lock(mutex);
+    RenderScope lock;
     hapticPulses.Stop();
     voiceRuntime.Close();
     voiceBridge.With([](voice::Shared& s){s.ready=false;s.session=0;s.command={};});voiceBridge.Close();voiceGate={};voiceOpenAt=voiceCatalogAt=0;
@@ -12537,7 +12677,13 @@ void Shutdown(bool preserveResolution) {
 
     // Completion is mandatory before destroying our commands/resources, even
     // when ordinary frame submission uses queue ordering without a CPU wait.
+    // Include the last world draws and mask uploads, even if capture did
+    // not submit another eye copy after them.
+    foveation::StopUploads();
+    if(fence&&queue)SignalCopy("signal final world work");
     if(fence&&!WaitGpu())failed=true;
+    palettePending.store(0);
+    paletteRetirement.fill(0);
     if(uiEye.chain&&pDestroySwapchain)pDestroySwapchain(uiEye.chain);uiEye={};journalMode=spatialMode=workspacePlaced=leatherMode=false;leatherShown=false;uiworld::ShowWorldBehindMenu(false);hud::UiFrame(false,false,0);uiSupported=false;uiBlit={};potionModels.Reset();potionScene={};
     elementalRenderer.Reset();elementalState.Reset();elementalScene={};elementalEffects.Reset();psychicWardScene={};psychicWardEffects.Reset();cycloneMistScene={};cycloneMistEffects.Reset();assassinChargeScene={};
     if(mapEye.chain&&pDestroySwapchain)pDestroySwapchain(mapEye.chain);mapEye={};mapSupported=false;mapBlit={};gamestate::MenuMap(false);hud::MenuMapCapture(false);
@@ -12598,7 +12744,7 @@ void Shutdown(bool preserveResolution) {
     waitOwed=lateWaitOn=false;lateWait.Reset();frameDisplayTime=0;lastEndAtMs=0;   // a new session's periods and times are its own
     worldWasLoaded=worldCalibrationPending=worldRecenter=false;
     if(fenceEvent)CloseHandle(fenceEvent);fenceEvent=nullptr;
-    fence.Reset();queue.Reset();device.Reset();fenceValue=0;
+    fence.Reset();queue.Reset();device.Reset();fenceValue=0;unsignalledCopy=false;
     gpuProfile={};
     foveation::Shutdown();
     tracking.Close();pad.Close();actions.Close();
