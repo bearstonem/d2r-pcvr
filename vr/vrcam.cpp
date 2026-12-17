@@ -4836,7 +4836,7 @@ std::atomic<uint32_t> g_unitId{0};
 std::atomic<float> g_unitX{-1.f},g_unitY{-1.f};
 // x,y (grid cells, -1 none): no client monster with this id, the nearest live one
 // within ClientNearCells of there.
-namespace worldobj { uintptr_t ClientMonster(uint32_t id,float x=-1.f,float y=-1.f); }
+namespace worldobj { uintptr_t ClientMonster(uint32_t id,float x=-1.f,float y=-1.f,bool corpse=false); }
 std::atomic<ULONGLONG> g_unitAt{0};
 std::atomic<int> g_unitButton{-1};
 namespace aimtargets {
@@ -5168,7 +5168,18 @@ void Tick() {
                 rays[h]={{o[0],o[1],o[2]},{d[0],d[1],d[2]},floor,std::max(1.f,ScaleHeight())/UserEyeHeightM()};
         }
     }
-    targetlock::AimPets(pets?gamestate::LocalPlayer():0,rays);
+    const auto session=pets?gamestate::LocalPlayer():0;
+    targetlock::PetRay groundRay{};
+    if(session&&skel::HeroClass()==2) {
+        for(const auto& ray:rays)if(ray.scale&&ray.direction.y<-.04f){groundRay=ray;break;}
+    }
+    targetlock::AimPets(session,rays,groundRay);
+    const auto stamp=GetTickCount64();
+    const auto body=targetlock::PointedCorpse(session,stamp);
+    static bool marked=false;
+    if(body.id)framevr::telegraph::Current().Place(body.x,body.y,stamp,250,3,.85f,0,0,0,framevr::telegraph::CorpseMark);
+    else if(marked)framevr::telegraph::Current().ClearSkill(framevr::telegraph::CorpseMark);
+    marked=body.id!=0;
     // A Fist of the Heavens call (motions_paladin.h): the monster nearest the
     // weapon arm's line, in the same cone and reach as the hands' picks, is
     // handed to the game's target query for the skill (RulesUnit). None: no
@@ -5285,6 +5296,11 @@ bool PointSpellAim(float playerX,float playerY,float& targetX,float& targetY) {
 // A skill handed the monster itself (aimrules::WantsUnit) is left to the game's
 // own target query, which HookSpellControllerTarget and HookSpellHoverTarget
 // answer with this monster for this skill.
+targetlock::CorpsePick RaiseTarget(int skill) {
+    if((skill==70||skill==80||skill==95)&&mobaim::PetAim())
+        return targetlock::PointedCorpse(gamestate::LocalPlayer(),GetTickCount64());
+    return {};
+}
 uintptr_t RulesUnit(int skill) {
     if((skill==3||skill==381)&&mobaim::PetAim()) { // Unsummon / Consume
         const auto pick=targetlock::PointedPet(gamestate::LocalPlayer(),GetTickCount64(),framevr::CastButtonHand());
@@ -5458,7 +5474,7 @@ bool TeleportGripAim(int skill,float px,float py,framevr::spellaim::Cast& cast){
 bool NativeSpellAim(float playerX,float playerY,framevr::spellaim::Cast& cast) {
     g_note={};whirlonvr::g_aimed={};
     const auto c=aimtargets::Now();
-    if(c.skill==3||c.skill==381)return false; // keep the unit selected by RulesUnit
+    if(c.skill==3||c.skill==381||RaiseTarget(c.skill).id)return false; // keep the unit selected by RulesUnit
     if(c.skill==132||c.skill==143) {   // Leap, Leap Attack: the view glides through the take-off; the room's follow holds
         leapglide::g_cast.store(GetTickCount64());
         framevr::HeroCarried(kCarriedTakeOffMs);
@@ -5614,6 +5630,8 @@ namespace lootaimvr { uintptr_t Selected(); bool PickInReach(); bool IsItem(uint
 constexpr int kInteractSkill = 357;
 uintptr_t HookSpellControllerTarget(uintptr_t manager,int id) {
     if(g_spellCast.directed&&uintptr_t(_ReturnAddress())==d2rsig::Addr(spellaimabi::ControllerCallRva+5))return 0;
+    // Never substitute a nearby unit if the marked body disappeared during the sweep.
+    if(const auto body=RaiseTarget(id);body.id)return worldobj::ClientMonster(body.id,-1,-1,true);
     uintptr_t target=OrigSpellControllerTarget(manager,id);
     if(const uintptr_t unit=RulesUnit(id))return unit;   // the aim rules: the aimed monster itself
     if(id==kInteractSkill||id==370) { // native Loot to Cube uses the same pointed item and reach
@@ -5639,6 +5657,10 @@ uintptr_t HookSpellHoverTarget(int player) {
         }
     }
     if(g_spellCast.directed&&uintptr_t(_ReturnAddress())==d2rsig::Addr(spellaimabi::HoverCallRva+5))return 0;
+    if(const auto body=targetlock::PointedCorpse(gamestate::LocalPlayer(),GetTickCount64());body.id&&mobaim::PetAim()) {
+        const int skill=framevr::NativeCastSkill();
+        if(skill==70||skill==80||skill==95)return worldobj::ClientMonster(body.id,-1,-1,true);
+    }
     // Only just after a hand-off: no transport lock on every hover query (#159 review).
     if((mobaim::PetAim()&&targetlock::PointedPet(gamestate::LocalPlayer(),GetTickCount64()).bar.id)||
        (g_unitSkill.load()>=0&&GetTickCount64()-g_unitAt.load()<=500))
@@ -11526,7 +11548,7 @@ void Gather() {
 // checked against the game's code); +0x158 is the hash-list link: walked from a
 // room's first unit it visits a few unrelated units, and until 2026-11-01 nearly
 // every hand-off missed (Fist of the Heavens: 30 of 34). The game thread. 0: not found.
-uintptr_t ClientMonster(uint32_t id, float x, float y) {
+uintptr_t ClientMonster(uint32_t id, float x, float y, bool corpse) {
     if (!id) return 0;
     uintptr_t hero = 0, path = 0, room = 0, nearRooms = 0;
     uint32_t nNear = 0;
@@ -11552,7 +11574,7 @@ uintptr_t ClientMonster(uint32_t id, float x, float y) {
             uint32_t header[4] = {};   // type, class, id, mode
             uintptr_t next = 0;
             Rd(u, &header); Rd(u + 0x160, &next);   // the room's next unit
-            if (header[0] == 1 && header[2] == id && header[3] != 0 && header[3] != 12) return u;
+            if (header[0] == 1 && header[2] == id && (corpse ? header[3] == 12 : header[3] != 0 && header[3] != 12)) return u;
             if (x >= 0 && header[0] == 1 && header[3] != 0 && header[3] != 12) {
                 uintptr_t path = 0; uint32_t at[2] = {};
                 if (Rd(u + 0x38, &path) && path > 0x10000 && Rd(path, &at)) {
@@ -11993,6 +12015,7 @@ bool RingWanted() {
     const auto now = GetTickCount64();
     return g_enabled.load() && g_inWorld.load() && !gamestate::MenuOpen() &&
         (((AimOn(framevr::settings::LandingCircles) || tacticalActive) && framevr::telegraph::AnyOn(marks, now)) ||
+         framevr::telegraph::SkillOn(marks, framevr::telegraph::CorpseMark, now) ||
          framevr::telegraph::SkillOn(marks, framevr::telegraph::GripRightMark, now) ||
          framevr::telegraph::SkillOn(marks, framevr::telegraph::GripLeftMark, now) ||
          framevr::telegraph::SkillOn(marks, framevr::telegraph::TeleportMark, now) ||

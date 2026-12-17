@@ -1743,6 +1743,34 @@ int HostilesAround(Hostile* out,int max,float range,float centerX,float centerY,
     for(int i=0;i<n;++i)out[i].clear=reinterpret_cast<int(*)(uintptr_t,uintptr_t,int)>(d2rsig::Addr(LineRva))(viewerUnit,units[i],0x804)==0;
     return n;
 }
+targetlock::CorpsePick PickCorpse(const targetlock::PetRay& ray) {
+    uintptr_t game=0,self=0,buckets[128]{};
+    if(!(ray.scale>0&&ray.direction.y<-.04f)||!LocalServer(game,self)||!Read(game+0x4c6*8,buckets))return {};
+    targetlock::CorpsePick pick{};
+    float best=1.f;
+    unsigned visited=0;
+    for(uintptr_t unit:buckets) {
+        for(unsigned chain=0;unit&&chain<256&&visited++<4096;++chain) {
+            framevr::servertarget::MonsterNode node{};
+            const auto body=unit;
+            if(!Read(body,node))break;
+            unit=node.next;
+            Vec p{};
+            if(node.type!=1||node.mode!=12||!node.id||!PathPosition(node.path,p))continue;
+            const auto delta=(framevr::coordinates::RenderGround(p,ray.floor)-ray.origin)*(1.f/ray.scale);
+            const auto d=ray.direction;
+            const float t=delta.x*d.x+delta.y*d.y+delta.z*d.z;
+            if(!(t>0&&t<20))continue;
+            const auto miss=delta-d*t;
+            const float score=std::sqrt(miss.x*miss.x+miss.y*miss.y+miss.z*miss.z)/(.32f+.025f*t);
+            if(!(score<best)||(MonsterDataFlags(node.data)&(kMonNpc|kMonInTown)))continue;
+            if(reinterpret_cast<int(*)(uintptr_t,uintptr_t,int)>(d2rsig::Addr(LineRva))(self,body,0x804))continue;
+            best=score;
+            pick={node.id,p.x*.5f,p.z*.5f};
+        }
+    }
+    return pick;
+}
 void PickPets(const std::array<targetlock::PetRay,2>& rays,std::array<targetlock::PetPick,2>& picks) {
     namespace pets=framevr::companions;
     uintptr_t game=0,self=0;

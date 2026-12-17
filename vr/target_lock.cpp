@@ -24,6 +24,11 @@ std::mutex mutex;
 Snapshot latest;
 std::array<PetRay,2> petRays{};
 std::array<PetPick,2> petPicks{};
+PetRay corpseRay{};
+CorpsePick corpse{},shownCorpse{};
+uint32_t candidateId=0;
+uint64_t candidateAt=0,shownAt=0;
+uint64_t corpseAt=0;
 uint64_t petSession=0,petAt=0;
 std::atomic<bool> networkWanted{false};
 bool SamplePlayer(uint32_t player,targetlock::Snapshot& out){return melee::PlayerTargets(player,out);}
@@ -58,15 +63,23 @@ void __cdecl Refresh(const PluginContext*,void*) noexcept {
         }
     }
     std::array<PetRay,2> rays;
-    uint64_t owner;
-    {std::lock_guard lock(mutex);rays=petRays;owner=petSession;}
+    PetRay groundRay{};uint64_t owner;
+    {std::lock_guard lock(mutex);rays=petRays;groundRay=corpseRay;owner=petSession;}
     std::array<PetPick,2> picks{};
     const bool aiming=owner&&n>=0&&owner==gamestate::LocalPlayer()&&(rays[0].scale||rays[1].scale);
     if(aiming)melee::PickPets(rays,picks);
+    const auto body=owner&&owner==gamestate::LocalPlayer()&&n>=0&&groundRay.scale
+        ?melee::PickCorpse(groundRay):CorpsePick{};
     {std::lock_guard lock(mutex);latest=s;
-        if(owner==petSession){petPicks=picks;petAt=s.at;}
+        if(owner==petSession){petPicks=picks;petAt=s.at;
+            // Do not jump to another corpse briefly crossed on the upswing.
+            if(candidateId!=body.id){candidateId=body.id;candidateAt=s.at;}
+            if(body.id&&(body.id==corpse.id||s.at-corpseAt>=1100||s.at-candidateAt>=120)){
+                corpse=body;corpseAt=s.at;
+            }
+        }
     }
-    near_=n>0||picks[0].bar.id||picks[1].bar.id;
+    near_=body.id||n>0||picks[0].bar.id||picks[1].bar.id;
     QueryPerformanceCounter(&ended);QueryPerformanceFrequency(&frequency);
     const double ms=frequency.QuadPart?double(ended.QuadPart-began.QuadPart)*1000./double(frequency.QuadPart):0;
     ++cost.scans;cost.sum+=ms;if(ms>cost.most)cost.most=ms;
@@ -100,11 +113,18 @@ void Init(const PluginContext* ctx) {
     combat::SetHitObserver(&targetreports::NoteMeleeHit);
     if(ctx&&ctx->QueryService(&threads)!=ServiceQueryResult::Success)threads=nullptr;
 }
-void AimPets(uint64_t session,const std::array<PetRay,2>& rays) {
+CorpsePick PointedCorpse(uint64_t session,uint64_t now) {
     std::lock_guard lock(mutex);
-    if(petSession!=session){petPicks={};petAt=0;}
+    // Keep the last ground pick through the two-handed upward sweep.
+    return session&&session==petSession&&now>=shownAt&&now-shownAt<1100?shownCorpse:CorpsePick{};
+}
+void AimPets(uint64_t session,const std::array<PetRay,2>& rays,PetRay groundRay) {
+    std::lock_guard lock(mutex);
+    if(petSession!=session){petPicks={};petAt=0;corpse={};corpseAt=0;candidateId=0;}
     for(int h=0;h<2;++h)if(!rays[h].scale)petPicks[h]={};
-    petSession=session;petRays=rays;
+    // Publish only at the VR tick that updates the ground sigil.
+    shownCorpse=corpse;shownAt=corpseAt;
+    petSession=session;petRays=rays;corpseRay=groundRay;
 }
 PetPick PointedPet(uint64_t session,uint64_t now,int hand) {
     std::lock_guard lock(mutex);
