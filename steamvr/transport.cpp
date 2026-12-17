@@ -2026,17 +2026,14 @@ void FrameGenAsk(const framegen::Options& o,bool bothEyes,bool live=true) {
     char line[200];std::snprintf(line,sizeof line,"Frame generation: asked OFXR Bridge for %s%s",what.c_str(),saved?"":" (not saved to its ofxr_bridge.ini)");Say(line);
     frameGenReadAt=0;
 }
-// OFXR consumes control revisions in xrEndFrame. Publish the final choice
-// there so the next xrWaitFrame sees the new pacing policy. Never issue a
-// revision from an input callback or from the periodic status readout.
-// Render thread only. OFXR drops composition captures on Off and only
-// snapshots images released while enabled. Republish after the control boundary.
+// OFXR applies revisions at xrEndFrame, but xrReleaseSwapchainImage already
+// checks the requested state to decide whether to capture each image. Keep
+// one request through both releases and EndFrame, including cached panels.
 bool refreshStaticCapture=false;
-void FrameGenCommit() {
+void FrameGenCommit(bool bothEyes) {
     std::lock_guard lock(frameGenMutex);
     if(!frameGenRequest)return;
     const auto wanted=FrameGenWanted();
-    const bool bothEyes=StereoRendering()==0;
     if(!frameGenOptionsPending&&(!wanted.On()||bothEyes==frameGenRunAsked))return;
     frameGenOptionsPending=false;
     frameGenRead=false;
@@ -8738,6 +8735,9 @@ bool Begin(bool pair=false) {
     if(!session||frame) return frame;
     ++frameSerial;
     Events();if(!running)return false;
+    // BeginPair latched keepTurns before Input can change the setting.
+    // It also covers the initial two-eye seed frame in By turns.
+    FrameGenCommit(pair?!keepTurns:StereoRendering()==0);
     timing={};const double waitStart=Milliseconds();
     // The late wait (late_wait.h): the head and hands for the time this frame's wait should give; the wait
     // itself comes with SettleFrame. Else, and always with the key off, the wait first.
@@ -11858,7 +11858,6 @@ void EndPair() {
         }
     }
     ei.layerCount=count;ei.layers=count?layers.data():nullptr;
-    FrameGenCommit();
     double returned=0;
     const double start=Milliseconds();
     const auto submitted=RenderWait("xrEndFrame",[&]{
