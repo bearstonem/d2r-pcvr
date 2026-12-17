@@ -5007,7 +5007,7 @@ int ShownTargets(Shown out[2]) {
     const int dominant = OutlineDominant();
     // Display only. Never put a friendly ID in g_pick, g_held or the
     // hostile snapshot used by spell, melee, bow and tactical targeting.
-    const auto pet=framevr::InspectSummon()?targetlock::PointedPet(gamestate::LocalPlayer(),now,framevr::CastButtonHand()):targetlock::PetPick{};
+    const auto pet=framevr::InspectSummon()?targetlock::PointedPet(gamestate::LocalPlayer(),now,framevr::CastButtonHand(),framevr::AimRulesSkill()==381):targetlock::PetPick{};
     int n = 0;
     uint32_t first = 0;
     for (int k = 0; k < 2; ++k) {
@@ -5114,7 +5114,7 @@ bool PetAim() {
 bool Wanted() {
     const bool tacticalActive = companionai::IsTacticalCommandsEnabled();
     return g_enabled.load() && g_inWorld.load() &&
-        (TargetHighlightOn() || SpellsLocked() || BowSkillsLocked() ||
+        (skel::HeroClass()==7 || TargetHighlightOn() || SpellsLocked() || BowSkillsLocked() ||
          GroundAimMode() == 2 || tacticalActive || framevr::HeavensArmed() ||
          framevr::SeekerArrowReady());   // Guided Arrow homes on the aimed monster whatever the Aim options (aimrules::AlwaysHomes)
 }
@@ -5179,9 +5179,11 @@ void Tick() {
     const auto stamp=GetTickCount64();
     const auto body=targetlock::PointedCorpse(session,stamp);
     static bool marked=false;
-    if(body.id)framevr::telegraph::Current().Place(body.x,body.y,stamp,250,3,.85f,0,0,0,framevr::telegraph::CorpseMark);
+    const int activeSkill=body.id?framevr::AimRulesSkill():-1;
+    const bool showBody=body.id&&(activeSkill<0||framevr::aimrules::TargetsCorpse(activeSkill));
+    if(showBody)framevr::telegraph::Current().Place(body.x,body.y,stamp,250,3,.85f,0,0,0,framevr::telegraph::CorpseMark);
     else if(marked)framevr::telegraph::Current().ClearSkill(framevr::telegraph::CorpseMark);
-    marked=body.id!=0;
+    marked=showBody;
     // A Fist of the Heavens call (motions_paladin.h): the monster nearest the
     // weapon arm's line, in the same cone and reach as the hands' picks, is
     // handed to the game's target query for the skill (RulesUnit). None: no
@@ -5303,14 +5305,31 @@ targetlock::CorpsePick CorpseTarget(int skill) {
         return targetlock::PointedCorpse(gamestate::LocalPlayer(),GetTickCount64());
     return {};
 }
+// An explicit VR pick owns the query even if the picked unit just disappeared.
+// Without hand input or a local pet scan, preserve the native controller path.
+bool OwnsUnitQuery(int skill) {
+    if(skill==381)return mobaim::PetAim()&&(aimtargets::Pointing(0)||aimtargets::Pointing(1))&&
+        !clientcombat::NativeOnly(gamestate::LocalPlayer());
+    return framevr::aimrules::WarlockEnemyUnit(skill)&&skill==g_unitSkill.load()&&
+        framevr::aimrules::HandOffLive(skill,g_unitAt.load(),GetTickCount64());
+}
 uintptr_t RulesUnit(int skill) {
     if((skill==3||skill==381)&&mobaim::PetAim()) { // Unsummon / Consume
-        const auto pick=targetlock::PointedPet(gamestate::LocalPlayer(),GetTickCount64(),framevr::CastButtonHand());
+        const auto pick=targetlock::PointedPet(gamestate::LocalPlayer(),GetTickCount64(),framevr::CastButtonHand(),skill==381);
         // Never substitute a nearby monster for a despawned pet.
         if(pick.bar.id&&(skill==3||pick.demon))return worldobj::ClientMonster(pick.bar.id);
         return 0;
     }
     if(skill!=g_unitSkill.load()||!framevr::aimrules::HandOffLive(skill,g_unitAt.load(),GetTickCount64()))return 0;
+    if(framevr::aimrules::WarlockEnemyUnit(skill)) {
+        // A bound monster can still be alive under its original ID.
+        const auto snapshot=targetlock::Get();
+        const auto id=g_unitId.load();
+        if(snapshot.at&&GetTickCount64()-snapshot.at<=500)
+            for(int i=0;i<snapshot.count;++i)
+                if(snapshot.targets[i].id==id&&snapshot.targets[i].clear)return worldobj::ClientMonster(id);
+        return 0;
+    }
     const uintptr_t unit=worldobj::ClientMonster(g_unitId.load(),g_unitX.load(),g_unitY.load());
     static ULONGLONG told=0;
     if(GetTickCount64()-told>2000){told=GetTickCount64();LogF("Frame aim rules: skill %d handed monster id %u (%s)",skill,g_unitId.load(),unit?"found":"not near: the game's own pick");}
@@ -5409,7 +5428,8 @@ bool UpstreamSpellAim(float playerX,float playerY,framevr::spellaim::Cast& cast)
 // there is none.
 bool HandOffUnit(const aimtargets::Cast& c) {
     float mx=0,my=0,md=0;uint32_t id=0;
-    if(aimtargets::Resolve(c.button,c.bow,c.use,mx,my,md,&g_note.source,&id)&&worldobj::ClientMonster(id,mx,my)) {
+    if(aimtargets::Resolve(c.button,c.bow,c.use,mx,my,md,&g_note.source,&id)&&
+       (framevr::aimrules::WarlockEnemyUnit(c.skill)?worldobj::ClientMonster(id):worldobj::ClientMonster(id,mx,my))) {
         // the button that cast it, while it is held: letting go drops the hand-off (aimtargets::Tick)
         const bool pressed=framevr::CastButtonHand()==c.button||framevr::HandSpellHeld(c.button);
         g_unitId.store(id);g_unitX.store(mx);g_unitY.store(my);g_unitButton.store(pressed?c.button:-1);g_unitAt.store(GetTickCount64());g_unitSkill.store(c.skill);
@@ -5476,7 +5496,12 @@ bool TeleportGripAim(int skill,float px,float py,framevr::spellaim::Cast& cast){
 bool NativeSpellAim(float playerX,float playerY,framevr::spellaim::Cast& cast) {
     g_note={};whirlonvr::g_aimed={};
     const auto c=aimtargets::Now();
-    if(c.skill==3||c.skill==381||CorpseTarget(c.skill).id)return false; // keep the unit selected by RulesUnit
+    if(c.skill==3||c.skill==381||c.skill==379||CorpseTarget(c.skill).id)return false;
+    // A directed command clears its target. Preserve unit resolution for these casts.
+    if(framevr::aimrules::WarlockEnemyUnit(c.skill)&&mobaim::PetAim()) {
+        HandOffUnit(c);
+        return false;
+    }
     if(c.skill==132||c.skill==143) {   // Leap, Leap Attack: the view glides through the take-off; the room's follow holds
         leapglide::g_cast.store(GetTickCount64());
         framevr::HeroCarried(kCarriedTakeOffMs);
@@ -5634,6 +5659,7 @@ uintptr_t HookSpellControllerTarget(uintptr_t manager,int id) {
     if(g_spellCast.directed&&uintptr_t(_ReturnAddress())==d2rsig::Addr(spellaimabi::ControllerCallRva+5))return 0;
     // Never substitute a nearby unit if the marked body disappeared during the sweep.
     if(const auto body=CorpseTarget(id);body.id)return worldobj::ClientMonster(body.id,-1,-1,true);
+    if(OwnsUnitQuery(id))return RulesUnit(id);
     uintptr_t target=OrigSpellControllerTarget(manager,id);
     if(const uintptr_t unit=RulesUnit(id))return unit;   // the aim rules: the aimed monster itself
     if(id==kInteractSkill||id==370) { // native Loot to Cube uses the same pointed item and reach
@@ -5663,10 +5689,13 @@ uintptr_t HookSpellHoverTarget(int player) {
         const int skill=framevr::NativeCastSkill();
         if(framevr::aimrules::TargetsCorpse(skill))return worldobj::ClientMonster(body.id,-1,-1,true);
     }
-    // Only just after a hand-off: no transport lock on every hover query (#159 review).
-    if((mobaim::PetAim()&&targetlock::PointedPet(gamestate::LocalPlayer(),GetTickCount64()).bar.id)||
-       (g_unitSkill.load()>=0&&GetTickCount64()-g_unitAt.load()<=500))
-        if(const uintptr_t unit=RulesUnit(framevr::NativeCastSkill()))return unit;
+    // A pointing hand can own Consume even when no eligible demon is under it.
+    if((mobaim::PetAim()&&(aimtargets::Pointing(0)||aimtargets::Pointing(1)))||
+       (g_unitSkill.load()>=0&&GetTickCount64()-g_unitAt.load()<=500)) {
+        const int skill=framevr::NativeCastSkill();
+        const auto unit=RulesUnit(skill);
+        if(unit||OwnsUnitQuery(skill))return unit;
+    }
     return OrigSpellHoverTarget(player);
 }
 bool IsHeroUnit(const void* unit);

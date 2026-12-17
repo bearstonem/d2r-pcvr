@@ -8131,7 +8131,7 @@ void Input() {
         if(!allyCurrent.Current(interactionInput.session,now))allyCurrent={};
         wristAllyCount=allyCurrent.count;
         if(allyCurrent.count<allyhealth::Capacity&&InspectSummon()) {
-            const auto pet=targetlock::PointedPet(interactionInput.session,now,handOutput.slot>=0?handOutput.hand:-1);
+            const auto pet=targetlock::PointedPet(interactionInput.session,now,handOutput.slot>=0?handOutput.hand:-1,AimRulesSkill()==381);
             if(pet.bar.id) {
                 allyCurrent.session=interactionInput.session;
                 allyCurrent.at=now;
