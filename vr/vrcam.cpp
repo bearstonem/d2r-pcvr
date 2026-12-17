@@ -11956,10 +11956,11 @@ bool RingWanted() {
     const bool tacticalActive = companionai::IsTacticalCommandsEnabled() &&
         (companionai::GetActiveTacticalOrder().type == framevr::companionai::TacticalOrderType::MoveAndHold);
     // Teleport's landing while its fist is drawn in shows whatever the Aim options (its motion is the aim).
-    const auto marks = framevr::telegraph::Current().Get();
     const auto now = GetTickCount64();
+    const auto marks = framevr::telegraph::Current().ForRender(now);
     return g_enabled.load() && g_inWorld.load() && !gamestate::MenuOpen() &&
         (((AimOn(framevr::settings::LandingCircles) || tacticalActive) && framevr::telegraph::AnyOn(marks, now)) ||
+         framevr::telegraph::SkillOn(marks, framevr::telegraph::QuestRipple, now) ||
          framevr::telegraph::SkillOn(marks, framevr::telegraph::GripRightMark, now) ||
          framevr::telegraph::SkillOn(marks, framevr::telegraph::GripLeftMark, now) ||
          framevr::telegraph::SkillOn(marks, framevr::telegraph::TeleportMark, now) ||
@@ -13251,8 +13252,8 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
             using namespace framevr::telegraph;
             static uint32_t anchored[MaxMarks] = {};
             static float floorY[MaxMarks] = {};
-            const auto marks = Current().Get();
             const auto now = GetTickCount64();
+            const auto marks = Current().ForRender(now);
             const float shear = framevr::coordinates::GroundShear;
             float tele[4] = {};   // Teleport's landing, for its pillar (TelePos): the first shown
             for (int k = 0; k < MaxMarks; ++k) {

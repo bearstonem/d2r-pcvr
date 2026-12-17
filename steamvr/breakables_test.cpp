@@ -11,7 +11,8 @@ std::array<uint8_t,0x200> player{},object{},other{},playerPath{},objectPath{},ot
 std::array<uint8_t,0x168> row{};
 uintptr_t objectData=0;
 bool signatures=false,hookOk=false,wall=false,live=true,allowedNow=true,accept=true,kill=false,removeOther=false,weaponOk=true;
-unsigned checks=0,installs=0,operations=0,kicks=0,lineCalls=0;
+unsigned checks=0,installs=0,operations=0,kicks=0,lineCalls=0,smashes=0,nextMode=1;
+uint32_t smashedClass=0;float smashedAt[2]{};
 int pulses[2]{},surfaces[2]{};   // taps, and how many were told they struck a container
 uint64_t failGuard=0;
 uintptr_t G(){return reinterpret_cast<uintptr_t>(game.data());}
@@ -29,7 +30,7 @@ int FakeOperate(uintptr_t g,uintptr_t p,uintptr_t u) {
     assert(physical.game==g&&physical.player==p&&physical.object==Get<uint32_t>(u,8));
     if(row[0x15e]==5)assert(StartModeAt(abi::BarrelKickReturnRva,g,p,123,8,2,Get<uint32_t>(u,8),3,4)==1);
     if(!accept)return 1;
-    Put(u,0xc,uint32_t(1)); // native operation changes the object's mode
+    Put(u,0xc,uint32_t(nextMode)); // native operation changes the object's mode
     if(kill)Put(P(),0xc,uint32_t(17));
     if(removeOther)Put(Q(),0,uint32_t(6));
     return 0;
@@ -60,9 +61,18 @@ void Reset(uint8_t operation=3) {
     Put(G(),0x546*8,O());
     row[0xe8]=row[0x85]=1;row[0x15e]=operation;
     Put(reinterpret_cast<uintptr_t>(row.data()),0x90,1);Put(reinterpret_cast<uintptr_t>(row.data()),0x94,1);
-    wall=kill=removeOther=false;live=allowedNow=accept=weaponOk=true;operations=kicks=lineCalls=0;pulses[0]=pulses[1]=surfaces[0]=surfaces[1]=0;attempted={};
+    wall=kill=removeOther=false;live=allowedNow=accept=weaponOk=true;operations=kicks=lineCalls=smashes=smashedClass=0;nextMode=1;pulses[0]=pulses[1]=surfaces[0]=surfaces[1]=0;attempted={};
 }
 void Swing(const Strike& r){Apply(G(),P(),{&r,1},&Allowed);}
+// A quest object (quest_smash.h): its Objects row, operation and Selectable0..7.
+void QuestObject(uint32_t classId,uint8_t operation,std::initializer_list<int> selectableModes) {
+    Reset(operation);
+    for(auto u:{O(),Q()})Put(u,4,classId);
+    for(int m=0;m<8;++m)row[0x85+m]=0;
+    for(int m:selectableModes)row[0x85+m]=1;
+}
+// The right hand swinging one weapon, w, the only weapon it holds.
+Strike Holding(framevr::questsmash::Weapon w) {auto r=StrikeAt();r.sample.weapons.quest[0]=uint8_t(w);return r;}
 }
 namespace d2rsig {
 bool Check(uint64_t rva,const void*,uint32_t){++checks;return signatures&&rva!=failGuard;}
@@ -79,7 +89,8 @@ uintptr_t Addr(uint64_t rva) {
 }
 namespace framevr::logging {void Write(const char*){}}
 namespace framevr {void MeleeImpact(int hand){assert(hand==0||hand==1);++pulses[hand];}
-void ImpactSurface(int hand,int surface,uint32_t){assert(hand==0||hand==1);assert(surface==int(haptics::Surface::Container));++surfaces[hand];}}
+void ImpactSurface(int hand,int surface,uint32_t){assert(hand==0||hand==1);assert(surface==int(haptics::Surface::Container));++surfaces[hand];}
+void QuestSmashed(uint32_t classId,float x,float z){++smashes;smashedClass=classId;smashedAt[0]=x;smashedAt[1]=z;}}
 namespace melee {
 bool LocalServer(uintptr_t& g,uintptr_t& p){g=G();p=P();return live;}
 uintptr_t ServerUnit(uintptr_t g,int type,uint32_t id){assert(g==G()&&type==2);return id==41?O():id==42?Q():0;}
@@ -176,4 +187,61 @@ int main() {
     Put(P(),0xc,uint32_t(17));assert(!OperateMissile(G(),P(),42)&&operations==1); // a dead hero breaks nothing
     Put(P(),0xc,uint32_t(1));accept=false;assert(!OperateMissile(G(),P(),42)&&operations==2); // the game refused
     Reset(0);assert(Nearby(G(),200,200,10,seen)==0&&!OperateMissile(G(),P(),41)&&!operations); // not a container
+
+    // Quest objects smashed by hand (quest_smash.h): the Compelling Orb with Khalim's Will, the Soulstone on the
+    // Hellforge with the Hellforge Hammer. The game's own operation, as a click; arrows and spells never.
+    {
+        namespace qs=framevr::questsmash;using qs::Weapon;
+        assert(qs::WeaponOf("qf2 ")==Weapon::KhalimsWill&&qs::WeaponOf("hfh ")==Weapon::HellforgeHammer);
+        assert(qs::WeaponOf("qf1 ")==Weapon::None&&qs::WeaponOf("qf2")==Weapon::None&&qs::WeaponOf("")==Weapon::None&&qs::WeaponOf("mau ")==Weapon::None);
+        assert(qs::Smashes(qs::OrbClass,qs::OrbOperation,Weapon::KhalimsWill)&&!qs::Smashes(qs::OrbClass,qs::OrbOperation,Weapon::HellforgeHammer));
+        assert(qs::Smashes(qs::HellforgeClass,qs::HellforgeOperation,Weapon::HellforgeHammer)&&!qs::Smashes(qs::HellforgeClass,qs::HellforgeOperation,Weapon::KhalimsWill));
+        assert(!qs::Smashes(qs::OrbClass,3,Weapon::KhalimsWill)&&!qs::Smashes(7,qs::OrbOperation,Weapon::KhalimsWill)&&!qs::Smashes(qs::OrbClass,qs::OrbOperation,Weapon::None));
+        const uint8_t forge[8]={1,0,1,0,0,0,0,0};
+        assert(qs::SelectableIn(forge,0)&&!qs::SelectableIn(forge,1)&&qs::SelectableIn(forge,2)&&!qs::SelectableIn(forge,8));
+        assert(!qs::Finished(forge,0,2)&&qs::Finished(forge,2,3)&&qs::Finished(forge,0,1)&&!qs::Finished(forge,0,0));
+        // Which hand holds it: one weapon strikes from the right whichever slot it is in; a pair by its displayed slot.
+        framevr::dualwield::Equipment one{};one.id[1]=9;one.quest[1]=uint8_t(Weapon::KhalimsWill);
+        assert(one.Quest(0)==uint8_t(Weapon::KhalimsWill)&&one.Quest(1)==0);
+        framevr::dualwield::Equipment two{{50,51},{},{51,50}};two.quest[0]=uint8_t(Weapon::HellforgeHammer);
+        assert(two.Quest(1)==uint8_t(Weapon::HellforgeHammer)&&two.Quest(0)==0);
+
+        // The orb: Khalim's Will smashes it once; the shockwave at its grid place.
+        QuestObject(qs::OrbClass,qs::OrbOperation,{0});auto will=Holding(Weapon::KhalimsWill);
+        Swing(will);assert(operations==1&&smashes==1&&smashedClass==qs::OrbClass&&smashedAt[0]==202&&smashedAt[1]==200);
+        assert(pulses[0]==1&&surfaces[0]==1&&kicks==0);
+        will.sweep.stroke++;Swing(will);assert(operations==1&&smashes==1);   // done: no longer selectable
+        QuestObject(qs::OrbClass,qs::OrbOperation,{0});Swing(StrikeAt());assert(!operations&&!lineCalls);              // a plain weapon: nothing
+        QuestObject(qs::OrbClass,qs::OrbOperation,{0});Swing(Holding(Weapon::HellforgeHammer));assert(!operations);   // the wrong quest weapon
+        QuestObject(qs::OrbClass,qs::OrbOperation,{0});wall=true;Swing(will);assert(!operations&&lineCalls==1);       // through a wall: no
+        QuestObject(qs::OrbClass,qs::OrbOperation,{0});accept=false;Swing(will);assert(operations==1&&!smashes&&!pulses[0]);   // the game said no
+        QuestObject(qs::OrbClass,qs::OrbOperation,{0});allowedNow=false;Swing(will);assert(!operations);              // menus, stale input
+        QuestObject(qs::OrbClass,qs::OrbOperation,{0});will.sweep.before.tip.y=will.sweep.before.base.y=will.sweep.after.tip.y=will.sweep.after.base.y=2.5f;
+        Swing(will);assert(!operations);will=Holding(Weapon::KhalimsWill);                               // swung over its top
+        QuestObject(qs::OrbClass,qs::OrbOperation,{0});will.sweep.before.tip.y=will.sweep.before.base.y=will.sweep.after.tip.y=will.sweep.after.base.y=1.5f;
+        Swing(will);assert(operations==1&&smashes==1);will=Holding(Weapon::KhalimsWill);                 // at chest height: the orb
+        QuestObject(qs::OrbClass,qs::OrbOperation,{0});row[0xe8]=0;Swing(will);assert(!operations);
+        QuestObject(qs::OrbClass,3,{0});Swing(will);assert(operations==1&&!smashes);   // an ordinary urn row with that class: a pot, as before
+        // The left hand of a pair holding the quest weapon.
+        QuestObject(qs::OrbClass,qs::OrbOperation,{0});auto left=StrikeAt(1);left.sample.weapons.quest[1]=uint8_t(Weapon::KhalimsWill);
+        Swing(left);assert(operations==1&&smashes==1&&pulses[1]==1);
+        QuestObject(qs::OrbClass,qs::OrbOperation,{0});left=StrikeAt(1);left.sample.weapons.quest[0]=uint8_t(Weapon::KhalimsWill);
+        Swing(left);assert(!operations);                                       // it is in the other hand
+
+        // The forge: laying the Soulstone (mode 0 -> 2, selectable again) is a tap; the smash (2 -> 3) the shockwave.
+        QuestObject(qs::HellforgeClass,qs::HellforgeOperation,{0,2});auto hammer=Holding(Weapon::HellforgeHammer);nextMode=2;
+        Swing(hammer);assert(operations==1&&!smashes&&pulses[0]==1);
+        Put(O(),0x124,uint32_t(0)); // loaded forge remains selectable without the ordinary target flag
+        Put(reinterpret_cast<uintptr_t>(objectPath.data()),0x10,104); // four cells away, short hammer misses the centre
+        hammer.sweep.stroke++;wall=true;Swing(hammer);assert(operations==1&&pulses[0]==1&&lineCalls==2);wall=false;
+        hammer.sweep.stroke++;nextMode=3;Swing(hammer);assert(operations==2&&smashes==1&&smashedClass==qs::HellforgeClass&&pulses[0]==2);
+        hammer.sweep.stroke++;Swing(hammer);assert(operations==2);            // done
+        QuestObject(qs::HellforgeClass,qs::HellforgeOperation,{0,2});Put(O(),0xc,uint32_t(1));Swing(hammer);assert(!operations);   // mid-animation: no
+        QuestObject(qs::HellforgeClass,qs::HellforgeOperation,{0,2});Swing(will);assert(!operations);                               // Khalim's Will: no
+
+        // Arrows and spells never operate a quest object.
+        QuestObject(qs::OrbClass,qs::OrbOperation,{0});
+        assert(!ArrowHit(G(),{48.f,.5f,50.f},{52.f,.5f,50.f},4.f,0.f,1.f,contact));
+        assert(!OperateArrow(G(),P(),O(),41)&&Nearby(G(),200,200,10,seen)==0&&!OperateMissile(G(),P(),41)&&!operations);
+    }
 }
