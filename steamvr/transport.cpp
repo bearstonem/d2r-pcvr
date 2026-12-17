@@ -236,6 +236,7 @@ framegen::SnapshotFn frameGenSnapshot=nullptr;
 framegen::RequestFn frameGenRequest=nullptr;
 std::wstring frameGenFolder;   // plugins\ofxr beside this plugin
 framegen::Readout frameGenReadout;bool frameGenRead=false,frameGenInstalled=false;
+bool frameGenOptionsPending=false;   // guarded by frameGenMutex
 bool frameGenRunAsked=true;   // the layer was last asked to run (Both eyes), not to step aside
 ULONGLONG frameGenReadAt=0,frameGenInstalledAt=0;
 // On, installed and with Both eyes, but this instance has no OFXR Bridge (it was off at
@@ -2010,10 +2011,9 @@ void FrameGenCheckPanelImages(XrSwapchain chain,const std::vector<XrSwapchainIma
 }
 // Asks the loaded layer for the settings (caller holds frameGenMutex); live: not as
 // the instance starts, so a failure to run is retried with a new session.
-void FrameGenAsk(const framegen::Options& o,bool live=true) {
+void FrameGenAsk(const framegen::Options& o,bool bothEyes,bool live=true) {
     if(!frameGenRequest)return;
     // Both eyes only: by turns each eye would get a quarter of the frames.
-    const bool bothEyes=StereoRendering()==0;
     const auto control=framegen::Control(o,bothEyes);
     frameGenRunAsked=bothEyes;frameGenRetry=live&&control.enabled;
     const bool saved=frameGenRequest(&control)!=0;
@@ -2021,6 +2021,21 @@ void FrameGenAsk(const framegen::Options& o,bool live=true) {
                            framegen::Describe(control.backend,control.preset,control.scale);
     char line[200];std::snprintf(line,sizeof line,"Frame generation: asked OFXR Bridge for %s%s",what.c_str(),saved?"":" (not saved to its ofxr_bridge.ini)");Say(line);
     frameGenReadAt=0;
+}
+// OFXR consumes control revisions in xrEndFrame. Publish the final choice
+// there so the next xrWaitFrame sees the new pacing policy. Never issue a
+// revision from an input callback or from the periodic status readout.
+void FrameGenCommit() {
+    std::lock_guard lock(frameGenMutex);
+    if(!frameGenRequest)return;
+    const auto wanted=FrameGenWanted();
+    const bool bothEyes=StereoRendering()==0;
+    if(!frameGenOptionsPending&&(!wanted.On()||bothEyes==frameGenRunAsked))return;
+    frameGenOptionsPending=false;
+    frameGenRead=false;
+    frameGenHalving={};
+    lateWait.Reset();
+    FrameGenAsk(wanted,bothEyes);
 }
 // The layer in the instance's chain: its control API, then the settings now.
 framegen::Start FrameGenAttach() {
@@ -2034,7 +2049,8 @@ framegen::Start FrameGenAttach() {
     }
     std::lock_guard lock(frameGenMutex);
     frameGenSnapshot=snapshot;frameGenRequest=request;
-    FrameGenAsk(FrameGenWanted(),false);
+    frameGenOptionsPending=false;
+    FrameGenAsk(FrameGenWanted(),StereoRendering()==0,false);
     return framegen::Start::Loaded;
 }
 // What the readout and the log say of frame generation. The layer is asked
@@ -2046,9 +2062,13 @@ framegen::Readout FrameGenNow(ULONGLONG now,float predictedHz=0) {
     if(frameGenRead&&now-frameGenReadAt<500)return frameGenReadout;
     frameGenReadAt=now;
     const auto wanted=FrameGenWanted();
-    // Stereo rendering switched: run with Both eyes, step aside by turns, live.
     const bool bothEyes=StereoRendering()==0;
-    if(frameGenRequest&&wanted.On()&&bothEyes!=frameGenRunAsked)FrameGenAsk(wanted);
+    // Only the render thread submits controls. A snapshot of the old mode
+    // must not schedule recovery while a new mode is pending.
+    if(frameGenRequest&&(frameGenOptionsPending||(wanted.On()&&bothEyes!=frameGenRunAsked))){
+        frameGenReadAt=0;
+        return frameGenReadout;
+    }
     // Installed since the start? Its manifest, at most every 5 s, only while it matters.
     if(wanted.On()&&frameGenStart!=framegen::Start::Loaded&&(!frameGenInstalledAt||now-frameGenInstalledAt>=5000)) {
         frameGenInstalled=!frameGenFolder.empty()&&GetFileAttributesW((frameGenFolder+L"\\"+framegen::ManifestFile).c_str())!=INVALID_FILE_ATTRIBUTES;
@@ -10812,7 +10832,7 @@ void ConfigureFrameGeneration(float mode,float preset,float scale) {
     if(was==packed)return;
     const bool wasOn=was>=0&&was/100!=0;
     std::lock_guard lock(frameGenMutex);
-    if(frameGenRequest){FrameGenAsk(o);return;}   // loaded: live, Off bypasses it
+    if(frameGenRequest){frameGenOptionsPending=true;return;}
     frameGenReadAt=0;
     if(was<0){if(o.On())Say("Frame generation: on (OFXR Bridge, experimental); it starts with OpenXR");return;}
     if(o.On()==wasOn)return;
@@ -11815,8 +11835,16 @@ void EndPair() {
         }
     }
     ei.layerCount=count;ei.layers=count?layers.data():nullptr;
-    const double start=Milliseconds();const auto submitted=RenderWait("xrEndFrame",[&]{return pEndFrame(session,&ei);});Check(submitted,"end frame");
-    lastEndAtMs=Milliseconds();
+    FrameGenCommit();
+    double returned=0;
+    const double start=Milliseconds();
+    const auto submitted=RenderWait("xrEndFrame",[&]{
+        const auto result=pEndFrame(session,&ei);
+        returned=Milliseconds();
+        return result;
+    });
+    lastEndAtMs=returned;
+    Check(submitted,"end frame");
     if(XR_SUCCEEDED(submitted)) {
         static uint32_t remade=0,most=0,standInsMost=0;static ULONGLONG reportAt=0;
         for(uint32_t j=0;j<count;++j) {
@@ -11887,7 +11915,7 @@ void EndPair() {
             reportAt=now+3000;
         }
     }
-    timing.submitMs=Milliseconds()-start;timing.layers=count;
+    timing.submitMs=returned-start;timing.layers=count;
     timing.pipelines=pipelineCreates.exchange(0);timing.maxPipelineMs=maxPipelineMs.exchange(0);
     lastTiming=timing;frame=false;
 }
