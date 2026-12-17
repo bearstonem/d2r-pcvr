@@ -11602,7 +11602,9 @@ void FinishShieldSkill(bool accepted) {
 }
 void MeleeImpact(int hand) {if(hand>=0&&hand<2)meleeImpactAt[hand]=bodyStrikeAt[hand]=GetTickCount64();}
 void QuestSmashed(uint32_t classId,float gridX,float gridZ) {
-    questSmashAt=GetTickCount64();questSmashSound=true;
+    const auto now=GetTickCount64();
+    questSmashAt=now;questSmashSound=true;
+    telegraph::Current().Smash(gridX*.5f,gridZ*.5f,now,classId==questsmash::HellforgeClass);
     char line[160];std::snprintf(line,sizeof line,"Frame quest smash: %s smashed by hand at cell (%.1f, %.1f)",
         classId==questsmash::OrbClass?"the Compelling Orb":classId==questsmash::HellforgeClass?"the Soulstone on the Hellforge":"a quest object",gridX*.5f,gridZ*.5f);
     Say(line);

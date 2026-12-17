@@ -55,7 +55,7 @@ bool Inspect(uintptr_t game,uintptr_t unit,Object& o,bool quest=false) {
     uint32_t header[4]{},flags=0;uintptr_t back=0,data=0,row=0,path=0,room=0;
     std::array<uint8_t,0x168> fields{};
     if(!Read(unit,header)||header[0]!=2||header[3]>7||header[1]>4095||
-       !Read(unit+0x124,flags)||!(flags&2)||
+       !Read(unit+0x124,flags)||
        !Read(unit+0xd8,back)||back!=game||!Read(unit+0x10,data)||!Read(data,row)||!Read(row,fields)||
        !Read(unit+0x38,path)||!Read(path,room)||room<0x10000||
        !Read(path+0x10,o.x)||!Read(path+0x14,o.y)||o.x<=0||o.y<=0||o.x>65535||o.y>65535)return false;
@@ -65,8 +65,12 @@ bool Inspect(uintptr_t game,uintptr_t unit,Object& o,bool quest=false) {
     o.operation=fields[0x15e];o.mode=header[3];
     std::memcpy(o.selectable,fields.data()+0x85,sizeof o.selectable);   // Selectable0..7, read by mode (SelectableSig)
     o.quest=quest&&framevr::questsmash::Quest(header[1],o.operation);
+    // The loaded forge is selectable in mode 2, but only mode 0 is
+    // attackable. Keep the ordinary unit flag gate everywhere else.
+    const bool loadedForge=o.quest&&header[1]==framevr::questsmash::HellforgeClass&&o.mode==2;
+    if(!(flags&2)&&!loadedForge)return false;
     if(o.quest) {
-        if(fields[0xe8]!=1||!framevr::questsmash::SelectableIn(o.selectable,o.mode))return false;
+        if((!loadedForge&&fields[0xe8]!=1)||!framevr::questsmash::SelectableIn(o.selectable,o.mode))return false;
     } else if(header[3]!=0||fields[0xe8]!=1||fields[0x85]!=1||(o.operation!=3&&o.operation!=5&&o.operation!=7))return false;
     std::memcpy(&o.sizeX,fields.data()+0x90,4);std::memcpy(&o.sizeY,fields.data()+0x94,4);
     if(o.sizeX<1||o.sizeY<1||o.sizeX>8||o.sizeY>8)return false;
@@ -92,7 +96,9 @@ Body Volume(const Object& o,float unitsPerMetre,float playerY) {
     if(o.quest) {   // the orb on its pedestal, the stone on the forge: a tall column, easy to strike
         const Vec ground=framevr::coordinates::RenderGround({2.f*o.x/scale,0,2.f*o.y/scale},playerY);
         using namespace framevr::questsmash;
-        return {ground+Vec{0,RadiusM,0},ground+Vec{0,HeightM-RadiusM,0},RadiusM};
+        // Cover the anvil's three-cell footprint even with a short hammer.
+        const float radius=o.classId==HellforgeClass?std::clamp(float(o.sizeX)/scale,RadiusM,HeightM*.5f):RadiusM;
+        return {ground+Vec{0,radius,0},ground+Vec{0,HeightM-radius,0},radius};
     }
     // Native footprint, approximate vertical volume in game world units.
     // Large urns are taller; remaining pots/baskets are lower than barrels.
@@ -151,7 +157,8 @@ void Apply(uintptr_t game,uintptr_t player,std::span<const Strike> strikes,bool 
             if(Read(resolved,after)&&after[0]==2&&after[2]==o.id&&after[3]!=o.mode) {
                 ++questStruck;
                 framevr::ImpactSurface(s.handIndex,int(framevr::haptics::Surface::Container),0);framevr::MeleeImpact(s.handIndex);
-                const bool finished=framevr::questsmash::Finished(o.selectable,o.mode,after[3]);
+                const bool finished=(o.classId!=framevr::questsmash::HellforgeClass||o.mode==2)&&
+                    framevr::questsmash::Finished(o.selectable,o.mode,after[3]);
                 char line[160];std::snprintf(line,sizeof line,"Frame quest smash: object %u (class %u) struck by the %s hand, mode %u -> %u%s",
                     o.id,o.classId,s.handIndex?"left":"right",o.mode,after[3],finished?"; smashed":"");
                 framevr::logging::Write(line);

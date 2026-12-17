@@ -23,6 +23,7 @@ inline constexpr float ShockWebCells=6.f;    // Shock Web's ~9 bombs land 2-8 ce
 inline constexpr float MatchCells=12.f;       // a burst farther than this from every circle ends the oldest
 inline constexpr uint64_t MinFlightMs=250,LateMs=1500,FadeMs=350,ThrowMs=280;
 inline constexpr int MaxMarks=6;              // D2R_DepthFog.fx draws RingPos0..5
+inline constexpr int QuestRipple=-8;
 // Previews placed again every frame, each kept in its own one mark (Board::Place): the companion's
 // command and Teleport's landing while its fist is drawn in (spell_motion.h).
 // TossMark: where an aimed throw will land (toss.h), drawn as Teleport's sigil in the thrown skill's color.
@@ -120,8 +121,27 @@ inline bool SkillOn(const Marks& marks,int skill,uint64_t now) {
 class Board {
     std::mutex mutex;
     Marks marks{};
+    Mark ripple{};
     uint32_t sequence=0;
 public:
+    // Visual only. Never let a quest impact match a missile or suppress a cast.
+    void Smash(float x,float y,uint64_t now,bool forge) {
+        std::lock_guard lock(mutex);
+        ripple={x,y,now,650,now+650,++sequence,forge?0:5,6.f,0,0,0,QuestRipple};
+    }
+    Marks ForRender(uint64_t now) {
+        std::lock_guard lock(mutex);
+        auto out=marks;
+        const auto wave=Sample(ripple,now);
+        if(wave.on) {
+            for(auto& slot:out)if(!Sample(slot,now).on) {
+                slot=ripple;
+                slot.radius*=1.f-(1.f-wave.fill)*(1.f-wave.fill);
+                break;
+            }
+        }
+        return out;
+    }
     // A ground skill cast at a point: its circle fills over showMs and then
     // fades; a new one takes a finished slot, else the oldest. A repeat at
     // nearly the same point within RepeatMs is the same cast.
