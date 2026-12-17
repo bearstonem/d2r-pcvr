@@ -5076,7 +5076,7 @@ framevr::aimrules::Switches Options() {
     return {SpellsLocked(), BowSkillsLocked(), GroundAimMode()};
 }
 // Do the rules aim this cast at all? Off, it aims as before them (UpstreamSpellAim).
-bool RulesOn(const Cast& c) { return framevr::aimrules::RulesAim(c.use, c.bow, Options()); }
+bool RulesOn(const Cast& c) { return framevr::aimrules::SummonSpot(c.skill)||framevr::aimrules::RulesAim(c.use, c.bow, Options()); }
 // Does the aimed monster count for this kind of cast (bow skills have their own
 // switch: archers aim on purpose; ground skills theirs)?
 bool SwitchOn(const Cast& c) { return framevr::aimrules::MonsterSwitch(c.use, c.bow, Options()); }
@@ -5093,8 +5093,7 @@ bool RulesAimCast() {
     const int mode=int(vrsettings::Read().values[framevr::settings::TeleportSkillAiming]);
     if((mode==1||mode==2)&&framevr::gripaim::Active(framevr::gripaim::held.load(),framevr::gripaim::updated.load(),GetTickCount64())&&
        framevr::NativeSkillCasting()&&framevr::gripaim::OwnsAim(aimtargets::Now().skill,framevr::WhirlOnActive()))return true;
-    // Every option Off: no transport reads (the attack hooks ask on every walk step too).
-    return framevr::aimrules::Any(aimtargets::Options()) && framevr::NativeSkillCasting() && aimtargets::RulesOn(aimtargets::Now());
+    return framevr::NativeSkillCasting() && aimtargets::RulesOn(aimtargets::Now());
 }
 #endif
 // Kept only while something uses a target: the outline or a spell lock.
@@ -5475,6 +5474,21 @@ bool UpstreamSpellAim(float playerX,float playerY,framevr::spellaim::Cast& cast)
 }
 bool NativeSpellAimDecide(float playerX,float playerY,framevr::spellaim::Cast& cast) {
     const auto c=aimtargets::Now();
+    if(framevr::aimrules::SummonSpot(c.skill)) {
+        // Resolve directly from the casting hand, even for a vertical ray.
+        // A level hand places the summon six cells ahead instead of at max range.
+        float o[3],d[3];
+        if(!g_spellAimReady.load()||!g_enabled.load()||gamestate::MenuOpen()||!g_eyeOk.load()||
+           !HandRay(o,d,false,c.button))return false;
+        AcquireSRWLockShared(&g_skyLock);const auto view=g_skyView[0];ReleaseSRWLockShared(&g_skyLock);
+        if(!view.axes_ok||!view.proj_ok||!framevr::spellaim::GroundPoint(playerX,playerY,
+            {o[0]-view.hero[0],o[1]-view.hero[1],o[2]-view.hero[2]},
+            {d[0],d[1],d[2]},cast.x,cast.y))return false;
+        cast.directed=cast.contactPoint=true;
+        g_note.by=aimtargets::SourceName(c.button);
+        g_note.distance=std::hypot(cast.x-playerX,cast.y-playerY);
+        return true;
+    }
     if(framevr::aimrules::Stable(c.skill)) {   // the Warlock: upstream's hand aim, nothing of the rules
         float o[3],d[3];g_note.by="stable";
         cast.directed=g_spellAimReady.load()&&g_enabled.load()&&!gamestate::MenuOpen()&&framevr::DirectedSpellActive()&&

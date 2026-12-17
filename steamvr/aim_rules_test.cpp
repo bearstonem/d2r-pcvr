@@ -45,9 +45,11 @@ int main() {
     Check(!OtherOutlined(false,true,0,Left)&&!OtherOutlined(false,false,1,Left),"Monster outline Off: nothing is outlined");
     Check(Of(107,false)==Use::Attack&&Of(143,false)==Use::Attack&&Of(275,false)==Use::Attack&&Of(151,false)==Use::Attack,"the melee attacks: Charge, Leap Attack, Dragon Flight, Whirlwind");
     Check(EyesOutlined(false,true)&&EyesOutlined(true,false)&&!EyesOutlined(true,true),"On, the eyes' monster is not outlined while a hand points");
-    Check(Stable(373)&&Stable(402)&&!Stable(372)&&!Stable(403)&&Of(388,false)==Use::Native&&Of(398,true)==Use::Native&&Of(394,true)==Use::Native,
+    Check(Stable(402)&&!Stable(372)&&!Stable(403)&&Of(388,false)==Use::Native&&Of(398,true)==Use::Native&&Of(394,true)==Use::Native,
           "the Warlock keeps upstream's aim: no rule for Echoing Strike, Flame Wave or Ring of Fire, even marked as aimed");
-    for(int id=373;id<=402;++id)Check(Stable(id)==(id!=395),"of his skills only Miasma Bolt takes the rules");
+    for(int id=373;id<=402;++id)Check(Stable(id)==(id!=395&&id!=373&&id!=376&&id!=377),"Warlock summons and Miasma Bolt take the rules");
+    for(int id:{70,75,80,85,90,94,95,373,376,377})
+        Check(SummonSpot(id)&&Of(id,false)==Use::Spot&&Of(id,true)==Use::Spot&&!TakesTarget(Of(id,true)),"summons use the pointed spot");
     Check(Of(395,true)==Use::Heading&&Of(395,true)==Of(36,true)&&TakesTarget(Of(395,true))&&!Placed(Of(395,true))&&!WantsUnit(395)&&!AlwaysHomes(395),
           "Miasma Bolt, a hand spell like Fire Bolt (a player, 2026-11: it left beside his body), takes Fire Bolt's rule: a heading to the aimed monster");
     {
