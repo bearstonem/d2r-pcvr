@@ -11954,6 +11954,13 @@ bool InspectSummon() {
     const int skill=AimRulesSkill();
     return skill==3||skill==381; // Unsummon and Consume only
 }
+bool CorpseSkillBound() {
+    std::lock_guard lock(mutex);
+    if(!interaction::Fresh(interactionInput.snapshot,gamestate::LocalPlayer(),GetTickCount64()))return false;
+    for(const auto& skill:interactionInput.snapshot.skills)
+        if(skill.known&&aimrules::TargetsCorpse(skill.id))return true;
+    return false;
+}
 int NativeCastSkill() {
     std::lock_guard lock(mutex);
     const auto now=GetTickCount64();

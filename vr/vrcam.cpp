@@ -5170,7 +5170,9 @@ void Tick() {
     }
     const auto session=pets?gamestate::LocalPlayer():0;
     targetlock::PetRay groundRay{};
-    if(session&&skel::HeroClass()==2) {
+    const int heroClass=skel::HeroClass();
+    if(session&&(rays[0].scale||rays[1].scale)&&
+       (heroClass==2||heroClass==4||heroClass==7||framevr::CorpseSkillBound())) {
         for(const auto& ray:rays)if(ray.scale&&ray.direction.y<-.04f){groundRay=ray;break;}
     }
     targetlock::AimPets(session,rays,groundRay);
@@ -5296,8 +5298,8 @@ bool PointSpellAim(float playerX,float playerY,float& targetX,float& targetY) {
 // A skill handed the monster itself (aimrules::WantsUnit) is left to the game's
 // own target query, which HookSpellControllerTarget and HookSpellHoverTarget
 // answer with this monster for this skill.
-targetlock::CorpsePick RaiseTarget(int skill) {
-    if((skill==70||skill==80||skill==95)&&mobaim::PetAim())
+targetlock::CorpsePick CorpseTarget(int skill) {
+    if(framevr::aimrules::TargetsCorpse(skill)&&mobaim::PetAim())
         return targetlock::PointedCorpse(gamestate::LocalPlayer(),GetTickCount64());
     return {};
 }
@@ -5474,7 +5476,7 @@ bool TeleportGripAim(int skill,float px,float py,framevr::spellaim::Cast& cast){
 bool NativeSpellAim(float playerX,float playerY,framevr::spellaim::Cast& cast) {
     g_note={};whirlonvr::g_aimed={};
     const auto c=aimtargets::Now();
-    if(c.skill==3||c.skill==381||RaiseTarget(c.skill).id)return false; // keep the unit selected by RulesUnit
+    if(c.skill==3||c.skill==381||CorpseTarget(c.skill).id)return false; // keep the unit selected by RulesUnit
     if(c.skill==132||c.skill==143) {   // Leap, Leap Attack: the view glides through the take-off; the room's follow holds
         leapglide::g_cast.store(GetTickCount64());
         framevr::HeroCarried(kCarriedTakeOffMs);
@@ -5631,7 +5633,7 @@ constexpr int kInteractSkill = 357;
 uintptr_t HookSpellControllerTarget(uintptr_t manager,int id) {
     if(g_spellCast.directed&&uintptr_t(_ReturnAddress())==d2rsig::Addr(spellaimabi::ControllerCallRva+5))return 0;
     // Never substitute a nearby unit if the marked body disappeared during the sweep.
-    if(const auto body=RaiseTarget(id);body.id)return worldobj::ClientMonster(body.id,-1,-1,true);
+    if(const auto body=CorpseTarget(id);body.id)return worldobj::ClientMonster(body.id,-1,-1,true);
     uintptr_t target=OrigSpellControllerTarget(manager,id);
     if(const uintptr_t unit=RulesUnit(id))return unit;   // the aim rules: the aimed monster itself
     if(id==kInteractSkill||id==370) { // native Loot to Cube uses the same pointed item and reach
@@ -5659,7 +5661,7 @@ uintptr_t HookSpellHoverTarget(int player) {
     if(g_spellCast.directed&&uintptr_t(_ReturnAddress())==d2rsig::Addr(spellaimabi::HoverCallRva+5))return 0;
     if(const auto body=targetlock::PointedCorpse(gamestate::LocalPlayer(),GetTickCount64());body.id&&mobaim::PetAim()) {
         const int skill=framevr::NativeCastSkill();
-        if(skill==70||skill==80||skill==95)return worldobj::ClientMonster(body.id,-1,-1,true);
+        if(framevr::aimrules::TargetsCorpse(skill))return worldobj::ClientMonster(body.id,-1,-1,true);
     }
     // Only just after a hand-off: no transport lock on every hover query (#159 review).
     if((mobaim::PetAim()&&targetlock::PointedPet(gamestate::LocalPlayer(),GetTickCount64()).bar.id)||

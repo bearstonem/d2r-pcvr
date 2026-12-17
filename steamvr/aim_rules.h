@@ -7,6 +7,16 @@
 // (Jeff, 2026-10-20). One table, so
 // an exception is a row here, not another path in the casts.
 namespace framevr::aimrules {
+// Player skills with TargetCorpse in Skills.txt. Keep normal aim as fallback without a pick.
+inline constexpr bool TargetsCorpse(int skill) {
+    switch(skill) {
+        case 70: case 74: case 80: case 83: case 95: // Skeleton, Explosion, Mage, Poison Explosion, Revive
+        case 131: case 142: case 150:                // Find Potion, Find Item, Grim Ward
+        case 379:                                    // Engorge
+            return true;
+        default:return false;
+    }
+}
 enum class Use {
     Native,   // the game picks (self skills, Strafe, unit skills until they get the monster)
     Heading,  // projectiles and fans: toward the target, else the free aim
