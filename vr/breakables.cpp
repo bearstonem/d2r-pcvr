@@ -70,7 +70,9 @@ bool Inspect(uintptr_t game,uintptr_t unit,Object& o,bool quest=false) {
     const bool loadedForge=o.quest&&header[1]==framevr::questsmash::HellforgeClass&&o.mode==2;
     if(!(flags&2)&&!loadedForge)return false;
     if(o.quest) {
-        if((!loadedForge&&fields[0xe8]!=1)||!framevr::questsmash::SelectableIn(o.selectable,o.mode))return false;
+        // Mode 2 is the Soulstone's ready state. Let the native quest handler
+        // decide whether the player may smash it, independent of barrel flags.
+        if(!loadedForge&&(fields[0xe8]!=1||!framevr::questsmash::SelectableIn(o.selectable,o.mode)))return false;
     } else if(header[3]!=0||fields[0xe8]!=1||fields[0x85]!=1||(o.operation!=3&&o.operation!=5&&o.operation!=7))return false;
     std::memcpy(&o.sizeX,fields.data()+0x90,4);std::memcpy(&o.sizeY,fields.data()+0x94,4);
     if(o.sizeX<1||o.sizeY<1||o.sizeX>8||o.sizeY>8)return false;
@@ -141,12 +143,24 @@ void Apply(uintptr_t game,uintptr_t player,std::span<const Strike> strikes,bool 
         // A quest object takes only its own quest weapon, in the hand that swung it.
         if(o.quest&&!framevr::questsmash::Smashes(o.classId,o.operation,framevr::questsmash::Weapon(s.weapons.Quest(s.handIndex))))continue;
         if(attempted[s.handIndex].Contains(r.session,r.sweep.stroke,o.id))continue;
-        if(!Touches(r.sweep.before,r.sweep.after,Volume(o,s.unitsPerMetre,s.player.y)))continue;
+        // The hammer is short and the glowing stone sits above a solid 3x3
+        // anvil. Within reach of its edge, accept the swing without requiring
+        // the tracked blade to cross the object's centre or match its height.
+        // Player and object are in doubled grid coordinates (4 cells = 8).
+        const bool besideStone=o.quest&&o.classId==framevr::questsmash::HellforgeClass&&o.mode==2&&
+            std::hypot(2.f*o.x-playerPos.x,2.f*o.y-playerPos.z)<=8.f;
+        if(!besideStone&&!Touches(r.sweep.before,r.sweep.after,Volume(o,s.unitsPerMetre,s.player.y)))continue;
         // Native interaction line test temporarily excludes endpoint collision,
         // so the pot's own footprint cannot masquerade as an intervening wall.
         if(reinterpret_cast<int(*)(uintptr_t,uintptr_t,int)>(d2rsig::Addr(LineRva))(player,unit,0x804)) {++blocked;continue;}
         if(!allowed(r))continue;
         if(!attempted[s.handIndex].Insert(r.session,r.sweep.stroke,o.id))continue;
+        // Give the hammer a contact thud even if the native quest advances
+        // asynchronously. Reserve the nova for a confirmed smash.
+        if(besideStone) {
+            framevr::ImpactSurface(s.handIndex,int(framevr::haptics::Surface::Container),0);
+            framevr::MeleeImpact(s.handIndex);
+        }
         {Scope scope(game,player,o.id);
          reinterpret_cast<int(*)(uintptr_t,uintptr_t,uintptr_t)>(d2rsig::Addr(OperateRva))(game,player,unit);}
         uint32_t after[4]{};
@@ -156,7 +170,10 @@ void Apply(uintptr_t game,uintptr_t player,std::span<const Strike> strikes,bool 
             // (no longer selectable) is the smash: the shockwave. Laying the Soulstone is a tap.
             if(Read(resolved,after)&&after[0]==2&&after[2]==o.id&&after[3]!=o.mode) {
                 ++questStruck;
-                framevr::ImpactSurface(s.handIndex,int(framevr::haptics::Surface::Container),0);framevr::MeleeImpact(s.handIndex);
+                if(!besideStone) {
+                    framevr::ImpactSurface(s.handIndex,int(framevr::haptics::Surface::Container),0);
+                    framevr::MeleeImpact(s.handIndex);
+                }
                 const bool finished=(o.classId!=framevr::questsmash::HellforgeClass||o.mode==2)&&
                     framevr::questsmash::Finished(o.selectable,o.mode,after[3]);
                 char line[160];std::snprintf(line,sizeof line,"Frame quest smash: object %u (class %u) struck by the %s hand, mode %u -> %u%s",

@@ -232,6 +232,8 @@ int main() {
         QuestObject(qs::HellforgeClass,qs::HellforgeOperation,{0,2});auto hammer=Holding(Weapon::HellforgeHammer);nextMode=2;
         Swing(hammer);assert(operations==1&&!smashes&&pulses[0]==1);
         Put(O(),0x124,uint32_t(0)); // loaded forge remains selectable without the ordinary target flag
+        Put(reinterpret_cast<uintptr_t>(objectPath.data()),0x10,104); // four cells away, short hammer misses the centre
+        hammer.sweep.stroke++;wall=true;Swing(hammer);assert(operations==1&&pulses[0]==1&&lineCalls==2);wall=false;
         hammer.sweep.stroke++;nextMode=3;Swing(hammer);assert(operations==2&&smashes==1&&smashedClass==qs::HellforgeClass&&pulses[0]==2);
         hammer.sweep.stroke++;Swing(hammer);assert(operations==2);            // done
         QuestObject(qs::HellforgeClass,qs::HellforgeOperation,{0,2});Put(O(),0xc,uint32_t(1));Swing(hammer);assert(!operations);   // mid-animation: no
