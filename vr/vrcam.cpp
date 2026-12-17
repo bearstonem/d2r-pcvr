@@ -9002,6 +9002,47 @@ void ApplyPools() {
     else if (!toldWaiting && GetTickCount64() - since > 120000) { toldWaiting = true; LogF("vrcam: %s (still waiting)", line); }
 }
 
+#ifdef D2RVR_NATIVE_OPENXR
+// The native Map wrapper throws away the HRESULT after converting it. Capture
+// it at the error translator, never intercept a successful Map. For device
+// removal the native result contains GetDeviceRemovedReason at byte 4.
+using NativeDxError = void* (*)(void*, void*, HRESULT);
+static NativeDxError originalDxError = nullptr;
+static uintptr_t mapErrorReturn = 0;
+static void* TraceDxError(void* renderer, void* output, HRESULT hr) {
+    const auto caller = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
+    void* result = originalDxError(renderer, output, hr);
+    if (caller == mapErrorReturn && FAILED(hr)) {
+        static std::atomic<unsigned> reports{0};
+        if (reports.fetch_add(1, std::memory_order_relaxed) < 4) {
+            HRESULT detail = hr;
+            if (result == output && output)
+                std::memcpy(&detail, static_cast<const uint8_t*>(output) + 4, sizeof detail);
+            LogF("Frame D3D12: native Map failed (HRESULT 0x%08lX, native reason 0x%08lX)",
+                 (unsigned long)hr, (unsigned long)detail);
+        }
+    }
+    return result;
+}
+static void InstallMapErrorTrace() {
+    if (originalDxError) return;
+    constexpr uint64_t errorRva=0x10ec050, mapRva=0x10ec1cc;
+    constexpr uint8_t errorSig[]={0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xda,0x41,0x81,0xf8,0x05,0x00,0x7a,0x88,
+        0x75,0x10,0x48,0x8b,0x49,0x68,0x48,0x8b,0x01,0xff,0x90,0x28,0x01,0x00,0x00,0x44,0x8b,0xc0};
+    constexpr uint8_t mapSig[]={0xff,0x50,0x40,0x85,0xc0,0x78,0x0a,0x48,0x8b,0x44,0x24,0x30,0x48,0x03,0xc7,0xeb,
+        0x40,0x44,0x8b,0xc0,0x48,0x8d,0x54,0x24,0x38,0x48,0x8b,0xcb,0xe8,0x63,0xfe,0xff,0xff};
+    const auto map=d2rsig::Addr(mapRva), error=d2rsig::Addr(errorRva);
+    uint8_t bytes[sizeof errorSig];
+    if (!map || !error || map-error!=mapRva-errorRva ||
+        !framevr::ReadMemory(bytes,reinterpret_cast<const void*>(map),sizeof mapSig) ||
+        std::memcmp(bytes,mapSig,sizeof mapSig) ||
+        !framevr::ReadMemory(bytes,reinterpret_cast<const void*>(error),sizeof errorSig) ||
+        std::memcmp(bytes,errorSig,sizeof errorSig)) return;
+    mapErrorReturn=map+sizeof mapSig;
+    d2rsig::Hook(errorRva,errorSig,6,reinterpret_cast<void*>(&TraceDxError),reinterpret_cast<void**>(&originalDxError));
+}
+#endif
+
 void GameCodeTick(bool iniChanged) {
     static int answered = -1;
     static uint32_t written = ~0u;
@@ -13964,6 +14005,9 @@ DWORD WINAPI UpdateThread(void*) {
             FollowMode();
             d2rsig::Resolve(g_ctx);   // what waits for its page to be decrypted
             GameCodeTick(iniChanged);
+#ifdef D2RVR_NATIVE_OPENXR
+            InstallMapErrorTrace();
+#endif
             ApplyPools();
             dlssdepth::Install(&Log, +[]() { return g_enabled.load() && g_inWorld.load(); });
             billboards::Install(&Log, +[]() { return g_enabled.load() && g_inWorld.load() && !ThirdPerson() && !Overhead() && !gamestate::MenuOpen(); });

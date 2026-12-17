@@ -1215,22 +1215,45 @@ PopcornSimFn originalPopcornSim = nullptr;
 PopcornUpdateFn originalPopcornUpdate = nullptr;
 std::atomic<uint32_t> popcornSimSkipped{0}, popcornUpdateSkipped{0};
 
+// Pass::Second alone does not establish that the matching system ran.
+// Only consume a completed first-eye call once, on its own thread and frame.
+std::atomic<uint64_t> particlePair{0};
+struct ParticleWork {
+    uint64_t pair = 0;
+    uintptr_t owner = 0, renderer = 0, registry = 0;
+    bool matches(const ParticleWork& other) const {
+        return owner && pair == other.pair && owner == other.owner &&
+               renderer == other.renderer && registry == other.registry;
+    }
+};
+thread_local ParticleWork simWork, updateWork;
+
 void PopcornSimHook(uintptr_t popcorn, float step, uint32_t inPlace) {
     const PopcornSimFn call = Original(originalPopcornSim);
-    if (popcornSimOn.load(std::memory_order_relaxed) && gamepatch::Pass(passNow.load(std::memory_order_relaxed)) == gamepatch::Pass::Second) {
+    const auto pass = gamepatch::Pass(passNow.load(std::memory_order_acquire));
+    const ParticleWork work{particlePair.load(), popcorn, uintptr_t(uint8_t(inPlace))};
+    const bool reuse = pass == gamepatch::Pass::Second && simWork.matches(work);
+    simWork = {};
+    if (reuse && popcornSimOn.load(std::memory_order_relaxed)) {
         popcornSimSkipped.fetch_add(1, std::memory_order_relaxed);
         return;
     }
     call(popcorn, step, inPlace);
+    if (pass == gamepatch::Pass::First) simWork = work;
 }
 
 void PopcornUpdateHook(uintptr_t popcorn, uintptr_t renderer, uintptr_t registry, float rawFrameTime, float frameTime) {
     const PopcornUpdateFn call = Original(originalPopcornUpdate);
-    if (popcornUpdateOn.load(std::memory_order_relaxed) && gamepatch::Pass(passNow.load(std::memory_order_relaxed)) == gamepatch::Pass::Second) {
+    const auto pass = gamepatch::Pass(passNow.load(std::memory_order_acquire));
+    const ParticleWork work{particlePair.load(), popcorn, renderer, registry};
+    const bool reuse = pass == gamepatch::Pass::Second && updateWork.matches(work);
+    updateWork = {};
+    if (reuse && popcornUpdateOn.load(std::memory_order_relaxed)) {
         popcornUpdateSkipped.fetch_add(1, std::memory_order_relaxed);
         return;
     }
     call(popcorn, renderer, registry, rawFrameTime, frameTime);
+    if (pass == gamepatch::Pass::First) updateWork = work;
 }
 
 // One of the two: its function and its one call proven, then a hook over the function's first instructions.
@@ -1333,7 +1356,8 @@ void Configure(const Wanted& wanted) {
 }
 
 void EyePass(Pass pass) {
-    passNow.store(uint8_t(pass), std::memory_order_relaxed);
+    if (pass != Pass::Second) particlePair.fetch_add(1, std::memory_order_relaxed);
+    passNow.store(uint8_t(pass), std::memory_order_release);
     shadowsKept.store(false, std::memory_order_release);   // each pass decides anew, in its shadow update
     // What a first pass left is for the second of the same pair only. A draw that stands alone in between (it
     // runs the game's own update and cull) clears it in the hooks themselves.

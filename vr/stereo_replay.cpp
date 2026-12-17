@@ -409,17 +409,38 @@ std::atomic<uint32_t> g_areaChanges{0};
 
 Pt SignalOn(ID3D12CommandQueue* q) {
     for (QFence& x : g_qf)
-        if (x.q == q) { t_ours = true; q->Signal(x.f, ++x.v); t_ours = false; return {x.f, x.v}; }
+        if (x.q == q) {
+            t_ours = true;
+            const auto hr = q->Signal(x.f, ++x.v);
+            t_ours = false;
+            return SUCCEEDED(hr) ? Pt{x.f, x.v} : Pt{nullptr, UINT64_MAX};
+        }
     QFence x{q, nullptr, 0};
-    if (!g_dev || FAILED(g_dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&x.f)))) return {};
+    if (!g_dev || FAILED(g_dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&x.f)))) return {nullptr, UINT64_MAX};
     g_qf.push_back(x);
     return SignalOn(q);
 }
-void GpuWait(ID3D12CommandQueue* q, const Pt& p) { if (p.f) { t_ours = true; q->Wait(p.f, p.v); t_ours = false; } }
-void WaitFor(const Pt& p, DWORD ms) {
-    if (!p.f || p.f->GetCompletedValue() >= p.v) return;
-    p.f->SetEventOnCompletion(p.v, g_event);
-    WaitForSingleObject(g_event, ms);
+bool GpuWait(ID3D12CommandQueue* q, const Pt& p) {
+    if (!p.f) return false;
+    t_ours = true;
+    const auto hr = q->Wait(p.f, p.v);
+    t_ours = false;
+    return SUCCEEDED(hr);
+}
+bool WaitFor(const Pt& p, DWORD ms) {
+    if (!p.f) return !p.v;
+    const auto done = p.f->GetCompletedValue();
+    if (done >= p.v) return done != UINT64_MAX;
+    if (!g_event || FAILED(p.f->SetEventOnCompletion(p.v, g_event))) return false;
+    // The shared event can also wake for a previous wait that timed out.
+    const auto start = GetTickCount64();
+    for (;;) {
+        const auto elapsed = GetTickCount64() - start;
+        if (elapsed < ms && WaitForSingleObject(g_event, ms - DWORD(elapsed)) == WAIT_FAILED) return false;
+        const auto now = p.f->GetCompletedValue();
+        if (now >= p.v) return now != UINT64_MAX;
+        if (GetTickCount64() - start >= ms) return false;
+    }
 }
 bool Setup(ID3D12CommandQueue* q) {
     if (g_list) return true;
@@ -441,27 +462,32 @@ bool Setup(ID3D12CommandQueue* q) {
 ID3D12GraphicsCommandList* Open() {
     const int a = g_allocAt;
     g_allocAt = (g_allocAt + 1) % kAllocs;
-    WaitFor(g_allocDone[a], 2000);
-    g_alloc[a]->Reset();
-    g_list->Reset(g_alloc[a], nullptr);
+    if (!WaitFor(g_allocDone[a], 2000) || FAILED(g_alloc[a]->Reset()) ||
+        FAILED(g_list->Reset(g_alloc[a], nullptr))) return nullptr;
     g_openAlloc = a;
     return g_list;
 }
-void Submit(ID3D12CommandQueue* q) {
-    g_list->Close();
+bool Submit(ID3D12CommandQueue* q) {
+    if (FAILED(g_list->Close())) return false;
     ID3D12CommandList* l = g_list;
     t_ours = true; q->ExecuteCommandLists(1, &l); t_ours = false;
-    g_allocDone[g_openAlloc] = SignalOn(q);
+    auto& point = g_allocDone[g_openAlloc];
+    point = SignalOn(q);
+    if (!point.f) point.v = UINT64_MAX; // submitted without a usable fence: never reset this allocator
+    return point.f != nullptr;
 }
 // One eye's camera values into the slots, on the direct queue.
-void CopySlots(int eye) {
+bool CopySlots(int eye) {
     if (eye == 0) g_leftCopied = 0;
-    if (!g_direct || !g_slotsBuf) return;
+    if (!g_direct || !g_slotsBuf) return false;
     const int n = g_nSlots.load();
-    if (!n) return;
-    RecordSlots(Open(), eye, 0, n);
+    if (!n) return true;
+    auto* list = Open();
+    if (!list) return false;
+    RecordSlots(list, eye, 0, n);
+    if (!Submit(g_direct)) return false;
     if (eye == 0) g_leftCopied = n;
-    Submit(g_direct);
+    return true;
 }
 // Slots made since the left values went in (bound by lists recorded after the
 // pass's first submission): theirs now, before the next submission; a compute
@@ -470,10 +496,12 @@ void CopyLateSlots(ID3D12CommandQueue* nq) {
     if (!g_redirect.load() || !g_direct || !g_slotsBuf || g_nSlots.load() <= g_leftCopied) return;
     const int n = g_nSlots.load();
     g_lateSlots.fetch_add((uint32_t)(n - g_leftCopied), std::memory_order_relaxed);
-    RecordSlots(Open(), 0, g_leftCopied, n);
+    auto* list = Open();
+    if (!list) { g_redirect.store(false); return; }
+    RecordSlots(list, 0, g_leftCopied, n);
+    if (!Submit(g_direct)) { g_redirect.store(false); return; }
     g_leftCopied = n;
-    Submit(g_direct);
-    if (nq != g_direct) GpuWait(nq, g_allocDone[g_openAlloc]);
+    if (nq != g_direct && !GpuWait(nq, g_allocDone[g_openAlloc])) g_redirect.store(false);
 }
 
 // ReShade's execute_command_list: each list the game submits while the left pass runs.
@@ -490,7 +518,7 @@ void OnExecute(command_queue* q, command_list* cl) {
         std::lock_guard lock(g_gpuMx);
         if (g_restorePending.exchange(false)) {   // the left pass's first list: the left camera into the slots first
             if (!g_direct && nq->GetDesc().Type == D3D12_COMMAND_LIST_TYPE_DIRECT) g_direct = nq;
-            if (g_redirect.load() && g_direct && Setup(g_direct)) CopySlots(0);
+            if (g_redirect.load() && g_direct && (!Setup(g_direct) || !CopySlots(0))) g_redirect.store(false);
         } else CopyLateSlots(nq);
     }
     AcquireSRWLockExclusive(&g_lock);
@@ -567,7 +595,7 @@ bool HoldLeft() {
     if (!bb) return false;
     // ReShade rewrites an effect's constants in place at each render: the last
     // pair's right eye must be done on the GPU before the left eye's go in.
-    WaitFor(g_lastReplay, 100);
+    if (!WaitFor(g_lastReplay, 2000)) { bb->Release(); return false; }
     const bool ok = EffectsAtHold(bb, index, false);
     bb->Release();
     if (ok) { t_ours = true; framevr::CaptureEffects(g_rt); t_ours = false; }   // the left eye to the headset, as at a present
@@ -590,7 +618,7 @@ void* HookGamePresent(void* dev, void* result, void* wrap) {
             g_presentFlags = *((const uint8_t*)dev + 0x80) && *(const uint32_t*)(w + 0x50) == 0 && !w[0x38] && w[0x39] ? 0x200u : 0u;
         } __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
-    if (g_capturing.load() && !g_leftHeld && HoldLeft()) {
+    if (g_capturing.load() && g_redirect.load() && !g_leftHeld && HoldLeft()) {
         g_leftHeld = true;
         g_wrap = (uint8_t*)wrap;
         *(uint16_t*)result = 0;                    // the game's own success: code 0, HRESULT 0
@@ -715,7 +743,10 @@ void BeginLeft() {
     // The game resets the left pass's command allocators once its own frame
     // fence passes, which comes before our replay of them: the replay one or
     // two pairs back done first.
-    WaitFor(g_ahead.load() >= 2 ? g_prevReplay : g_lastReplay, 100);
+    if (!WaitFor(g_ahead.load() >= 2 ? g_prevReplay : g_lastReplay, 2000)) {
+        g_redirect.store(false);
+        return;
+    }
     g_prevReplay = g_lastReplay;
     AcquireSRWLockExclusive(&g_lock);
     g_subs.clear();
@@ -750,7 +781,7 @@ bool RightFromLeft() {
         return false;
     }
     std::unique_lock gpu(g_gpuMx);
-    CopySlots(1);   // the right eye's camera into the slots, before the replay
+    if (!CopySlots(1)) { ++g_statFails; return false; }
     if (marks >= replaygroups::kGame)   // the game's calls seen from the next pair on (each queue once)
         for (const Sub& s : subs) {
             static std::vector<ID3D12CommandQueue*> hooked;
@@ -762,14 +793,14 @@ bool RightFromLeft() {
     const double t0 = UsNow();
     // The lists again, a batch per run of one queue, our fence at each queue
     // switch; the first batch on compute must see the right eye's slots too.
-    if (!subs.empty() && subs[0].q != g_direct) GpuWait(subs[0].q, SignalOn(g_direct));
+    if (!subs.empty() && subs[0].q != g_direct && !GpuWait(subs[0].q, SignalOn(g_direct))) return false;
     ID3D12CommandQueue* prev = nullptr;
     unsigned calls = 0;
     for (size_t i = 0; i < subs.size();) {
         ID3D12CommandQueue* q = subs[i].q;
         const size_t runStart = i;
         while (i < subs.size() && subs[i].q == q) ++i;
-        if (prev && prev != q) GpuWait(q, SignalOn(prev));
+        if (prev && prev != q && !GpuWait(q, SignalOn(prev))) return false;
         for (const replaygroups::Batch& b : replaygroups::PlanRun(subs, runStart, i, marks)) {
             ID3D12CommandList* ls[128];
             for (size_t off = 0; off < b.count; off += 128) {
@@ -782,7 +813,7 @@ bool RightFromLeft() {
         }
         prev = q;
     }
-    if (prev && prev != g_direct) GpuWait(g_direct, SignalOn(prev));
+    if (prev && prev != g_direct && !GpuWait(g_direct, SignalOn(prev))) return false;
     gpu.unlock();   // (the present below runs ReShade's and the transport's callbacks)
     g_statSubmitUs += UsNow() - t0;
     g_statLists += (uint32_t)subs.size();

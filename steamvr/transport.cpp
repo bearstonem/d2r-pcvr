@@ -2241,6 +2241,16 @@ bool SetupActions() {
 }
 bool WaitGpu();
 bool WaitGpuValue(uint64_t value);
+// D3D12 signals every fence to UINT64_MAX on removal. This is not a
+// completion point at which allocators or mapped uploads can be reused.
+bool CopyComplete(uint64_t value) {
+    if(!fence)return !value;
+    const auto done=fence->GetCompletedValue();
+    if(done!=UINT64_MAX)return done>=value;
+    if(!failed&&device)Hr(device->GetDeviceRemovedReason(),"device removed at copy fence");
+    failed=true;
+    return false;
+}
 // The hand map's surface given up for the native menus' panel or the shared
 // panels (swapchainsShort); false while this frame still holds one of its images.
 // It is made again once they close.
@@ -5950,7 +5960,7 @@ void Input() {
     };
     SampleGaze();
     for(auto upload=atlasUploads.begin();upload!=atlasUploads.end();) {
-        if(upload->queued||fence->GetCompletedValue()<upload->fence){++upload;continue;}
+        if(upload->queued||!CopyComplete(upload->fence)){++upload;continue;}
         if(atlasStagingFree.size()<AtlasStagingKept)atlasStagingFree.push_back(std::move(upload->staging));
         upload=atlasUploads.erase(upload);
     }
@@ -8797,12 +8807,17 @@ bool WaitGpu() {
     return WaitGpuValue(fenceValue);
 }
 bool WaitGpuValue(uint64_t value) {
-    if(!value||!fence||fence->GetCompletedValue()>=value)return true;
+    if(CopyComplete(value))return true;
+    if(!fence||fence->GetCompletedValue()==UINT64_MAX)return false;
     if(!Hr(fence->SetEventOnCompletion(value,fenceEvent),"fence completion"))return false;
     // Bounded: a device loss must not hang the game's render thread forever.
     const double start=Milliseconds();const auto result=WaitForSingleObject(fenceEvent,5000);
     timing.waitGpuMs+=Milliseconds()-start;
-    if(result!=WAIT_OBJECT_0) {Say("Frame D3D12: GPU copy fence timed out");return false;}
+    // A previous timed-out registration can signal this event late.
+    if(result!=WAIT_OBJECT_0||!CopyComplete(value)) {
+        Say("Frame D3D12: copy fence did not reach the requested value");
+        return false;
+    }
     return true;
 }
 bool KeepTurn(ID3D12GraphicsCommandList* list,ID3D12Resource* shown,int eye,D3D12_RESOURCE_STATES state=D3D12_RESOURCE_STATE_RENDER_TARGET) {
@@ -9831,7 +9846,7 @@ bool ShotSized(uint32_t w,uint32_t h,const int32_t crop[4]) {
 // recording this frame's.
 void CollectStashReads() {
     for(auto& r:stashReads) {
-        if(!r.pending||fence->GetCompletedValue()<r.fence)continue;
+        if(!r.pending||!CopyComplete(r.fence))continue;
         r.pending=false;
         const auto read=[](StashStrip& s,std::vector<uint8_t>& out)->bool{
             // The whole buffer: its last row is only as long as the strip, so a range of full row
