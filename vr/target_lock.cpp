@@ -22,6 +22,9 @@ const PluginContext* context=nullptr;
 const ThreadService* threads=nullptr;
 std::mutex mutex;
 Snapshot latest;
+std::array<PetRay,2> petRays{};
+std::array<PetPick,2> petPicks{};
+uint64_t petSession=0,petAt=0;
 std::atomic<bool> networkWanted{false};
 bool SamplePlayer(uint32_t player,targetlock::Snapshot& out){return melee::PlayerTargets(player,out);}
 std::atomic<bool> scheduled{false};
@@ -54,8 +57,16 @@ void __cdecl Refresh(const PluginContext*,void*) noexcept {
             framevr::logging::Write(line);
         }
     }
-    {std::lock_guard lock(mutex);latest=s;}
-    near_=n>0;
+    std::array<PetRay,2> rays;
+    uint64_t owner;
+    {std::lock_guard lock(mutex);rays=petRays;owner=petSession;}
+    std::array<PetPick,2> picks{};
+    const bool aiming=owner&&n>=0&&owner==gamestate::LocalPlayer()&&(rays[0].scale||rays[1].scale);
+    if(aiming)melee::PickPets(rays,picks);
+    {std::lock_guard lock(mutex);latest=s;
+        if(owner==petSession){petPicks=picks;petAt=s.at;}
+    }
+    near_=n>0||aiming;
     QueryPerformanceCounter(&ended);QueryPerformanceFrequency(&frequency);
     const double ms=frequency.QuadPart?double(ended.QuadPart-began.QuadPart)*1000./double(frequency.QuadPart):0;
     ++cost.scans;cost.sum+=ms;if(ms>cost.most)cost.most=ms;
@@ -88,6 +99,19 @@ void Init(const PluginContext* ctx) {
     targetreports::Init(ctx, &SamplePlayer);
     combat::SetHitObserver(&targetreports::NoteMeleeHit);
     if(ctx&&ctx->QueryService(&threads)!=ServiceQueryResult::Success)threads=nullptr;
+}
+void AimPets(uint64_t session,const std::array<PetRay,2>& rays) {
+    std::lock_guard lock(mutex);
+    if(petSession!=session){petPicks={};petAt=0;}
+    for(int h=0;h<2;++h)if(!rays[h].scale)petPicks[h]={};
+    petSession=session;petRays=rays;
+}
+PetPick PointedPet(uint64_t session,uint64_t now,int hand) {
+    std::lock_guard lock(mutex);
+    if(!session||session!=petSession||!petAt||now<petAt||now-petAt>200)return {};
+    if(hand>=0&&hand<2&&petRays[hand].scale&&petPicks[hand].bar.id)return petPicks[hand];
+    if(!petRays[0].scale)return petRays[1].scale?petPicks[1]:PetPick{};
+    return petRays[1].scale&&petPicks[1].score<petPicks[0].score?petPicks[1]:petPicks[0];
 }
 void Pump(bool wanted) {
     networkWanted=wanted;

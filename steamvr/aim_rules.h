@@ -16,20 +16,16 @@ enum class Use {
     Spot,     // Teleport, Leap, golems, Raise Skeleton: the free-aim spot, never the target
     CorpseAtTarget,   // Corpse Explosion, Poison Explosion: at the target, else the free-aim spot
 };
-inline bool SummonSpot(int skill) {
-    switch(skill) {
-        case 75: case 85: case 90: case 94: // golems
-        case 70: case 80: case 95:          // skeletons, mages, Revive
-        case 373: case 376: case 377:       // Goatman, Tainted, Defiler
-            return true;
-        default:return false;
-    }
-}
-// Other Warlock skills retain native targeting, including Bind Demon.
-inline bool Stable(int skill){return skill>=373&&skill<=402&&skill!=spellcast::MiasmaBolt&&!SummonSpot(skill);}
+// The Warlock's skills (373-402, class 7, new in D2R) keep upstream's aim, with no
+// target, rule or placement, until he is tested (Jeff, 2026-10-20: too buggy).
+// Miasma Bolt is the exception (a player, 2026-11: it left from beside his body,
+// not the hand): its Skills row is Fire Bolt's - the one Warlock row with a
+// straight missile of its own (srvmissile) - and it is a hand spell now
+// (spellcast::MiasmaBolt), so it takes Fire Bolt's rule as well: the aimed
+// monster, Skills go to the aimed monster's lock, a staff aimed along the arm.
+inline bool Stable(int skill){return skill>=373&&skill<=402&&skill!=spellcast::MiasmaBolt;}
 // directed: the game's own "aimed" flag for the skill (spellaim::Directed).
 inline Use Of(int skill,bool directed) {
-    if(SummonSpot(skill))return Use::Spot;
     if(Stable(skill))return Use::Native;
     switch(skill) {
         // ground skills
@@ -49,6 +45,8 @@ inline Use Of(int skill,bool directed) {
         // the pointed spot only
         case 54: case 132:                        // Teleport, Leap
         case 28:                                  // Decoy
+        case 75: case 85: case 90: case 94:       // golems
+        case 70: case 80: case 95:                // Raise Skeleton, Raise Skeletal Mage, Revive
         case 131: case 142: case 150:             // Find Potion, Find Item, Grim Ward
             return Use::Spot;
         case 74: case 83:                         // Corpse Explosion, Poison Explosion

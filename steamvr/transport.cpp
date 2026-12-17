@@ -590,6 +590,7 @@ std::atomic<bool> fireOn{false};std::atomic<float> fireAmbient{.5f},fireBurstGai
 bool allyAtlasPending=false,allyPaintValid=false;
 uint64_t allyPaintRequest=0,allyPaintAt=0;
 allyhealth::List allyPainted{},allyRequested{},allyCurrent{};
+unsigned wristAllyCount=0; // the pointed summon is an overhead-only row
 struct AllyPainted {allyhealth::List source;std::vector<uint8_t> pixels;};
 LatestWorker<allyhealth::List,AllyPainted> allyPainter([](const allyhealth::List& list){
     AllyPainted result;result.source=list;if(!allyhealth::Paint(list,result.pixels))result.pixels.clear();return result;
@@ -8127,6 +8128,16 @@ void Input() {
         const auto now=GetTickCount64();
         const int mode=int(vrsettings::Read().values[settings::AllyHealthBars]);
         allyCurrent=mode?allyhealthstate::Current(interactionInput.session,now):allyhealth::List{};
+        if(!allyCurrent.Current(interactionInput.session,now))allyCurrent={};
+        wristAllyCount=allyCurrent.count;
+        if(allyCurrent.count<allyhealth::Capacity) {
+            const auto pet=targetlock::PointedPet(interactionInput.session,now,handOutput.slot>=0?handOutput.hand:-1);
+            if(pet.bar.id) {
+                allyCurrent.session=interactionInput.session;
+                allyCurrent.at=now;
+                allyCurrent.entries[allyCurrent.count++]=pet.bar;
+            }
+        }
         if(allyCurrent.Current(interactionInput.session,now)&&allyCurrent.count) {
             AllyPainted painted;
             if(allyPaintRequest&&!allyAtlasPending&&atlasUploads.size()<2&&allyPainter.Take(allyPaintRequest,painted)) {
@@ -11098,8 +11109,8 @@ void EndPair() {
                 sharedChain&&count+navigationLayers+uint32_t(locationReady)+1<=contentLimit&&
                 interaction::CompanionImageCurrent(companionPaintContext,interactionInput.snapshot);
             const int companionRows=companionsReady?wriststatus::Rows(interactionInput.snapshot.companions,interactionInput.snapshot.effects):0;
-            const bool showAllyWrist=alliesReady&&(allyMode&1)&&allyCurrent.count;
-            const float allySpace=showAllyWrist?allyhealth::WristHeight(allyCurrent.count)+.006f:0;
+            const bool showAllyWrist=alliesReady&&(allyMode&1)&&wristAllyCount;
+            const float allySpace=showAllyWrist?allyhealth::WristHeight(wristAllyCount)+.006f:0;
             const float companionSpace=interaction::CompanionSpace(companionRows);
             const float footer=companionSpace+allySpace;
             if(mapEye.copied){
@@ -11126,12 +11137,12 @@ void EndPair() {
                 motionQuad(companionRow,interactionPose(row),interaction::WristMapSize,interaction::CompanionHeight(companionRows),
                     At(panelatlas::Companions,{{0,0},{companions::Width,wriststatus::UsedHeight(interactionInput.snapshot.companions,interactionInput.snapshot.effects)}}),sharedChain);
             }
-            if(alliesReady&&(allyMode&1)&&allyCurrent.count) {
+            if(alliesReady&&(allyMode&1)&&wristAllyCount) {
                 auto at=interaction::NavigationMapPanel(interactionInput.Wrist(),interactionInput.head,palm,withVitals,footer);
                 constexpr float width=allyhealth::WristWidth;
-                const float height=allyhealth::WristHeight(allyCurrent.count);
-                at.p=at.p+math::Rotate(at.q,allyhealth::WristOffset(interaction::WristMapSize,companionSpace,allyCurrent.count));
-                motionQuad(allyWrist,interactionPose(at),width,height,At(panelatlas::Allies,{{0,0},{allyhealth::Width,int(allyCurrent.count)*allyhealth::RowHeight}}),sharedChain);
+                const float height=allyhealth::WristHeight(wristAllyCount);
+                at.p=at.p+math::Rotate(at.q,allyhealth::WristOffset(interaction::WristMapSize,companionSpace,wristAllyCount));
+                motionQuad(allyWrist,interactionPose(at),width,height,At(panelatlas::Allies,{{0,0},{allyhealth::Width,int(wristAllyCount)*allyhealth::RowHeight}}),sharedChain);
             }
 
         }
@@ -11492,9 +11503,9 @@ void EndPair() {
     // the world and below every HUD quad, and only into a spare layer slot.
     // Optional ally markers consume only spare layers, after primary controls.
     const auto allyNow=GetTickCount64();
-    if(alliesReady&&(allyMode&2)&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!bodyCalibration.Active()&&
+    if(alliesReady&&((allyMode&2)||allyCurrent.count>wristAllyCount)&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!bodyCalibration.Active()&&
        stageWorld.valid&&allyNow>=stageWorld.at&&allyNow-stageWorld.at<=250) {
-        for(unsigned i=0;i<allyCurrent.count&&count<contentLimit;++i){
+        for(unsigned i=(allyMode&2)?0:wristAllyCount;i<allyCurrent.count&&count<contentLimit;++i){
             math::Vec at;
             if(!allyhealth::Overhead(allyCurrent.entries[i],stageWorld.origin,stageWorld.hero,stageWorld.base,
                 stageWorld.upm,stageWorld.eyeHeight,V(head.position),at))continue;

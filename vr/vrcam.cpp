@@ -5076,7 +5076,7 @@ framevr::aimrules::Switches Options() {
     return {SpellsLocked(), BowSkillsLocked(), GroundAimMode()};
 }
 // Do the rules aim this cast at all? Off, it aims as before them (UpstreamSpellAim).
-bool RulesOn(const Cast& c) { return framevr::aimrules::SummonSpot(c.skill)||framevr::aimrules::RulesAim(c.use, c.bow, Options()); }
+bool RulesOn(const Cast& c) { return framevr::aimrules::RulesAim(c.use, c.bow, Options()); }
 // Does the aimed monster count for this kind of cast (bow skills have their own
 // switch: archers aim on purpose; ground skills theirs)?
 bool SwitchOn(const Cast& c) { return framevr::aimrules::MonsterSwitch(c.use, c.bow, Options()); }
@@ -5093,11 +5093,16 @@ bool RulesAimCast() {
     const int mode=int(vrsettings::Read().values[framevr::settings::TeleportSkillAiming]);
     if((mode==1||mode==2)&&framevr::gripaim::Active(framevr::gripaim::held.load(),framevr::gripaim::updated.load(),GetTickCount64())&&
        framevr::NativeSkillCasting()&&framevr::gripaim::OwnsAim(aimtargets::Now().skill,framevr::WhirlOnActive()))return true;
-    return framevr::NativeSkillCasting() && aimtargets::RulesOn(aimtargets::Now());
+    // Every option Off: no transport reads (the attack hooks ask on every walk step too).
+    return framevr::aimrules::Any(aimtargets::Options()) && framevr::NativeSkillCasting() && aimtargets::RulesOn(aimtargets::Now());
 }
 #endif
 // Kept only while something uses a target: the outline or a spell lock.
 namespace mobaim {
+bool PetAim() {
+    const int cls=skel::HeroClass();
+    return (cls==2||cls==7)&&g_enabled.load()&&g_inWorld.load()&&!gamestate::MenuOpen();
+}
 bool Wanted() {
     const bool tacticalActive = companionai::IsTacticalCommandsEnabled();
     return g_enabled.load() && g_inWorld.load() &&
@@ -5107,9 +5112,10 @@ bool Wanted() {
 }
 void Tick() {
     const bool wanted = Wanted();
+    const bool pets=PetAim();
     // an aimed throw's sigil takes the monster under it (toss.h): the list is kept fresh while the trap is in hand
     if (framevr::TossAiming()) targetlock::Pump(true);
-    else targetlock::Pump(wanted || framevr::TCrossWantsTargets());   // the outline and locks stay on Wanted()
+    else targetlock::Pump(wanted || pets || framevr::TCrossWantsTargets());
     static bool toldLegacy = false;   // once a session: the old single outline color still serves a hand
     if (!toldLegacy && vrsettings::LegacyHighlightUsed()) {
         toldLegacy = true;
@@ -5139,10 +5145,20 @@ void Tick() {
     // (not for the tactical commands alone); none out of the world or with a menu open.
     eyegaze::Tick(TargetHighlightOn() || framevr::aimrules::Any(aimtargets::Options()),
                   !g_enabled.load() || !g_inWorld.load() || gamestate::MenuOpen());
-    if (resting) { aimtargets::Reset(); return; }
+    if (resting&&!pets) { targetlock::AimPets(0,{});aimtargets::Reset(); return; }
     const auto s = targetlock::Get();
     const bool fresh = wanted && !gamestate::MenuOpen() && s.at && GetTickCount64() - s.at <= 500;
     aimtargets::Tick(fresh ? &s : nullptr);
+    std::array<targetlock::PetRay,2> rays{};
+    if(pets&&g_eyeOk.load()) {
+        AcquireSRWLockShared(&g_skyLock);const float floor=g_skyView[0].hero[1];ReleaseSRWLockShared(&g_skyLock);
+        for(int h=0;h<2;++h) {
+            float o[3],d[3];
+            if(aimtargets::Pointing(h)&&HandRay(o,d,false,h))
+                rays[h]={{o[0],o[1],o[2]},{d[0],d[1],d[2]},floor,std::max(1.f,ScaleHeight())/UserEyeHeightM()};
+        }
+    }
+    targetlock::AimPets(pets?gamestate::LocalPlayer():0,rays);
     // A Fist of the Heavens call (motions_paladin.h): the monster nearest the
     // weapon arm's line, in the same cone and reach as the hands' picks, is
     // handed to the game's target query for the skill (RulesUnit). None: no
@@ -5260,6 +5276,12 @@ bool PointSpellAim(float playerX,float playerY,float& targetX,float& targetY) {
 // own target query, which HookSpellControllerTarget and HookSpellHoverTarget
 // answer with this monster for this skill.
 uintptr_t RulesUnit(int skill) {
+    if((skill==3||skill==381)&&mobaim::PetAim()) { // Unsummon / Consume
+        const auto pick=targetlock::PointedPet(gamestate::LocalPlayer(),GetTickCount64(),framevr::CastButtonHand());
+        // Never substitute a nearby monster for a despawned pet.
+        if(pick.bar.id&&(skill==3||pick.demon))return worldobj::ClientMonster(pick.bar.id);
+        return 0;
+    }
     if(skill!=g_unitSkill.load()||!framevr::aimrules::HandOffLive(skill,g_unitAt.load(),GetTickCount64()))return 0;
     const uintptr_t unit=worldobj::ClientMonster(g_unitId.load(),g_unitX.load(),g_unitY.load());
     static ULONGLONG told=0;
@@ -5426,6 +5448,7 @@ bool TeleportGripAim(int skill,float px,float py,framevr::spellaim::Cast& cast){
 bool NativeSpellAim(float playerX,float playerY,framevr::spellaim::Cast& cast) {
     g_note={};whirlonvr::g_aimed={};
     const auto c=aimtargets::Now();
+    if(c.skill==3||c.skill==381)return false; // keep the unit selected by RulesUnit
     if(c.skill==132||c.skill==143) {   // Leap, Leap Attack: the view glides through the take-off; the room's follow holds
         leapglide::g_cast.store(GetTickCount64());
         framevr::HeroCarried(kCarriedTakeOffMs);
@@ -5474,21 +5497,6 @@ bool UpstreamSpellAim(float playerX,float playerY,framevr::spellaim::Cast& cast)
 }
 bool NativeSpellAimDecide(float playerX,float playerY,framevr::spellaim::Cast& cast) {
     const auto c=aimtargets::Now();
-    if(framevr::aimrules::SummonSpot(c.skill)) {
-        // Resolve directly from the casting hand, even for a vertical ray.
-        // A level hand places the summon six cells ahead instead of at max range.
-        float o[3],d[3];
-        if(!g_spellAimReady.load()||!g_enabled.load()||gamestate::MenuOpen()||!g_eyeOk.load()||
-           !HandRay(o,d,false,c.button))return false;
-        AcquireSRWLockShared(&g_skyLock);const auto view=g_skyView[0];ReleaseSRWLockShared(&g_skyLock);
-        if(!view.axes_ok||!view.proj_ok||!framevr::spellaim::GroundPoint(playerX,playerY,
-            {o[0]-view.hero[0],o[1]-view.hero[1],o[2]-view.hero[2]},
-            {d[0],d[1],d[2]},cast.x,cast.y))return false;
-        cast.directed=cast.contactPoint=true;
-        g_note.by=aimtargets::SourceName(c.button);
-        g_note.distance=std::hypot(cast.x-playerX,cast.y-playerY);
-        return true;
-    }
     if(framevr::aimrules::Stable(c.skill)) {   // the Warlock: upstream's hand aim, nothing of the rules
         float o[3],d[3];g_note.by="stable";
         cast.directed=g_spellAimReady.load()&&g_enabled.load()&&!gamestate::MenuOpen()&&framevr::DirectedSpellActive()&&
@@ -5622,7 +5630,8 @@ uintptr_t HookSpellHoverTarget(int player) {
     }
     if(g_spellCast.directed&&uintptr_t(_ReturnAddress())==d2rsig::Addr(spellaimabi::HoverCallRva+5))return 0;
     // Only just after a hand-off: no transport lock on every hover query (#159 review).
-    if(g_unitSkill.load()>=0&&GetTickCount64()-g_unitAt.load()<=500)
+    if((mobaim::PetAim()&&targetlock::PointedPet(gamestate::LocalPlayer(),GetTickCount64()).bar.id)||
+       (g_unitSkill.load()>=0&&GetTickCount64()-g_unitAt.load()<=500))
         if(const uintptr_t unit=RulesUnit(framevr::NativeCastSkill()))return unit;
     return OrigSpellHoverTarget(player);
 }
