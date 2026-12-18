@@ -375,6 +375,7 @@ std::mutex g_statsRectMutex;
 framevr::statsscroll::Rect g_statsRect;
 uint64_t g_statsRectAt=0;
 std::atomic<bool> g_advancedStatsOpen{false};
+std::atomic<bool> g_titleScreenOpen{false};
 void ReadAdvancedStats();
 std::atomic<bool> g_menuBadgeArtReady{false};
 framevr::menualerts::State g_tabAlerts; // UI-thread only, separate from transient notice cards
@@ -1165,6 +1166,12 @@ SharedEvents::UiMessageAction __cdecl OnUiMessage(const PluginContext* ctx, cons
         return SharedEvents::UiMessageAction::Continue;
     }
     if (strcmp(target, "PanelManager") == 0) {
+        const bool title=!strcmp(text,"TitleScreenPanel");
+        if(!strcmp(command,"OpenExclusivePanel")||(title&&!strcmp(command,"OpenPanel")))
+            g_titleScreenOpen.store(title);
+        else if(!strcmp(command,"CloseAll")||!strcmp(command,"UnloadAll")||
+                (title&&(!strcmp(command,"ClosePanel")||!strcmp(command,"UnloadPanel"))))
+            g_titleScreenOpen.store(false);
         if(!strcmp(text,"AdvancedStatsPanel")) {
             if(!strcmp(command,"TogglePanel"))g_advancedStatsOpen.store(!g_advancedStatsOpen.load());
             else if(!strcmp(command,"OpenPanel")||!strcmp(command,"OpenExclusivePanel"))g_advancedStatsOpen.store(true);
@@ -1455,6 +1462,7 @@ int AttackWsm(int hand) { return hand==1?g_offAttackWsm.load():g_attackWsm.load(
 bool MenuOpen() { return g_menu.load() != 0; }
 // A cinematic plays and goes on the cinema screen ([cinema] enabled): steamvr/cinema_screen.h.
 bool CinemaPlaying() { return g_cinemaOn.load() && g_cinema.load(); }
+bool TitleScreenOpen() { return g_titleScreenOpen.load(); }
 void SetCinemaEnabled(bool on) {
     if (g_cinemaOn.exchange(on) != on) Log(on ? "Frame cinema: [cinema] enabled=1 - cinematics on a screen in the world"
                                               : "Frame cinema: [cinema] enabled=0 - cinematics left as they were");

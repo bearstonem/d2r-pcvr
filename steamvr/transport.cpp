@@ -1797,7 +1797,7 @@ void PulseUiKey(WORD virtualKey) {
     INPUT key{};key.type=INPUT_KEYBOARD;key.ki.wScan=scan;key.ki.dwFlags=KEYEVENTF_SCANCODE;key.ki.dwExtraInfo=panels::InjectedKeyTag;
     if(SendInput(1,&key,sizeof key)!=1){Say("Frame OpenXR: UI key injection failed");return;}
     heldKeyScan=scan;keyReleaseAt=GetTickCount64()+125;
-    Say(virtualKey==VK_ESCAPE?"Frame OpenXR: menu Escape scan code down":"Frame OpenXR: inventory I scan code down");
+    Say(virtualKey==VK_RETURN?"Frame OpenXR: title confirm Enter":virtualKey==VK_ESCAPE?"Frame OpenXR: menu Escape scan code down":"Frame OpenXR: inventory I scan code down");
 }
 void PanelModifier(WORD key,bool wanted,bool& held) {
     if(wanted==held)return;
@@ -6030,6 +6030,27 @@ void Input() {
     bool focused=gameWindow&&GetForegroundWindow()==gameWindow;
     if(!settingsOwned&&(menuPressed||inventoryPressed)&&!focused)focused=FocusGameForUi();
     if(heldKeyScan&&(!focused||GetTickCount64()>=keyReleaseAt))ReleaseUiKey();
+    // The title can remain open across the flat-to-stereo transition.
+    // Confirm independently of panel placement, pointer hits and navigation mode.
+    static bool titleAWas=false,titleAConsumed=false;
+    static ULONGLONG titleConfirmUntil=0;
+    const bool titleA=(controls.buttons&menus::A)!=0;
+    const bool titleReady=gamestate::TitleScreenOpen()&&state==XR_SESSION_STATE_FOCUSED&&
+        !settingsOwned&&!settingsChord&&!modUi&&!cinemaMode;
+    const auto titleNow=GetTickCount64();
+    if(!titleReady||titleNow>titleConfirmUntil)titleConfirmUntil=0;
+    if(titleReady&&titleA&&!titleAWas) {
+        titleAConsumed=true;
+        titleConfirmUntil=titleNow+500;
+        if(!focused)focused=FocusGameForUi();
+    }
+    if(titleConfirmUntil&&focused&&GetForegroundWindow()==gameWindow&&gamestate::TitleScreenOpen()) {
+        titleConfirmUntil=0;
+        PulseUiKey(VK_RETURN);
+    }
+    titleAWas=titleA;
+    if(!titleA)titleAConsumed=false;
+    if(titleAConsumed)controls.buttons&=uint16_t(~menus::A);
     if(!settingsOwned&&!nativeUi&&focused&&menuPressed)PulseUiKey(VK_ESCAPE);
     {   // The campfire's and the main menu's board (campfirePointer): Right B is Back - Escape to the game, which
         // closes what is open over the menu (the options behind the cog under Play could not be closed, owner
