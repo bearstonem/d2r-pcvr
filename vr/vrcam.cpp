@@ -5519,7 +5519,19 @@ void AlignAreaEntry(float cameraHeading) {
     const auto levelOf=reinterpret_cast<int(*)(uintptr_t)>(d2rsig::Addr(0x2efc10));
     const int level=levelOf(room); // Live destination room, not the delayed UI snapshot.
     const int previousLevel=entry.level;
+    // Walking across a town seam changes the room's level just like a portal.
+    // Compare consecutive player positions, not distance to a portal object:
+    // a portal from the adjoining field still relocates the player.
+    static uint32_t lastXY[2]{};
+    uint32_t xy[2]{};
+    const bool positioned=level>0&&read(path,xy)&&xy[0]&&xy[1];
+    const bool continuous=positioned&&lastXY[0]&&lastXY[1]&&entry.session==session&&
+        std::abs(int64_t(xy[0])-lastXY[0])<=4*65536&&
+        std::abs(int64_t(xy[1])-lastXY[1])<=4*65536;
+    lastXY[0]=positioned?xy[0]:0;
+    lastXY[1]=positioned?xy[1]:0;
     if(!entry.Observe(session,level,GetTickCount64()))return;
+    if(continuous&&(framevr::entryfacing::Town(previousLevel)||framevr::entryfacing::Town(level)))return;
     float px=0,py=0,tx=0,ty=0,best=20.f;
     float portalDistance=1000.f;
     uintptr_t tile=0;uint32_t warp=UINT32_MAX;
