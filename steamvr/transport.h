@@ -386,7 +386,7 @@ bool ViewHeadHeading(float& heading);
 // ticks for the left eye after the pair ended, before the next headset frame begins).
 bool View(float out[16], const float hero[3], float eyeHeight,
           float userEyeHeight, float bodyHeading, float recenterYaw, int eye, float mapNorth, float scaleHeight = 0,
-          bool stale = false);
+          bool stale = false, bool anchorCaption = false);
 // Render-thread death view: frozen corpse anchor, tracked head and stereo retained.
   bool DeathView(float out[16],const float corpse[3],float standing,float upm,float heading,float ceiling,int eye);
   bool Projection(float out[16], float nearWorld, int eye, bool stale = false);   // stale: as View

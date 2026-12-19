@@ -63,6 +63,13 @@ int main() {
         assert(Assign(kinds,6,16,place)==3);
         assert(place[0]==4&&place[1]==5&&place[2]==-1&&place[3]==3&&place[4]==-1&&place[5]==-1);
     }
+    // The class caption and menu share one texture but need separate quads.
+    {
+        const Kind kinds[]={Kind::Eye,Kind::Ui,Kind::Caption,Kind::Map};
+        int place[4];
+        assert(Assign(kinds,3,16,place)==0&&place[1]==3&&place[2]==4);
+        assert(Assign(kinds,4,16,place)==0&&place[3]==4&&place[2]==5);
+    }
     // A runtime allowing fewer layers: the smallest places go first.
     {
         const Kind kinds[]={Kind::A,Kind::A};

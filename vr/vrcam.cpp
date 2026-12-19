@@ -3462,7 +3462,7 @@ bool CampfireView(const d2rcam::WorldView& in, float out[16]) {
     framevr::OpenCampfireFrame();   // both eyes at one frame's poses: no eye built from the frame before's
     if (g_campfireArrived.exchange(false)) {
         float level[16];
-        if (framevr::View(level, ground, eyeH, UserEyeHeightM(), mapNorth, 0.0f, -1, mapNorth, eyeH, true)) {
+        if (framevr::View(level, ground, eyeH, UserEyeHeightM(), mapNorth, 0.0f, -1, mapNorth, eyeH, true, !g_frontend3d.load())) {
             const float heading = atan2f(level[2], level[10]);   // the head's forward (-z) on the ground
             float turn = heading - mapNorth;
             while (turn > 3.14159265f) turn -= 6.2831853f;
