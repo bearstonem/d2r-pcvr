@@ -59,6 +59,7 @@
 #include "../steamvr/wrist_full_map.h"
 #include "../steamvr/attack_speed.h"
 #include "../steamvr/dual_wield.h"
+#include "../steamvr/weapon_blood.h"
 #include "../steamvr/weapon_reach.h"
 #include "../steamvr/quest_smash.h"
 #include "../steamvr/cinema_screen.h"
@@ -441,6 +442,7 @@ std::vector<std::pair<uint32_t, uint32_t>> g_typeIndex;   // ItemTypes row index
 int g_twoOffset = -2;                        // -2 not tried yet, -1 failed
 std::atomic<uint32_t> g_two{0};
 std::atomic<uint32_t> g_from{0};
+std::atomic<uint32_t> g_shieldCode{0},g_shieldVariant{0},g_surfaceCode[2]{},g_etherealId[2]{};
 std::atomic<uint32_t> g_flails{0};   // bit 0: body location 4 holds a flail, bit 1: 5; bit 2: the hand the kind came from (g_from) does
 std::atomic<bool> g_leftShield{false};
 std::mutex g_meleeEquipmentMutex;framevr::dualwield::Equipment g_meleeEquipment;
@@ -801,7 +803,7 @@ void __cdecl ReadItems(const PluginContext* ctx, void* token) noexcept {
         g_weapon.store(D2RVR_WEAPON_UNKNOWN);
         g_type.store(D2RVR_TYPE_UNKNOWN);
         g_held.store(0);
-        g_leftShield=false;
+        g_leftShield=false;g_shieldCode.store(0);
         g_potionHeld=0;g_potionCode[0]=0;g_potionCode[1]=0;
         {std::lock_guard lock(g_meleeEquipmentMutex);g_meleeEquipment={};}
         g_flails.store(0);
@@ -822,6 +824,7 @@ void __cdecl ReadItems(const PluginContext* ctx, void* token) noexcept {
     int32_t ownLoc[2] = {-1, -1}; // the items' own body location
     uint32_t id[4] = {};          // runtime ids at 4, 5, 11, 12
     std::string other[2];
+    uint32_t shieldVariant[2]{};
     int32_t leftDurability = -1;
     for (int i = 0; i < 4; ++i) {
         const int loc = i < 2 ? 4 + i : 9 + i;
@@ -831,6 +834,29 @@ void __cdecl ReadItems(const PluginContext* ctx, void* token) noexcept {
         info.structSize = sizeof info;
         if (g_items->getItemInfo(ctx, item, &info) != Items::Result::Success) continue;
         id[i] = info.runtimeId ? info.runtimeId : info.code;
+        // Match prepare_potions.shield_variants without replacing the base fallback.
+        if(i<2&&info.qualityRecordId>=0&&info.qualityRecordId<676){
+            const auto row=uint32_t(info.qualityRecordId);
+            const char prefix=info.quality==Items::Quality::Unique?'@':info.quality==Items::Quality::Set?'!':0;
+            if(prefix)shieldVariant[i]=uint32_t(prefix)|(('A'+row/26)<<8)|(('A'+row%26)<<16);
+        }
+        // Observe both weapon sets, including repairs made while swapped.
+        // Some items expose no saved seed. Never persist their runtime ID:
+        // it is reassigned at load. Scope the fallback to the character and
+        // the item's own equipment slot, excluding wear and stack quantity.
+        const auto seed=info.itemSeed?info.itemSeed:info.generationSeed;
+        uint64_t fingerprint=0;
+        if(!seed){
+            fingerprint=14695981039346656037ull;
+            auto mix=[&](uint32_t value){fingerprint=(fingerprint^value)*1099511628211ull;};
+            mix(info.code);mix(uint32_t(info.quality));mix(info.qualityRecordId);
+            mix(info.itemLevel);mix(info.bodyLocation);mix(info.socketCount);
+            for(auto affix:info.prefixIds)mix(affix);
+            for(auto affix:info.suffixIds)mix(affix);
+        }
+        framevr::weaponblood::Condition(player,id[i],info.durability,info.maximumDurability,
+            seed ? (uint64_t(seed)<<32)|info.code : 0,fingerprint);
+        if(i<2)g_etherealId[i].store((info.stateFlags&Items::ItemStateEthereal)?id[i]:0);
         if (i < 2) { code[i] = CodeText(info.code); ownLoc[i] = info.bodyLocation; }
         else other[i - 2] = CodeText(info.code);
         if (i == 1) leftDurability = info.maximumDurability > 0 ? info.durability : -1;
@@ -875,6 +901,11 @@ void __cdecl ReadItems(const PluginContext* ctx, void* token) noexcept {
     // The tracked shield is on the left wrist even when the SDK reports it
     // in body location 4 (observed with the development Paladin).
     g_leftShield=IsShield(code[0])||IsShield(code[1]);
+    const int shieldSlot=IsShield(code[0])?0:1;
+    const auto& shieldCode=code[shieldSlot];
+    g_shieldVariant.store(g_leftShield.load()?shieldVariant[shieldSlot]:0);
+    g_shieldCode.store(g_leftShield.load()&&shieldCode.size()>=3?uint32_t(uint8_t(shieldCode[0]))|
+        (uint32_t(uint8_t(shieldCode[1]))<<8)|(uint32_t(uint8_t(shieldCode[2]))<<16):0);
     // Throwing potions, thrown by hand to a spot (transport: weaponskills::RoutePotions): what each arm holds,
     // body location 4 the main hand's and 5 the off hand's, and the potion's code for the bottle that flies.
     {
@@ -921,6 +952,10 @@ void __cdecl ReadItems(const PluginContext* ctx, void* token) noexcept {
     if ((two & D2RVR_TWO_HANDED) && code[from ^ 1].empty()) two |= D2RVR_TWO_HANDS_ON;
     if (KindOf(code[1]) != 0) two |= D2RVR_LEFT_WEAPON;   // a weapon in the left hand (KindOf: no shield, no quiver)
     g_two.store(two);
+    for(int i=0;i<2;++i){
+        const auto& c=code[i];
+        g_surfaceCode[i].store(handTypes[i]&&c.size()>=3?uint32_t(uint8_t(c[0]))|(uint32_t(uint8_t(c[1]))<<8)|(uint32_t(uint8_t(c[2]))<<16):0);
+    }
     g_from.store((uint32_t)from);
     // Flails reach their heads (weapon_reach.h): which hands hold one, and whether the kind's own item is one.
     g_flails.store((framevr::reach::FlailCode(code[0])?1u:0u)|(framevr::reach::FlailCode(code[1])?2u:0u)|(framevr::reach::FlailCode(code[from])?4u:0u));
@@ -1450,6 +1485,10 @@ bool LeftShield() {return g_leftShield.load();}
 uint32_t PotionHands() {return g_potionHeld.load();}
 uint32_t ThrowingPotionCode(int hand) {return hand==0||hand==1?g_potionCode[hand].load():0u;}
 uint32_t TwoHanded() { return g_two.load(); }
+bool EtherealWeapon(uint32_t id){return id&&(g_etherealId[0].load()==id||g_etherealId[1].load()==id);}
+uint32_t ShieldVariant(){return g_shieldVariant.load();}
+uint32_t ShieldCode(){return g_shieldCode.load();}
+uint32_t SurfaceCode(int body){return g_surfaceCode[body<0?g_from.load():unsigned(body)&1u].load();}
 uint32_t WeaponHand() { return g_from.load(); }
 // Flails (weapon_reach.h): bit 0 body location 4 holds one, bit 1 location 5, bit 2 the item WeaponType() came from.
 uint32_t Flails() { return g_flails.load(); }

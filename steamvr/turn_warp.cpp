@@ -3,6 +3,7 @@
 #include <d3dcompiler.h>
 #include <algorithm>
 #include <climits>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -77,7 +78,100 @@ float4 Layer(Pixel p):SV_Target {
     return float4(l.rgb,saturate(l.a));
 }
 )";
-constexpr UINT TurnConstants=16;
+// Rasterize the held mesh and reject obscured fragments. Both eyes use the same
+// weapon-local pattern, including when the player turns their wrist.
+constexpr char BloodShader[]=R"(
+Texture2D<float> scene : register(t0);
+cbuffer WeaponFilm : register(b0) {float4 lens,depthInfo,viewX,viewY,viewZ,conditionInfo,residueMix;};
+float hashCell(float3 c) {
+    c=frac(c*float3(.1031,.1030,.0973));
+    c+=dot(c,c.yzx+33.33);
+    return frac((c.x+c.y)*c.z);
+}
+float noiseAt(float3 p) {
+    float3 i=floor(p),f=frac(p);
+    f=f*f*(3-2*f);
+    float4 a=float4(hashCell(i),hashCell(i+float3(1,0,0)),hashCell(i+float3(0,1,0)),hashCell(i+float3(1,1,0)));
+    i.z+=1;
+    float4 b=float4(hashCell(i),hashCell(i+float3(1,0,0)),hashCell(i+float3(0,1,0)),hashCell(i+float3(1,1,0)));
+    float4 v=lerp(a,b,f.z);
+    float2 w=lerp(v.xy,v.zw,f.y);
+    return lerp(w.x,w.y,f.x);
+}
+struct Painted {float4 pos:SV_Position;float3 bindPos:TEXCOORD0;};
+Painted WeaponVS(float3 pointIn:POSITION) {
+    float4 v=float4(pointIn,1);
+    float3 eye=float3(dot(viewX,v),dot(viewY,v),dot(viewZ,v));
+    float z=-eye.z;
+    Painted o;
+    o.pos=float4(eye.xy*lens.xy+z*lens.zw,depthInfo.z,z);
+    o.bindPos=pointIn;
+    return o;
+}
+float4 Blood(Painted input):SV_Target {
+    float d=scene.Load(int3(input.pos.xy*depthInfo.xy,0));
+    // Opaque stains must coincide with the visible surface. Ethereal
+    // models can leave only the background in the depth buffer.
+    float delta=depthInfo.z/max(d,1e-7)-depthInfo.z/input.pos.z;
+    bool ethereal=conditionInfo.y>.5;
+    if(delta<-.005 || (!ethereal && (d<=0 || delta>.012)))discard;
+    float amount=depthInfo.w;
+    float3 p=input.bindPos*float3(9,7,9);
+    // Material-local grooves with a narrow polished lip. No camera-space
+    // randomness, so the marks stay put between eyes and during a wipe.
+    float wear=conditionInfo.x;
+    float cut=0,lip=0;
+    [branch] if(wear>0){
+        float3 grain=float3(p.x+.32*p.y,p.y-.32*p.x,p.z+.21*p.y);
+        float fine=noiseAt(grain*float3(3.8,.46,3.8));
+        float nick=noiseAt(p*1.35);
+        float groove=fine-.5;
+        float aa=clamp(fwidth(groove)*.6,.009,.12);
+        float width=.018+.023*wear;
+        float scratches=smoothstep(.70-.25*wear,.83-.25*wear,nick);
+        cut=scratches*(1-smoothstep(width,width+aa,abs(groove)));
+        lip=scratches*(1-smoothstep(.009,.009+aa,abs(groove-width-aa)));
+        [branch] if(wear>.55){
+            float pits=smoothstep(.78-.12*(wear-.55),.85-.12*(wear-.55),.76*nick+.24*fine);
+            cut=max(cut,pits);
+            lip=max(lip,4*pits*(1-pits)*.65);
+        }
+        [branch] if(wear>.8){
+            float fracture=noiseAt(p*.62)-.52+.17*(nick-.5)+.055*groove;
+            float edge=clamp(fwidth(fracture)*.55,.004,.055);
+            float gap=.009+.065*(wear-.8);
+            float split=1-smoothstep(gap,gap+edge,abs(fracture));
+            cut=max(cut,split);
+            lip=max(lip,1-smoothstep(.005,.005+edge,abs(fracture-gap-edge)));
+        }
+    }
+    float strength=(.25+.58*wear)*(ethereal?.58:1);
+    float dark=cut*strength,shine=lip*(1-cut)*strength*.6;
+    float3 worn=dark*float3(.025,.018,.014)+shine*float3(.76,.67,.53);
+    float transmission=1-dark-shine;
+    [branch] if(amount<=0)return float4(worn,transmission);
+    float patchiness=noiseAt(p*.56);
+    float drops=noiseAt(p*2.35);
+    float mist=noiseAt(p*5.7);
+    float wet=sqrt(amount);
+    float pools=smoothstep(.83-.20*wet,.91-.20*wet,.72*noiseAt(p)+.28*patchiness);
+    float specks=smoothstep(.79-.14*wet,.86-.14*wet,drops+.24*(patchiness-.5));
+    float spray=smoothstep(.84-.10*wet,.91-.10*wet,mist);
+    float cover=max(pools,max(.82*specks,.52*spray));
+    // Give each local patch a stable pigment, so a second monster's
+    // residue can coexist with the first without tinting the whole mesh.
+    float pigment=hashCell(floor(p*1.6+float3(mist,drops,patchiness)*.45)+17.5);
+    float3 red=lerp(float3(.105,.032,.026),float3(.305,.068,.046),drops);
+    if(pigment<residueMix.x)red=lerp(float3(.052,.006,.010),float3(.235,.012,.027),drops);
+    else if(pigment<residueMix.x+residueMix.y)red=lerp(float3(.073,.064,.046),float3(.36,.315,.216),mist);
+    else if(pigment<residueMix.x+residueMix.y+residueMix.z)red=lerp(float3(.044,.075,.009),float3(.315,.39,.048),drops);
+    float opacity=cover*(.40+.25*wet)*(ethereal?.58:1);
+    // Blood covers the damage. Cleaning reveals it without changing durability.
+    float reveal=(1-opacity)*(1-.68*wet);
+    return float4(red*opacity+worn*reveal,1-opacity-(1-transmission)*reveal);
+}
+)";
+constexpr UINT TurnConstants=std::tuple_size<decltype(weaponblood::Draw::constants)>::value;
 // The grid with the scene's depth (TurnDepth).
 constexpr char DepthShader[]=R"(
 Texture2D<float4> drawn : register(t0);
@@ -336,7 +430,7 @@ constexpr float Ahead=1e-3f;   // the depth shader's: a grid point's depth-buffe
 // two targets, the two between), then a grid's table an eye for the strips
 // (Fill), then two an eye for the rims (this eye's depth, the drawn eye's).
 constexpr UINT GridDescriptors=8,SlotDescriptors=2*GridDescriptors+1,InterfaceDescriptors=2*SlotDescriptors,EffectsDescriptors=InterfaceDescriptors+4,
-               HoleDescriptors=EffectsDescriptors+8,RimDescriptors=HoleDescriptors+2*GridDescriptors,LookDescriptors=RimDescriptors+4,HeapDescriptors=LookDescriptors+4;
+               HoleDescriptors=EffectsDescriptors+8,RimDescriptors=HoleDescriptors+2*GridDescriptors,LookDescriptors=RimDescriptors+4,BloodDescriptors=LookDescriptors+4,HeapDescriptors=BloodDescriptors+2;
 // The shaders' bytecode, compiled once a process: the compiles were about 106
 // of the 112 ms Initialize took on the render thread at every new session
 // (RTX 5090 / Ryzen 9 5950X, 2026-10-20). Copied out of the compiler's blobs,
@@ -344,7 +438,7 @@ constexpr UINT GridDescriptors=8,SlotDescriptors=2*GridDescriptors+1,InterfaceDe
 // failed for the process; its pass is then unavailable as before.
 struct Compiled {
     bool compiler=false;
-    std::vector<uint8_t> vs,ps,layer,look,depthVs,depthPs,nearVs,nearReduce,nearSpread,effectsReduce,holeVs,holePs,rimVs,rimPs;
+    std::vector<uint8_t> vs,ps,layer,look,bloodVs,blood,depthVs,depthPs,nearVs,nearReduce,nearSpread,effectsReduce,holeVs,holePs,rimVs,rimPs;
     std::string errors,depthErrors,nearErrors,effectsErrors,holeErrors,rimErrors;   // the first failure's messages of each group
 };
 const Compiled& Shaders() {
@@ -365,6 +459,8 @@ const Compiled& Shaders() {
             build(Shader,sizeof(Shader)-1,"turn-warp","PS","ps_5_0",c.ps,&c.errors);
             build(Shader,sizeof(Shader)-1,"turn-warp","Layer","ps_5_0",c.layer,nullptr);
             build(LookShader,sizeof(LookShader)-1,"death-look","Look","ps_5_0",c.look,nullptr);
+            build(BloodShader,sizeof(BloodShader)-1,"weapon-blood","WeaponVS","vs_5_0",c.bloodVs,nullptr);
+            build(BloodShader,sizeof(BloodShader)-1,"weapon-blood","Blood","ps_5_0",c.blood,nullptr);
             build(DepthShader,sizeof(DepthShader)-1,"turn-depth","VS","vs_5_0",c.depthVs,&c.depthErrors);
             build(DepthShader,sizeof(DepthShader)-1,"turn-depth","PS","ps_5_0",c.depthPs,&c.depthErrors);
             build(NearShader,sizeof(NearShader)-1,"turn-near","VS","vs_5_0",c.nearVs,&c.nearErrors);
@@ -396,8 +492,9 @@ bool TurnWarp::Initialize(ID3D12Device* device,DXGI_FORMAT targetFormat,void (*l
     parameters[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     parameters[0].DescriptorTable={1,&range};parameters[0].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
     parameters[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    parameters[1].Constants={0,0,TurnConstants};parameters[1].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
+    parameters[1].Constants={0,0,TurnConstants};parameters[1].ShaderVisibility=D3D12_SHADER_VISIBILITY_ALL;
     D3D12_ROOT_SIGNATURE_DESC desc{};desc.NumParameters=2;desc.pParameters=parameters;
+    desc.Flags=D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
     D3D12_STATIC_SAMPLER_DESC sampler{};sampler.Filter=D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT;
     sampler.AddressU=sampler.AddressV=sampler.AddressW=D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
     sampler.ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;sampler.MaxLOD=D3D12_FLOAT32_MAX;
@@ -414,14 +511,21 @@ bool TurnWarp::Initialize(ID3D12Device* device,DXGI_FORMAT targetFormat,void (*l
     state.NumRenderTargets=1;state.RTVFormats[0]=targetFormat;state.SampleDesc.Count=1;
     if(FAILED(device->CreateGraphicsPipelineState(&state,IID_PPV_ARGS(&pipeline))))return fail("no pipeline for the eye format");
     // The interface pass is optional: without it By turns leaves the interface in the picture.
-    if(!shaders.layer.empty()) {
+    if(!shaders.layer.empty()||!shaders.blood.empty()) {
         D3D12_GRAPHICS_PIPELINE_STATE_DESC layer=state;layer.PS=Code(shaders.layer);
         auto& blend=layer.BlendState.RenderTarget[0];
         blend.BlendEnable=TRUE;blend.SrcBlend=D3D12_BLEND_ONE;blend.DestBlend=D3D12_BLEND_SRC_ALPHA;blend.BlendOp=D3D12_BLEND_OP_ADD;
         blend.SrcBlendAlpha=D3D12_BLEND_ZERO;blend.DestBlendAlpha=D3D12_BLEND_ONE;blend.BlendOpAlpha=D3D12_BLEND_OP_ADD;
         blend.RenderTargetWriteMask=D3D12_COLOR_WRITE_ENABLE_RED|D3D12_COLOR_WRITE_ENABLE_GREEN|D3D12_COLOR_WRITE_ENABLE_BLUE;
         layer.RTVFormats[0]=UnormView(targetFormat);
-        if(FAILED(device->CreateGraphicsPipelineState(&layer,IID_PPV_ARGS(&layerPipeline))))layerPipeline.Reset();
+        if(!shaders.layer.empty()&&FAILED(device->CreateGraphicsPipelineState(&layer,IID_PPV_ARGS(&layerPipeline))))layerPipeline.Reset();
+        if(!shaders.blood.empty()&&!shaders.bloodVs.empty()){
+            const D3D12_INPUT_ELEMENT_DESC vertex{"POSITION",0,DXGI_FORMAT_R32G32B32_FLOAT,0,0,D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0};
+            layer.InputLayout={&vertex,1};
+            layer.VS=Code(shaders.bloodVs);layer.PS=Code(shaders.blood);
+            if(FAILED(device->CreateGraphicsPipelineState(&layer,IID_PPV_ARGS(&bloodPipeline))))bloodPipeline.Reset();
+        }
+        if(!bloodPipeline&&log)log("Frame OpenXR: weapon stains unavailable");
     }
     if(!layerPipeline&&log)log("Frame OpenXR: by turns - laying the game's interface over each eye unavailable; it stays in the picture");
     // The death screen's look is optional too: without it the death screen is as the game draws it.
@@ -884,6 +988,65 @@ bool TurnWarp::Look(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D12R
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);list->DrawInstanced(3,1,0,0);
     return true;
 }
+// Called after waiting for this eye's copy fence. Buffers for the other
+// eye may still be in flight, so each eye owns its own immutable uploads.
+unsigned TurnWarp::Blood(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D12Resource* depth,
+                     DXGI_FORMAT depthFormat,ID3D12Resource* target,unsigned eye,
+                     const std::vector<weaponblood::Draw>& draws) {
+    if(!bloodPipeline||!depth||!target||eye>1||draws.empty())return 0;
+    const auto t=target->GetDesc();
+    if(!RenderTargetCompatible(t.Format,UnormView(format))||t.SampleDesc.Count!=1)return 0;
+    const UINT step=device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    auto cpu=sourceHeap->GetCPUDescriptorHandleForHeapStart();auto gpu=sourceHeap->GetGPUDescriptorHandleForHeapStart();
+    cpu.ptr+=SIZE_T(step)*(BloodDescriptors+eye);gpu.ptr+=UINT64(step)*(BloodDescriptors+eye);
+    D3D12_SHADER_RESOURCE_VIEW_DESC srv{};srv.Format=depthFormat;srv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;
+    srv.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;srv.Texture2D.MipLevels=1;
+    device->CreateShaderResourceView(depth,&srv,cpu);
+    D3D12_RENDER_TARGET_VIEW_DESC rtv{};rtv.Format=UnormView(format);rtv.ViewDimension=D3D12_RTV_DIMENSION_TEXTURE2D;
+    const auto handle=targetHeap->GetCPUDescriptorHandleForHeapStart();
+    device->CreateRenderTargetView(target,&rtv,handle);
+    list->SetGraphicsRootSignature(root.Get());
+    ID3D12DescriptorHeap* heaps[]={sourceHeap.Get()};list->SetDescriptorHeaps(1,heaps);
+    list->SetGraphicsRootDescriptorTable(0,gpu);
+    list->OMSetRenderTargets(1,&handle,FALSE,nullptr);
+    const D3D12_VIEWPORT viewport{0,0,float(t.Width),float(t.Height),0,1};
+    const D3D12_RECT rect{0,0,LONG(t.Width),LONG(t.Height)};
+    list->RSSetViewports(1,&viewport);list->RSSetScissorRects(1,&rect);
+    list->SetPipelineState(bloodPipeline.Get());
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    unsigned triangles=0;
+    auto& uploads=bloodBuffers[eye];
+    uploads.resize(draws.size());
+    for(size_t i=0;i<draws.size();++i){
+        auto& upload=uploads[i];
+        const auto& draw=draws[i];const auto& mesh=*draw.mesh;
+        const UINT vb=UINT(mesh.vertices.size()*sizeof(math::Vec)),ib=UINT(mesh.indices.size()*sizeof(uint16_t));
+        if(upload.mesh!=draw.mesh){
+            D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_UPLOAD;
+            D3D12_RESOURCE_DESC desc{};desc.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;
+            desc.Width=vb+ib;desc.Height=desc.DepthOrArraySize=desc.MipLevels=desc.SampleDesc.Count=1;
+            desc.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+            ComPtr<ID3D12Resource> buffer;
+            if(FAILED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_GENERIC_READ,
+                                                     nullptr,IID_PPV_ARGS(&buffer))))continue;
+            void* data=nullptr;const D3D12_RANGE empty{};
+            if(FAILED(buffer->Map(0,&empty,&data)))continue;
+            std::memcpy(data,mesh.vertices.data(),vb);
+            std::memcpy(static_cast<uint8_t*>(data)+vb,mesh.indices.data(),ib);
+            buffer->Unmap(0,nullptr);
+            upload.mesh=draw.mesh;upload.buffer=std::move(buffer);
+        }
+        const auto address=upload.buffer->GetGPUVirtualAddress();
+        const D3D12_VERTEX_BUFFER_VIEW vertices{address,vb,sizeof(math::Vec)};
+        const D3D12_INDEX_BUFFER_VIEW indices{address+vb,ib,DXGI_FORMAT_R16_UINT};
+        list->IASetVertexBuffers(0,1,&vertices);list->IASetIndexBuffer(&indices);
+        list->SetGraphicsRoot32BitConstants(1,TurnConstants,draw.constants.data(),0);
+        list->DrawIndexedInstanced(UINT(mesh.indices.size()),1,0,0,0);
+        triangles+=unsigned(mesh.indices.size()/3);
+    }
+    return triangles;
+}
+
 bool TurnWarp::Interface(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D12Resource* layer,ID3D12Resource* target,
                          const std::array<float,9>& homography,int at,bool backdrop) {
     if(!layerPipeline||!layer||!target||at<0||at>3)return false;
