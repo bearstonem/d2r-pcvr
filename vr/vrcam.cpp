@@ -4058,6 +4058,27 @@ bool StaffByHand(int skill=-2) {
     return false;
 }
 #endif
+#ifdef D2RVR_NATIVE_OPENXR
+bool WorldHandRay(const float* motionOrigin,const float* motionDirection,float* o,float* d,bool forceGround) {
+    AcquireSRWLockShared(&g_stickLock);const StickFrame f=g_stickFrame;ReleaseSRWLockShared(&g_stickLock);
+    if(!f.valid)return false;
+    const float scale=std::max(1.0f,ScaleHeight())/UserEyeHeightM();
+    for(int i=0;i<3;++i) {
+        o[i]=g_eyeWorld[i].load()+scale*(motionOrigin[0]*f.camR[i]-motionOrigin[2]*f.camF[i]);
+        d[i]=motionDirection[0]*f.camR[i]-motionDirection[2]*f.camF[i];
+    }
+    o[1]+=scale*motionOrigin[1];d[1]+=motionDirection[1];
+    // Native combat is ground-targeted. Keep its existing ray-to-ground
+    // convention; the gesture does not invent free-flying 3D projectiles.
+    const float horizontal=std::hypot(d[0],d[2]);
+    if(forceGround&&horizontal<1e-3f)return false;
+    if(forceGround)d[1]=std::min(d[1],-.08f*horizontal);
+    const float length=std::sqrt(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]);
+    if(!std::isfinite(length)||length<1e-3f)return false;
+    for(int i=0;i<3;++i)d[i]/=length;
+    return true;
+}
+#endif
 bool HandRay(float* o, float* d,bool forceGround=true,int forHand=-1) {
 #ifdef D2RVR_NATIVE_OPENXR
     // forHand -1: the casting hand (GameplayRay); 0 or 1: that hand (the aim rules).
@@ -4107,23 +4128,7 @@ bool HandRay(float* o, float* d,bool forceGround=true,int forHand=-1) {
             const float al=std::sqrt(a[0]*a[0]+a[1]*a[1]+a[2]*a[2]);
             if(al>.15f)for(int i=0;i<3;++i)motionDirection[i]=a[i]/al;
         }
-        AcquireSRWLockShared(&g_stickLock);const StickFrame f=g_stickFrame;ReleaseSRWLockShared(&g_stickLock);
-        if(!f.valid)return false;
-        const float scale=std::max(1.0f,ScaleHeight())/UserEyeHeightM();
-        for(int i=0;i<3;++i) {
-            o[i]=g_eyeWorld[i].load()+scale*(motionOrigin[0]*f.camR[i]-motionOrigin[2]*f.camF[i]);
-            d[i]=motionDirection[0]*f.camR[i]-motionDirection[2]*f.camF[i];
-        }
-        o[1]+=scale*motionOrigin[1];d[1]+=motionDirection[1];
-        // Native combat is ground-targeted. Keep its existing ray-to-ground
-        // convention; the gesture does not invent free-flying 3D projectiles.
-        const float horizontal=std::hypot(d[0],d[2]);
-        if(forceGround&&horizontal<1e-3f)return false;
-        if(forceGround)d[1]=std::min(d[1],-.08f*horizontal);
-        const float length=std::sqrt(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]);
-        if(!std::isfinite(length)||length<1e-3f)return false;
-        for(int i=0;i<3;++i)d[i]/=length;
-        return true;
+        return WorldHandRay(motionOrigin,motionDirection,o,d,forceGround);
     }
 #endif
     // Mouse look and W A S D (flat first person): no hands - the blow or the
@@ -5171,9 +5176,25 @@ void Tick() {
     const auto session=pets?gamestate::LocalPlayer():0;
     targetlock::PetRay groundRay{};
     const int heroClass=skel::HeroClass();
-    if(session&&(rays[0].scale||rays[1].scale)&&
+    if(session&&g_eyeOk.load()&&
        (heroClass==2||heroClass==4||heroClass==7||framevr::CorpseSkillBound())) {
-        for(const auto& ray:rays)if(ray.scale&&ray.direction.y<-.04f){groundRay=ray;break;}
+        // Ground targeting must allow a vertical pointer and never substitute
+        // a wand shaft, shoulder line, bow or motion-cast direction.
+        const int casting=framevr::CastButtonHand();
+        const int preferred=casting>=0?casting:int(framevr::LeftHandAiming());
+        float best=-1.f;
+        for(int h=0;h<2;++h) {
+            float origin[3],direction[3],o[3],d[3];
+            if(!framevr::HandAimRay(h,origin,direction,true)||direction[1]>=-.04f)continue;
+            // A hand near the hip hanging at the side should not steal aim.
+            const float reach=-origin[2];
+            if(h!=casting&&!aimtargets::Pointing(h)&&reach<.10f&&origin[1]<-.48f)continue;
+            const float priority=(h==casting?4.f:0.f)+(h==preferred?.055f:0.f)+reach;
+            if(priority<=best||!WorldHandRay(origin,direction,o,d,false)||d[1]>=-.04f)continue;
+            best=priority;
+            AcquireSRWLockShared(&g_skyLock);const float floor=g_skyView[0].hero[1];ReleaseSRWLockShared(&g_skyLock);
+            groundRay={{o[0],o[1],o[2]},{d[0],d[1],d[2]},floor,std::max(1.f,ScaleHeight())/UserEyeHeightM()};
+        }
     }
     targetlock::AimPets(session,rays,groundRay);
     targetlock::Pump(scanWanted);
@@ -7044,7 +7065,7 @@ void InstallStickHook() {
 }
 
 // 0xFE3B0(unit, type, x, y, flags) - the game's click on the map (move_recon.md
-// Â§5): type 0/1 the left button pressed/held, 3/4 the right; the 5th argument
+// Ă‚Â§5): type 0/1 the left button pressed/held, 3/4 the right; the 5th argument
 // is 0x8AFD0's word, its low byte "Stand Still" (-> 0x20, attack in place),
 // the high byte Run. Inside, the target is 0xF1900(0x9A820(unit)) - the unit
 // under the pointer, null on bare ground - and a click with no target and no
@@ -7506,7 +7527,7 @@ void SequenceSkillPad(XINPUT_STATE* state,bool active) {
 template <int I> DWORD WINAPI XDetour(DWORD idx, XINPUT_STATE* s) {
     g_xhooks[I].calls++;
     // Flat without a pad: no controller anywhere, so no pad event ever asks
-    // the game for its controller UI (docs/move_recon.md Â§6).
+    // the game for its controller UI (docs/move_recon.md Ă‚Â§6).
     if (FlatNoPad()) {
         if(idx==0)InteractButton(false,ActionsHeld());
         if (s) memset(s, 0, sizeof *s);
@@ -13277,7 +13298,7 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
             bodyPos[2]=corpse.y*2.f+shear-sv[0].hero[2];
             bodyPos[3]=TargetOutlineStrength()*.85f;
             const float upm=std::max(1.f,ScaleHeight())/UserEyeHeightM();
-            const float shape[3]={1.05f*upm,.035f*upm,.52f*upm};
+            const float shape[3]={.78f*upm,.015f*upm,.52f*upm};
             SetFloats(rt,"CorpseShape",shape,3);
         }
         SetFloats(rt,"CorpsePos",bodyPos,4);

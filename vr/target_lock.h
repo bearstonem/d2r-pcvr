@@ -23,11 +23,13 @@ inline float CorpseScore(const PetRay& ray,CorpsePick body) {
     if(!(ray.scale>0&&ray.direction.y<-.04f))return 100.f;
     const auto delta=(framevr::coordinates::RenderGround({2*body.x,0,2*body.y},ray.floor)-ray.origin)*(1.f/ray.scale);
     const auto d=ray.direction;
-    const float t=delta.x*d.x+delta.y*d.y+delta.z*d.z;
+    // Compare every body to the same floor hit. Per-body ray projections
+    // compress depth at shallow angles and can favour a farther corpse.
+    const float t=delta.y/d.y;
     if(!(t>0&&t<20))return 100.f;
     const auto miss=delta-d*t;
-    const float radius=.32f+.025f*t;
-    return (miss.x*miss.x+miss.y*miss.y+miss.z*miss.z)/(radius*radius);
+    const float radius=.56f+.025f*t;
+    return (miss.x*miss.x+miss.z*miss.z)/(radius*radius);
 }
 CorpsePick PointedCorpse(uint64_t session,uint64_t now);
 void AimPets(uint64_t session,const std::array<PetRay,2>& rays,PetRay corpseRay={});
