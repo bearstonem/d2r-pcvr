@@ -8134,14 +8134,21 @@ void Input() {
         allyCurrent=mode?allyhealthstate::Current(interactionInput.session,now):allyhealth::List{};
         if(!allyCurrent.Current(interactionInput.session,now))allyCurrent={};
         wristAllyCount=allyCurrent.count;
-        if((mode&2)&&allyCurrent.count<allyhealth::Capacity&&InspectSummon()) {
+        uint32_t bound=0;
+        if((mode&2)&&InspectSummon()) {
             const auto pet=targetlock::PointedPet(interactionInput.session,now,handOutput.slot>=0?handOutput.hand:-1,AimRulesSkill()==381);
-            if(pet.bar.id) {
+            if(pet.bound)bound=pet.bar.id;
+            // Keep the ordinary HP overlay as a fallback until the native
+            // panel actually receives this demon's info at a valid anchor.
+            const bool native=bound&&panels::boundShown.load()==bound&&now<panels::boundShownAt.load()+150;
+            if(pet.bar.id&&!native&&allyCurrent.count<allyhealth::Capacity) {
                 allyCurrent.session=interactionInput.session;
                 allyCurrent.at=now;
                 allyCurrent.entries[allyCurrent.count++]=pet.bar;
             }
         }
+        panels::boundRequested.store(bound);
+        if(bound)panels::boundRequestedAt.store(now);
         if(allyCurrent.Current(interactionInput.session,now)&&allyCurrent.count) {
             AllyPainted painted;
             if(allyPaintRequest&&!allyAtlasPending&&atlasUploads.size()<2&&allyPainter.Take(allyPaintRequest,painted)) {

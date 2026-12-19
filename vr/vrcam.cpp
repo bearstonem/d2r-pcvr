@@ -5703,7 +5703,20 @@ uintptr_t HookSpellHoverTarget(int player) {
                 if(const auto unit=worldobj::ClientMonster(killer.id)){d2rcam::SetDeathPlateUnit(unit);return unit;}   // its plate over it in each eye
         }
     }
-    if(g_spellCast.directed&&uintptr_t(_ReturnAddress())==d2rsig::Addr(spellaimabi::HoverCallRva+5))return 0;
+    const auto caller=uintptr_t(_ReturnAddress());
+    if(g_spellCast.directed&&caller==d2rsig::Addr(spellaimabi::HoverCallRva+5))return 0;
+    // Only TooltipsPanel::Draw's hover query before its first target draw
+    // (docs/monster-bars.md). Never hand this ally to a gameplay caller.
+    auto& plate=framevr::panels::boundPlate;
+    if(plate.stereo&&caller>=d2rsig::Addr(0x880550)&&caller<=d2rsig::Addr(0x880aaa)) {
+        const auto id=framevr::panels::boundRequested.load();
+        if(id&&mobaim::PetAim()&&GetTickCount64()<framevr::panels::boundRequestedAt.load()+150) {
+            if(const auto unit=worldobj::ClientMonster(id)) {
+                plate={true,unit,id};
+                return unit;
+            }
+        }
+    }
     if(const auto body=targetlock::PointedCorpse(gamestate::LocalPlayer(),GetTickCount64());body.id&&mobaim::PetAim()) {
         const int skill=framevr::NativeCastSkill();
         if(framevr::CorpseGestureLive(skill))return OrigSpellHoverTarget(player);

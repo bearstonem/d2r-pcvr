@@ -1807,8 +1807,8 @@ void PickPets(const std::array<targetlock::PetRay,2>& rays,std::array<targetlock
             bar.health=unitstats::GetStat(unit,6,0)/256.f;bar.maxHealth=unitstats::GetStat(unit,7,0)/256.f;
             std::snprintf(bar.name.data(),bar.name.size(),"%s",pets::PetName(pet.petType));
             if(!bar.Valid()||bar.health<=0)continue;
-            if(score<picks[h].score)picks[h]={bar,demon,score,h};
-            if(demon&&score<demons[h].score)demons[h]={bar,true,score,h};
+            if(score<picks[h].score)picks[h]={bar,demon,score,h,pet.petType==21};
+            if(demon&&score<demons[h].score)demons[h]={bar,true,score,h,pet.petType==21};
         }
     }
 }
