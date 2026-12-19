@@ -8768,9 +8768,6 @@ bool Begin(bool pair=false) {
                 uiBase.position.y-=drop;
                 uiBase.orientation=math::Multiply(uiBase.orientation,panels::Pitch(-std::atan2(drop,distance)));
                 menuOffset={};
-                // The caption's board: further ahead, over the heroes, upright and facing you.
-                captionBase=panels::AtEyeLevel(V(head.position),Q(head.orientation),campfireCaptionDistance.load());
-                captionBase.position.y+=campfireCaptionRise.load();
             }
             uiPose=Placed(uiBase,menuOffset);
             uiSize=panels::Width;workspacePlaced=true;
@@ -12353,12 +12350,18 @@ bool ViewHeadHeading(float& heading) {
     return true;
 }
 
-bool View(float out[16],const float hero[3],float eyeHeight,float userEyeHeight,float bodyHeading,float recenterYaw,int eye,float mapNorth,float scaleHeight,bool stale) {
+bool View(float out[16],const float hero[3],float eyeHeight,float userEyeHeight,float bodyHeading,float recenterYaw,int eye,float mapNorth,float scaleHeight,bool stale,bool anchorCaption) {
     std::lock_guard lock(mutex);
     if(!Active()) {   // stale: the last poses, while no headset frame is open
         if(!stale||!valid||!render||failed||panelMode)return false;
         const auto& o=(eye<0?head:views[eye&1].pose).orientation;
         if(o.x==0&&o.y==0&&o.z==0&&o.w==0)return false;
+    }
+    // The frontend and campfire can share a workspace. Anchor the caption
+    // from the exact head pose used to face the fire on each arrival.
+    if(anchorCaption) {
+        captionBase=panels::AtEyeLevel(V(head.position),Q(head.orientation),campfireCaptionDistance.load());
+        captionBase.position.y+=campfireCaptionRise.load();
     }
     if(eye>=0&&campfirePointer.load()){campfireViewFrame[eye&1]=frame?frameSerial:0;if(!frame)++campfireStale[eye&1];}
     bool recentered=false;   // F11's yaw: the origin is put back under the head (the room follow re-anchors), not turned
