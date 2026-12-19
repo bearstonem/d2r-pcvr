@@ -5199,10 +5199,9 @@ void Tick() {
     targetlock::AimPets(session,rays,groundRay);
     targetlock::Pump(scanWanted);
     const auto stamp=GetTickCount64();
-    bool gestureLocked=false;
-    const auto body=targetlock::PointedCorpse(session,stamp,-1,&gestureLocked);
+    const auto body=targetlock::PointedCorpse(session,stamp);
     const int activeSkill=body.id?framevr::AimRulesSkill():-1;
-    const bool showBody=body.id&&(gestureLocked||activeSkill<0||framevr::aimrules::TargetsCorpse(activeSkill));
+    const bool showBody=body.id&&(activeSkill<0||framevr::aimrules::TargetsCorpse(activeSkill));
     outlinedCorpse.store(showBody?body.id:0);
     // A Fist of the Heavens call (motions_paladin.h): the monster nearest the
     // weapon arm's line, in the same cone and reach as the hands' picks, is
@@ -5321,8 +5320,8 @@ bool PointSpellAim(float playerX,float playerY,float& targetX,float& targetY) {
 // own target query, which HookSpellControllerTarget and HookSpellHoverTarget
 // answer with this monster for this skill.
 targetlock::CorpsePick CorpseTarget(int skill) {
-    if(framevr::aimrules::TargetsCorpse(skill)&&mobaim::PetAim())
-        return targetlock::PointedCorpse(gamestate::LocalPlayer(),GetTickCount64(),skill);
+    if(framevr::aimrules::TargetsCorpse(skill)&&mobaim::PetAim()&&!framevr::CorpseGestureLive(skill))
+        return targetlock::PointedCorpse(gamestate::LocalPlayer(),GetTickCount64());
     return {};
 }
 // An explicit VR pick owns the query even if the picked unit just disappeared.
@@ -5516,7 +5515,7 @@ bool TeleportGripAim(int skill,float px,float py,framevr::spellaim::Cast& cast){
 bool NativeSpellAim(float playerX,float playerY,framevr::spellaim::Cast& cast) {
     g_note={};whirlonvr::g_aimed={};
     const auto c=aimtargets::Now();
-    if(c.skill==3||c.skill==381||c.skill==379||CorpseTarget(c.skill).id)return false;
+    if(c.skill==3||c.skill==381||c.skill==379||framevr::CorpseGestureLive(c.skill)||CorpseTarget(c.skill).id)return false;
     // A directed command clears its target. Preserve unit resolution for these casts.
     if(framevr::aimrules::WarlockEnemyUnit(c.skill)&&mobaim::PetAim()) {
         HandOffUnit(c);
@@ -5677,7 +5676,7 @@ namespace lootaimvr { uintptr_t Selected(); bool PickInReach(); bool IsItem(uint
 constexpr int kInteractSkill = 357;
 uintptr_t HookSpellControllerTarget(uintptr_t manager,int id) {
     if(g_spellCast.directed&&uintptr_t(_ReturnAddress())==d2rsig::Addr(spellaimabi::ControllerCallRva+5))return 0;
-    // Never substitute a nearby unit if the marked body disappeared during the sweep.
+    if(framevr::CorpseGestureLive(id))return OrigSpellControllerTarget(manager,id);
     if(const auto body=CorpseTarget(id);body.id)return worldobj::ClientMonster(body.id,-1,-1,true);
     if(OwnsUnitQuery(id))return RulesUnit(id);
     uintptr_t target=OrigSpellControllerTarget(manager,id);
@@ -5705,9 +5704,10 @@ uintptr_t HookSpellHoverTarget(int player) {
         }
     }
     if(g_spellCast.directed&&uintptr_t(_ReturnAddress())==d2rsig::Addr(spellaimabi::HoverCallRva+5))return 0;
-    if(mobaim::PetAim()&&targetlock::PointedCorpse(gamestate::LocalPlayer(),GetTickCount64()).id) {
-        if(const auto body=CorpseTarget(framevr::NativeCastSkill());body.id)
-            return worldobj::ClientMonster(body.id,-1,-1,true);
+    if(const auto body=targetlock::PointedCorpse(gamestate::LocalPlayer(),GetTickCount64());body.id&&mobaim::PetAim()) {
+        const int skill=framevr::NativeCastSkill();
+        if(framevr::CorpseGestureLive(skill))return OrigSpellHoverTarget(player);
+        if(framevr::aimrules::TargetsCorpse(skill))return worldobj::ClientMonster(body.id,-1,-1,true);
     }
     // A pointing hand can own Consume even when no eligible demon is under it.
     if((mobaim::PetAim()&&(aimtargets::Pointing(0)||aimtargets::Pointing(1)))||

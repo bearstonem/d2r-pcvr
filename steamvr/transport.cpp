@@ -394,15 +394,9 @@ spellmotion::Gate spellGate;   // every class's motions' gate: both grips held, 
 // "It went in a different direction"); now it is the right hand's cast. A motion with a way (Teleport's
 // punch, spellmotion::Output::aim) aims along it, room frame and level, however it is pressed. at: its
 // last press (ms), live 150 ms on as CastingSkill; glyphRecordAt the same for the record, lock-free.
-struct GlyphPress {interaction::Skill skill{};bool record=false;math::Vec aim{};uint64_t at=0;
-    targetlock::CorpsePick corpse{};uint64_t corpseSession=0;
-} glyphPress;
-targetlock::CorpsePick strokeCorpse{};
-uint64_t strokeSession=0;
-targetlock::CorpsePick gripCorpse{};
-uint64_t gripSession=0,gripEpoch=0;
-bool previewingCorpse=false;
-std::atomic<uint64_t> glyphRecordAt{0};
+struct GlyphPress {interaction::Skill skill{};bool record=false;math::Vec aim{};uint64_t at=0;} glyphPress;
+std::atomic<uint64_t> glyphRecordAt{0},corpseGestureAt{0};
+std::atomic<int> corpseGestureSkill{-1};
 // Whirlwind on (whirl_on.h): the mode, the whirls the game took of this turn-on (vrcam reports them: WhirlOnTook,
 // WhirlOnNow), which turn-on it is (vrcam keeps each one's way), and what its lines say. The player's Whirlwind
 // button and his other presses as he made them, before the mode presses its own; another motion or glyph cast.
@@ -7259,15 +7253,6 @@ void Input() {
     const bool motionCooling=spellFreeAt>=0&&motionNow-spellFreeAt<1.;
     // Every class's motions in the reference body's units: the calibrated controller span (spellmotion::BodyScale).
     const float motionBody=calibration::Stored(gestureSettings)?spellmotion::BodyScale(gestureSettings[settings::ArmSpan]):1.f;
-    // A gesture starts with the grips. Feed the same pick to every sample,
-    // even when a punch, pull or lift takes both pointers off the body.
-    const bool corpseGrip=motionGate&&!motionCooling&&interactionInput.tracked[0]&&interactionInput.tracked[1]&&
-        ((motionClass==2&&(motionOn(70)||motionOn(80)||motionOn(74)||motionOn(83)))||
-         (motionClass==4&&(motionOn(131)||motionOn(142)||motionOn(150))));
-    if(!corpseGrip||gripSession!=interactionInput.session||gripEpoch!=interactionInput.epoch)gripCorpse={};
-    gripSession=interactionInput.session;gripEpoch=interactionInput.epoch;
-    if(corpseGrip&&!gripCorpse.id)gripCorpse=targetlock::PointedCorpse(gripSession,GetTickCount64(),0);
-    auto motionCorpse=gripCorpse;
     // The grip hold: a light tick as it begins; let go without a cast, one line (the Sorceress's: what the hands did).
     if(motionGate&&spellGripSince<0) {
         spellGripSince=motionNow;spellGripCast=false;
@@ -7333,9 +7318,6 @@ void Input() {
             whirlOtherCast=whirlOtherCast||skill!=whirlon::Whirlwind;   // another motion's cast turns Whirlwind off (whirl_on.h)
             glyphCast.Begin(plan,skill,-1,motionNow);
             glyphPress={};glyphPress.skill=known;
-            if(aimrules::TargetsCorpse(skill)&&motionCorpse.id) {
-                glyphPress.corpse=motionCorpse;glyphPress.corpseSession=interactionInput.session;
-            }
             // its way, head-local as the motion saw it, to the room (level)
             const auto aim=math::Rotate(math::Yaw(math::Heading(interactionInput.head.q)),math::Vec{way.x,0,way.z});
             if(const float l=std::hypot(aim.x,aim.z);l>.05f)glyphPress.aim={aim.x/l,0,aim.z/l};
@@ -7447,8 +7429,6 @@ void Input() {
         const auto right=math::Rotate(interactionInput.head.q,{1,0,0});in.rightX=right.x;in.rightZ=right.z;
         const auto stroke=glyphStroke.Step(in);
         if(stroke.event==glyphcast::Event::Began) {
-            strokeSession=interactionInput.session;
-            strokeCorpse=targetlock::PointedCorpse(strokeSession,GetTickCount64(),0);
             ++glyphStrokeId;glyphBeganAt=now;glyphEndedAt=-1;glyphLook=glyphtrail::Look::Drawing;glyphHand=hand;
             MotionPulse(hand,haptics::Category::Interaction,.2f,15000000);
         } else if(stroke.event==glyphcast::Event::Cancelled) {
@@ -7497,9 +7477,6 @@ void Input() {
                 whirlOtherCast=whirlOtherCast||skill!=whirlon::Whirlwind;   // a glyph's cast turns Whirlwind off (whirl_on.h)
                 glyphCast.Begin(plan,skill,-1,now);glyphLook=glyphtrail::ElementLook(skill);
                 glyphPress={};glyphPress.skill=known;
-                if(aimrules::TargetsCorpse(skill)&&strokeSession==interactionInput.session) {
-                    glyphPress.corpse=strokeCorpse;glyphPress.corpseSession=strokeSession;
-                }
                 std::snprintf(line,sizeof line,"Frame glyph: %s hand, the %s -> %s (skill %d%s) via %s (score %.2f, next %.2f, corners %d, %.1f s, %s)",whose,
                     glyphs::Name(r.shape),known.name,skill,follows?", the right hand's":"",plan.how==glyphcast::How::Slot?"its hand slot":plan.how==glyphcast::How::Record?"the right trigger":
                     "the right trigger, put on it first",r.score,r.second,r.corners,stroke.seconds,plane);
@@ -7546,12 +7523,9 @@ void Input() {
                     freeIn.hand[h]=interactionInput.hand[r].p;freeIn.tracked[h]=interactionInput.tracked[r];freeIn.grip[h]=motionInput.grip[r];
                     freeIn.handVelocity[h]=interactionInput.handVelocity[r];freeIn.velocityKnown[h]=interactionInput.velocityKnown[r];
                 }
-                if(aimrules::TargetsCorpse(skillOf[m]))freeIn.corpse=gripCorpse;
                 freeIn.bodyScale=motionBody;freeIn.armSpan=motionSpan;
                 const auto watched=spellFree[size_t(m-1)].Step(freeIn);
-                if(watched.cast&&done<0){
-                    if(!motionCorpse.id)motionCorpse=watched.corpse;
-                    done=m;doneAim=watched.aim;doneLanding=watched.landing;donePoint=watched.point;doneLand=watched.land;doneSpot=watched.spot;doneBehind[0]=watched.behind[0];doneBehind[1]=watched.behind[1];
+                if(watched.cast&&done<0){done=m;doneAim=watched.aim;doneLanding=watched.landing;donePoint=watched.point;doneLand=watched.land;doneSpot=watched.spot;doneBehind[0]=watched.behind[0];doneBehind[1]=watched.behind[1];
                     doneFigures[0]=watched.castFigures[0];doneFigures[1]=watched.castFigures[1];}
                 if(watched.aiming){teleportAiming=true;teleportPoint=watched.point;}
                 progress=std::max(progress,watched.progress);
@@ -7720,8 +7694,9 @@ void Input() {
             glyphPressRt=press.rt;
             if(press.rt||press.slot>=0) {
                 glyphPress.record=press.rt;glyphPress.at=GetTickCount64();
-                if(glyphPress.corpse.id&&glyphPress.corpseSession==interactionInput.session)
-                    targetlock::PressCorpse(glyphPress.corpseSession,glyphPress.corpse,glyphPress.skill.id,glyphPress.at);
+                // Both slot and trigger gestures leave corpse selection to the game.
+                corpseGestureSkill.store(glyphPress.skill.id);
+                corpseGestureAt.store(glyphPress.at);
                 if(press.rt)glyphRecordAt.store(glyphPress.at);
             }
             if(glyphCast.state==glyphcast::Cast::State::TimedOut) {
@@ -7729,11 +7704,6 @@ void Input() {
                 Say("Frame glyph: the right trigger's record never took the skill; not cast");
             }
         }
-        auto preview=gripCorpse;
-        if(glyphStroke.Drawing()&&strokeSession==interactionInput.session)preview=strokeCorpse;
-        if(glyphCast.Busy()&&glyphPress.corpseSession==interactionInput.session)preview=glyphPress.corpse;
-        if(preview.id||previewingCorpse)targetlock::PreviewCorpse(interactionInput.session,preview);
-        previewingCorpse=preview.id!=0;
         // The trail: drawing, then its look's effect and exit (glyph_trail.h), repainted up to 30 times
         // a second while it moves.
         const double since=glyphStroke.Drawing()?now-glyphBeganAt:glyphEndedAt<0?0:now-glyphEndedAt;
@@ -11934,6 +11904,11 @@ const interaction::Skill* RecordCastRow() {
     return g.skill.known&&g.skill.available&&g.skill.id>=0?&g.skill:nullptr;
 }
 }
+bool CorpseGestureLive(int skill) {
+    if(!aimrules::TargetsCorpse(skill))return false;
+    const auto at=corpseGestureAt.load();
+    return at&&GetTickCount64()-at<150&&corpseGestureSkill.load()==skill;
+}
 bool RecordCastLive(){const auto at=glyphRecordAt.load();return at&&GetTickCount64()-at<150;}
 bool MotionCastRay(float outOrigin[3],float outDirection[3]) {
     std::lock_guard lock(mutex);
@@ -12618,7 +12593,7 @@ void Shutdown(bool preserveResolution) {
     bloodScreen.Reset();bloodOutput={};bloodShown=0;bloodPaintKey=bloodRequestedKey=~0ull;bloodPaintRequest=0;bloodPaintAt=0;bloodAtlasPending=bloodImageReady=false;
     arcaneController.Reset();arcaneOutput={};arcanePaintKey=~0ull;arcanePaintSession=0;arcanePaintAt=0;arcaneAtlasPending=arcaneImageReady=false;
     glyphStroke={};glyphHand=-1;glyphCast={};glyphPaintKey=glyphShownStroke=0;glyphBeganAt=0;glyphEndedAt=-1;glyphPaintAt=0;glyphLook=glyphtrail::Look::Drawing;glyphPressRt=glyphTrailShown=false;glyphAtlasPending=glyphImageReady=false;
-    glyphPress={};glyphRecordAt.store(0);gripCorpse={};strokeCorpse={};previewingCorpse=false;
+    glyphPress={};glyphRecordAt.store(0);corpseGestureAt.store(0);
     motionLanding={};whirlStick={};teleportArc={};teleportarc::Current().Clear();
     if(whirlMode.On())Say("Frame whirlwind off: the VR session ended");
     whirlActive.store(false);

@@ -1,6 +1,5 @@
 #pragma once
 #include <array>
-#include "../steamvr/corpse_pick.h"
 #include <cstdint>
 #include "../steamvr/world_coordinates.h"
 #include "../steamvr/target_cone.h"
@@ -13,6 +12,7 @@ namespace targetlock {
 // Kept separate from Snapshot so attack, projectile and tactical locks never see pets.
 struct PetRay {framevr::math::Vec origin{},direction{};float floor=0,scale=0;};
 struct PetPick {framevr::allyhealth::Entry bar{};bool demon=false;float score=100;int hand=-1;};
+struct CorpsePick {uint32_t id=0;float x=0,y=0;};
 // Only positions and IDs cross threads. Re-score nearby visible bodies with
 // the current hand pose between game updates.
 struct CorpseList {
@@ -31,9 +31,7 @@ inline float CorpseScore(const PetRay& ray,CorpsePick body) {
     const float radius=.56f+.025f*t;
     return (miss.x*miss.x+miss.z*miss.z)/(radius*radius);
 }
-CorpsePick PointedCorpse(uint64_t session,uint64_t now,int skill=-1,bool* locked=nullptr);
-void PreviewCorpse(uint64_t session,CorpsePick body);
-void PressCorpse(uint64_t session,CorpsePick body,int skill,uint64_t now);
+CorpsePick PointedCorpse(uint64_t session,uint64_t now);
 void AimPets(uint64_t session,const std::array<PetRay,2>& rays,PetRay corpseRay={});
 PetPick PointedPet(uint64_t session,uint64_t now,int hand=-1,bool demonsOnly=false);
 struct Snapshot {
