@@ -477,7 +477,7 @@ inline constexpr Override Overrides[]={
      .format={.unit="m/s",.decimals=2}},
     {.id="gameplay.melee_thrust_speed",.page=View::Combat,.section="Melee",.kind=RowKind::Slider,.label="Stab speed to hit",
      .help="How fast a forward stab along the blade must move to strike. Pull back before you stab again.",
-     .format={.unit="m/s",.decimals=2},.beside=true,.besideLabel="Stab speed"},
+     .format={.unit="m/s",.decimals=2}},
     // Melee reach (Discord, 2026-11-08: hits "not registering because my body is desynchronized just slightly ...
     // needlessly tight"): [gameplay] melee_reach_cm pads each monster's body for weapon and fist contacts. 0 by default.
     {.id="gameplay.melee_reach_cm",.page=View::Combat,.section="Melee",.kind=RowKind::Slider,.label="Melee reach",
