@@ -399,6 +399,9 @@ struct GlyphPress {interaction::Skill skill{};bool record=false;math::Vec aim{};
 } glyphPress;
 targetlock::CorpsePick strokeCorpse{};
 uint64_t strokeSession=0;
+targetlock::CorpsePick gripCorpse{};
+uint64_t gripSession=0,gripEpoch=0;
+bool previewingCorpse=false;
 std::atomic<uint64_t> glyphRecordAt{0};
 // Whirlwind on (whirl_on.h): the mode, the whirls the game took of this turn-on (vrcam reports them: WhirlOnTook,
 // WhirlOnNow), which turn-on it is (vrcam keeps each one's way), and what its lines say. The player's Whirlwind
@@ -7256,17 +7259,15 @@ void Input() {
     const bool motionCooling=spellFreeAt>=0&&motionNow-spellFreeAt<1.;
     // Every class's motions in the reference body's units: the calibrated controller span (spellmotion::BodyScale).
     const float motionBody=calibration::Stored(gestureSettings)?spellmotion::BodyScale(gestureSettings[settings::ArmSpan]):1.f;
-    targetlock::CorpsePick motionCorpse{};
-    const auto pointedBody=motionGate&&!motionCooling&&(motionClass==2||motionClass==4)
-        ?targetlock::PointedCorpse(interactionInput.session,GetTickCount64(),0):targetlock::CorpsePick{};
-    if(motionClass==2) {
-        const bool watching=motionGate&&!motionCooling&&interactionInput.tracked[0]&&interactionInput.tracked[1]&&
-            (motionOn(70)||motionOn(80));
-        motionCorpse=targetlock::TrackRaise(interactionInput.session,watching,
-            (interactionInput.hand[0].p.y-interactionInput.head.p.y)/motionBody,
-            (interactionInput.hand[1].p.y-interactionInput.head.p.y)/motionBody,
-            spellmotion::necromancer::tuning.riseFrom);
-    }
+    // A gesture starts with the grips. Feed the same pick to every sample,
+    // even when a punch, pull or lift takes both pointers off the body.
+    const bool corpseGrip=motionGate&&!motionCooling&&interactionInput.tracked[0]&&interactionInput.tracked[1]&&
+        ((motionClass==2&&(motionOn(70)||motionOn(80)||motionOn(74)||motionOn(83)))||
+         (motionClass==4&&(motionOn(131)||motionOn(142)||motionOn(150))));
+    if(!corpseGrip||gripSession!=interactionInput.session||gripEpoch!=interactionInput.epoch)gripCorpse={};
+    gripSession=interactionInput.session;gripEpoch=interactionInput.epoch;
+    if(corpseGrip&&!gripCorpse.id)gripCorpse=targetlock::PointedCorpse(gripSession,GetTickCount64(),0);
+    auto motionCorpse=gripCorpse;
     // The grip hold: a light tick as it begins; let go without a cast, one line (the Sorceress's: what the hands did).
     if(motionGate&&spellGripSince<0) {
         spellGripSince=motionNow;spellGripCast=false;
@@ -7545,12 +7546,11 @@ void Input() {
                     freeIn.hand[h]=interactionInput.hand[r].p;freeIn.tracked[h]=interactionInput.tracked[r];freeIn.grip[h]=motionInput.grip[r];
                     freeIn.handVelocity[h]=interactionInput.handVelocity[r];freeIn.velocityKnown[h]=interactionInput.velocityKnown[r];
                 }
-                if(aimrules::TargetsCorpse(skillOf[m]))freeIn.corpse=pointedBody;
+                if(aimrules::TargetsCorpse(skillOf[m]))freeIn.corpse=gripCorpse;
                 freeIn.bodyScale=motionBody;freeIn.armSpan=motionSpan;
                 const auto watched=spellFree[size_t(m-1)].Step(freeIn);
                 if(watched.cast&&done<0){
-                    if(motion!=spellmotion::Motion::RaiseSkeleton&&motion!=spellmotion::Motion::RaiseMage)
-                        motionCorpse=watched.corpse;
+                    if(!motionCorpse.id)motionCorpse=watched.corpse;
                     done=m;doneAim=watched.aim;doneLanding=watched.landing;donePoint=watched.point;doneLand=watched.land;doneSpot=watched.spot;doneBehind[0]=watched.behind[0];doneBehind[1]=watched.behind[1];
                     doneFigures[0]=watched.castFigures[0];doneFigures[1]=watched.castFigures[1];}
                 if(watched.aiming){teleportAiming=true;teleportPoint=watched.point;}
@@ -7729,6 +7729,11 @@ void Input() {
                 Say("Frame glyph: the right trigger's record never took the skill; not cast");
             }
         }
+        auto preview=gripCorpse;
+        if(glyphStroke.Drawing()&&strokeSession==interactionInput.session)preview=strokeCorpse;
+        if(glyphCast.Busy()&&glyphPress.corpseSession==interactionInput.session)preview=glyphPress.corpse;
+        if(preview.id||previewingCorpse)targetlock::PreviewCorpse(interactionInput.session,preview);
+        previewingCorpse=preview.id!=0;
         // The trail: drawing, then its look's effect and exit (glyph_trail.h), repainted up to 30 times
         // a second while it moves.
         const double since=glyphStroke.Drawing()?now-glyphBeganAt:glyphEndedAt<0?0:now-glyphEndedAt;
@@ -12613,7 +12618,7 @@ void Shutdown(bool preserveResolution) {
     bloodScreen.Reset();bloodOutput={};bloodShown=0;bloodPaintKey=bloodRequestedKey=~0ull;bloodPaintRequest=0;bloodPaintAt=0;bloodAtlasPending=bloodImageReady=false;
     arcaneController.Reset();arcaneOutput={};arcanePaintKey=~0ull;arcanePaintSession=0;arcanePaintAt=0;arcaneAtlasPending=arcaneImageReady=false;
     glyphStroke={};glyphHand=-1;glyphCast={};glyphPaintKey=glyphShownStroke=0;glyphBeganAt=0;glyphEndedAt=-1;glyphPaintAt=0;glyphLook=glyphtrail::Look::Drawing;glyphPressRt=glyphTrailShown=false;glyphAtlasPending=glyphImageReady=false;
-    glyphPress={};glyphRecordAt.store(0);
+    glyphPress={};glyphRecordAt.store(0);gripCorpse={};strokeCorpse={};previewingCorpse=false;
     motionLanding={};whirlStick={};teleportArc={};teleportarc::Current().Clear();
     if(whirlMode.On())Say("Frame whirlwind off: the VR session ended");
     whirlActive.store(false);

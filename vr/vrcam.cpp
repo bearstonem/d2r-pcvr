@@ -5199,9 +5199,10 @@ void Tick() {
     targetlock::AimPets(session,rays,groundRay);
     targetlock::Pump(scanWanted);
     const auto stamp=GetTickCount64();
-    const auto body=targetlock::PointedCorpse(session,stamp);
+    bool gestureLocked=false;
+    const auto body=targetlock::PointedCorpse(session,stamp,-1,&gestureLocked);
     const int activeSkill=body.id?framevr::AimRulesSkill():-1;
-    const bool showBody=body.id&&(activeSkill<0||framevr::aimrules::TargetsCorpse(activeSkill));
+    const bool showBody=body.id&&(gestureLocked||activeSkill<0||framevr::aimrules::TargetsCorpse(activeSkill));
     outlinedCorpse.store(showBody?body.id:0);
     // A Fist of the Heavens call (motions_paladin.h): the monster nearest the
     // weapon arm's line, in the same cone and reach as the hands' picks, is
