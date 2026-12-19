@@ -395,8 +395,10 @@ spellmotion::Gate spellGate;   // every class's motions' gate: both grips held, 
 // punch, spellmotion::Output::aim) aims along it, room frame and level, however it is pressed. at: its
 // last press (ms), live 150 ms on as CastingSkill; glyphRecordAt the same for the record, lock-free.
 struct GlyphPress {interaction::Skill skill{};bool record=false;math::Vec aim{};uint64_t at=0;
-    targetlock::CorpsePick raised{};uint64_t raiseSession=0;
+    targetlock::CorpsePick corpse{};uint64_t corpseSession=0;
 } glyphPress;
+targetlock::CorpsePick strokeCorpse{};
+uint64_t strokeSession=0;
 std::atomic<uint64_t> glyphRecordAt{0};
 // Whirlwind on (whirl_on.h): the mode, the whirls the game took of this turn-on (vrcam reports them: WhirlOnTook,
 // WhirlOnNow), which turn-on it is (vrcam keeps each one's way), and what its lines say. The player's Whirlwind
@@ -7254,11 +7256,13 @@ void Input() {
     const bool motionCooling=spellFreeAt>=0&&motionNow-spellFreeAt<1.;
     // Every class's motions in the reference body's units: the calibrated controller span (spellmotion::BodyScale).
     const float motionBody=calibration::Stored(gestureSettings)?spellmotion::BodyScale(gestureSettings[settings::ArmSpan]):1.f;
-    targetlock::CorpsePick raised{};
+    targetlock::CorpsePick motionCorpse{};
+    const auto pointedBody=motionGate&&!motionCooling&&(motionClass==2||motionClass==4)
+        ?targetlock::PointedCorpse(interactionInput.session,GetTickCount64(),0):targetlock::CorpsePick{};
     if(motionClass==2) {
         const bool watching=motionGate&&!motionCooling&&interactionInput.tracked[0]&&interactionInput.tracked[1]&&
             (motionOn(70)||motionOn(80));
-        raised=targetlock::TrackRaise(interactionInput.session,watching,
+        motionCorpse=targetlock::TrackRaise(interactionInput.session,watching,
             (interactionInput.hand[0].p.y-interactionInput.head.p.y)/motionBody,
             (interactionInput.hand[1].p.y-interactionInput.head.p.y)/motionBody,
             spellmotion::necromancer::tuning.riseFrom);
@@ -7328,8 +7332,8 @@ void Input() {
             whirlOtherCast=whirlOtherCast||skill!=whirlon::Whirlwind;   // another motion's cast turns Whirlwind off (whirl_on.h)
             glyphCast.Begin(plan,skill,-1,motionNow);
             glyphPress={};glyphPress.skill=known;
-            if((skill==70||skill==80)&&raised.id) {
-                glyphPress.raised=raised;glyphPress.raiseSession=interactionInput.session;
+            if(aimrules::TargetsCorpse(skill)&&motionCorpse.id) {
+                glyphPress.corpse=motionCorpse;glyphPress.corpseSession=interactionInput.session;
             }
             // its way, head-local as the motion saw it, to the room (level)
             const auto aim=math::Rotate(math::Yaw(math::Heading(interactionInput.head.q)),math::Vec{way.x,0,way.z});
@@ -7442,6 +7446,8 @@ void Input() {
         const auto right=math::Rotate(interactionInput.head.q,{1,0,0});in.rightX=right.x;in.rightZ=right.z;
         const auto stroke=glyphStroke.Step(in);
         if(stroke.event==glyphcast::Event::Began) {
+            strokeSession=interactionInput.session;
+            strokeCorpse=targetlock::PointedCorpse(strokeSession,GetTickCount64(),0);
             ++glyphStrokeId;glyphBeganAt=now;glyphEndedAt=-1;glyphLook=glyphtrail::Look::Drawing;glyphHand=hand;
             MotionPulse(hand,haptics::Category::Interaction,.2f,15000000);
         } else if(stroke.event==glyphcast::Event::Cancelled) {
@@ -7490,6 +7496,9 @@ void Input() {
                 whirlOtherCast=whirlOtherCast||skill!=whirlon::Whirlwind;   // a glyph's cast turns Whirlwind off (whirl_on.h)
                 glyphCast.Begin(plan,skill,-1,now);glyphLook=glyphtrail::ElementLook(skill);
                 glyphPress={};glyphPress.skill=known;
+                if(aimrules::TargetsCorpse(skill)&&strokeSession==interactionInput.session) {
+                    glyphPress.corpse=strokeCorpse;glyphPress.corpseSession=strokeSession;
+                }
                 std::snprintf(line,sizeof line,"Frame glyph: %s hand, the %s -> %s (skill %d%s) via %s (score %.2f, next %.2f, corners %d, %.1f s, %s)",whose,
                     glyphs::Name(r.shape),known.name,skill,follows?", the right hand's":"",plan.how==glyphcast::How::Slot?"its hand slot":plan.how==glyphcast::How::Record?"the right trigger":
                     "the right trigger, put on it first",r.score,r.second,r.corners,stroke.seconds,plane);
@@ -7536,9 +7545,13 @@ void Input() {
                     freeIn.hand[h]=interactionInput.hand[r].p;freeIn.tracked[h]=interactionInput.tracked[r];freeIn.grip[h]=motionInput.grip[r];
                     freeIn.handVelocity[h]=interactionInput.handVelocity[r];freeIn.velocityKnown[h]=interactionInput.velocityKnown[r];
                 }
+                if(aimrules::TargetsCorpse(skillOf[m]))freeIn.corpse=pointedBody;
                 freeIn.bodyScale=motionBody;freeIn.armSpan=motionSpan;
                 const auto watched=spellFree[size_t(m-1)].Step(freeIn);
-                if(watched.cast&&done<0){done=m;doneAim=watched.aim;doneLanding=watched.landing;donePoint=watched.point;doneLand=watched.land;doneSpot=watched.spot;doneBehind[0]=watched.behind[0];doneBehind[1]=watched.behind[1];
+                if(watched.cast&&done<0){
+                    if(motion!=spellmotion::Motion::RaiseSkeleton&&motion!=spellmotion::Motion::RaiseMage)
+                        motionCorpse=watched.corpse;
+                    done=m;doneAim=watched.aim;doneLanding=watched.landing;donePoint=watched.point;doneLand=watched.land;doneSpot=watched.spot;doneBehind[0]=watched.behind[0];doneBehind[1]=watched.behind[1];
                     doneFigures[0]=watched.castFigures[0];doneFigures[1]=watched.castFigures[1];}
                 if(watched.aiming){teleportAiming=true;teleportPoint=watched.point;}
                 progress=std::max(progress,watched.progress);
@@ -7707,8 +7720,8 @@ void Input() {
             glyphPressRt=press.rt;
             if(press.rt||press.slot>=0) {
                 glyphPress.record=press.rt;glyphPress.at=GetTickCount64();
-                if(glyphPress.raised.id&&glyphPress.raiseSession==interactionInput.session)
-                    targetlock::PressRaise(glyphPress.raiseSession,glyphPress.raised,glyphPress.skill.id,glyphPress.at);
+                if(glyphPress.corpse.id&&glyphPress.corpseSession==interactionInput.session)
+                    targetlock::PressCorpse(glyphPress.corpseSession,glyphPress.corpse,glyphPress.skill.id,glyphPress.at);
                 if(press.rt)glyphRecordAt.store(glyphPress.at);
             }
             if(glyphCast.state==glyphcast::Cast::State::TimedOut) {

@@ -357,7 +357,9 @@ inline bool Done(Engine& e,Motion m) {
             if(n.t-h[size_t(i)].t>t.snatchWindow)return false;
             const float back=Forward(a)-Forward(p);
             e.Toward(back/std::max(t.snatchBack,Forward(a)-t.snatchTo));
-            return end&&back>=t.snatchBack&&Peak(h,i,1<<k)>=t.snatchSpeed;
+            const bool found=end&&back>=t.snatchBack&&Peak(h,i,1<<k)>=t.snatchSpeed;
+            if(found)e.CaptureCorpse(size_t(i));
+            return found;
         });
     }
     case Motion::GrimWard: {
@@ -368,7 +370,9 @@ inline bool Done(Engine& e,Motion m) {
             if(n.t-h[size_t(i)].t>t.stakeWindow)return false;
             const float drop=a.y-r.y,across=std::hypot(r.x-a.x,r.z-a.z);
             e.Toward(drop/t.stakeDrop);
-            return drop>=t.stakeDrop&&drop>=across&&Forward(a)-Forward(r)<=t.stakeBack&&Peak(h,i,1)>=t.stakeSpeed;
+            const bool ward=drop>=t.stakeDrop&&drop>=across&&Forward(a)-Forward(r)<=t.stakeBack&&Peak(h,i,1)>=t.stakeSpeed;
+            if(ward)e.CaptureCorpse(size_t(i));
+            return ward;
         });
     }
     case Motion::Taunt: {

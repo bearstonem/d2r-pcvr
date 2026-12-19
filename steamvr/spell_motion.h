@@ -1,5 +1,6 @@
 #pragma once
 #include "frame_math.h"
+#include "corpse_pick.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -353,6 +354,7 @@ struct Input {
     float grip[2]{1,1};
     math::Vec handVelocity[2]{};bool velocityKnown[2]{};
     float armSpan=0;
+    targetlock::CorpsePick corpse{};
 };
 struct Output {
     bool began=false;             // the trigger pressed: watching
@@ -387,6 +389,7 @@ struct Output {
     // the Heavens: from and to, degrees). Engine::Abandon, CastFigures.
     const char* abandoned=nullptr;int abandonedHand=-1;float abandonedFigures[3]{};
     float castFigures[2]{};
+    targetlock::CorpsePick corpse{};
 };
 // A spot for an arm pointing along way (head-local), in cells ahead of the eyes' heading and to its right:
 // farCells with the arm level (or up), easing to nearCells at steepDeg below.
@@ -420,7 +423,7 @@ inline void MirrorSides(Output& out) {
     for(auto& e:out.end)e.x=-e.x;
 }
 // The hands at one frame, head-local: l[0] the right, l[1] the left; w as given (world frame).
-struct Sample {double t=0;math::Vec l[2]{},w[2]{};};
+struct Sample {double t=0;math::Vec l[2]{},w[2]{};targetlock::CorpsePick corpse{};};
 class Engine;
 // The other classes' detectors, and the Sorceress's last four (defined at the end of this file).
 inline bool ClassDone(Engine& e,Motion m);
@@ -446,6 +449,7 @@ class Engine {
     Swing swing[2][3]{};          // Shiver Armor: each hand's last swing on each axis
     std::vector<double> turns[2][3];
     Output stats;
+    targetlock::CorpsePick castCorpse{};
     Input current;float body=1;       // this frame's input, and the body scale its hands were divided by
     Motion watched=Motion::None;      // the motion this hold watches
     struct Abandoned {const char* why=nullptr;int hand=-1;float figures[3]{};} abandon;   // this frame's (Abandon)
@@ -468,6 +472,16 @@ public:
     // each cast, and Aim for a cast that goes somewhere (a spot: Output::aim, head-local).
     const std::vector<Sample>& History()const{return samples;}
     std::array<double,8> scratch{};
+    // Use the recognised starting pose. Allow a brief loss of the pointer
+    // as the hands close, but never sample later in the stroke.
+    void CaptureCorpse(size_t i) {
+        const double start=samples[i].t;
+        for(;;) {
+            if(samples[i].corpse.id){castCorpse=samples[i].corpse;break;}
+            if(!i||start-samples[i-1].t>.15)break;
+            --i;
+        }
+    }
     void Aim(math::Vec way){aimed=way;}
     // A summon's spot: cells ahead of the eyes' heading and to its right, or where the right hand points.
     void LandAt(float ahead,float right){land=Land::Spot;spot={ahead,right};}
@@ -704,7 +718,7 @@ private:
             out.began=!in.free;
         }
         const auto inverse=math::Conjugate(math::Yaw(math::Heading(in.headRotation)));
-        Sample s;s.t=in.time;
+        Sample s;s.t=in.time;s.corpse=in.corpse;
         body=std::isfinite(in.bodyScale)?std::clamp(in.bodyScale,MinBodyScale,MaxBodyScale):1.f;
         for(int h=0;h<2;++h){s.l[h]=math::Rotate(inverse,in.hand[h]-in.head)*(1/body);s.w[h]=in.hand[h];}   // in the reference body's units
         samples.push_back(s);
@@ -721,8 +735,9 @@ private:
         const float rest=ClassRest(in.motion);
         if(castAt>=0&&in.time-castAt<(rest>=0?rest:tuning.cooldown))return out;
         progress=0;
+        castCorpse={};
         if(Done(in.motion)) {
-            const auto seconds=out.seconds;out=stats;out.seconds=seconds;out.cast=true;out.aim=aimed;
+            const auto seconds=out.seconds;out=stats;out.seconds=seconds;out.cast=true;out.aim=aimed;out.corpse=castCorpse;
             out.landing=landed;out.point=landed?pointWay:math::Vec{};
             out.land=land;out.spot=spot;
             out.castFigures[0]=castFigures[0];out.castFigures[1]=castFigures[1];

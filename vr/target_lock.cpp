@@ -139,7 +139,7 @@ CorpsePick TrackRaise(uint64_t session,bool watching,float right,float left,floa
     }
     return r.lifted?r.start:CorpsePick{};
 }
-void PressRaise(uint64_t session,CorpsePick body,int skill,uint64_t now) {
+void PressCorpse(uint64_t session,CorpsePick body,int skill,uint64_t now) {
     std::lock_guard lock(mutex);
     if(session&&session==petSession) {
         raiseLock.pressed=body;raiseLock.skill=skill;raiseLock.until=now+500;

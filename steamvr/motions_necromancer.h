@@ -239,7 +239,7 @@ inline bool Done(Engine& e,Motion m) {
             bool down=fall>=t.pushFall&&Engine::Apart(n)<=t.pairApart;
             for(int k=0;k<2&&down;++k){const float f=a.l[k].y-n.l[k].y;
                 down=F(n.l[k])>=t.pushEnd&&std::fabs(F(n.l[k])-F(a.l[k]))<=.8f*f&&std::fabs(n.l[k].x-a.l[k].x)<=.6f*f&&detail::PeakSpeed(s,i,k)>=t.pushSpeed;}
-            if(down)return true;
+            if(down){e.CaptureCorpse(i);return true;}
         }
         return false;
     }
@@ -249,7 +249,7 @@ inline bool Done(Engine& e,Motion m) {
             const float forward=std::min(F(n.l[0])-F(s[i].l[0]),F(n.l[1])-F(s[i].l[1]));
             if(forward>=.05f)e.Toward(forward/t.pairTravel);
             if(Engine::Apart(n)<=t.pairApart&&detail::PunchedOut(s[i],n,0,t.pairReach,t.pairTravel)&&detail::PunchedOut(s[i],n,1,t.pairReach,t.pairTravel)&&
-               detail::PeakSpeed(s,i,0)>=t.punchSpeed&&detail::PeakSpeed(s,i,1)>=t.punchSpeed)return true;
+               detail::PeakSpeed(s,i,0)>=t.punchSpeed&&detail::PeakSpeed(s,i,1)>=t.punchSpeed){e.CaptureCorpse(i);return true;}
         }
         return false;
     case Motion::AmplifyDamage:return detail::Punch(e,s,0);   // the right fist: the right hand's ray aims it
