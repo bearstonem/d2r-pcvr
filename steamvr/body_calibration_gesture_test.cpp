@@ -347,7 +347,9 @@ int main(int argc,char** argv){
         Check(step.find("out.unguarded")!=std::string::npos&&step.find("the monster guard is unavailable")!=std::string::npos,"the log says when the monster guard cannot run");
         const auto clear=transport.find("void ClearInput()");
         Check(transport.find("tCross.Reset()",clear)<transport.find("settingsInputGate.Suspend()",clear),"focus lost resets it");
-        Check(vrcam.find("targetlock::Pump(wanted || framevr::TCrossWantsTargets())")!=std::string::npos,"a held pose keeps the monster list fresh");
+        const auto scan=vrcam.find("const bool scanWanted=");   // #717: one scan wish for the outline, toss sigils, pets and the pose
+        Check(scan!=std::string::npos&&vrcam.find("framevr::TCrossWantsTargets()",scan)<vrcam.find(';',scan)&&
+              vrcam.find("targetlock::Pump(scanWanted)")!=std::string::npos,"a held pose keeps the monster list fresh");
     }
     std::puts("Body calibration T cross: buzz start/stay/stop/restart, wobble, every guard, swings, rearm, stalls and haptics passed");
 }

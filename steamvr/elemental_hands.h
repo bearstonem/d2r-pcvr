@@ -76,6 +76,8 @@ enum Kind : uint32_t {
     PsychicMist, // soft purple ward wisps, separate from cold spell cues
     WhiteMist, // Cyclone Armor, independent of the purple ward
     ChargeOrb, // colour index in frame, native count supplied by Assassin charge state
+    Grit,    // a flake of dried blood knocked off a wiped weapon (wipe_dust.h; frame: of 4), alpha-blended, matte
+    Dust,    // the grime puffed off with it (frame: of 4), alpha-blended
     KindCount
 };
 struct Particle {

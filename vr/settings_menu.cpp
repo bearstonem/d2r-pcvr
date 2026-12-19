@@ -5,6 +5,7 @@
 #include <cwchar>
 #include <cstdlib>
 #include "settings_menu.h"
+#include "../steamvr/weapon_blood.h"
 #include "../steamvr/body_calibration.h"
 #include "../cleanroom/camera/monster_bars.h"
 namespace vrsettings {
@@ -17,6 +18,54 @@ bool busy=false;
 std::wstring requestedCharacter;
 // Only Poll accesses the active key and profile files.
 std::wstring activeCharacter;
+// Persist by item, including transfers through shared stash. Keep disk I/O
+// on the settings worker and outside the pose/game thread lock.
+void PollStains(const wchar_t* path){
+    using namespace framevr::weaponblood;
+    if(!path||!*path)return;
+    decltype(stains) snapshot;
+    uint64_t session;
+    {
+        std::lock_guard lock(guard);
+        snapshot=stains;
+        session=owner;
+    }
+    for(size_t i=0;i<snapshot.size();++i){
+        auto& s=snapshot[i];
+        if(!s.identity)continue;
+        auto units=[](float amount){return amount>0?std::max(1,int(amount*10000.f+.5f)):0;};
+        auto pigment=[](const Stain& v){
+            auto byte=[](float f){return int(std::clamp(f,0.f,1.f)*255.f+.5f);};
+            return v.amount>0?byte(v.mix.x)|(byte(v.mix.y)<<8)|(byte(v.mix.z)<<16):0;
+        };
+        if(s.restored&&units(s.amount)==s.saved&&pigment(s)==s.savedMix)continue;
+        const auto file=std::wstring(path)+L".blood.ini";
+        const auto key=std::to_wstring(s.identity);
+        auto& live=stains[i];
+        if(!s.restored){
+            const auto prior=GetPrivateProfileIntW(L"stains",key.c_str(),0,file.c_str());
+            const unsigned rgb=prior?GetPrivateProfileIntW(L"residue",key.c_str(),0,file.c_str())&0xffffffu:0;
+            std::lock_guard lock(guard);
+            if(session!=owner||live.identity!=s.identity||live.restored)continue;
+            live.saved=prior<=10000?int(prior):0;
+            live.savedMix=int(rgb);
+            Deposit(live,live.saved*.0001f,{float(rgb&255)/255,float((rgb>>8)&255)/255,float(rgb>>16)/255});
+            live.restored=true;
+            s=live;
+        }
+        const int amount=units(s.amount);
+        const int mix=pigment(s);
+        if(amount==s.saved&&mix==s.savedMix)continue;
+        auto write=[&](const wchar_t* section,int n){
+            const auto value=std::to_wstring(n);
+            return WritePrivateProfileStringW(section,key.c_str(),n?value.c_str():nullptr,file.c_str());
+        };
+        if(mix!=s.savedMix&&!write(L"residue",mix))continue;
+        if(amount!=s.saved&&!write(L"stains",amount))continue;
+        std::lock_guard lock(guard);
+        if(session==owner&&live.identity==s.identity){live.saved=amount;live.savedMix=mix;}
+    }
+}
 // The loot filters end where the diagnostics keys begin: those stay in [debug] for every character.
 bool LootKey(int i){return (i>=LootBeamUnique&&i<=LootBeamBrightness)||i==LootBeamRuneMin||(i>=LootBeamMagicBrightness&&i<GpuCrashReport);}
 const wchar_t* Section(int i){return LootKey(i)&&!activeCharacter.empty()?activeCharacter.c_str():Definitions[i].section;}
@@ -102,6 +151,12 @@ Result Save(const wchar_t* path,const Request& r){
     return (Changed(Load(path),r.values)&r.changed)==0?Result::Saved:Result::Failed;
 }
 }
+void FlushStains(const wchar_t* path){
+    if(!path||!*path)return;
+    PollStains(path);
+    const auto file=std::wstring(path)+L".blood.ini";
+    WritePrivateProfileStringW(nullptr,nullptr,nullptr,file.c_str());
+}
 framevr::settings::Snapshot Read(){std::lock_guard lock(mutex);return published;}
 void SetReShadeDepth(bool active){depthActive.store(active);}
 bool ReShadeDepthActive(){return depthActive.load();}
@@ -128,6 +183,7 @@ void SelectLootCharacter(const char* name,int cls,int bank){
     std::lock_guard lock(mutex);requestedCharacter=key;
 }
 bool Poll(const wchar_t* path){
+    PollStains(path);
     using namespace framevr::settings;
     Request request;bool characterChanged=false;uint64_t profile=0;
     {std::lock_guard lock(mutex);request=queued;queued={};profile=published.lootProfile;

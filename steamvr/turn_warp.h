@@ -1,5 +1,6 @@
 #pragma once
 #include "frame_math.h"
+#include "weapon_surface.h"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -150,8 +151,13 @@ inline constexpr uint32_t TurnNearBlock=16;
 inline constexpr std::array<float,9> TurnIdentity{1,0,0, 0,1,0, 0,0,1};
 
 class TurnWarp {
+    struct BloodUpload {
+        std::shared_ptr<const weaponblood::Mesh> mesh;
+        Microsoft::WRL::ComPtr<ID3D12Resource> buffer;
+    };
+    std::vector<BloodUpload> bloodBuffers[2];
     Microsoft::WRL::ComPtr<ID3D12RootSignature> root,depthRoot;
-    Microsoft::WRL::ComPtr<ID3D12PipelineState> pipeline,depthPipeline,layerPipeline;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> pipeline,depthPipeline,layerPipeline,bloodPipeline;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> sourceHeap,targetHeap,depthHeap;
     Microsoft::WRL::ComPtr<ID3D12Resource> depthTarget;   // this eye's grid's own depth test, the target's size (R32 typeless: read by the next)
     Microsoft::WRL::ComPtr<ID3D12Resource> drawnDepthTarget;   // the drawn eye's grid's
@@ -226,6 +232,8 @@ public:
     // so only what was drawn over it is laid (the death camera's killer plate).
     bool Interface(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12Resource* layer,ID3D12Resource* target,
                    const std::array<float,9>& homography,int at,bool backdrop=false);
+    unsigned Blood(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12Resource*,DXGI_FORMAT,ID3D12Resource*,unsigned,
+               const std::vector<weaponblood::Draw>&);
     // The death screen's look (death_look.h) over target (RENDER_TARGET; the
     // eye format's UnormView, or typeless) from picture, a copy of it
     // (PIXEL_SHADER_RESOURCE, the same size and format family). look: the
