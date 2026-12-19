@@ -5108,6 +5108,7 @@ bool RulesAimCast() {
 #endif
 // Kept only while something uses a target: the outline or a spell lock.
 namespace mobaim {
+std::atomic<uint32_t> outlinedCorpse{0};
 bool PetAim() {
     return g_enabled.load()&&g_inWorld.load()&&!gamestate::MenuOpen();
 }
@@ -5155,7 +5156,7 @@ void Tick() {
     // (not for the tactical commands alone); none out of the world or with a menu open.
     eyegaze::Tick(TargetHighlightOn() || framevr::aimrules::Any(aimtargets::Options()),
                   !g_enabled.load() || !g_inWorld.load() || gamestate::MenuOpen());
-    if (resting&&!pets) { targetlock::AimPets(0,{});aimtargets::Reset(); return; }
+    if (resting&&!pets) { outlinedCorpse.store(0);targetlock::AimPets(0,{});aimtargets::Reset(); return; }
     const auto s = targetlock::Get();
     const bool fresh = wanted && !gamestate::MenuOpen() && s.at && GetTickCount64() - s.at <= 500;
     aimtargets::Tick(fresh ? &s : nullptr);
@@ -5178,12 +5179,9 @@ void Tick() {
     targetlock::AimPets(session,rays,groundRay);
     const auto stamp=GetTickCount64();
     const auto body=targetlock::PointedCorpse(session,stamp);
-    static bool marked=false;
     const int activeSkill=body.id?framevr::AimRulesSkill():-1;
     const bool showBody=body.id&&(activeSkill<0||framevr::aimrules::TargetsCorpse(activeSkill));
-    if(showBody)framevr::telegraph::Current().Place(body.x,body.y,stamp,250,3,.85f,0,0,0,framevr::telegraph::CorpseMark);
-    else if(marked)framevr::telegraph::Current().ClearSkill(framevr::telegraph::CorpseMark);
-    marked=showBody;
+    outlinedCorpse.store(showBody?body.id:0);
     // A Fist of the Heavens call (motions_paladin.h): the monster nearest the
     // weapon arm's line, in the same cone and reach as the hands' picks, is
     // handed to the game's target query for the skill (RulesUnit). None: no
@@ -12020,7 +12018,8 @@ bool OutlineWanted() {
     const bool tacticalActive = companionai::IsTacticalCommandsEnabled() &&
         (companionai::GetActiveTacticalOrder().type == framevr::companionai::TacticalOrderType::PrioritizeEnemy);
     return g_enabled.load() && g_inWorld.load() && !gamestate::MenuOpen() &&
-        (TargetHighlightOn() || tacticalActive) && aimtargets::ShownTargets(shown) > 0;
+        ((TargetHighlightOn() && mobaim::outlinedCorpse.load()) ||
+         ((TargetHighlightOn() || tacticalActive) && aimtargets::ShownTargets(shown) > 0));
 #else
     return false;
 #endif
@@ -12046,7 +12045,6 @@ bool RingWanted() {
     const auto now = GetTickCount64();
     return g_enabled.load() && g_inWorld.load() && !gamestate::MenuOpen() &&
         (((AimOn(framevr::settings::LandingCircles) || tacticalActive) && framevr::telegraph::AnyOn(marks, now)) ||
-         framevr::telegraph::SkillOn(marks, framevr::telegraph::CorpseMark, now) ||
          framevr::telegraph::SkillOn(marks, framevr::telegraph::GripRightMark, now) ||
          framevr::telegraph::SkillOn(marks, framevr::telegraph::GripLeftMark, now) ||
          framevr::telegraph::SkillOn(marks, framevr::telegraph::TeleportMark, now) ||
@@ -13269,7 +13267,21 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
         const bool rings = RingWanted() && view;
         const auto loot = lootscan::Latest(GetTickCount64());
         const bool beams = BeamWanted() && view && loot.count > 0;   // the same snapshot as the beams drawn
-        SetBool(rt, "OutlineOn", count > 0);
+        const auto corpseId=view&&mobaim::PetAim()&&TargetHighlightOn()?mobaim::outlinedCorpse.load():0;
+        const auto corpse=corpseId?targetlock::PointedCorpse(gamestate::LocalPlayer(),GetTickCount64()):targetlock::CorpsePick{};
+        const bool outlineBody=corpseId&&corpse.id==corpseId;
+        float bodyPos[4]{};
+        if(outlineBody) {
+            const float shear=sv[0].hero[1]*framevr::coordinates::GroundShear;
+            bodyPos[0]=corpse.x*2.f+shear-sv[0].hero[0];
+            bodyPos[2]=corpse.y*2.f+shear-sv[0].hero[2];
+            bodyPos[3]=TargetOutlineStrength()*.85f;
+            const float upm=std::max(1.f,ScaleHeight())/UserEyeHeightM();
+            const float shape[3]={1.05f*upm,.035f*upm,.52f*upm};
+            SetFloats(rt,"CorpseShape",shape,3);
+        }
+        SetFloats(rt,"CorpsePos",bodyPos,4);
+        SetBool(rt, "OutlineOn", count > 0 || outlineBody);
         SetBool(rt, "RingOn", rings);
         SetBool(rt, "BeamOn", beams);
         const auto immunity = monsterimmunity::Latest(GetTickCount64());
@@ -13315,7 +13327,7 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
             SetFloats(rt, "ArcShape", arcShape, 4);
         }
         float mob[2][4] = {};
-        if (count > 0 || rings || beams || immunityOn) {
+        if (count > 0 || outlineBody || rings || beams || immunityOn) {
             for (int e = 0; e < 2; ++e) {
                 const SkyView& s = sv[e].axes_ok && sv[e].proj_ok ? sv[e] : sv[0];
                 char n[16];

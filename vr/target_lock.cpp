@@ -122,7 +122,7 @@ void AimPets(uint64_t session,const std::array<PetRay,2>& rays,PetRay groundRay)
     std::lock_guard lock(mutex);
     if(petSession!=session){petPicks={};demonPicks={};petAt=0;corpse={};corpseAt=0;candidateId=0;}
     for(int h=0;h<2;++h)if(!rays[h].scale){petPicks[h]={};demonPicks[h]={};}
-    // Publish only at the VR tick that updates the ground sigil.
+    // Publish at the VR tick that updates the corpse outline.
     shownCorpse=corpse;shownAt=corpseAt;
     petSession=session;petRays=rays;corpseRay=groundRay;
 }
