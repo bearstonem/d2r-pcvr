@@ -419,14 +419,22 @@ void Capture(framevr::interaction::Snapshot& s) {
     D2RL::DataTables::TableView xp{};xp.structSize=sizeof xp;
     if(tables&&tables->getTable(context,D2RL::DataTables::Bank(gamestate::DataBank()),
         D2RL::DataTables::TableId::Experience,&xp)==D2RL::DataTables::Result::Success&&xp.rows&&
-        (xp.rowSize==32||xp.rowSize==36)&&h[1]<xp.rowSize/4-1&&xp.rowCount>=3&&xp.rowCount<=512) {
+        (xp.rowSize==32||xp.rowSize==36)&&h[1]<8&&xp.rowCount>=3&&xp.rowCount<=512) {
         auto& e=s.experience;e.level=uint32_t(stat(player,12,0));e.current=uint32_t(stat(player,13,0));
-        const auto base=reinterpret_cast<uintptr_t>(xp.rows)+h[1]*sizeof(uint32_t);
-        uint32_t zero=1,first=0;
-        if(Read(base,e.maximumLevel)&&e.maximumLevel>=1&&e.maximumLevel<256&&xp.rowCount>e.maximumLevel+1&&
-           e.level>=1&&e.level<=e.maximumLevel&&Read(base+xp.rowSize,zero)&&zero==0&&
-           Read(base+2*xp.rowSize,first)&&first>0&&Read(base+e.level*xp.rowSize,e.start)&&
-           Read(base+(e.level+1)*xp.rowSize,e.next))e.known=true;
+        const auto readCurve=[&](uint32_t column) {
+            if(column>=xp.rowSize/sizeof(uint32_t)-1)return false; // last field is ExpRatio
+            const auto base=reinterpret_cast<uintptr_t>(xp.rows)+column*sizeof(uint32_t);
+            uint32_t cap=0,zero=1,first=0,start=0,next=0;
+            if(!Read(base,cap)||!cap||cap>=256||xp.rowCount<=cap||!e.level||e.level>cap||
+               !Read(base+xp.rowSize,zero)||zero||!Read(base+2*xp.rowSize,first)||!first||
+               !Read(base+e.level*xp.rowSize,start))return false;
+            if(e.level<cap&&(!Read(base+(e.level+1)*xp.rowSize,next)||next<=start))return false;
+            e.maximumLevel=cap;e.start=start;e.next=next;e.known=true;
+            return true;
+        };
+        // Seven-class rows omit Warlock; base tables can also leave its column
+        // blank. The stock Warlock and Amazon curves match at every level.
+        if(!readCurve(h[1])&&h[1]==7)readCurve(0);
         e.known=e.Valid();
     }
     // Attack speed for free-swing melee (attack_speed.h): class, IAS from the
