@@ -7,6 +7,20 @@
 // (Jeff, 2026-10-20). One table, so
 // an exception is a row here, not another path in the casts.
 namespace framevr::aimrules {
+// Player skills with TargetCorpse in Skills.txt. Keep normal aim as fallback without a pick.
+inline constexpr bool TargetsCorpse(int skill) {
+    switch(skill) {
+        case 70: case 74: case 80: case 83: case 95: // Skeleton, Explosion, Mage, Poison Explosion, Revive
+        case 131: case 142: case 150:                // Find Potion, Find Item, Grim Ward
+        case 379:                                    // Engorge
+            return true;
+        default:return false;
+    }
+}
+// Exact unit casts. Other Warlock skills keep their native placement, weapon or self logic.
+inline constexpr bool WarlockEnemyUnit(int skill) {
+    return skill==375||skill==382||skill==392; // Death Mark, Bind Demon, Mirrored Blades
+}
 enum class Use {
     Native,   // the game picks (self skills, Strafe, unit skills until they get the monster)
     Heading,  // projectiles and fans: toward the target, else the free aim
@@ -16,8 +30,8 @@ enum class Use {
     Spot,     // Teleport, Leap, golems, Raise Skeleton: the free-aim spot, never the target
     CorpseAtTarget,   // Corpse Explosion, Poison Explosion: at the target, else the free-aim spot
 };
-// The Warlock's skills (373-402, class 7, new in D2R) keep upstream's aim, with no
-// target, rule or placement, until he is tested (Jeff, 2026-10-20: too buggy).
+// Warlock placement keeps upstream's aim. Explicit unit and corpse picks are
+// resolved before placement so a ground command cannot clear the selected ID.
 // Miasma Bolt is the exception (a player, 2026-11: it left from beside his body,
 // not the hand): its Skills row is Fire Bolt's - the one Warlock row with a
 // straight missile of its own (srvmissile) - and it is a hand spell now

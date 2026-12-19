@@ -11,6 +11,8 @@
 // hide it. vrcam: each eye relative to the hero, in world units; OutlinePos xyz
 // the cylinder's foot relative to the hero, w strength, 0 = none.
 uniform bool OutlineOn < hidden = true; > = false;
+uniform float4 CorpsePos < hidden = true; > = float4(0,0,0,0);
+uniform float3 CorpseShape < hidden = true; > = float3(0,0,0);
 uniform float3 OutlineEye0 < hidden = true; > = float3(0.0, 0.0, 0.0);
 uniform float3 OutlineEye1 < hidden = true; > = float3(0.0, 0.0, 0.0);
 uniform float4 OutlinePos < hidden = true; > = float4(0.0, 0.0, 0.0, 0.0);
@@ -480,6 +482,8 @@ float3 Outline(float2 uv, int eye)
         c = RingTint(c, p, RingPos4, RingFill4, RingCol4, RingDir4, RingDir4.w > 1.5 ? gripUp : up);
         c = RingTint(c, p, RingPos5, RingFill5, RingCol5, RingDir5, RingDir5.w > 1.5 ? gripUp : up);
     }
+    if (OutlineOn && CorpsePos.w > 0.0)
+        c = OutlineTint(c, uv, eye, p, CorpsePos, CorpseShape, float3(0.90, 0.78, 0.58));
     if (OutlineOn) c = OutlineTint(OutlineTint(c, uv, eye, p, OutlinePos, OutlineShape, OutlineColor), uv, eye, p, Outline2Pos, Outline2Shape, Outline2Color);
     return c;
 }

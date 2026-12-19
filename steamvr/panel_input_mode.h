@@ -5,6 +5,17 @@
 #include <string_view>
 
 namespace framevr::panels {
+// Only the ID crosses threads. The client address belongs to this eye's
+// TooltipsPanel draw and is discarded at the next pass.
+struct BoundPlate {
+    bool stereo=false;
+    uintptr_t unit=0;
+    uint32_t id=0;
+    bool anchored=false,received=false;
+};
+inline thread_local BoundPlate boundPlate{};
+inline std::atomic<uint32_t> boundRequested{0},boundShown{0};
+inline std::atomic<uint64_t> boundRequestedAt{0},boundShownAt{0};
 // HealthBarWidget's textured fill calls 79EDD0 to clamp its rectangle. That
 // calls 846230 -> the canvas query (return 846239). World-anchored plates
 // can be below the HD menu band; only this bounds query needs full-eye size.

@@ -36,6 +36,7 @@
 #include "combat_rules.h"
 #include "sigscan.h"
 #include "unit_stats.h"
+#include "../steamvr/companions.h"
 #include "memory.h"
 #include "logging.h"
 #include "companion_ai.h"
@@ -1741,6 +1742,75 @@ int HostilesAround(Hostile* out,int max,float range,float centerX,float centerY,
     }
     for(int i=0;i<n;++i)out[i].clear=reinterpret_cast<int(*)(uintptr_t,uintptr_t,int)>(d2rsig::Addr(LineRva))(viewerUnit,units[i],0x804)==0;
     return n;
+}
+targetlock::CorpseList NearbyCorpses(const targetlock::PetRay& ray) {
+    uintptr_t game=0,self=0,buckets[128]{};
+    if(!(ray.scale>0&&ray.direction.y<-.04f)||!LocalServer(game,self)||!Read(game+0x4c6*8,buckets))return {};
+    targetlock::CorpseList bodies{};
+    std::array<float,32> scores{};
+    unsigned worst=0;
+    unsigned visited=0;
+    for(uintptr_t unit:buckets) {
+        for(unsigned chain=0;unit&&chain<256&&visited++<4096;++chain) {
+            framevr::servertarget::MonsterNode node{};
+            const auto body=unit;
+            if(!Read(body,node))break;
+            unit=node.next;
+            Vec p{};
+            if(node.type!=1||node.mode!=12||!node.id||!PathPosition(node.path,p))continue;
+            const targetlock::CorpsePick pick{node.id,p.x*.5f,p.z*.5f};
+            const float score=targetlock::CorpseScore(ray,pick);
+            // Keep a margin around the ray for hand movement between scans.
+            if(!(score<9.f)||(bodies.count==scores.size()&&score>=scores[worst]))continue;
+            if(MonsterDataFlags(node.data)&(kMonNpc|kMonInTown))continue;
+            if(reinterpret_cast<int(*)(uintptr_t,uintptr_t,int)>(d2rsig::Addr(LineRva))(self,body,0x804))continue;
+            const unsigned slot=bodies.count<scores.size()?bodies.count++:worst;
+            bodies.entries[slot]=pick;
+            scores[slot]=score;
+            if(bodies.count==scores.size())worst=unsigned(std::max_element(scores.begin(),scores.end())-scores.begin());
+        }
+    }
+    return bodies;
+}
+void PickPets(const std::array<targetlock::PetRay,2>& rays,std::array<targetlock::PetPick,2>& picks,std::array<targetlock::PetPick,2>& demons) {
+    namespace pets=framevr::companions;
+    uintptr_t game=0,self=0;
+    if(!LocalServer(game,self))return;
+    constexpr auto mask=pets::InspectableMask;
+    std::array<pets::AlivePet,pets::MaxAlivePets> roster{};
+    const auto count=pets::CollectAlivePets(self,pets::Types,mask,roster,[](uintptr_t p,auto& v){return Read(p,v);});
+    for(size_t i=0;i<count;++i) {
+        const auto pet=roster[i];
+        const auto unit=ServerUnit(game,1,pet.unitId);
+        uint32_t header[4]{};Vec p{};
+        if(!unit||!Read(unit,header)||header[0]!=1||header[2]!=pet.unitId||header[3]==0||header[3]==12||!Position(unit,p))continue;
+        for(int h=0;h<2;++h) {
+            const auto& ray=rays[h];
+            if(!(ray.scale>0))continue;
+            const auto ground=framevr::coordinates::RenderGround(p,ray.floor);
+            const auto delta=(ground-ray.origin)*(1.f/ray.scale);
+            const auto& d=ray.direction;
+            const float flat=d.x*d.x+d.z*d.z;
+            if(flat<.001f)continue;
+            const float along=(delta.x*d.x+delta.z*d.z)/flat;
+            if(!(along>0&&along<25))continue;
+            // Aim anywhere along the body. Prefer the closest ray alignment in a crowd.
+            const float y=along*d.y-delta.y;
+            const float miss=std::hypot(delta.x-along*d.x,delta.z-along*d.z);
+            const float radius=.32f+.045f*along;
+            const float score=std::hypot(miss,y-std::clamp(y,.15f,1.9f))/radius+.004f*along;
+            const bool demon=pet.petType==20||pet.petType==21;
+            if(!(score<1&&(score<picks[h].score||(demon&&score<demons[h].score))))continue;
+            if(reinterpret_cast<int(*)(uintptr_t,uintptr_t,int)>(d2rsig::Addr(LineRva))(self,unit,0x804))continue;
+            framevr::allyhealth::Entry bar{};
+            bar.id=pet.unitId;bar.positionKnown=bar.gridPosition=true;bar.world=p*.5f;
+            bar.health=unitstats::GetStat(unit,6,0)/256.f;bar.maxHealth=unitstats::GetStat(unit,7,0)/256.f;
+            std::snprintf(bar.name.data(),bar.name.size(),"%s",pets::PetName(pet.petType));
+            if(!bar.Valid()||bar.health<=0)continue;
+            if(score<picks[h].score)picks[h]={bar,demon,score,h,pet.petType==21};
+            if(demon&&score<demons[h].score)demons[h]={bar,true,score,h,pet.petType==21};
+        }
+    }
 }
 int Hostiles(Hostile* out,int max,float range,float& heroX,float& heroY) {
     uintptr_t game=0,self=0;Vec selfPos{};

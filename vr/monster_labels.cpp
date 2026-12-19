@@ -1,4 +1,5 @@
 #include "sigscan.h"
+#include "../steamvr/panel_input_mode.h"
 #include "memory.h"
 #include "logging.h"
 #include <windows.h>
@@ -44,7 +45,19 @@ void OnUpdate(uintptr_t panel,uintptr_t event,uintptr_t group,bool attached) {
     alignas(uintptr_t) std::array<uint8_t,0x40> info{};
     uint64_t kind=0;uintptr_t data=0,first=0,second=0;
     std::string abilities,additional;
-    if(Read(event+0x88,kind)&&kind==0x40ffba2d98a3ff97ULL&&
+    const bool setInfo=Read(event+0x88,kind)&&kind==0x40ffba2d98a3ff97ULL;
+    auto& bound=framevr::panels::boundPlate;
+    if(setInfo&&bound.unit) {
+        // The controller's additional targets would overwrite the hovered
+        // monster in the same widget. Keep both of its native child layouts.
+        if(bound.received&&!bound.anchored)return;
+        if(bound.anchored) {
+            bound.received=true;
+            framevr::panels::boundShown.store(bound.id);
+            framevr::panels::boundShownAt.store(GetTickCount64());
+        }
+    }
+    if(setInfo&&
        reinterpret_cast<uintptr_t(*)(uintptr_t,const char*)>(d2rsig::Addr(FindRva))(group,"PCVRCompactDescriptions")&&
        Read(event,message)&&Read(event+0x110,data)&&Read(data,info)) {
         std::memcpy(&first,info.data()+0x20,sizeof first);
