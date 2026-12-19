@@ -132,6 +132,7 @@ bool LeftHandAiming();
 bool CrossbowAiming();
 bool NativeAimOwnership(); // hand casting or wheel: preserve locomotion, suppress legacy aim modes
 bool NativeSkillCasting(); // any active trigger/quick cast; retain native locomotion input
+bool InspectSummon();
 // Any thread, lock-free (vrcam): the game carries the hero itself for the next `milliseconds` - a Leap's cast and
 // take-off, then each pose his model is in the air. Room follows you pauses meanwhile (room_steps.h Pause::Carried);
 // it lapses on its own however the Leap ends (landed, cut short, never taken off, a death, another area).
@@ -145,6 +146,8 @@ bool SpellGripsArmed();   // both grips cast a learned motion spell (spell_motio
 bool SpellGripsHeld();
 bool BowSkillActive();   // a bow or crossbow skill is being cast from a button (bow ready)
 int GroundSpellSkill();   // a ground skill (spellaim::GroundTarget) being cast that lands where it is aimed: its id, or -1
+bool CorpseSkillBound();
+bool CorpseGestureLive(int skill);
 int NativeCastSkill(); // current fresh native cast id, -1 when idle/blocked/stale
 bool GameplayRay(float origin[3],float direction[3]);
 bool MotionCastRay(float origin[3],float direction[3]);   // a motion's cast with a way (Teleport's punch), live: from the right hand along it, as GameplayRay

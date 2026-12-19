@@ -396,7 +396,8 @@ spellmotion::Gate spellGate;   // every class's motions' gate: both grips held, 
 // punch, spellmotion::Output::aim) aims along it, room frame and level, however it is pressed. at: its
 // last press (ms), live 150 ms on as CastingSkill; glyphRecordAt the same for the record, lock-free.
 struct GlyphPress {interaction::Skill skill{};bool record=false;math::Vec aim{};uint64_t at=0;} glyphPress;
-std::atomic<uint64_t> glyphRecordAt{0};
+std::atomic<uint64_t> glyphRecordAt{0},corpseGestureAt{0};
+std::atomic<int> corpseGestureSkill{-1};
 // Whirlwind on (whirl_on.h): the mode, the whirls the game took of this turn-on (vrcam reports them: WhirlOnTook,
 // WhirlOnNow), which turn-on it is (vrcam keeps each one's way), and what its lines say. The player's Whirlwind
 // button and his other presses as he made them, before the mode presses its own; another motion or glyph cast.
@@ -591,6 +592,7 @@ std::atomic<bool> fireOn{false};std::atomic<float> fireAmbient{.5f},fireBurstGai
 bool allyAtlasPending=false,allyPaintValid=false;
 uint64_t allyPaintRequest=0,allyPaintAt=0;
 allyhealth::List allyPainted{},allyRequested{},allyCurrent{};
+unsigned wristAllyCount=0; // the pointed summon is an overhead-only row
 struct AllyPainted {allyhealth::List source;std::vector<uint8_t> pixels;};
 LatestWorker<allyhealth::List,AllyPainted> allyPainter([](const allyhealth::List& list){
     AllyPainted result;result.source=list;if(!allyhealth::Paint(list,result.pixels))result.pixels.clear();return result;
@@ -7750,6 +7752,9 @@ void Input() {
             glyphPressRt=press.rt;
             if(press.rt||press.slot>=0) {
                 glyphPress.record=press.rt;glyphPress.at=GetTickCount64();
+                // Both slot and trigger gestures leave corpse selection to the game.
+                corpseGestureSkill.store(glyphPress.skill.id);
+                corpseGestureAt.store(glyphPress.at);
                 if(press.rt)glyphRecordAt.store(glyphPress.at);
             }
             if(glyphCast.state==glyphcast::Cast::State::TimedOut) {
@@ -8185,6 +8190,23 @@ void Input() {
         const auto now=GetTickCount64();
         const int mode=int(vrsettings::Read().values[settings::AllyHealthBars]);
         allyCurrent=mode?allyhealthstate::Current(interactionInput.session,now):allyhealth::List{};
+        if(!allyCurrent.Current(interactionInput.session,now))allyCurrent={};
+        wristAllyCount=allyCurrent.count;
+        uint32_t bound=0;
+        if((mode&2)&&InspectSummon()) {
+            const auto pet=targetlock::PointedPet(interactionInput.session,now,handOutput.slot>=0?handOutput.hand:-1,AimRulesSkill()==381);
+            if(pet.bound)bound=pet.bar.id;
+            // Keep the ordinary HP overlay as a fallback until the native
+            // panel actually receives this demon's info at a valid anchor.
+            const bool native=bound&&panels::boundShown.load()==bound&&now<panels::boundShownAt.load()+150;
+            if(pet.bar.id&&!native&&allyCurrent.count<allyhealth::Capacity) {
+                allyCurrent.session=interactionInput.session;
+                allyCurrent.at=now;
+                allyCurrent.entries[allyCurrent.count++]=pet.bar;
+            }
+        }
+        panels::boundRequested.store(bound);
+        if(bound)panels::boundRequestedAt.store(now);
         if(allyCurrent.Current(interactionInput.session,now)&&allyCurrent.count) {
             AllyPainted painted;
             if(allyPaintRequest&&!allyAtlasPending&&atlasUploads.size()<2&&allyPainter.Take(allyPaintRequest,painted)) {
@@ -11164,8 +11186,8 @@ void EndPair() {
                 sharedChain&&count+navigationLayers+uint32_t(locationReady)+1<=contentLimit&&
                 interaction::CompanionImageCurrent(companionPaintContext,interactionInput.snapshot);
             const int companionRows=companionsReady?wriststatus::Rows(interactionInput.snapshot.companions,interactionInput.snapshot.effects):0;
-            const bool showAllyWrist=alliesReady&&(allyMode&1)&&allyCurrent.count;
-            const float allySpace=showAllyWrist?allyhealth::WristHeight(allyCurrent.count)+.006f:0;
+            const bool showAllyWrist=alliesReady&&(allyMode&1)&&wristAllyCount;
+            const float allySpace=showAllyWrist?allyhealth::WristHeight(wristAllyCount)+.006f:0;
             const float companionSpace=interaction::CompanionSpace(companionRows);
             const float footer=companionSpace+allySpace;
             if(mapEye.copied){
@@ -11192,12 +11214,12 @@ void EndPair() {
                 motionQuad(companionRow,interactionPose(row),interaction::WristMapSize,interaction::CompanionHeight(companionRows),
                     At(panelatlas::Companions,{{0,0},{companions::Width,wriststatus::UsedHeight(interactionInput.snapshot.companions,interactionInput.snapshot.effects)}}),sharedChain);
             }
-            if(alliesReady&&(allyMode&1)&&allyCurrent.count) {
+            if(alliesReady&&(allyMode&1)&&wristAllyCount) {
                 auto at=interaction::NavigationMapPanel(interactionInput.Wrist(),interactionInput.head,palm,withVitals,footer);
                 constexpr float width=allyhealth::WristWidth;
-                const float height=allyhealth::WristHeight(allyCurrent.count);
-                at.p=at.p+math::Rotate(at.q,allyhealth::WristOffset(interaction::WristMapSize,companionSpace,allyCurrent.count));
-                motionQuad(allyWrist,interactionPose(at),width,height,At(panelatlas::Allies,{{0,0},{allyhealth::Width,int(allyCurrent.count)*allyhealth::RowHeight}}),sharedChain);
+                const float height=allyhealth::WristHeight(wristAllyCount);
+                at.p=at.p+math::Rotate(at.q,allyhealth::WristOffset(interaction::WristMapSize,companionSpace,wristAllyCount));
+                motionQuad(allyWrist,interactionPose(at),width,height,At(panelatlas::Allies,{{0,0},{allyhealth::Width,int(wristAllyCount)*allyhealth::RowHeight}}),sharedChain);
             }
 
         }
@@ -11955,6 +11977,11 @@ const interaction::Skill* RecordCastRow() {
     return g.skill.known&&g.skill.available&&g.skill.id>=0?&g.skill:nullptr;
 }
 }
+bool CorpseGestureLive(int skill) {
+    if(!aimrules::TargetsCorpse(skill))return false;
+    const auto at=corpseGestureAt.load();
+    return at&&GetTickCount64()-at<150&&corpseGestureSkill.load()==skill;
+}
 bool RecordCastLive(){const auto at=glyphRecordAt.load();return at&&GetTickCount64()-at<150;}
 bool MotionCastRay(float outOrigin[3],float outDirection[3]) {
     std::lock_guard lock(mutex);
@@ -12002,6 +12029,19 @@ bool NativeAimOwnership() {
     const bool physical=motionInput.active&&!motionOutput.block&&GetTickCount64()-motionAt<100&&
         (handOutput.spells[0]>=0||handOutput.spells[1]>=0);
     return motionControls.load()&&(physical||interactionOutput.wheel||gameplay::CastingSkill(motionInput,motionOutput,GetTickCount64()-motionAt)||RecordCastRow());
+}
+bool InspectSummon() {
+    std::lock_guard lock(mutex);
+    if(!NativeAimOwnership())return true;
+    const int skill=AimRulesSkill();
+    return skill==3||skill==381; // Unsummon and Consume only
+}
+bool CorpseSkillBound() {
+    std::lock_guard lock(mutex);
+    if(!interaction::Fresh(interactionInput.snapshot,gamestate::LocalPlayer(),GetTickCount64()))return false;
+    for(const auto& skill:interactionInput.snapshot.skills)
+        if(skill.known&&aimrules::TargetsCorpse(skill.id))return true;
+    return false;
 }
 int NativeCastSkill() {
     std::lock_guard lock(mutex);
@@ -12640,7 +12680,7 @@ void Shutdown(bool preserveResolution) {
     bloodScreen.Reset();bloodOutput={};bloodShown=0;bloodPaintKey=bloodRequestedKey=~0ull;bloodPaintRequest=0;bloodPaintAt=0;bloodAtlasPending=bloodImageReady=false;
     arcaneController.Reset();arcaneOutput={};arcanePaintKey=~0ull;arcanePaintSession=0;arcanePaintAt=0;arcaneAtlasPending=arcaneImageReady=false;
     glyphStroke={};glyphHand=-1;glyphCast={};glyphPaintKey=glyphShownStroke=0;glyphBeganAt=0;glyphEndedAt=-1;glyphPaintAt=0;glyphLook=glyphtrail::Look::Drawing;glyphPressRt=glyphTrailShown=false;glyphAtlasPending=glyphImageReady=false;
-    glyphPress={};glyphRecordAt.store(0);
+    glyphPress={};glyphRecordAt.store(0);corpseGestureAt.store(0);
     motionLanding={};whirlStick={};teleportArc={};teleportarc::Current().Clear();
     if(whirlMode.On())Say("Frame whirlwind off: the VR session ended");
     whirlActive.store(false);

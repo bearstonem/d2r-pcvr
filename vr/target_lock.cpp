@@ -22,6 +22,15 @@ const PluginContext* context=nullptr;
 const ThreadService* threads=nullptr;
 std::mutex mutex;
 Snapshot latest;
+std::array<PetRay,2> petRays{};
+std::array<PetPick,2> petPicks{},demonPicks{};
+PetRay corpseRay{};
+CorpseList nearby{};
+CorpsePick shownCorpse{};
+uint64_t shownAt=0,nearbyAt=0;
+std::atomic<bool> aimingDown{false};
+std::atomic<bool> firstGroundPose{false};
+uint64_t petSession=0,petAt=0;
 std::atomic<bool> networkWanted{false};
 bool SamplePlayer(uint32_t player,targetlock::Snapshot& out){return melee::PlayerTargets(player,out);}
 std::atomic<bool> scheduled{false};
@@ -54,8 +63,20 @@ void __cdecl Refresh(const PluginContext*,void*) noexcept {
             framevr::logging::Write(line);
         }
     }
-    {std::lock_guard lock(mutex);latest=s;}
-    near_=n>0;
+    std::array<PetRay,2> rays;
+    PetRay groundRay{};uint64_t owner;
+    {std::lock_guard lock(mutex);rays=petRays;groundRay=corpseRay;owner=petSession;}
+    std::array<PetPick,2> picks{},demons{};
+    const bool aiming=owner&&n>=0&&owner==gamestate::LocalPlayer()&&(rays[0].scale||rays[1].scale);
+    if(aiming)melee::PickPets(rays,picks,demons);
+    const auto bodies=owner&&owner==gamestate::LocalPlayer()&&n>=0&&groundRay.scale
+        ?melee::NearbyCorpses(groundRay):CorpseList{};
+    {std::lock_guard lock(mutex);latest=s;
+        if(owner==petSession){petPicks=picks;demonPicks=demons;petAt=s.at;
+            if(groundRay.scale){nearby=bodies;nearbyAt=s.at;}
+        }
+    }
+    near_=n>0||picks[0].bar.id||picks[1].bar.id;
     QueryPerformanceCounter(&ended);QueryPerformanceFrequency(&frequency);
     const double ms=frequency.QuadPart?double(ended.QuadPart-began.QuadPart)*1000./double(frequency.QuadPart):0;
     ++cost.scans;cost.sum+=ms;if(ms>cost.most)cost.most=ms;
@@ -89,6 +110,37 @@ void Init(const PluginContext* ctx) {
     combat::SetHitObserver(&targetreports::NoteMeleeHit);
     if(ctx&&ctx->QueryService(&threads)!=ServiceQueryResult::Success)threads=nullptr;
 }
+CorpsePick PointedCorpse(uint64_t session,uint64_t now) {
+    std::lock_guard lock(mutex);
+    return session&&session==petSession&&now<shownAt+150?shownCorpse:CorpsePick{};
+}
+void AimPets(uint64_t session,const std::array<PetRay,2>& rays,PetRay groundRay) {
+    std::lock_guard lock(mutex);
+    if(petSession!=session){petPicks={};demonPicks={};petAt=0;nearby={};nearbyAt=0;shownCorpse={};shownAt=0;}
+    for(int h=0;h<2;++h)if(!rays[h].scale){petPicks[h]={};demonPicks[h]={};}
+    // Switch on this pose, without waiting for another server scan or dwell.
+    const auto now=GetTickCount64();
+    if(groundRay.scale) {
+        float best=1.f;
+        CorpsePick pick{};
+        if(nearbyAt&&now-nearbyAt<=150)for(unsigned i=0;i<nearby.count;++i) {
+            const float score=CorpseScore(groundRay,nearby.entries[i]);
+            if(score<best){best=score;pick=nearby.entries[i];}
+        }
+        shownCorpse=pick;shownAt=now;
+    } else shownCorpse={};
+    firstGroundPose=groundRay.scale>0&&!aimingDown.load();
+    aimingDown=groundRay.scale>0;
+    petSession=session;petRays=rays;corpseRay=groundRay;
+}
+PetPick PointedPet(uint64_t session,uint64_t now,int hand,bool demonsOnly) {
+    std::lock_guard lock(mutex);
+    if(!session||session!=petSession||!petAt||now<petAt||now-petAt>200)return {};
+    const auto& picks=demonsOnly?demonPicks:petPicks;
+    if(hand>=0&&hand<2&&petRays[hand].scale&&(demonsOnly||picks[hand].bar.id))return picks[hand];
+    if(!petRays[0].scale)return petRays[1].scale?picks[1]:PetPick{};
+    return petRays[1].scale&&picks[1].score<picks[0].score?picks[1]:picks[0];
+}
 void Pump(bool wanted) {
     networkWanted=wanted;
     if(clientcombat::NativeOnly(gamestate::LocalPlayer()))return;
@@ -100,7 +152,9 @@ void Pump(bool wanted) {
     if(scheduled.load()&&now-askedAt.load()>1000){
         scheduled=false;framevr::logging::Write("Frame target lock: a pending scan never ran (game left?); asking again");
     }
-    if(!threads||!threads->runOnGameThread||now-askedAt.load()<(near_.load()?NearMs:IdleMs)||scheduled.exchange(true))return;
+    if(!threads||!threads->runOnGameThread)return;
+    if(!firstGroundPose.exchange(false)&&now-askedAt.load()<((near_.load()||aimingDown.load())?NearMs:IdleMs))return;
+    if(scheduled.exchange(true))return;
     askedAt=now;
     if(threads->runOnGameThread(context,&Refresh,nullptr)!=Threads::Result::Success)scheduled=false;
 }

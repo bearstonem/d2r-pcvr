@@ -755,7 +755,7 @@ inline constexpr Override Overrides[]={
     // Ally health bars (#519): on Labels > Names and bars beside the monsters' - the Wrist page holds at most 8 rows
     // and is full with the map settings (2026-11-17 dev build).
     {.id="interactions.ally_health_bars",.page=View::Labels,.section="Names and bars",.kind=RowKind::Choice,.label="Ally health bars",
-     .help="Party and owned mercenary health. Stale data is hidden. Wrist follows the map gesture; overhead needs a current position.",
+     .help="Wrist shows party and mercenary health beside the map. Overhead also shows the summon you point at.",
      FRAMEVR_OPTIONS(AllyHealthOptions)},
     // Loot beams page
     // Loot beams (vr/loot_beam_scan.cpp): one row - its brightness slider, then a Filter button

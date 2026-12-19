@@ -720,6 +720,20 @@ bool __fastcall HookUnitToScreen(void* context,void* unit,float* out,uint8_t abo
             seen={address,t_uiPass,monsterbars::Classify(address,[](uintptr_t at,auto& value) {
                 return framevr::ReadMemory(&value,reinterpret_cast<void*>(at),sizeof value);
             })};
+        auto& bound=framevr::panels::boundPlate;
+        // The inspected ally follows Ally health bars, even for an ordinary
+        // monster. Later controller targets share this single panel.
+        if(bound.unit==address&&address) {
+            const bool placed=UnitAnchor(context,unit,out,above,reinterpret_cast<uintptr_t>(_ReturnAddress()));
+            bound.anchored=placed;
+            t_panelGate.Anchor(monsterbars::Kind::Elite,false,placed);
+            return placed;
+        }
+        if(bound.unit)bound.anchored=false;
+        if(bound.received&&monsterbars::Monster(seen.kind)) {
+            if(out){out[0]=-1000000.f;out[1]=-1000000.f;}
+            return false;
+        }
         if(monsterbars::Hidden(MonsterNamesNow(),seen.kind)) {
             g_anchorsHidden.fetch_add(1,std::memory_order_relaxed);
             t_panelGate.Anchor(seen.kind,true,false);
@@ -918,6 +932,7 @@ void SetHideGameTooltips(bool on){g_hideTooltips.store(on,std::memory_order_rela
 void SetStereoUiEye(int eye){
 #ifdef D2RVR_NATIVE_OPENXR
     t_stereoUiEye=eye;
+    framevr::panels::boundPlate={eye>=0};
     t_panelGate.BeginPass();++t_uiPass;   // each eye pass starts with no monster seen
 #else
     (void)eye;
