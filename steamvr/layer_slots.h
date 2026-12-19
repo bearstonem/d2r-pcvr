@@ -21,7 +21,7 @@ namespace framevr::layerslots {
 // Drawing order: each over the ones before it. Hide: the leather hide under the tabbed menu, at its own place straight
 // from the static atlas at its own size - copied into a cell and grown by the margin it fought with the menu a hair
 // in front of it (owner 2026-12-03: gone with the steady places off, back with them on).
-enum class Kind : uint8_t {Eye,D,Hide,Ui,Map,C,B,A,None};
+enum class Kind : uint8_t {Eye,D,Hide,Ui,Map,Caption,C,B,A,None};
 struct Size {int w=0,h=0;};
 struct Cell {int x=0,y=0,w=0,h=0;};
 // A known, unchanged atlas picture can stay in an acquired swapchain image.
@@ -102,7 +102,9 @@ inline int Assign(const Kind* kinds,int n,int places,int* placeOf){
                 for(int p=0;p<places;++p)if(!taken[size_t(p)]&&PlaceKind(p)==want){taken[size_t(p)]=true;placeOf[i]=p;return true;}
                 return false;
             };
-            bool placed=take(kinds[i]);
+            // The campfire caption is a second native UI crop. Borrow a free
+            // map place after real maps have been assigned, without rescaling.
+            bool placed=take(kinds[i]==Kind::Caption?Kind::Map:kinds[i]);
             if(!placed&&Copied(kinds[i]))
                 for(int bigger=Rank(kinds[i])-1;!placed&&bigger>=Rank(Kind::D);--bigger)
                     if(Copied(Kind(bigger)))placed=take(Kind(bigger));
