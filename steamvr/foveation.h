@@ -11,6 +11,7 @@ void Configure(bool enabled,float innerRadius,float gazeRadius=.35f,int peripher
 void BeginEye(int eye,float centerX,float centerY,bool gazeDriven=false);
 void EndWorld();
 void Suspend(reshade::api::command_list*);
+void StopUploads();
 void Shutdown();
 bool Available();
 // Draws into a full-size colour + depth target pair during eye rendering,

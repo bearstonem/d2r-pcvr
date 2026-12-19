@@ -61,7 +61,7 @@ void BetweenFrames();
 // cull_once act in a Second pass only, and only on what the First of the same pair left. Alone at any moment
 // is safe: the rest of that draw runs as the game does.
 enum class Pass : unsigned char { Alone, First, Second };
-void EyePass(Pass pass);
+void EyePass(Pass pass, bool betweenEyes = false);
 // After EyePass(First), before its draw: this first pass presents after all (no second draw follows it).
 void KeepPresent();
 
