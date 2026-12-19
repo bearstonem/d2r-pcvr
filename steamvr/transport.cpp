@@ -2633,7 +2633,8 @@ XrRect2Di slotHideRect{};   // the hide's rect in the static atlas, for its plac
 // a millimetre behind the head on each place nothing uses. layers and count are replaced; quads holds
 // the frame's changed quads and stand-ins. False when the copies failed: layers are left as they were.
 bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uint32_t& count,uint32_t capacity,
-                  std::array<XrCompositionLayerQuad,layerslots::PlaceCount>& quads,uint32_t& standIns,uint32_t optionalTail=0) {
+                  std::array<XrCompositionLayerQuad,layerslots::PlaceCount>& quads,uint32_t& standIns,
+                  const XrCompositionLayerQuad& caption,uint32_t optionalTail=0) {
     using namespace layerslots;
     const int places=int(std::min<uint32_t>(capacity,uint32_t(PlaceCount)));
     std::array<Kind,32> kinds{};std::array<int,32> placeOf{};
@@ -2650,7 +2651,7 @@ bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uin
             const auto chain=q.subImage.swapchain;const auto& e=q.subImage.imageRect.extent;
             if(!chain)k=Kind::None;
             else if(chain==eyes[0].chain||chain==eyes[1].chain)k=eye?Kind::None:Kind::Eye;
-            else if(chain==uiEye.chain)k=Kind::Ui;
+            else if(chain==uiEye.chain)k=(&q==&caption)?Kind::Caption:Kind::Ui;
             else if(chain==staticChain&&q.subImage.imageRect.offset.x==panelatlas::Leather.x&&q.subImage.imageRect.offset.y==panelatlas::Leather.y)k=Kind::Hide;
             else if(chain==mapEye.chain)k=Kind::Map;
             else if((chain==staticChain&&staticMaster)||(chain==sharedChain&&sharedMaster))k=ClassFor(e.width,e.height);
@@ -2685,7 +2686,7 @@ bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uin
         if(!placed[size_t(p)]||PlaceKind(p)==Kind::Eye)continue;
         const auto& q=*reinterpret_cast<const XrCompositionLayerQuad*>(placed[size_t(p)]);
         if(PlaceKind(p)==Kind::Ui){slotUiChain=q.subImage.swapchain;slotUiRect=q.subImage.imageRect;}
-        else if(PlaceKind(p)==Kind::Map)slotMapChain=q.subImage.swapchain;
+        else if(PlaceKind(p)==Kind::Map&&q.subImage.swapchain==mapEye.chain)slotMapChain=q.subImage.swapchain;
         else if(PlaceKind(p)==Kind::Hide)slotHideRect=q.subImage.imageRect;
     }
     if(slotUiChain!=uiEye.chain)slotUiChain=XR_NULL_HANDLE;
@@ -8767,9 +8768,6 @@ bool Begin(bool pair=false) {
                 uiBase.position.y-=drop;
                 uiBase.orientation=math::Multiply(uiBase.orientation,panels::Pitch(-std::atan2(drop,distance)));
                 menuOffset={};
-                // The caption's board: further ahead, over the heroes, upright and facing you.
-                captionBase=panels::AtEyeLevel(V(head.position),Q(head.orientation),campfireCaptionDistance.load());
-                captionBase.position.y+=campfireCaptionRise.load();
             }
             uiPose=Placed(uiBase,menuOffset);
             uiSize=panels::Width;workspacePlaced=true;
@@ -11690,7 +11688,7 @@ void EndPair() {
     // Steady places (layer_slots.h): every place keeps one size, so SteamVR never remakes its copy of one
     // (each remake flashes across the view on SteamVR 2.19). Without the slot image, as before below.
     std::array<XrCompositionLayerQuad,layerslots::PlaceCount> slotQuads{};uint32_t standInCount=0;
-    const bool slotted=steadyPlaces.load()&&!padQuads&&headSpace&&count&&(slotChain||MakeSlots())&&PlaceInSlots(layers,count,capacity,slotQuads,standInCount,hitShown);
+    const bool slotted=steadyPlaces.load()&&!padQuads&&headSpace&&count&&(slotChain||MakeSlots())&&PlaceInSlots(layers,count,capacity,slotQuads,standInCount,caption,hitShown);
     // Else each layer at a place whose SteamVR copy has its size, stand-ins between.
     std::array<XrCompositionLayerQuad,composition::MaxPlaces> standIns{};
     if(!slotted&&!padQuads&&headSpace&&pointerChain&&count) {
@@ -12352,12 +12350,18 @@ bool ViewHeadHeading(float& heading) {
     return true;
 }
 
-bool View(float out[16],const float hero[3],float eyeHeight,float userEyeHeight,float bodyHeading,float recenterYaw,int eye,float mapNorth,float scaleHeight,bool stale) {
+bool View(float out[16],const float hero[3],float eyeHeight,float userEyeHeight,float bodyHeading,float recenterYaw,int eye,float mapNorth,float scaleHeight,bool stale,bool anchorCaption) {
     std::lock_guard lock(mutex);
     if(!Active()) {   // stale: the last poses, while no headset frame is open
         if(!stale||!valid||!render||failed||panelMode)return false;
         const auto& o=(eye<0?head:views[eye&1].pose).orientation;
         if(o.x==0&&o.y==0&&o.z==0&&o.w==0)return false;
+    }
+    // The frontend and campfire can share a workspace. Anchor the caption
+    // from the exact head pose used to face the fire on each arrival.
+    if(anchorCaption) {
+        captionBase=panels::AtEyeLevel(V(head.position),Q(head.orientation),campfireCaptionDistance.load());
+        captionBase.position.y+=campfireCaptionRise.load();
     }
     if(eye>=0&&campfirePointer.load()){campfireViewFrame[eye&1]=frame?frameSerial:0;if(!frame)++campfireStale[eye&1];}
     bool recentered=false;   // F11's yaw: the origin is put back under the head (the room follow re-anchors), not turned
