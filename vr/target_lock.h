@@ -31,7 +31,9 @@ inline float CorpseScore(const PetRay& ray,CorpsePick body) {
     const float radius=.56f+.025f*t;
     return (miss.x*miss.x+miss.z*miss.z)/(radius*radius);
 }
-CorpsePick PointedCorpse(uint64_t session,uint64_t now);
+CorpsePick PointedCorpse(uint64_t session,uint64_t now,int skill=-1);
+CorpsePick TrackRaise(uint64_t session,bool watching,float right,float left,float low);
+void PressRaise(uint64_t session,CorpsePick body,int skill,uint64_t now);
 void AimPets(uint64_t session,const std::array<PetRay,2>& rays,PetRay corpseRay={});
 PetPick PointedPet(uint64_t session,uint64_t now,int hand=-1,bool demonsOnly=false);
 struct Snapshot {

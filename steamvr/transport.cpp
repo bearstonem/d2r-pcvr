@@ -394,7 +394,9 @@ spellmotion::Gate spellGate;   // every class's motions' gate: both grips held, 
 // "It went in a different direction"); now it is the right hand's cast. A motion with a way (Teleport's
 // punch, spellmotion::Output::aim) aims along it, room frame and level, however it is pressed. at: its
 // last press (ms), live 150 ms on as CastingSkill; glyphRecordAt the same for the record, lock-free.
-struct GlyphPress {interaction::Skill skill{};bool record=false;math::Vec aim{};uint64_t at=0;} glyphPress;
+struct GlyphPress {interaction::Skill skill{};bool record=false;math::Vec aim{};uint64_t at=0;
+    targetlock::CorpsePick raised{};uint64_t raiseSession=0;
+} glyphPress;
 std::atomic<uint64_t> glyphRecordAt{0};
 // Whirlwind on (whirl_on.h): the mode, the whirls the game took of this turn-on (vrcam reports them: WhirlOnTook,
 // WhirlOnNow), which turn-on it is (vrcam keeps each one's way), and what its lines say. The player's Whirlwind
@@ -7252,6 +7254,15 @@ void Input() {
     const bool motionCooling=spellFreeAt>=0&&motionNow-spellFreeAt<1.;
     // Every class's motions in the reference body's units: the calibrated controller span (spellmotion::BodyScale).
     const float motionBody=calibration::Stored(gestureSettings)?spellmotion::BodyScale(gestureSettings[settings::ArmSpan]):1.f;
+    targetlock::CorpsePick raised{};
+    if(motionClass==2) {
+        const bool watching=motionGate&&!motionCooling&&interactionInput.tracked[0]&&interactionInput.tracked[1]&&
+            (motionOn(70)||motionOn(80));
+        raised=targetlock::TrackRaise(interactionInput.session,watching,
+            (interactionInput.hand[0].p.y-interactionInput.head.p.y)/motionBody,
+            (interactionInput.hand[1].p.y-interactionInput.head.p.y)/motionBody,
+            spellmotion::necromancer::tuning.riseFrom);
+    }
     // The grip hold: a light tick as it begins; let go without a cast, one line (the Sorceress's: what the hands did).
     if(motionGate&&spellGripSince<0) {
         spellGripSince=motionNow;spellGripCast=false;
@@ -7317,6 +7328,9 @@ void Input() {
             whirlOtherCast=whirlOtherCast||skill!=whirlon::Whirlwind;   // another motion's cast turns Whirlwind off (whirl_on.h)
             glyphCast.Begin(plan,skill,-1,motionNow);
             glyphPress={};glyphPress.skill=known;
+            if((skill==70||skill==80)&&raised.id) {
+                glyphPress.raised=raised;glyphPress.raiseSession=interactionInput.session;
+            }
             // its way, head-local as the motion saw it, to the room (level)
             const auto aim=math::Rotate(math::Yaw(math::Heading(interactionInput.head.q)),math::Vec{way.x,0,way.z});
             if(const float l=std::hypot(aim.x,aim.z);l>.05f)glyphPress.aim={aim.x/l,0,aim.z/l};
@@ -7693,6 +7707,8 @@ void Input() {
             glyphPressRt=press.rt;
             if(press.rt||press.slot>=0) {
                 glyphPress.record=press.rt;glyphPress.at=GetTickCount64();
+                if(glyphPress.raised.id&&glyphPress.raiseSession==interactionInput.session)
+                    targetlock::PressRaise(glyphPress.raiseSession,glyphPress.raised,glyphPress.skill.id,glyphPress.at);
                 if(press.rt)glyphRecordAt.store(glyphPress.at);
             }
             if(glyphCast.state==glyphcast::Cast::State::TimedOut) {

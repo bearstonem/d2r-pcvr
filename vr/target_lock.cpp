@@ -27,6 +27,12 @@ std::array<PetPick,2> petPicks{},demonPicks{};
 PetRay corpseRay{};
 CorpseList nearby{};
 CorpsePick shownCorpse{};
+struct RaiseLock {
+    CorpsePick start{},pressed{};
+    float right=0,left=0;
+    uint64_t sampled=0,lifted=0,until=0;
+    int skill=-1;
+} raiseLock;
 uint64_t shownAt=0,nearbyAt=0;
 std::atomic<bool> aimingDown{false};
 std::atomic<bool> firstGroundPose{false};
@@ -111,14 +117,44 @@ void Init(const PluginContext* ctx) {
     combat::SetHitObserver(&targetreports::NoteMeleeHit);
     if(ctx&&ctx->QueryService(&threads)!=ServiceQueryResult::Success)threads=nullptr;
 }
-CorpsePick PointedCorpse(uint64_t session,uint64_t now) {
+CorpsePick TrackRaise(uint64_t session,bool watching,float right,float left,float low) {
     std::lock_guard lock(mutex);
-    // Keep the last ground pick through the two-handed upward sweep.
-    return session&&session==petSession&&!groundMiss&&now>=shownAt&&now-shownAt<1100?shownCorpse:CorpsePick{};
+    auto& r=raiseLock;
+    if(!session||session!=petSession)return {};
+    const auto now=GetTickCount64();
+    if(!watching||now-r.sampled>150) {r.start={};r.lifted=0;}
+    if(!watching)return {};
+    r.sampled=now;
+    // Keep following the pointer while both hands are low. Freeze the
+    // previous pick at takeoff, before either ray sweeps across the pile.
+    const bool down=right<=low&&left<=low;
+    if(r.lifted&&(now-r.lifted>800||(down&&right<=r.right+.02f&&left<=r.left+.02f))) {
+        r.lifted=0;r.start={};
+    }
+    if(!r.lifted&&r.start.id&&(right>r.right+.025f||left>r.left+.025f))r.lifted=now;
+    if(!r.lifted&&down) {
+        if(!r.start.id||right<r.right||left<r.left){r.right=right;r.left=left;}
+        if(!groundMiss&&now-shownAt<1100)r.start=shownCorpse;
+        else if(now-shownAt>150)r.start={};
+    }
+    return r.lifted?r.start:CorpsePick{};
+}
+void PressRaise(uint64_t session,CorpsePick body,int skill,uint64_t now) {
+    std::lock_guard lock(mutex);
+    if(session&&session==petSession) {
+        raiseLock.pressed=body;raiseLock.skill=skill;raiseLock.until=now+500;
+    }
+}
+CorpsePick PointedCorpse(uint64_t session,uint64_t now,int skill) {
+    std::lock_guard lock(mutex);
+    if(!session||session!=petSession)return {};
+    if(raiseLock.until>now&&(skill<0||skill==raiseLock.skill))return raiseLock.pressed;
+    if(skill<0&&raiseLock.lifted&&now<=raiseLock.lifted+800)return raiseLock.start;
+    return !groundMiss&&now<shownAt+1100?shownCorpse:CorpsePick{};
 }
 void AimPets(uint64_t session,const std::array<PetRay,2>& rays,PetRay groundRay) {
     std::lock_guard lock(mutex);
-    if(petSession!=session){petPicks={};demonPicks={};petAt=0;nearby={};nearbyAt=0;shownCorpse={};shownAt=0;}
+    if(petSession!=session){petPicks={};demonPicks={};petAt=0;nearby={};nearbyAt=0;shownCorpse={};shownAt=0;raiseLock={};}
     for(int h=0;h<2;++h)if(!rays[h].scale){petPicks[h]={};demonPicks[h]={};}
     // Switch on this pose, without waiting for another server scan or dwell.
     // Retain the last pick only when the hand leaves ground aim for a gesture.

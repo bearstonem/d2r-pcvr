@@ -5321,7 +5321,7 @@ bool PointSpellAim(float playerX,float playerY,float& targetX,float& targetY) {
 // answer with this monster for this skill.
 targetlock::CorpsePick CorpseTarget(int skill) {
     if(framevr::aimrules::TargetsCorpse(skill)&&mobaim::PetAim())
-        return targetlock::PointedCorpse(gamestate::LocalPlayer(),GetTickCount64());
+        return targetlock::PointedCorpse(gamestate::LocalPlayer(),GetTickCount64(),skill);
     return {};
 }
 // An explicit VR pick owns the query even if the picked unit just disappeared.
@@ -5704,9 +5704,9 @@ uintptr_t HookSpellHoverTarget(int player) {
         }
     }
     if(g_spellCast.directed&&uintptr_t(_ReturnAddress())==d2rsig::Addr(spellaimabi::HoverCallRva+5))return 0;
-    if(const auto body=targetlock::PointedCorpse(gamestate::LocalPlayer(),GetTickCount64());body.id&&mobaim::PetAim()) {
-        const int skill=framevr::NativeCastSkill();
-        if(framevr::aimrules::TargetsCorpse(skill))return worldobj::ClientMonster(body.id,-1,-1,true);
+    if(mobaim::PetAim()&&targetlock::PointedCorpse(gamestate::LocalPlayer(),GetTickCount64()).id) {
+        if(const auto body=CorpseTarget(framevr::NativeCastSkill());body.id)
+            return worldobj::ClientMonster(body.id,-1,-1,true);
     }
     // A pointing hand can own Consume even when no eligible demon is under it.
     if((mobaim::PetAim()&&(aimtargets::Pointing(0)||aimtargets::Pointing(1)))||
