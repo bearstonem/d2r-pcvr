@@ -8130,7 +8130,7 @@ void Input() {
         allyCurrent=mode?allyhealthstate::Current(interactionInput.session,now):allyhealth::List{};
         if(!allyCurrent.Current(interactionInput.session,now))allyCurrent={};
         wristAllyCount=allyCurrent.count;
-        if(allyCurrent.count<allyhealth::Capacity&&InspectSummon()) {
+        if((mode&2)&&allyCurrent.count<allyhealth::Capacity&&InspectSummon()) {
             const auto pet=targetlock::PointedPet(interactionInput.session,now,handOutput.slot>=0?handOutput.hand:-1,AimRulesSkill()==381);
             if(pet.bar.id) {
                 allyCurrent.session=interactionInput.session;
@@ -11503,9 +11503,9 @@ void EndPair() {
     // the world and below every HUD quad, and only into a spare layer slot.
     // Optional ally markers consume only spare layers, after primary controls.
     const auto allyNow=GetTickCount64();
-    if(alliesReady&&((allyMode&2)||allyCurrent.count>wristAllyCount)&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!bodyCalibration.Active()&&
+    if(alliesReady&&(allyMode&2)&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!bodyCalibration.Active()&&
        stageWorld.valid&&allyNow>=stageWorld.at&&allyNow-stageWorld.at<=250) {
-        for(unsigned i=(allyMode&2)?0:wristAllyCount;i<allyCurrent.count&&count<contentLimit;++i){
+        for(unsigned i=0;i<allyCurrent.count&&count<contentLimit;++i){
             math::Vec at;
             if(!allyhealth::Overhead(allyCurrent.entries[i],stageWorld.origin,stageWorld.hero,stageWorld.base,
                 stageWorld.upm,stageWorld.eyeHeight,V(head.position),at))continue;

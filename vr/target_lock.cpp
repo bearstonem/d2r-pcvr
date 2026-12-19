@@ -25,10 +25,12 @@ Snapshot latest;
 std::array<PetRay,2> petRays{};
 std::array<PetPick,2> petPicks{},demonPicks{};
 PetRay corpseRay{};
-CorpsePick corpse{},shownCorpse{};
-uint32_t candidateId=0;
-uint64_t candidateAt=0,shownAt=0;
-uint64_t corpseAt=0;
+CorpseList nearby{};
+CorpsePick shownCorpse{};
+uint64_t shownAt=0,nearbyAt=0;
+std::atomic<bool> aimingDown{false};
+std::atomic<bool> firstGroundPose{false};
+bool groundMiss=false;
 uint64_t petSession=0,petAt=0;
 std::atomic<bool> networkWanted{false};
 bool SamplePlayer(uint32_t player,targetlock::Snapshot& out){return melee::PlayerTargets(player,out);}
@@ -68,18 +70,14 @@ void __cdecl Refresh(const PluginContext*,void*) noexcept {
     std::array<PetPick,2> picks{},demons{};
     const bool aiming=owner&&n>=0&&owner==gamestate::LocalPlayer()&&(rays[0].scale||rays[1].scale);
     if(aiming)melee::PickPets(rays,picks,demons);
-    const auto body=owner&&owner==gamestate::LocalPlayer()&&n>=0&&groundRay.scale
-        ?melee::PickCorpse(groundRay):CorpsePick{};
+    const auto bodies=owner&&owner==gamestate::LocalPlayer()&&n>=0&&groundRay.scale
+        ?melee::NearbyCorpses(groundRay):CorpseList{};
     {std::lock_guard lock(mutex);latest=s;
         if(owner==petSession){petPicks=picks;demonPicks=demons;petAt=s.at;
-            // Do not jump to another corpse briefly crossed on the upswing.
-            if(candidateId!=body.id){candidateId=body.id;candidateAt=s.at;}
-            if(body.id&&(body.id==corpse.id||s.at-corpseAt>=1100||s.at-candidateAt>=120)){
-                corpse=body;corpseAt=s.at;
-            }
+            if(groundRay.scale){nearby=bodies;nearbyAt=s.at;}
         }
     }
-    near_=body.id||n>0||picks[0].bar.id||picks[1].bar.id;
+    near_=n>0||picks[0].bar.id||picks[1].bar.id;
     QueryPerformanceCounter(&ended);QueryPerformanceFrequency(&frequency);
     const double ms=frequency.QuadPart?double(ended.QuadPart-began.QuadPart)*1000./double(frequency.QuadPart):0;
     ++cost.scans;cost.sum+=ms;if(ms>cost.most)cost.most=ms;
@@ -116,14 +114,31 @@ void Init(const PluginContext* ctx) {
 CorpsePick PointedCorpse(uint64_t session,uint64_t now) {
     std::lock_guard lock(mutex);
     // Keep the last ground pick through the two-handed upward sweep.
-    return session&&session==petSession&&now>=shownAt&&now-shownAt<1100?shownCorpse:CorpsePick{};
+    return session&&session==petSession&&!groundMiss&&now>=shownAt&&now-shownAt<1100?shownCorpse:CorpsePick{};
 }
 void AimPets(uint64_t session,const std::array<PetRay,2>& rays,PetRay groundRay) {
     std::lock_guard lock(mutex);
-    if(petSession!=session){petPicks={};demonPicks={};petAt=0;corpse={};corpseAt=0;candidateId=0;}
+    if(petSession!=session){petPicks={};demonPicks={};petAt=0;nearby={};nearbyAt=0;shownCorpse={};shownAt=0;}
     for(int h=0;h<2;++h)if(!rays[h].scale){petPicks[h]={};demonPicks[h]={};}
-    // Publish at the VR tick that updates the corpse outline.
-    shownCorpse=corpse;shownAt=corpseAt;
+    // Switch on this pose, without waiting for another server scan or dwell.
+    // Retain the last pick only when the hand leaves ground aim for a gesture.
+    const auto now=GetTickCount64();
+    if(groundRay.scale) {
+        float best=1.f;
+        CorpsePick pick{};
+        if(nearbyAt&&now-nearbyAt<=150)for(unsigned i=0;i<nearby.count;++i) {
+            const float score=CorpseScore(groundRay,nearby.entries[i]);
+            if(score<best){best=score;pick=nearby.entries[i];}
+        }
+        groundMiss=!pick.id;
+        if(pick.id){shownCorpse=pick;shownAt=now;}
+    } else {
+        // A sweep can cross empty ground briefly before the ray lifts.
+        if(groundMiss&&now-shownAt>150)shownCorpse={};
+        groundMiss=false;
+    }
+    firstGroundPose=groundRay.scale>0&&!aimingDown.load();
+    aimingDown=groundRay.scale>0;
     petSession=session;petRays=rays;corpseRay=groundRay;
 }
 PetPick PointedPet(uint64_t session,uint64_t now,int hand,bool demonsOnly) {
@@ -145,7 +160,9 @@ void Pump(bool wanted) {
     if(scheduled.load()&&now-askedAt.load()>1000){
         scheduled=false;framevr::logging::Write("Frame target lock: a pending scan never ran (game left?); asking again");
     }
-    if(!threads||!threads->runOnGameThread||now-askedAt.load()<(near_.load()?NearMs:IdleMs)||scheduled.exchange(true))return;
+    if(!threads||!threads->runOnGameThread)return;
+    if(!firstGroundPose.exchange(false)&&now-askedAt.load()<((near_.load()||aimingDown.load())?NearMs:IdleMs))return;
+    if(scheduled.exchange(true))return;
     askedAt=now;
     if(threads->runOnGameThread(context,&Refresh,nullptr)!=Threads::Result::Success)scheduled=false;
 }

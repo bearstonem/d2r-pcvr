@@ -5125,8 +5125,7 @@ void Tick() {
     // Only the display and the two pet-specific skill queries consume it.
     const bool pets=PetAim();
     // an aimed throw's sigil takes the monster under it (toss.h): the list is kept fresh while the trap is in hand
-    if (framevr::TossAiming()) targetlock::Pump(true);
-    else targetlock::Pump(wanted || pets || framevr::TCrossWantsTargets());
+    const bool scanWanted=framevr::TossAiming() || wanted || pets || framevr::TCrossWantsTargets();
     static bool toldLegacy = false;   // once a session: the old single outline color still serves a hand
     if (!toldLegacy && vrsettings::LegacyHighlightUsed()) {
         toldLegacy = true;
@@ -5156,7 +5155,7 @@ void Tick() {
     // (not for the tactical commands alone); none out of the world or with a menu open.
     eyegaze::Tick(TargetHighlightOn() || framevr::aimrules::Any(aimtargets::Options()),
                   !g_enabled.load() || !g_inWorld.load() || gamestate::MenuOpen());
-    if (resting&&!pets) { outlinedCorpse.store(0);targetlock::AimPets(0,{});aimtargets::Reset(); return; }
+    if (resting&&!pets) { outlinedCorpse.store(0);targetlock::AimPets(0,{});targetlock::Pump(scanWanted);aimtargets::Reset(); return; }
     const auto s = targetlock::Get();
     const bool fresh = wanted && !gamestate::MenuOpen() && s.at && GetTickCount64() - s.at <= 500;
     aimtargets::Tick(fresh ? &s : nullptr);
@@ -5177,6 +5176,7 @@ void Tick() {
         for(const auto& ray:rays)if(ray.scale&&ray.direction.y<-.04f){groundRay=ray;break;}
     }
     targetlock::AimPets(session,rays,groundRay);
+    targetlock::Pump(scanWanted);
     const auto stamp=GetTickCount64();
     const auto body=targetlock::PointedCorpse(session,stamp);
     const int activeSkill=body.id?framevr::AimRulesSkill():-1;

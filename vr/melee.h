@@ -122,7 +122,7 @@ bool HirelingState(uint32_t unitId,int state,bool on);
 // range grid cells: id, class, cell, and clear = no wall between. Returns the
 // count, -1 when the local server is unavailable; hero receives the player's cell.
 struct Hostile {uint32_t id,classId;float x,y;bool clear;};
-targetlock::CorpsePick PickCorpse(const targetlock::PetRay& ray);
+targetlock::CorpseList NearbyCorpses(const targetlock::PetRay& ray);
 void PickPets(const std::array<targetlock::PetRay,2>& rays,std::array<targetlock::PetPick,2>& picks,std::array<targetlock::PetPick,2>& demons);
 int Hostiles(Hostile* out,int max,float range,float& heroX,float& heroY);
 int HostilesAround(Hostile* out,int max,float range,float centerX,float centerY,uintptr_t viewerUnit=0);
