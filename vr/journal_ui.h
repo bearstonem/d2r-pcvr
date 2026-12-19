@@ -7,6 +7,7 @@ void MenuBadgeArtReady(bool ready);
 bool AdvancedStatsRect(int32_t out[4]);
 void MenuPoints(uint64_t session,int stats,int skills); // UI thread, native unspent points
 bool JournalOnly();
+bool TitleScreenOpen();
 bool CinemaPlaying();     // a cinematic plays, for the cinema screen ([cinema] enabled): steamvr/cinema_screen.h
 bool OpaqueMenuOpen();
 bool UpperBandMenuOpen();
