@@ -6,9 +6,17 @@ namespace framevr::dualwield {
 struct Equipment {
     uint32_t id[2]{},type[2]{},displayed[2]{};
     bool flail[2]{};   // by body slot, as type: a flail (weapon_reach.h FlailCode), whose contact reaches its head
+    uint8_t quest[2]{};   // by body slot, as type: questsmash::Weapon (quest_smash.h), 0 none
     int BodyHand(int hand) const {return hand>=0&&hand<2&&displayed[hand]?(displayed[hand]==id[0]?0:displayed[hand]==id[1]?1:-1):-1;}
     uint32_t Type(int hand) const {const int body=BodyHand(hand);return body>=0?type[body]:0;}
     bool Flail(int hand) const {const int body=BodyHand(hand);return body>=0&&flail[body];}
+    // The quest weapon a hand swings. One weapon (no displayed pair) strikes
+    // from the right hand, whichever body slot holds it.
+    uint8_t Quest(int hand) const {
+        const int body=BodyHand(hand);
+        if(body>=0)return quest[body];
+        return hand==0&&!(id[0]&&id[1])?(quest[0]?quest[0]:quest[1]):0;
+    }
 };
 inline bool MeleeType(uint32_t type) {
     switch(type) {

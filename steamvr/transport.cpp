@@ -101,6 +101,7 @@
 #include "controller_profiles.h"
 #include "haptic_impact.h"
 #include "held_collision.h"
+#include "quest_smash.h"
 #include "haptic_heartbeat.h"
 #include "xinput_rumble.h"
 #include "interaction_icons.h"
@@ -1121,6 +1122,9 @@ std::atomic<uint32_t> meleeImpactFlags[2]{};   // the struck monster's MonStats 
 // the hands' items from colliding (held::Reason bits), for the game side.
 std::atomic<ULONGLONG> heldClankAt{0},heldBlocksAt{0};std::atomic<float> heldClankStrength{0};std::atomic<uint32_t> heldBlocks{0};
 std::atomic<unsigned> heldClankArms{3};   // the controllers it is felt in: bit 0 the right, bit 1 the left (physical)
+// A quest object smashed by hand (quest_smash.h, QuestSmashed): the shockwave felt in both hands, and heard (a crack on
+// the guard break's stream, by the frame thread).
+std::atomic<ULONGLONG> questSmashAt{0};std::atomic<bool> questSmashSound{false};
 XrSwapchain gameplayChain=XR_NULL_HANDLE;
 std::mutex sewerPromptMutex;
 sewerprompt::Target sewerPrompt;
@@ -6733,6 +6737,7 @@ void Input() {
     }
     {
         heartStream.Reap();breakStream.Reap();   // breakStream: the guard-break bone snap
+        if(questSmashSound.exchange(false))PlayGuardBreak();   // a quest object smashed by hand: its crack
         heartbeat::Tuning heart;std::shared_ptr<const heartbeat::Pcm> source;const char* sourceName=nullptr;
         {std::lock_guard lock(heartMutex);heart=heartTuning;source=heartSource;sourceName=heartSourceName;}
         const auto& vitals=interactionInput.snapshot;
@@ -8268,6 +8273,7 @@ void Input() {
         const bool claws=InShapeForm();
         const bool dual=!claws&&dualwield::Eligible(skel::HeroClass(),weapons);
         if(dual)sample.weapons=weapons;
+        else {sample.weapons.quest[0]=weapons.quest[0];sample.weapons.quest[1]=weapons.quest[1];}   // one weapon: which quest object it smashes (quest_smash.h)
         sample.claws=claws;
         // Bow bash (bow_bash.h, #443; VR Settings > Combat > Melee, off by default): the bow in the left hand,
         // its string not drawn, swung into a monster staggers it. The lane also needs both triggers released (below).
@@ -8408,6 +8414,15 @@ void Input() {
         // the physical controllers; the sequences play by role.
         const auto clank=held::Clank(heldClankStrength.load());const unsigned arms=heldClankArms.load();
         for(int physical=0;physical<2;++physical)if(arms&(1u<<physical))hapticSequences.Play(handRoles.map.Role(physical),clank,GetTickCount64());
+    }
+    // A quest object smashed by hand: one heavy, low thud in both hands, then a lighter aftershock (quest_smash.h).
+    if(const auto at=questSmashAt.load();at&&motionInput.active) {
+        static ULONGLONG thud=0,after=0;
+        const auto now=GetTickCount64();
+        if(at!=thud&&now>=at&&now-at<150){thud=at;for(int h=0;h<2;++h)MotionPulse(h,haptics::Category::Alert,questsmash::ThudStrength,XrDuration(questsmash::ThudMs)*1000000,questsmash::ThudHz);}
+        if(at!=after&&now>=at+questsmash::AftershockAtMs&&now<at+questsmash::AftershockAtMs+150) {
+            after=at;for(int h=0;h<2;++h)MotionPulse(h,haptics::Category::Alert,questsmash::AftershockStrength,XrDuration(questsmash::AftershockMs)*1000000,questsmash::ThudHz);
+        }
     }
     PumpHapticSequences();
     // A parry swing that missed: a soft, dull buzz on the shield hand, unlike a
@@ -12224,6 +12239,14 @@ void FinishShieldSkill(bool accepted) {
     if(accepted){shieldImpactSurface=int(haptics::Surface::Block);shieldImpactAt=shieldFeedbackAt;}
 }
 void MeleeImpact(int hand) {if(hand>=0&&hand<2)meleeImpactAt[hand]=bodyStrikeAt[hand]=GetTickCount64();}
+void QuestSmashed(uint32_t classId,float gridX,float gridZ) {
+    const auto now=GetTickCount64();
+    questSmashAt=now;questSmashSound=true;
+    telegraph::Current().Smash(gridX*.5f,gridZ*.5f,now,classId==questsmash::HellforgeClass);
+    char line[160];std::snprintf(line,sizeof line,"Frame quest smash: %s smashed by hand at cell (%.1f, %.1f)",
+        classId==questsmash::OrbClass?"the Compelling Orb":classId==questsmash::HellforgeClass?"the Soulstone on the Hellforge":"a quest object",gridX*.5f,gridZ*.5f);
+    Say(line);
+}
 void HeldClank(float strength,unsigned arms) {
     heldClankStrength=std::isfinite(strength)?std::clamp(strength,0.f,1.f):0.f;heldClankArms=arms&3u?arms&3u:3u;heldClankAt=GetTickCount64();
 }
