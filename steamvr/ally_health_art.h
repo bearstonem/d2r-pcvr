@@ -20,6 +20,9 @@ inline bool Paint(const List& list,std::vector<uint8_t>& rgba) {
     HFONT font=CreateFontW(27,0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
         OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,L"Segoe UI");
     if(!font){SelectObject(dc,old);DeleteObject(image);DeleteDC(dc);return false;}
+    HFONT small=CreateFontW(14,0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,L"Segoe UI");
+    if(!small){DeleteObject(font);SelectObject(dc,old);DeleteObject(image);DeleteDC(dc);return false;}
     const auto oldFont=SelectObject(dc,font);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,RGB(240,233,215));
     auto fill=[&](int l,int t,int rr,int b,COLORREF color){RECT box{l,t,rr,b};HBRUSH brush=CreateSolidBrush(color);FillRect(dc,&box,brush);DeleteObject(brush);};
     for(unsigned i=0;i<list.count;++i) {
@@ -35,18 +38,36 @@ inline bool Paint(const List& list,std::vector<uint8_t>& rgba) {
         fill(12,y+44,LabelWidth-12,y+63,RGB(50,25,24));
         const int end=12+int((LabelWidth-24)*e.Fraction());
         if(end>12)fill(12,y+44,end,y+63,RGB(65,175,82));
-        fill(StripX,y,Width,y+StripHeight,RGB(104,82,45));
-        fill(StripX+2,y+2,Width-2,y+StripHeight-2,RGB(50,25,24));
+        const int strip=StripStart+int(i)*StripStride;
+        fill(StripX,strip,Width,strip+StripHeight,RGB(104,82,45));
+        fill(StripX+2,strip+2,Width-2,strip+StripHeight-2,RGB(50,25,24));
         const int life=int((StripWidth-4)*e.Fraction());
-        if(life)fill(StripX+2,y+2,StripX+2+life,y+StripHeight-2,RGB(65,175,82));
+        if(life)fill(StripX+2,strip+2,StripX+2+life,strip+StripHeight-2,RGB(65,175,82));
+
+        // Keep even eight wrist rows inside a 256-square compositor slot.
+        const int top=int(i)*WristRow;
+        fill(StripX,top,Width,top+WristRow-1,RGB(19,18,16));
+        SelectObject(dc,small);
+        RECT title{StripX+2,top,Width-38,top+17},hp{Width-38,top,Width-2,top+17};
+        DrawTextW(dc,text,-1,&title,DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX|DT_VCENTER);
+        DrawTextW(dc,percent,-1,&hp,DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
+        SelectObject(dc,font);
+        fill(StripX+2,top+17,Width-2,top+23,RGB(50,25,24));
+        if(life)fill(StripX+2,top+17,StripX+2+life,top+23,RGB(65,175,82));
     }
     GdiFlush();const auto* bgra=static_cast<const uint8_t*>(bits);
-    for(unsigned row=0;row<list.count;++row)if(list.entries[row].Valid())
-        for(int y=int(row)*RowHeight;y<int(row+1)*RowHeight-4;++y)for(int x=0;x<Width;++x){
-            if(x>=LabelWidth&&(x<StripX||y%RowHeight>=StripHeight))continue;
+    auto copy=[&](int left,int top,int w,int h){
+        for(int y=top;y<top+h;++y)for(int x=left;x<left+w;++x){
             const size_t i=(size_t(y)*Width+x)*4;
             rgba[i]=bgra[i+2];rgba[i+1]=bgra[i+1];rgba[i+2]=bgra[i];rgba[i+3]=240;
         }
+    };
+    for(unsigned row=0;row<list.count;++row)if(list.entries[row].Valid()){
+        copy(0,int(row)*RowHeight,LabelWidth,RowHeight-4);
+        copy(StripX,int(row)*WristRow,StripWidth,WristRow-1);
+        copy(StripX,StripStart+int(row)*StripStride,StripWidth,StripHeight);
+    }
+    DeleteObject(small);
     SelectObject(dc,oldFont);DeleteObject(font);SelectObject(dc,old);DeleteObject(image);DeleteDC(dc);return true;
 }
 }

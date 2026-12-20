@@ -9,6 +9,10 @@ inline constexpr unsigned Capacity=8;
 inline constexpr int Width=512,RowHeight=80,Height=Capacity*RowHeight;
 // Full labels and a compact health strip share each existing atlas row.
 inline constexpr int LabelWidth=380,StripWidth=128,StripHeight=14,StripX=Width-StripWidth;
+// The right column holds one contiguous wrist list, then the overhead strips.
+inline constexpr int WristRow=26,StripStart=224,StripStride=16;
+static_assert(WristRow*Capacity<=StripStart&&StripStart+StripStride*Capacity<=Height);
+static_assert(StripWidth<=256&&WristRow*Capacity<=256);
 struct Entry {
     uint32_t id=0;
     bool mercenary=false;

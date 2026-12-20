@@ -89,10 +89,10 @@ struct ValueName {
 
 // How a number reads: shown = ini / iniScale,
 // printed with up to `decimals` (trailing zeros dropped), then the unit. A space
-// goes before word units, cm, m and m/s ("65 cm"), none before %, Â° and Â°/s
-// ("45%", "30Â°"). A word unit ending in s drops it for 1 ("1 ring").
+// goes before word units, cm, m and m/s ("65 cm"), none before %, ° and °/s
+// ("45%", "30°"). A word unit ending in s drops it for 1 ("1 ring").
 struct Format {
-    const char* unit="";        // "cm", "Â°", "%", "Â°/s", "m/s", "m", "" ...
+    const char* unit="";        // "cm", "°", "%", "°/s", "m/s", "m", "" ...
     float iniScale=1;           // ini value = shown value x iniScale (Waist: .01)
     uint8_t decimals=0;         // the most the step needs; "12 m/s", "12.25 m/s"
     bool sign=false;            // signed ranges show "+"
@@ -358,10 +358,10 @@ inline constexpr Option VitalsLocationOptions[]={
 };
 // map_top_down 0-3 (MapViewTopDown, MapViewFull): the corner minimap or the game's full map.
 inline constexpr Option AllyStyleOptions[]={
-    {0,"Off","Hide all ally health bars."},{1,"Green","VR health bars only."},
-    {2,"Original","Only the game's native labels and health panels."},{3,"Both","Show native and VR bars together."},
+    {0,"Off","Hide all ally health bars."},{1,"Green only","New green VR health bars only."},
+    {2,"Original (aim)","One original red bar for the ally you point at."},{3,"Both (1 red)","Green bars plus one original red bar on aim."},
 };
-inline constexpr Option AllyScopeOptions[]={{0,"All allies","Include party members, your mercenary and summons."},{1,"Highlighted","Only the ally you point at."}};
+inline constexpr Option AllyScopeOptions[]={{0,"All allies","Up to eight green bars. The pointed ally and nearby allies in view take priority."},{1,"Highlighted","Only the ally you point at."}};
 inline constexpr Option AllyHealthOptions[]={
     {1,"Wrist","Beside the wrist map."},{2,"Overhead","Above each visible ally."},{3,"Both","Wrist and overhead."},
 };
@@ -455,7 +455,7 @@ inline constexpr ValueName OfflinePlayersNames[]={{0,"Game's setting"},{1,"1 pla
 inline constexpr ValueName RunSpeedNames[]={{-10,"Walk"},{0,"Base run"},{10,"Run 10%"},{20,"Run 20%"},{30,"Run 30%"},{40,"Run 40%"},
     {50,"Run 50%"},{60,"Run 60%"},{70,"Run 70%"},{80,"Run 80%"},{90,"Run 90%"},{100,"Full run"}};
 
-// The unit strings (Â° is \xc2\xb0: the build has no /utf-8).
+// The unit strings (° is \xc2\xb0: the build has no /utf-8).
 inline constexpr const char* Degrees="\xc2\xb0";
 inline constexpr const char* DegreesPerSecond="\xc2\xb0/s";
 
@@ -757,9 +757,9 @@ inline constexpr Override Overrides[]={
      .help="Which monsters show their name and health when they are your target. NPC, mercenary, player and item names always show.",
      FRAMEVR_OPTIONS(MonsterNamesOptions)},
     {.id="hud.ally_bar_style",.page=View::Labels,.section="Ally health",.kind=RowKind::Choice,.label="Ally health bars",
-     .help="Choose green VR bars, original game bars, both or neither. Original bars follow game rules. The native target panel shows one target at a time.",FRAMEVR_OPTIONS(AllyStyleOptions)},
-    {.id="hud.ally_bar_scope",.page=View::Labels,.section="Ally health",.kind=RowKind::Choice,.label="Show bars for",
-     .help="Include all nearby allies or only the ally you point at. Enemy targeting is unchanged.",FRAMEVR_OPTIONS(AllyScopeOptions)},
+     .help="Original shows one red bar on aim. Green shows VR bars. Both adds the single red bar on aim to your green bars.",FRAMEVR_OPTIONS(AllyStyleOptions)},
+    {.id="hud.ally_bar_scope",.page=View::Labels,.section="Ally health",.kind=RowKind::Choice,.label="Green bars for",
+     .help="Choose up to eight nearby allies or just the one you point at. This only affects green bars.",FRAMEVR_OPTIONS(AllyScopeOptions)},
     {.id="interactions.ally_health_bars",.page=View::Labels,.section="Ally health",.kind=RowKind::Choice,.label="Green bar placement",
      .help="Place green bars on your wrist, above allies or both. This does not move original game bars.",FRAMEVR_OPTIONS(AllyHealthOptions)},
     // Loot beams page
@@ -1171,7 +1171,7 @@ inline View OwnerOf(const wchar_t* section){
 }
 // Whether an override gave a number format of its own.
 constexpr bool FormatSet(const Format& f){return (f.unit&&*f.unit)||f.iniScale!=1||f.decimals||f.sign||f.hueNames;}
-// The format the ini key's unit suffix asks for (_pct %, _cm cm, _deg Â°,
+// The format the ini key's unit suffix asks for (_pct %, _cm cm, _deg °,
 // _m m, _ms ms, _hue a color), decimals from the step, "+" on signed ranges.
 inline Format SuffixFormat(const Definition& d){
     Format f;
@@ -1444,7 +1444,7 @@ inline const Option* OptionOf(const ContentRow& r,float value,const Context& c){
     if(SpellsOnly(r,c))return &SpellLockSpellsOnly[LockSpells(value)?1:0];
     return OptionOf(r,value);
 }
-// The value as the row shows it ("65 cm", "Off", "Strong", "+10Â°", "Azure", "3 players").
+// The value as the row shows it ("65 cm", "Off", "Strong", "+10°", "Azure", "3 players").
 inline std::string ValueText(const ContentRow& r,float value,const Context& c={}){
     if(!std::isfinite(value))return "";
     if(const Option* o=OptionOf(r,value,c))return o->label;
@@ -1465,7 +1465,7 @@ inline std::string ValueText(const ContentRow& r,float value,const Context& c={}
     if(r.format.sign&&text!="0"&&text[0]!='-')text="+"+text;
     const std::string unit=r.format.unit?r.format.unit:"";
     if(unit.empty())return text;
-    if(unit[0]=='%'||unit[0]=='\xc2')return text+unit;   // %, Â°, Â°/s: no space
+    if(unit[0]=='%'||unit[0]=='\xc2')return text+unit;   // %, °, °/s: no space
     bool word=true;
     for(char ch:unit)if(ch<'a'||ch>'z'){word=false;break;}
     if(word&&unit.size()>1&&unit.back()=='s'&&(text=="1"||text=="+1"||text=="-1"))return text+" "+unit.substr(0,unit.size()-1);

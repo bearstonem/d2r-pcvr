@@ -371,7 +371,7 @@ inline constexpr std::array<Definition,Count> Definitions{{
     {"Killer spotlight", "How much the world darkens round a pool of light on the killer when you die", L"gameplay",L"death_spotlight_pct",60,0,100,10},
     {"Weapon stains and wear","Rub away blood to see wear from lost durability. Repairs clear wear.",L"hud",L"weapon_blood",1,0,1,1},
     {"Ally health bars","Choose original and VR bars",L"hud",L"ally_bar_style",3,0,3,1},
-    {"Show bars for","All allies or only the pointed ally",L"hud",L"ally_bar_scope",0,0,1,1},
+    {"Green bars for","All allies or only the pointed ally",L"hud",L"ally_bar_scope",0,0,1,1},
 }};
 using Values=std::array<float,Count>;
 // The setting holding the skill on glyph shape i (glyph_recognizer.h order): the right hand's (0), or the left's (1).
@@ -632,6 +632,7 @@ inline bool RowForClass(Key key,const Context& c){
 inline bool RowShown(Key key,const Values& v,const Context& c){
     if(!RowForClass(key,c))return false;
     switch(key){
+        case AllyBarScope:case AllyHealthBars:return (int(v[AllyBarStyle])&1)!=0;
         case AimHighlights:case HighlightLeft:case HighlightRight:return v[TargetHighlight]>0;   // the outline's own rows
         case AimFollowsView:return AimedMonsterUsed(v);
         case AimWithEyes:return c.eyeTracker&&AimedMonsterUsed(v);   // beside Aim with your view, on headsets with eye tracking

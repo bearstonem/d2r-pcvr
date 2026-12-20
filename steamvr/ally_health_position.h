@@ -3,7 +3,7 @@
 #include "world_coordinates.h"
 namespace framevr::allyhealth {
 inline constexpr float WristWidth=.16f;
-inline float WristHeight(unsigned rows){return WristWidth*std::min(rows,Capacity)*RowHeight/LabelWidth;}
+inline float WristHeight(unsigned rows){return WristWidth*std::min(rows,Capacity)*WristRow/StripWidth;}
 inline math::Vec WristOffset(float mapSize,float companionSpace,unsigned rows){return {0,-(mapSize+WristHeight(rows))*.5f-companionSpace-.006f,.002f};}
 // Constant apparent width: retained text no longer shrinks with distance.
 inline float OverheadWidth(math::Vec at,math::Vec head){

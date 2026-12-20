@@ -6632,7 +6632,7 @@ void Input() {
         const bool inspect=InspectSummon();
         const auto pet=inspect?targetlock::PointedPet(session,now,hand,AimRulesSkill()==381):targetlock::PetPick{};
         panels::AllyLabels labels{};
-        labels.at=now;labels.original=(style&2)!=0;labels.one=prefs[settings::AllyBarScope]!=0;
+        labels.at=now;labels.original=(style&2)!=0;labels.one=true; // The native panel only follows the pointed ally.
         for(unsigned i=0;i<identities.count;++i){
             const auto& e=identities.entries[i];
             labels.Add(e.mercenary,e.id);
@@ -6657,7 +6657,7 @@ void Input() {
             auto consider=[&](const allyhealth::Entry& e,bool monster){
                 if(!e.Valid())return;
                 const auto key=labels.Key(monster,e.id);
-                if(labels.one&&key!=labels.pointed)return;
+                if(!rankAll&&key!=labels.pointed)return;
                 const float dx=e.world.x-roster.heroX,dz=e.world.z-roster.heroZ;
                 const float d=dx*dx+dz*dz;
                 const int priority=key==labels.pointed?0:visibility.InView(e)?1:2;
@@ -11534,7 +11534,8 @@ void EndPair() {
                 sharedChain&&count+navigationLayers+uint32_t(locationReady)+1<=contentLimit&&
                 interaction::CompanionImageCurrent(companionPaintContext,interactionInput.snapshot);
             const int companionRows=companionsReady?wriststatus::Rows(interactionInput.snapshot.companions,interactionInput.snapshot.effects):0;
-            const bool showAllyWrist=alliesReady&&(allyMode&1)&&wristAllyCount;
+            const bool showAllyWrist=alliesReady&&(allyMode&1)&&wristAllyCount&&
+                count+navigationLayers+uint32_t(locationReady)+uint32_t(companionRows>0)+1<=contentLimit;
             const float allySpace=showAllyWrist?allyhealth::WristHeight(wristAllyCount)+.006f:0;
             const float companionSpace=interaction::CompanionSpace(companionRows);
             const float footer=companionSpace+allySpace;
@@ -11562,12 +11563,12 @@ void EndPair() {
                 motionQuad(companionRow,interactionPose(row),interaction::WristMapSize,interaction::CompanionHeight(companionRows),
                     At(panelatlas::Companions,{{0,0},{companions::Width,wriststatus::UsedHeight(interactionInput.snapshot.companions,interactionInput.snapshot.effects)}}),sharedChain);
             }
-            if(alliesReady&&(allyMode&1)&&wristAllyCount) {
+            if(showAllyWrist) {
                 auto at=interaction::NavigationMapPanel(interactionInput.Wrist(),interactionInput.head,palm,withVitals,footer);
                 constexpr float width=allyhealth::WristWidth;
                 const float height=allyhealth::WristHeight(wristAllyCount);
                 at.p=at.p+math::Rotate(at.q,allyhealth::WristOffset(interaction::WristMapSize,companionSpace,wristAllyCount));
-                motionQuad(allyWrist,interactionPose(at),width,height,At(panelatlas::Allies,{{0,0},{allyhealth::LabelWidth,int(wristAllyCount)*allyhealth::RowHeight}}),sharedChain);
+                motionQuad(allyWrist,interactionPose(at),width,height,At(panelatlas::Allies,{{allyhealth::StripX,0},{allyhealth::StripWidth,int(wristAllyCount)*allyhealth::WristRow}}),sharedChain);
             }
 
         }
@@ -11944,7 +11945,7 @@ void EndPair() {
             const int h=small?allyhealth::StripHeight:allyhealth::RowHeight;
             const float size=small?width*.68f:width;
             motionQuad(allyOverhead[i],XrPose({at,Q(head.orientation)}),size,size*h/w,
-                At(panelatlas::Allies,{{small?allyhealth::StripX:0,int(i)*allyhealth::RowHeight},{w,h}}),sharedChain);
+                At(panelatlas::Allies,{{small?allyhealth::StripX:0,small?allyhealth::StripStart+int(i)*allyhealth::StripStride:int(i)*allyhealth::RowHeight},{w,h}}),sharedChain);
         }
     }
     // Visor effects must yield the large atlas slot to interactive menus.
