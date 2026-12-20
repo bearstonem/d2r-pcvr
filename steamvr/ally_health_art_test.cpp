@@ -10,9 +10,16 @@ int main(int argc,char** argv){
     list.entries[0].health=100;list.entries[1].health=50;list.entries[2].health=0;
     assert(list.Current(1,1100)&&!list.Current(1,1101)&&!list.Current(2,100));
     assert(!list.Current(1,99));
+    auto next=list;next.entries[0].health=80;
+    assert(next.SameRows(list)&&!next.SameImage(list));
+    next.entries[0].health=0;assert(!next.SameRows(list));
+    next=list;next.entries[0].id++;assert(!next.SameRows(list));
+    next=list;next.session++;assert(!next.SameRows(list));
     std::vector<uint8_t> pixels;assert(Paint(list,pixels));
     const auto green=[&](int row,int x){return pixels[((row*RowHeight+50)*Width+x)*4+1];};
-    assert(green(0,450)==175);assert(green(1,200)==175&&green(1,450)==25);assert(green(2,20)==25);
+    assert(green(0,350)==175);assert(green(1,155)==175&&green(1,350)==25);assert(green(2,20)==25);
+    assert(pixels[((RowHeight+5)*Width+StripX+25)*4+1]==175);
+    assert(pixels[((RowHeight+5)*Width+StripX+100)*4+1]==25);
     for(size_t i=size_t(3)*RowHeight*Width*4;i<pixels.size();++i)assert(pixels[i]==0);
     if(argc>1){FILE* out=std::fopen(argv[1],"wb");assert(out);assert(std::fwrite(pixels.data(),1,pixels.size(),out)==pixels.size());std::fclose(out);}
     list.entries[0].health=std::numeric_limits<float>::quiet_NaN();assert(!list.entries[0].Valid());

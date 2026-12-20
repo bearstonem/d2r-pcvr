@@ -88,9 +88,10 @@ void Capture(uintptr_t player,uint64_t session,uint32_t localId){
  }
  std::lock_guard lock(mutex);snapshot=result;snapshotLocalId=localId;
 }
-allyhealth::List Current(uint64_t session,uint64_t now){
+allyhealth::List Current(uint64_t session,uint64_t now,allyhealth::List* identities){
  allyhealth::List source;partyhealth::Report authoritative;
  {std::lock_guard lock(mutex);source=snapshot;authoritative=serverMerc;}
+ if(identities)*identities=source.Current(session,now)?source:allyhealth::List{};
  if(!source.Current(session,now))return {};
  partyhealth::Report remotes[partyhealth::kCapacity]{};
  const auto n=partyhealthreports::Remote(session,now,remotes,partyhealth::kCapacity);

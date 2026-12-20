@@ -609,9 +609,9 @@ std::atomic<bool> fireOn{false};std::atomic<float> fireAmbient{.5f},fireBurstGai
 // The interaction palette, the companions' card and the allies' bars: regions of the shared atlas
 // (panelatlas::Interaction, Companions, Allies), no swapchains of their own (2026-12-02).
 bool allyAtlasPending=false,allyPaintValid=false;
-uint64_t allyPaintRequest=0,allyPaintAt=0;
-allyhealth::List allyPainted{},allyRequested{},allyCurrent{};
-unsigned wristAllyCount=0; // the pointed summon is an overhead-only row
+uint64_t allyPaintRequest=0,allyPaintAt=0,allyMatchAt=0;
+allyhealth::List allyPainted{},allyCurrent{};
+unsigned wristAllyCount=0,pointedRow=allyhealth::Capacity;
 struct AllyPainted {allyhealth::List source;std::vector<uint8_t> pixels;};
 LatestWorker<allyhealth::List,AllyPainted> allyPainter([](const allyhealth::List& list){
     AllyPainted result;result.source=list;if(!allyhealth::Paint(list,result.pixels))result.pixels.clear();return result;
@@ -6602,6 +6602,80 @@ void Input() {
     }
     StepDroppedBottles();
     StepBodies();
+    // Service the throttled ally repaint before continuous visor updates
+    // can consume every staging slot. Keep the existing upload limit.
+    {
+        const auto now=GetTickCount64();
+        const auto& prefs=hudSettings.values;
+        const int style=int(prefs[settings::AllyBarStyle]);
+        const auto session=interactionInput.session;
+        const int hand=handOutput.slot>=0?handOutput.hand:-1;
+        allyhealth::List identities{};
+        const auto party=allyhealthstate::Current(session,now,&identities);
+        int focus=-1;
+        const auto roster=targetlock::Allies(session,now,identities,hand,focus,(style&1)&&!prefs[settings::AllyBarScope]);
+        const bool inspect=InspectSummon();
+        const auto pet=inspect?targetlock::PointedPet(session,now,hand,AimRulesSkill()==381):targetlock::PetPick{};
+        panels::AllyLabels labels{};
+        labels.at=now;labels.original=(style&2)!=0;labels.one=prefs[settings::AllyBarScope]!=0;
+        for(unsigned i=0;i<identities.count;++i){
+            const auto& e=identities.entries[i];
+            labels.Add(e.mercenary,e.id);
+            if(e.mercenary)labels.hireling=labels.Key(1,e.id);
+            if(inspect&&int(i)==focus)labels.pointed=labels.Key(e.mercenary,e.id);
+        }
+        for(unsigned i=0;i<roster.count;++i)labels.Add(1,roster.pets[i].id);
+        if(pet.bar.id){
+            labels.Add(1,pet.bar.id);
+            labels.pointed=labels.Key(1,pet.bar.id);
+        }
+        {std::lock_guard guard(panels::allyLabelMutex);panels::allyLabels=labels;}
+        // Only a pet inspection may borrow the native monster panel.
+        const uint32_t bound=labels.original?pet.bar.id:0;
+        if(bound)panels::boundRequestedAt.store(now);
+        panels::boundRequested.store(bound);
+        allyCurrent={};pointedRow=allyhealth::Capacity;
+        if((style&1)&&session){
+            allyCurrent.session=session;allyCurrent.at=now;
+            auto append=[&](const allyhealth::Entry& e,bool monster){
+                if(!e.Valid()||(labels.one&&labels.pointed!=labels.Key(monster,e.id)))return;
+                if(allyCurrent.count<allyhealth::Capacity){
+                    if(labels.pointed==labels.Key(monster,e.id))pointedRow=allyCurrent.count;
+                    allyCurrent.entries[allyCurrent.count++]=e;
+                }
+            };
+            for(unsigned i=0;i<party.count;++i)append(party.entries[i],party.entries[i].mercenary);
+            // Keep stable row indices as the pointer crosses the pack.
+            bool included=false;
+            for(unsigned i=0;i<roster.count;++i){
+                const auto& e=roster.pets[i];
+                if(e.health<=0)continue;
+                const auto before=allyCurrent.count;
+                append(e,true);
+                if(e.id==pet.bar.id&&before!=allyCurrent.count)included=true;
+            }
+            if(pet.bar.id&&!included){
+                if(allyCurrent.count==allyhealth::Capacity)--allyCurrent.count;
+                append(pet.bar,true);
+            }
+        }
+        wristAllyCount=allyCurrent.count;
+        if(allyCurrent.Current(interactionInput.session,now)&&allyCurrent.count) {
+            AllyPainted painted;
+            if(allyPaintRequest&&!allyAtlasPending&&atlasUploads.size()<2&&allyPainter.Take(allyPaintRequest,painted)) {
+                allyPaintRequest=0;
+                if(painted.source.SameRows(allyCurrent)&&painted.source.Current(interactionInput.session,now)&&
+                   !painted.pixels.empty()&&(!allyPaintValid||!allyPainted.SameImage(allyCurrent))&&
+                   UploadShared(panelatlas::Allies,painted.pixels,&allyAtlasPending)){
+                    allyPaintValid=true;allyPainted=painted.source;allyMatchAt=painted.source.at;
+                }
+            }
+            if(allyPaintValid&&allyPainted.SameImage(allyCurrent))allyMatchAt=now;
+            else if(!allyPaintRequest&&(now>=allyPaintAt||!allyPainted.SameRows(allyCurrent))) {
+                allyPaintRequest=allyPainter.Submit(allyCurrent);allyPaintAt=now+100;
+            }
+        } else {allyPaintValid=false;allyPaintRequest=0;}
+    }
     // Quest / level-up notices: queue a card per message, paint the current one.
     {
         const auto now=GetTickCount64();
@@ -8300,41 +8374,6 @@ void Input() {
                 [&](int skill){return std::find(reach.begin(),reach.begin()+n,skill)!=reach.begin()+n;});
             interactionOutput.cooldowns=cooldownTracker.Shown(now);
         } else {cooldownTracker.Reset();interactionOutput.cooldowns={};}
-    }
-    {
-        const auto now=GetTickCount64();
-        const int mode=int(vrsettings::Read().values[settings::AllyHealthBars]);
-        allyCurrent=mode?allyhealthstate::Current(interactionInput.session,now):allyhealth::List{};
-        if(!allyCurrent.Current(interactionInput.session,now))allyCurrent={};
-        wristAllyCount=allyCurrent.count;
-        uint32_t bound=0;
-        if((mode&2)&&InspectSummon()) {
-            const auto pet=targetlock::PointedPet(interactionInput.session,now,handOutput.slot>=0?handOutput.hand:-1,AimRulesSkill()==381);
-            if(pet.bound)bound=pet.bar.id;
-            // Keep the ordinary HP overlay as a fallback until the native
-            // panel actually receives this demon's info at a valid anchor.
-            const bool native=bound&&panels::boundShown.load()==bound&&now<panels::boundShownAt.load()+150;
-            if(pet.bar.id&&!native&&allyCurrent.count<allyhealth::Capacity) {
-                allyCurrent.session=interactionInput.session;
-                allyCurrent.at=now;
-                allyCurrent.entries[allyCurrent.count++]=pet.bar;
-            }
-        }
-        panels::boundRequested.store(bound);
-        if(bound)panels::boundRequestedAt.store(now);
-        if(allyCurrent.Current(interactionInput.session,now)&&allyCurrent.count) {
-            AllyPainted painted;
-            if(allyPaintRequest&&!allyAtlasPending&&atlasUploads.size()<2&&allyPainter.Take(allyPaintRequest,painted)) {
-                allyPaintRequest=0;
-                if(painted.source.SameImage(allyCurrent)&&!painted.pixels.empty()) {
-                    allyPaintValid=UploadShared(panelatlas::Allies,painted.pixels,&allyAtlasPending);
-                    if(allyPaintValid)allyPainted=painted.source;
-                }
-            }
-            if(now>=allyPaintAt&&!allyPaintRequest&&(!allyPaintValid||!allyPainted.SameImage(allyCurrent))) {
-                allyRequested=allyCurrent;allyPaintRequest=allyPainter.Submit(allyCurrent);allyPaintAt=now+100;
-            }
-        } else {allyPaintValid=false;allyPaintRequest=0;}
     }
     if(interactionInput.active||leatherHudVitals) {   // the HUD held with the menu repaints its vitals too
         const bool snapshotFresh=interaction::Fresh(interactionInput.snapshot,interactionInput.session,interactionInput.at);
@@ -11422,7 +11461,9 @@ void EndPair() {
     XrCompositionLayerQuad companionRow{XR_TYPE_COMPOSITION_LAYER_QUAD},allyWrist{XR_TYPE_COMPOSITION_LAYER_QUAD};
     std::array<XrCompositionLayerQuad,allyhealth::Capacity> allyOverhead{};
     const int allyMode=int(vrsettings::Read().values[settings::AllyHealthBars]);
-    const bool alliesReady=sharedChain&&allyPaintValid&&allyCurrent.Current(interactionInput.session,GetTickCount64())&&allyCurrent.SameImage(allyPainted);
+    const auto allyFrameAt=GetTickCount64();
+    const bool alliesReady=sharedChain&&allyPaintValid&&allyCurrent.Current(interactionInput.session,allyFrameAt)&&
+        allyCurrent.SameRows(allyPainted)&&allyFrameAt-allyMatchAt<=1000;
     if(interactionVisible) {
         for(int h=0;h<2;++h)if(!potionModels.Ready()&&interactionOutput.Holding(h)) {
             auto pose=motionInput.hand[h];pose.q=potions::HeldRotation(pose.q);
@@ -11494,7 +11535,7 @@ void EndPair() {
                 constexpr float width=allyhealth::WristWidth;
                 const float height=allyhealth::WristHeight(wristAllyCount);
                 at.p=at.p+math::Rotate(at.q,allyhealth::WristOffset(interaction::WristMapSize,companionSpace,wristAllyCount));
-                motionQuad(allyWrist,interactionPose(at),width,height,At(panelatlas::Allies,{{0,0},{allyhealth::Width,int(wristAllyCount)*allyhealth::RowHeight}}),sharedChain);
+                motionQuad(allyWrist,interactionPose(at),width,height,At(panelatlas::Allies,{{0,0},{allyhealth::LabelWidth,int(wristAllyCount)*allyhealth::RowHeight}}),sharedChain);
             }
 
         }
@@ -11857,14 +11898,21 @@ void EndPair() {
     const auto allyNow=GetTickCount64();
     if(alliesReady&&(allyMode&2)&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!bodyCalibration.Active()&&
        stageWorld.valid&&allyNow>=stageWorld.at&&allyNow-stageWorld.at<=250) {
-        for(unsigned i=0;i<allyCurrent.count&&count<contentLimit;++i){
+        unsigned shown=0;
+        for(unsigned j=0;j<allyCurrent.count&&count<contentLimit;++j){
+            // Prioritize the pointed ally without invalidating the painted atlas.
+            const unsigned i=pointedRow<allyCurrent.count?(j==0?pointedRow:j<=pointedRow?j-1:j):j;
             math::Vec at;
             if(!allyhealth::Overhead(allyCurrent.entries[i],stageWorld.origin,stageWorld.hero,stageWorld.base,
                 stageWorld.upm,stageWorld.eyeHeight,V(head.position),at))continue;
             allyOverhead[i]={XR_TYPE_COMPOSITION_LAYER_QUAD};
             const float width=allyhealth::OverheadWidth(at,V(head.position));
-            motionQuad(allyOverhead[i],XrPose({at,Q(head.orientation)}),width,width*allyhealth::RowHeight/allyhealth::Width,
-                At(panelatlas::Allies,{{0,int(i)*allyhealth::RowHeight},{allyhealth::Width,allyhealth::RowHeight}}),sharedChain);
+            const bool small=shown++>=2;
+            const int w=small?allyhealth::StripWidth:allyhealth::LabelWidth;
+            const int h=small?allyhealth::StripHeight:allyhealth::RowHeight;
+            const float size=small?width*.68f:width;
+            motionQuad(allyOverhead[i],XrPose({at,Q(head.orientation)}),size,size*h/w,
+                At(panelatlas::Allies,{{small?allyhealth::StripX:0,int(i)*allyhealth::RowHeight},{w,h}}),sharedChain);
         }
     }
     // Visor effects must yield the large atlas slot to interactive menus.
@@ -12960,7 +13008,7 @@ void Shutdown(bool preserveResolution) {
     slotImages.clear();slotContents.clear();slotLastImage=UINT32_MAX;slotClear.Reset();slotCommands.Reset();slotAllocator.Reset();slotFence=0;slotsFailed=false;slotUiRect={};slotHideRect={};slotUiChain=slotMapChain=XR_NULL_HANDLE;
     atlasUploads.clear();atlasStagingFree.clear();atlasChains.clear();interactionPaintKey=~0ull;interactionPrefetchSession=0;interactionPrefetchRevision=~0u;interactions.Reset();interactionstate::Cancel();
     interactionPaintRequest=0;interactionRequestedKey=~0ull;interactionPaintValid=false;interactionPaintContext={};interactionRequestedContext={};interactionPaintAt=0;
-    allyAtlasPending=allyPaintValid=false;allyPaintRequest=allyPaintAt=0;allyPainted={};allyRequested={};
+    allyAtlasPending=allyPaintValid=false;allyPaintRequest=allyPaintAt=allyMatchAt=0;allyPainted={};allyCurrent={};
     companionAtlasPending=companionPaintValid=false;companionPaintContext={};
     compassChain=XR_NULL_HANDLE;wristHeading.Reset();compassFrame=compassAtlasReady=false;   // staticChain, below
     gameplayChain=XR_NULL_HANDLE;

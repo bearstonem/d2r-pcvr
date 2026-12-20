@@ -1791,7 +1791,7 @@ targetlock::CorpseList NearbyCorpses(const targetlock::PetRay& ray) {
     }
     return bodies;
 }
-void PickPets(const std::array<targetlock::PetRay,2>& rays,std::array<targetlock::PetPick,2>& picks,std::array<targetlock::PetPick,2>& demons) {
+void PickPets(const std::array<targetlock::PetRay,2>& rays,std::array<targetlock::PetPick,2>& picks,std::array<targetlock::PetPick,2>& demons,targetlock::AllyRoster* allies) {
     namespace pets=framevr::companions;
     uintptr_t game=0,self=0;
     if(!LocalServer(game,self))return;
@@ -1800,9 +1800,27 @@ void PickPets(const std::array<targetlock::PetRay,2>& rays,std::array<targetlock
     const auto count=pets::CollectAlivePets(self,pets::Types,mask,roster,[](uintptr_t p,auto& v){return Read(p,v);});
     for(size_t i=0;i<count;++i) {
         const auto pet=roster[i];
+        auto* entry=allies&&allies->count<allies->pets.size()?&allies->pets[allies->count++]:nullptr;
+        if(entry){
+            entry->id=pet.unitId;
+            // Native filtering needs IDs only. Keep the existing pointed skill
+            // scan intact even when the green display is disabled.
+            if(!allies->needHealth){
+                entry=nullptr;
+                if(!rays[0].scale&&!rays[1].scale)continue;
+            }
+        }
         const auto unit=ServerUnit(game,1,pet.unitId);
         uint32_t header[4]{};Vec p{};
         if(!unit||!Read(unit,header)||header[0]!=1||header[2]!=pet.unitId||header[3]==0||header[3]==12||!Position(unit,p))continue;
+        auto readBar=[&] {
+            framevr::allyhealth::Entry bar{};
+            bar.id=pet.unitId;bar.positionKnown=bar.gridPosition=true;bar.world=p*.5f;
+            bar.health=unitstats::GetStat(unit,6,0)/256.f;bar.maxHealth=unitstats::GetStat(unit,7,0)/256.f;
+            std::snprintf(bar.name.data(),bar.name.size(),"%s",pets::PetName(pet.petType));
+            return bar;
+        };
+        if(entry)*entry=readBar();
         for(int h=0;h<2;++h) {
             const auto& ray=rays[h];
             if(!(ray.scale>0))continue;
@@ -1821,10 +1839,7 @@ void PickPets(const std::array<targetlock::PetRay,2>& rays,std::array<targetlock
             const bool demon=pet.petType==20||pet.petType==21;
             if(!(score<1&&(score<picks[h].score||(demon&&score<demons[h].score))))continue;
             if(reinterpret_cast<int(*)(uintptr_t,uintptr_t,int)>(d2rsig::Addr(LineRva))(self,unit,0x804))continue;
-            framevr::allyhealth::Entry bar{};
-            bar.id=pet.unitId;bar.positionKnown=bar.gridPosition=true;bar.world=p*.5f;
-            bar.health=unitstats::GetStat(unit,6,0)/256.f;bar.maxHealth=unitstats::GetStat(unit,7,0)/256.f;
-            std::snprintf(bar.name.data(),bar.name.size(),"%s",pets::PetName(pet.petType));
+            const auto bar=entry?*entry:readBar();
             if(!bar.Valid()||bar.health<=0)continue;
             if(score<picks[h].score)picks[h]={bar,demon,score,h,pet.petType==21};
             if(demon&&score<demons[h].score)demons[h]={bar,true,score,h,pet.petType==21};

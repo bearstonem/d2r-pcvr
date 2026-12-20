@@ -1,5 +1,7 @@
 #pragma once
 #include <atomic>
+#include <array>
+#include <mutex>
 #include <cstdint>
 #include <initializer_list>
 #include <string_view>
@@ -7,6 +9,26 @@
 namespace framevr::panels {
 // Only the ID crosses threads. The client address belongs to this eye's
 // TooltipsPanel draw and is discarded at the next pass.
+// Snapshot once per eye so the native anchor hook never locks per unit.
+// Player and monster IDs occupy separate namespaces.
+struct AllyLabels {
+    uint64_t at=0;
+    bool original=true,one=false;
+    uint64_t pointed=0,hireling=0;
+    std::array<uint64_t,73> units{};
+    unsigned count=0;
+    static constexpr uint64_t Key(uint32_t type,uint32_t id){return (uint64_t(type)<<32)|id;}
+    void Add(uint32_t type,uint32_t id){
+        if(id&&count<units.size())units[count++]=Key(type,id);
+    }
+    bool Contains(uint64_t key)const {
+        for(unsigned i=0;i<count;++i)if(units[i]==key)return true;
+        return false;
+    }
+};
+inline std::mutex allyLabelMutex;
+inline AllyLabels allyLabels{};
+inline thread_local AllyLabels eyeAllies{};
 struct BoundPlate {
     bool stereo=false;
     uintptr_t unit=0;

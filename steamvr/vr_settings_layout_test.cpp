@@ -119,7 +119,9 @@ static const GoldenRow Golden[]={
     {"hud.labels_size",View::Labels,0,content::RowKind::Slider,"Loot name size",0,0},
     {"interactions.loot_pick",View::Labels,0,content::RowKind::Toggle,"Loot pick",0,0},   // #257: Loot pick, Off / On
     {"hud.monster_names",View::Labels,0,content::RowKind::Choice,"Monster names",3,0},   // All / Bosses and elites / None (2026-11-11; the Weak monster bars toggle before)
-    {"interactions.ally_health_bars",View::Labels,0,content::RowKind::Choice,"Ally health bars",4,0},   // #519, on Labels: the Wrist page is full
+    {"hud.ally_bar_style",View::Labels,1,content::RowKind::Choice,"Ally health bars",4,0},
+    {"hud.ally_bar_scope",View::Labels,1,content::RowKind::Choice,"Show bars for",2,0},
+    {"interactions.ally_health_bars",View::Labels,1,content::RowKind::Choice,"Green bar placement",3,0},
     {"loot.beams_brightness",View::LootBeams,0,content::RowKind::Filter,"Loot beams",0,0},   // loot beams: one row, its brightness slider
     {"loot.beams_unique",View::LootBeams,0,content::RowKind::Toggle,"Unique",0,0},           // (2026-11-01) and a Filter button whose
     {"loot.beams_set",View::LootBeams,0,content::RowKind::Toggle,"Set",0,0},                 // card holds Unique, Set, Rare and Runes
@@ -306,7 +308,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==168,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam and weapon stains");
+        Check(tables.rowCount==170,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam and weapon stains");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};

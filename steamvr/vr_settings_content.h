@@ -89,10 +89,10 @@ struct ValueName {
 
 // How a number reads: shown = ini / iniScale,
 // printed with up to `decimals` (trailing zeros dropped), then the unit. A space
-// goes before word units, cm, m and m/s ("65 cm"), none before %, ° and °/s
-// ("45%", "30°"). A word unit ending in s drops it for 1 ("1 ring").
+// goes before word units, cm, m and m/s ("65 cm"), none before %, Â° and Â°/s
+// ("45%", "30Â°"). A word unit ending in s drops it for 1 ("1 ring").
 struct Format {
-    const char* unit="";        // "cm", "°", "%", "°/s", "m/s", "m", "" ...
+    const char* unit="";        // "cm", "Â°", "%", "Â°/s", "m/s", "m", "" ...
     float iniScale=1;           // ini value = shown value x iniScale (Waist: .01)
     uint8_t decimals=0;         // the most the step needs; "12 m/s", "12.25 m/s"
     bool sign=false;            // signed ranges show "+"
@@ -305,7 +305,7 @@ inline constexpr ContentSection SectionTable[]={
     {View::Vibration,"Strength"},
     {View::Wrist,"Life and mana"},{View::Wrist,"Map"},{View::Wrist,"Allies"},
     {View::Menus,"Game menus"},{View::Menus,"Controller menus"},
-    {View::Labels,"Names and bars"},
+    {View::Labels,"Names and bars"},{View::Labels,"Ally health"},
     {View::LootBeams,"Loot beams"},
     {View::Outlines,"Monster outline"},
     {View::Warnings,"Low life"},{View::Warnings,"Low mana"},{View::Warnings,"When hit"},
@@ -357,9 +357,13 @@ inline constexpr Option VitalsLocationOptions[]={
     {3,"Off","Not shown on your hand."},
 };
 // map_top_down 0-3 (MapViewTopDown, MapViewFull): the corner minimap or the game's full map.
+inline constexpr Option AllyStyleOptions[]={
+    {0,"Off","Hide all ally health bars."},{1,"Green","VR health bars only."},
+    {2,"Original","Only the game's native labels and health panels."},{3,"Both","Show native and VR bars together."},
+};
+inline constexpr Option AllyScopeOptions[]={{0,"All allies","Include party members, your mercenary and summons."},{1,"Highlighted","Only the ally you point at."}};
 inline constexpr Option AllyHealthOptions[]={
-    {0,"Off","Hide ally health bars."},{1,"Wrist","Names and live health beside the wrist map."},
-    {2,"Overhead","Names and live health above located allies."},{3,"Both","Show wrist and overhead bars."},
+    {1,"Wrist","Beside the wrist map."},{2,"Overhead","Above each visible ally."},{3,"Both","Wrist and overhead."},
 };
 inline constexpr Option MapPlacementOptions[]={{0,"HUD","Leave the map where you release it."},{1,"Floor","Lay the map ahead of you. A sustained head turn brings it around."}};
 inline constexpr Option MapViewOptions[]={
@@ -451,7 +455,7 @@ inline constexpr ValueName OfflinePlayersNames[]={{0,"Game's setting"},{1,"1 pla
 inline constexpr ValueName RunSpeedNames[]={{-10,"Walk"},{0,"Base run"},{10,"Run 10%"},{20,"Run 20%"},{30,"Run 30%"},{40,"Run 40%"},
     {50,"Run 50%"},{60,"Run 60%"},{70,"Run 70%"},{80,"Run 80%"},{90,"Run 90%"},{100,"Full run"}};
 
-// The unit strings (° is \xc2\xb0: the build has no /utf-8).
+// The unit strings (Â° is \xc2\xb0: the build has no /utf-8).
 inline constexpr const char* Degrees="\xc2\xb0";
 inline constexpr const char* DegreesPerSecond="\xc2\xb0/s";
 
@@ -752,11 +756,12 @@ inline constexpr Override Overrides[]={
     {.id="hud.monster_names",.page=View::Labels,.section="Names and bars",.kind=RowKind::Choice,.label="Monster names",
      .help="Which monsters show their name and health when they are your target. NPC, mercenary, player and item names always show.",
      FRAMEVR_OPTIONS(MonsterNamesOptions)},
-    // Ally health bars (#519): on Labels > Names and bars beside the monsters' - the Wrist page holds at most 8 rows
-    // and is full with the map settings (2026-11-17 dev build).
-    {.id="interactions.ally_health_bars",.page=View::Labels,.section="Names and bars",.kind=RowKind::Choice,.label="Ally health bars",
-     .help="Wrist shows party and mercenary health beside the map. Overhead also shows the summon you point at.",
-     FRAMEVR_OPTIONS(AllyHealthOptions)},
+    {.id="hud.ally_bar_style",.page=View::Labels,.section="Ally health",.kind=RowKind::Choice,.label="Ally health bars",
+     .help="Choose green VR bars, original game bars, both or neither. Original bars follow game rules. The native target panel shows one target at a time.",FRAMEVR_OPTIONS(AllyStyleOptions)},
+    {.id="hud.ally_bar_scope",.page=View::Labels,.section="Ally health",.kind=RowKind::Choice,.label="Show bars for",
+     .help="Include all nearby allies or only the ally you point at. Enemy targeting is unchanged.",FRAMEVR_OPTIONS(AllyScopeOptions)},
+    {.id="interactions.ally_health_bars",.page=View::Labels,.section="Ally health",.kind=RowKind::Choice,.label="Green bar placement",
+     .help="Place green bars on your wrist, above allies or both. This does not move original game bars.",FRAMEVR_OPTIONS(AllyHealthOptions)},
     // Loot beams page
     // Loot beams (vr/loot_beam_scan.cpp): one row - its brightness slider, then a Filter button
     // opening a card of four switches (owner 2026-10-31: "one line item that says loot beams and
@@ -1166,7 +1171,7 @@ inline View OwnerOf(const wchar_t* section){
 }
 // Whether an override gave a number format of its own.
 constexpr bool FormatSet(const Format& f){return (f.unit&&*f.unit)||f.iniScale!=1||f.decimals||f.sign||f.hueNames;}
-// The format the ini key's unit suffix asks for (_pct %, _cm cm, _deg °,
+// The format the ini key's unit suffix asks for (_pct %, _cm cm, _deg Â°,
 // _m m, _ms ms, _hue a color), decimals from the step, "+" on signed ranges.
 inline Format SuffixFormat(const Definition& d){
     Format f;
@@ -1439,7 +1444,7 @@ inline const Option* OptionOf(const ContentRow& r,float value,const Context& c){
     if(SpellsOnly(r,c))return &SpellLockSpellsOnly[LockSpells(value)?1:0];
     return OptionOf(r,value);
 }
-// The value as the row shows it ("65 cm", "Off", "Strong", "+10°", "Azure", "3 players").
+// The value as the row shows it ("65 cm", "Off", "Strong", "+10Â°", "Azure", "3 players").
 inline std::string ValueText(const ContentRow& r,float value,const Context& c={}){
     if(!std::isfinite(value))return "";
     if(const Option* o=OptionOf(r,value,c))return o->label;
@@ -1460,7 +1465,7 @@ inline std::string ValueText(const ContentRow& r,float value,const Context& c={}
     if(r.format.sign&&text!="0"&&text[0]!='-')text="+"+text;
     const std::string unit=r.format.unit?r.format.unit:"";
     if(unit.empty())return text;
-    if(unit[0]=='%'||unit[0]=='\xc2')return text+unit;   // %, °, °/s: no space
+    if(unit[0]=='%'||unit[0]=='\xc2')return text+unit;   // %, Â°, Â°/s: no space
     bool word=true;
     for(char ch:unit)if(ch<'a'||ch>'z'){word=false;break;}
     if(word&&unit.size()>1&&unit.back()=='s'&&(text=="1"||text=="+1"||text=="-1"))return text+" "+unit.substr(0,unit.size()-1);

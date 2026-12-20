@@ -7,6 +7,8 @@
 namespace framevr::allyhealth {
 inline constexpr unsigned Capacity=8;
 inline constexpr int Width=512,RowHeight=80,Height=Capacity*RowHeight;
+// Full labels and a compact health strip share each existing atlas row.
+inline constexpr int LabelWidth=380,StripWidth=128,StripHeight=14,StripX=Width-StripWidth;
 struct Entry {
     uint32_t id=0;
     bool mercenary=false;
@@ -25,6 +27,17 @@ struct List {
     uint64_t session=0,at=0;
     unsigned count=0;
     std::array<Entry,Capacity> entries{};
+    // A changed health value needs a repaint, but the previous pixels still
+    // belong to this ally. Never bridge a session, reorder, or death/revive.
+    bool SameRows(const List& b)const {
+        if(!session||session!=b.session||count!=b.count||count>Capacity)return false;
+        for(unsigned i=0;i<count;++i){
+            const auto& a=entries[i];const auto& other=b.entries[i];
+            if(a.id!=other.id||a.mercenary!=other.mercenary||a.name!=other.name||
+               (a.health>0)!=(other.health>0))return false;
+        }
+        return true;
+    }
     bool SameImage(const List& b)const {
         if(session!=b.session||count!=b.count||count>Capacity)return false;
         for(unsigned i=0;i<count;++i)if(!entries[i].SameImage(b.entries[i]))return false;
