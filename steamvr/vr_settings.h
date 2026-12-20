@@ -370,7 +370,7 @@ inline constexpr std::array<Definition,Count> Definitions{{
     {"Gray world", "How much color leaves the world when you die; the killer keeps its own", L"gameplay",L"death_drain_pct",70,0,100,10},
     {"Killer spotlight", "How much the world darkens round a pool of light on the killer when you die", L"gameplay",L"death_spotlight_pct",60,0,100,10},
     {"Weapon stains and wear","Rub away blood to see wear from lost durability. Repairs clear wear.",L"hud",L"weapon_blood",1,0,1,1},
-    {"Ally health bars","Choose original and VR bars",L"hud",L"ally_bar_style",1,0,3,1},
+    {"Ally health bars","Choose original and VR bars",L"hud",L"ally_bar_style",3,0,3,1},
     {"Overhead bars for","Choose allies above their heads",L"hud",L"ally_bar_scope",3,0,3,1},
     {"Wrist bars for","Choose allies beside the wrist map",L"hud",L"ally_wrist_scope",0,0,3,1},
 }};
