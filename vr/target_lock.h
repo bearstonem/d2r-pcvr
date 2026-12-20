@@ -17,6 +17,7 @@ struct AllyRoster {
     std::array<framevr::allyhealth::Entry,framevr::companions::MaxAlivePets> pets{};
     unsigned count=0;
     bool needHealth=false;
+    float heroX=0,heroZ=0;
 };
 AllyRoster Allies(uint64_t session,uint64_t now,const framevr::allyhealth::List& party,int hand,int& pointed,bool needHealth);
 struct CorpsePick {uint32_t id=0;float x=0,y=0;};

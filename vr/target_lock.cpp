@@ -72,7 +72,7 @@ void __cdecl Refresh(const PluginContext*,void*) noexcept {
     std::array<PetPick,2> picks{},demons{};
     const bool aiming=owner&&n>=0&&owner==gamestate::LocalPlayer()&&(rays[0].scale||rays[1].scale);
     const bool sample=owner&&n>=0&&owner==gamestate::LocalPlayer()&&s.at>=lastRoster+100;
-    AllyRoster next{};next.needHealth=needHealth;
+    AllyRoster next{};next.needHealth=needHealth;next.heroX=heroX;next.heroZ=heroY;
     if(aiming||sample)melee::PickPets(rays,picks,demons,sample?&next:nullptr);
     const auto bodies=owner&&owner==gamestate::LocalPlayer()&&n>=0&&groundRay.scale
         ?melee::NearbyCorpses(groundRay):CorpseList{};

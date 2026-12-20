@@ -1797,6 +1797,13 @@ void PickPets(const std::array<targetlock::PetRay,2>& rays,std::array<targetlock
     if(!LocalServer(game,self))return;
     constexpr auto mask=pets::InspectableMask;
     std::array<pets::AlivePet,pets::MaxAlivePets> roster{};
+    struct Candidate {float distance;unsigned index;uintptr_t unit;};
+    std::array<Candidate,pets::MaxAlivePets> candidates{};
+    unsigned used=0;
+    auto measure=[](uintptr_t unit,framevr::allyhealth::Entry& bar){
+        bar.health=unitstats::GetStat(unit,6,0)/256.f;
+        bar.maxHealth=unitstats::GetStat(unit,7,0)/256.f;
+    };
     const auto count=pets::CollectAlivePets(self,pets::Types,mask,roster,[](uintptr_t p,auto& v){return Read(p,v);});
     for(size_t i=0;i<count;++i) {
         const auto pet=roster[i];
@@ -1813,14 +1820,18 @@ void PickPets(const std::array<targetlock::PetRay,2>& rays,std::array<targetlock
         const auto unit=ServerUnit(game,1,pet.unitId);
         uint32_t header[4]{};Vec p{};
         if(!unit||!Read(unit,header)||header[0]!=1||header[2]!=pet.unitId||header[3]==0||header[3]==12||!Position(unit,p))continue;
-        auto readBar=[&] {
+        auto describe=[&] {
             framevr::allyhealth::Entry bar{};
             bar.id=pet.unitId;bar.positionKnown=bar.gridPosition=true;bar.world=p*.5f;
-            bar.health=unitstats::GetStat(unit,6,0)/256.f;bar.maxHealth=unitstats::GetStat(unit,7,0)/256.f;
             std::snprintf(bar.name.data(),bar.name.size(),"%s",pets::PetName(pet.petType));
             return bar;
         };
-        if(entry)*entry=readBar();
+        if(entry){
+            *entry=describe();
+            const float dx=entry->world.x-allies->heroX,dz=entry->world.z-allies->heroZ;
+            const float dist=dx*dx+dz*dz;
+            if(std::isfinite(dist))candidates[used++]={dist,allies->count-1,unit};
+        }
         for(int h=0;h<2;++h) {
             const auto& ray=rays[h];
             if(!(ray.scale>0))continue;
@@ -1839,11 +1850,26 @@ void PickPets(const std::array<targetlock::PetRay,2>& rays,std::array<targetlock
             const bool demon=pet.petType==20||pet.petType==21;
             if(!(score<1&&(score<picks[h].score||(demon&&score<demons[h].score))))continue;
             if(reinterpret_cast<int(*)(uintptr_t,uintptr_t,int)>(d2rsig::Addr(LineRva))(self,unit,0x804))continue;
-            const auto bar=entry?*entry:readBar();
+            auto bar=describe();
+            measure(unit,bar);
+            if(entry)*entry=bar;
             if(!bar.Valid()||bar.health<=0)continue;
             if(score<picks[h].score)picks[h]={bar,demon,score,h,pet.petType==21};
             if(demon&&score<demons[h].score)demons[h]={bar,true,score,h,pet.petType==21};
         }
+    }
+    // Preserve every identity for native filtering, but only sample HP for
+    // the nearest displayable pets. Hand picks above remain unrestricted.
+    auto farther=[](const Candidate& a,const Candidate& b){
+        return a.distance!=b.distance?a.distance>b.distance:a.index>b.index;
+    };
+    std::make_heap(candidates.begin(),candidates.begin()+used,farther);
+    for(unsigned valid=0;used&&valid<framevr::allyhealth::Capacity;){
+        std::pop_heap(candidates.begin(),candidates.begin()+used,farther);
+        const auto& c=candidates[--used];
+        auto& bar=allies->pets[c.index];
+        if(!bar.maxHealth)measure(c.unit,bar);
+        if(bar.Valid()&&bar.health>0)++valid;
     }
 }
 int Hostiles(Hostile* out,int max,float range,float& heroX,float& heroY) {

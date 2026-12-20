@@ -611,7 +611,8 @@ std::atomic<bool> fireOn{false};std::atomic<float> fireAmbient{.5f},fireBurstGai
 bool allyAtlasPending=false,allyPaintValid=false;
 uint64_t allyPaintRequest=0,allyPaintAt=0,allyMatchAt=0;
 allyhealth::List allyPainted{},allyCurrent{};
-unsigned wristAllyCount=0,pointedRow=allyhealth::Capacity;
+unsigned wristAllyCount=0;
+std::array<unsigned,allyhealth::Capacity> allyDrawOrder{};
 struct AllyPainted {allyhealth::List source;std::vector<uint8_t> pixels;};
 LatestWorker<allyhealth::List,AllyPainted> allyPainter([](const allyhealth::List& list){
     AllyPainted result;result.source=list;if(!allyhealth::Paint(list,result.pixels))result.pixels.clear();return result;
@@ -6634,29 +6635,40 @@ void Input() {
         const uint32_t bound=labels.original?pet.bar.id:0;
         if(bound)panels::boundRequestedAt.store(now);
         panels::boundRequested.store(bound);
-        allyCurrent={};pointedRow=allyhealth::Capacity;
+        allyCurrent={};
         if((style&1)&&session){
             allyCurrent.session=session;allyCurrent.at=now;
-            auto append=[&](const allyhealth::Entry& e,bool monster){
-                if(!e.Valid()||(labels.one&&labels.pointed!=labels.Key(monster,e.id)))return;
-                if(allyCurrent.count<allyhealth::Capacity){
-                    if(labels.pointed==labels.Key(monster,e.id))pointedRow=allyCurrent.count;
-                    allyCurrent.entries[allyCurrent.count++]=e;
-                }
+            struct Choice {const allyhealth::Entry* entry;uint64_t key;float distance;};
+            std::array<Choice,allyhealth::Capacity> best{};
+            auto consider=[&](const allyhealth::Entry& e,bool monster){
+                if(!e.Valid())return;
+                const auto key=labels.Key(monster,e.id);
+                if(labels.one&&key!=labels.pointed)return;
+                const float dx=e.world.x-roster.heroX,dz=e.world.z-roster.heroZ;
+                const float d=dx*dx+dz*dz;
+                const float distance=key==labels.pointed?-1.f:
+                    e.positionKnown&&e.gridPosition&&std::isfinite(d)?d:1.e30f;
+                unsigned i=0;
+                while(i<allyCurrent.count&&(best[i].distance<distance||
+                      (best[i].distance==distance&&best[i].key<key)))++i;
+                if(i==best.size())return;
+                if(allyCurrent.count<best.size())++allyCurrent.count;
+                for(unsigned j=allyCurrent.count-1;j>i;--j)best[j]=best[j-1];
+                best[i]={&e,key,distance};
             };
-            for(unsigned i=0;i<party.count;++i)append(party.entries[i],party.entries[i].mercenary);
-            // Keep stable row indices as the pointer crosses the pack.
-            bool included=false;
+            for(unsigned i=0;i<party.count;++i)consider(party.entries[i],party.entries[i].mercenary);
+            if(pet.bar.id)consider(pet.bar,true);
             for(unsigned i=0;i<roster.count;++i){
                 const auto& e=roster.pets[i];
-                if(e.health<=0)continue;
-                const auto before=allyCurrent.count;
-                append(e,true);
-                if(e.id==pet.bar.id&&before!=allyCurrent.count)included=true;
+                if(e.health>0&&e.id!=pet.bar.id)consider(e,true);
             }
-            if(pet.bar.id&&!included){
-                if(allyCurrent.count==allyhealth::Capacity)--allyCurrent.count;
-                append(pet.bar,true);
+            // Stable atlas order avoids repainting just because two pets
+            // crossed paths. Submit overhead layers in priority order.
+            for(unsigned i=0;i<allyCurrent.count;++i){
+                unsigned row=0;
+                for(unsigned j=0;j<allyCurrent.count;++j)row+=best[j].key<best[i].key;
+                allyCurrent.entries[row]=*best[i].entry;
+                allyDrawOrder[i]=row;
             }
         }
         wristAllyCount=allyCurrent.count;
@@ -11901,7 +11913,7 @@ void EndPair() {
         unsigned shown=0;
         for(unsigned j=0;j<allyCurrent.count&&count<contentLimit;++j){
             // Prioritize the pointed ally without invalidating the painted atlas.
-            const unsigned i=pointedRow<allyCurrent.count?(j==0?pointedRow:j<=pointedRow?j-1:j):j;
+            const unsigned i=allyDrawOrder[j];
             math::Vec at;
             if(!allyhealth::Overhead(allyCurrent.entries[i],stageWorld.origin,stageWorld.hero,stageWorld.base,
                 stageWorld.upm,stageWorld.eyeHeight,V(head.position),at))continue;
