@@ -1289,6 +1289,7 @@ double lastEndAtMs=0,lateWaitToldAt=0;
 uint32_t lateWaitSwitches=0;
 std::array<XrView,2> views{{{XR_TYPE_VIEW},{XR_TYPE_VIEW}}};
 XrPosef head{};
+std::array<XrView,2> allyRuntimeViews{};
 math::Vec origin{};
 bool haveOrigin=false;
 // Room-scale (room_scale.h): the stage's turn at the last head view, so a turn pivots at the head; and when
@@ -6614,7 +6615,20 @@ void Input() {
         allyhealth::List identities{};
         const auto party=allyhealthstate::Current(session,now,&identities);
         int focus=-1;
-        const auto roster=targetlock::Allies(session,now,identities,hand,focus,(style&1)&&!prefs[settings::AllyBarScope]);
+        const bool rankAll=(style&1)&&!prefs[settings::AllyBarScope];
+        allyhealth::Visibility visibility{};
+        if(rankAll&&valid&&stageWorld.valid&&now>=stageWorld.at&&now-stageWorld.at<=250){
+            visibility.origin=stageWorld.origin;visibility.hero=stageWorld.hero;
+            visibility.head=V(head.position);visibility.base=stageWorld.base;
+            visibility.upm=stageWorld.upm;visibility.eyeHeight=stageWorld.eyeHeight;
+            for(unsigned i=0;i<2;++i){
+                const auto& eye=allyRuntimeViews[i];
+                const auto& f=eye.fov;
+                visibility.eyes[i]={V(eye.pose.position),math::Conjugate(Q(eye.pose.orientation)),
+                    {std::tan(f.angleLeft),std::tan(f.angleRight),std::tan(f.angleDown),std::tan(f.angleUp)}};
+            }
+        }
+        const auto roster=targetlock::Allies(session,now,identities,hand,focus,rankAll,visibility);
         const bool inspect=InspectSummon();
         const auto pet=inspect?targetlock::PointedPet(session,now,hand,AimRulesSkill()==381):targetlock::PetPick{};
         panels::AllyLabels labels{};
@@ -6638,7 +6652,7 @@ void Input() {
         allyCurrent={};
         if((style&1)&&session){
             allyCurrent.session=session;allyCurrent.at=now;
-            struct Choice {const allyhealth::Entry* entry;uint64_t key;float distance;};
+            struct Choice {const allyhealth::Entry* entry;uint64_t key;float distance;int priority;};
             std::array<Choice,allyhealth::Capacity> best{};
             auto consider=[&](const allyhealth::Entry& e,bool monster){
                 if(!e.Valid())return;
@@ -6646,15 +6660,20 @@ void Input() {
                 if(labels.one&&key!=labels.pointed)return;
                 const float dx=e.world.x-roster.heroX,dz=e.world.z-roster.heroZ;
                 const float d=dx*dx+dz*dz;
-                const float distance=key==labels.pointed?-1.f:
-                    e.positionKnown&&e.gridPosition&&std::isfinite(d)?d:1.e30f;
+                const int priority=key==labels.pointed?0:visibility.InView(e)?1:2;
+                const float distance=e.positionKnown&&e.gridPosition&&std::isfinite(d)?d:1.e30f;
                 unsigned i=0;
-                while(i<allyCurrent.count&&(best[i].distance<distance||
-                      (best[i].distance==distance&&best[i].key<key)))++i;
+                while(i<allyCurrent.count){
+                    const auto& other=best[i];
+                    if(priority!=other.priority){if(priority<other.priority)break;}
+                    else if(distance!=other.distance){if(distance<other.distance)break;}
+                    else if(key<other.key)break;
+                    ++i;
+                }
                 if(i==best.size())return;
                 if(allyCurrent.count<best.size())++allyCurrent.count;
                 for(unsigned j=allyCurrent.count-1;j>i;--j)best[j]=best[j-1];
-                best[i]={&e,key,distance};
+                best[i]={&e,key,distance,priority};
             };
             for(unsigned i=0;i<party.count;++i)consider(party.entries[i],party.entries[i].mercenary);
             if(pet.bar.id)consider(pet.bar,true);
@@ -8990,6 +9009,7 @@ bool Begin(bool pair=false) {
        XR_SUCCEEDED(pLocateSpace(headSpace,space,li.displayTime,&hs))&&
        (hs.locationFlags&(XR_SPACE_LOCATION_POSITION_VALID_BIT|XR_SPACE_LOCATION_ORIENTATION_VALID_BIT))==(XR_SPACE_LOCATION_POSITION_VALID_BIT|XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
         head=hs.pose;valid=true;
+        allyRuntimeViews=views; // before symmetric projection or replay overrides
         const auto trackedHead=XR_SPACE_LOCATION_POSITION_TRACKED_BIT|XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
         motionHeadTracked=(hs.locationFlags&trackedHead)==trackedHead;
         // Latch once per pair: camera matrices, foveation and xrEndFrame must

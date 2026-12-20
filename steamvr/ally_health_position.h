@@ -13,12 +13,33 @@ inline float OverheadWidth(math::Vec at,math::Vec head){
 
 // Dynamic paths provide grid position; use the local ground elevation like
 // the existing nearby-object guides. This is a HUD marker, not depth-tested geometry.
-inline bool Overhead(const Entry& e,math::Vec origin,math::Vec hero,math::Quat base,float upm,float eyeHeight,math::Vec head,math::Vec& out){
- if(!e.Valid()||!e.positionKnown||!coordinates::Finite(e.world)||!coordinates::Finite(origin)||!coordinates::Finite(hero)||!coordinates::Finite(head)||!std::isfinite(upm)||upm<1||upm>12||!std::isfinite(eyeHeight)||eyeHeight<=0)return false;
+inline bool Anchor(const Entry& e,math::Vec origin,math::Vec hero,math::Quat base,float upm,float eyeHeight,math::Vec head,math::Vec& out){
+ if(!e.positionKnown||!coordinates::Finite(e.world)||!coordinates::Finite(origin)||!coordinates::Finite(hero)||!coordinates::Finite(head)||!std::isfinite(upm)||upm<1||upm>12||!std::isfinite(eyeHeight)||eyeHeight<=0)return false;
  const float n=base.x*base.x+base.y*base.y+base.z*base.z+base.w*base.w;if(!std::isfinite(n)||std::abs(n-1)>.01f)return false;
  const auto world=e.gridPosition?coordinates::RenderGround({2*e.world.x/upm,0,2*e.world.z/upm},hero.y/upm):e.world*(1/upm);
  const math::Vec eye={hero.x/upm,(hero.y+eyeHeight)/upm,hero.z/upm};
  out=origin+math::Rotate(math::Conjugate(base),world-eye+math::Vec{0,2.f,0});
  const auto d=out-head;return coordinates::Finite(out)&&math::Dot(d,d)<=25.f*25.f;
 }
+inline bool Overhead(const Entry& e,math::Vec origin,math::Vec hero,math::Quat base,float upm,float eyeHeight,math::Vec head,math::Vec& out){
+ return e.Valid()&&Anchor(e,origin,hero,base,upm,eyeHeight,head,out);
+}
+// Value-only snapshot for ranking before HP reads and again at submission.
+struct Visibility {
+ struct Eye {math::Vec position;math::Quat inverse;math::Fov slopes;};
+ std::array<Eye,2> eyes{};
+ math::Vec origin{},hero{},head{};
+ math::Quat base{};
+ float upm=0,eyeHeight=0;
+ bool InView(const Entry& e)const {
+    math::Vec at{};
+    if(!upm||!Anchor(e,origin,hero,base,upm,eyeHeight,head,at))return false;
+    for(const auto& eye:eyes){
+        const auto v=math::Rotate(eye.inverse,at-eye.position);
+        const auto& f=eye.slopes;
+        if(v.z<0&&v.x>=-v.z*f.left&&v.x<=-v.z*f.right&&v.y>=-v.z*f.down&&v.y<=-v.z*f.up)return true;
+    }
+    return false;
+ }
+};
 }

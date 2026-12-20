@@ -1797,7 +1797,7 @@ void PickPets(const std::array<targetlock::PetRay,2>& rays,std::array<targetlock
     if(!LocalServer(game,self))return;
     constexpr auto mask=pets::InspectableMask;
     std::array<pets::AlivePet,pets::MaxAlivePets> roster{};
-    struct Candidate {float distance;unsigned index;uintptr_t unit;};
+    struct Candidate {float distance;unsigned index;uintptr_t unit;bool visible;};
     std::array<Candidate,pets::MaxAlivePets> candidates{};
     unsigned used=0;
     auto measure=[](uintptr_t unit,framevr::allyhealth::Entry& bar){
@@ -1830,7 +1830,7 @@ void PickPets(const std::array<targetlock::PetRay,2>& rays,std::array<targetlock
             *entry=describe();
             const float dx=entry->world.x-allies->heroX,dz=entry->world.z-allies->heroZ;
             const float dist=dx*dx+dz*dz;
-            if(std::isfinite(dist))candidates[used++]={dist,allies->count-1,unit};
+            if(std::isfinite(dist))candidates[used++]={dist,allies->count-1,unit,allies->view.InView(*entry)};
         }
         for(int h=0;h<2;++h) {
             const auto& ray=rays[h];
@@ -1861,6 +1861,7 @@ void PickPets(const std::array<targetlock::PetRay,2>& rays,std::array<targetlock
     // Preserve every identity for native filtering, but only sample HP for
     // the nearest displayable pets. Hand picks above remain unrestricted.
     auto farther=[](const Candidate& a,const Candidate& b){
+        if(a.visible!=b.visible)return !a.visible;
         return a.distance!=b.distance?a.distance>b.distance:a.index>b.index;
     };
     std::make_heap(candidates.begin(),candidates.begin()+used,farther);

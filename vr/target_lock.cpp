@@ -34,6 +34,7 @@ std::atomic<bool> firstGroundPose{false};
 uint64_t petSession=0,petAt=0,rosterAt=0;
 AllyRoster roster{};
 bool healthWanted=false;
+framevr::allyhealth::Visibility allyView{};
 std::atomic<bool> networkWanted{false};
 bool SamplePlayer(uint32_t player,targetlock::Snapshot& out){return melee::PlayerTargets(player,out);}
 std::atomic<bool> scheduled{false};
@@ -67,12 +68,12 @@ void __cdecl Refresh(const PluginContext*,void*) noexcept {
         }
     }
     std::array<PetRay,2> rays;
-    PetRay groundRay{};uint64_t owner,lastRoster;bool needHealth;
-    {std::lock_guard lock(mutex);rays=petRays;groundRay=corpseRay;owner=petSession;lastRoster=rosterAt;needHealth=healthWanted;}
+    PetRay groundRay{};uint64_t owner,lastRoster;AllyRoster next{};
+    {std::lock_guard lock(mutex);rays=petRays;groundRay=corpseRay;owner=petSession;lastRoster=rosterAt;next.needHealth=healthWanted;next.view=allyView;}
     std::array<PetPick,2> picks{},demons{};
     const bool aiming=owner&&n>=0&&owner==gamestate::LocalPlayer()&&(rays[0].scale||rays[1].scale);
     const bool sample=owner&&n>=0&&owner==gamestate::LocalPlayer()&&s.at>=lastRoster+100;
-    AllyRoster next{};next.needHealth=needHealth;next.heroX=heroX;next.heroZ=heroY;
+    next.heroX=heroX;next.heroZ=heroY;
     if(aiming||sample)melee::PickPets(rays,picks,demons,sample?&next:nullptr);
     const auto bodies=owner&&owner==gamestate::LocalPlayer()&&n>=0&&groundRay.scale
         ?melee::NearbyCorpses(groundRay):CorpseList{};
@@ -148,9 +149,9 @@ PetPick PointedPet(uint64_t session,uint64_t now,int hand,bool demonsOnly) {
     return petRays[1].scale&&picks[1].score<picks[0].score?picks[1]:picks[0];
 }
 // Party and mercenary inspection is display-only. Never add them to skill picks.
-AllyRoster Allies(uint64_t session,uint64_t now,const framevr::allyhealth::List& party,int hand,int& pointed,bool needHealth) {
+AllyRoster Allies(uint64_t session,uint64_t now,const framevr::allyhealth::List& party,int hand,int& pointed,bool needHealth,const framevr::allyhealth::Visibility& view) {
     std::lock_guard lock(mutex);
-    healthWanted=needHealth;
+    healthWanted=needHealth;allyView=view;
     pointed=-1;
     if(!session||session!=petSession)return {};
     float best=1;
