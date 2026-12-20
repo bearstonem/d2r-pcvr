@@ -90,9 +90,10 @@ constexpr Fit Centre(Cell cell,int w,int h){
 // picture with none of its kind free to a free place of a bigger copy class. placeOf[i]: its place, or
 // -1 (no room: left out this frame). places: how many places the runtime allows (at most PlaceCount).
 // Returns the pictures left out.
-inline int Assign(const Kind* kinds,int n,int places,int* placeOf){
+inline int Assign(const Kind* kinds,int n,int places,int* placeOf,int retiring=-1){
     if(places>PlaceCount)places=PlaceCount;
     std::array<bool,PlaceCount> taken{};
+    if(retiring>0&&retiring<places&&Copied(PlaceKind(retiring)))taken[size_t(retiring)]=true;
     int left=0;
     for(int i=0;i<n;++i)placeOf[i]=-1;
     for(int rank=Rank(Kind::Eye);rank<=Rank(Kind::A);++rank)
