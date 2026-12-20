@@ -81,7 +81,7 @@ inline const char* WrittenHelpText(int id) {
         case TooltipTiming:return "How soon item details appear when you point the laser at an item in a game panel.";
         case AllyBarStyle:return "Original shows one red bar on aim. Green shows VR bars. Both adds the single red bar on aim to your green bars.";
         case AllyBarScope:return "Up to 8 overhead bars. Major allies includes party members, your mercenary, bound demon, Valkyrie, Grizzly, golems and Assassin shadows.";
-        case AllyWristScope:return "Up to 18 wrist bars in three columns. Major allies includes party members, your mercenary, bound demon, Valkyrie, Grizzly, golems and Assassin shadows.";
+        case AllyWristScope:return "Up to 24 wrist bars in four columns. Major allies includes party members, your mercenary, bound demon, Valkyrie, Grizzly, golems and Assassin shadows.";
         case AllyHealthBars:return "Place green bars on your wrist, above allies or both. This does not move original game bars.";
         case CompanionCounts:return "Shows companion counts and effects currently affecting your character below the left-hand minimap. This includes received buffs, auras and harmful effects, not just assigned skills. It follows Map and compass placement.";
         case FloatingMapBackground:return "How solid the floating map's background is, on a map you pulled off the wrist. 100% (the default) is solid, as before; lower lets the world show through it, and 0% leaves only the walls, the gold arrow, markers and names, all still solid. At every value its border shows only while you point at it or hold it. The wrist map always stays solid, with its border. In 10% steps.";

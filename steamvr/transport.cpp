@@ -6663,12 +6663,19 @@ void Input() {
             if(!enabled||!session)return;
             struct Choice {const allyhealth::Entry* entry;uint64_t key;float distance;int priority;};
             std::array<Choice,N> best{};
+            unsigned eligible=0;
             auto consider=[&](const allyhealth::Entry& e,bool monster){
-                if(!e.Valid())return;
                 const auto key=labels.Key(monster,e.id);
                 if(scope==allyhealth::Scope::Highlighted&&key!=labels.pointed)return;
                 if(scope==allyhealth::Scope::Mercenary&&!e.mercenary)return;
                 if(scope==AllyScope::Major&&monster&&!e.mercenary&&!allyhealth::MajorPet(e.petType))return;
+                // The live roster also includes pets outside the HP sampling
+                // budget. Count those without fetching any more unit stats.
+                if(!e.Valid()){
+                    if(e.petType&&e.positionKnown&&!e.maxHealth)++eligible;
+                    return;
+                }
+                ++eligible;
                 const float dx=e.world.x-roster.heroX,dz=e.world.z-roster.heroZ;
                 const float d=dx*dx+dz*dz;
                 const int priority=key==labels.pointed?0:visibility.InView(e)?1:2;
@@ -6690,8 +6697,9 @@ void Input() {
             if(pet.bar.id)consider(pet.bar,true);
             for(unsigned i=0;i<roster.count;++i){
                 const auto& e=roster.pets[i];
-                if(e.health>0&&e.id!=pet.bar.id)consider(e,true);
+                if(e.id!=pet.bar.id&&(e.health>0||!e.maxHealth))consider(e,true);
             }
+            if constexpr(N==allyhealth::WristCapacity)rows.more=eligible>N?eligible-N:0;
             // Stable atlas order avoids repainting just because two pets
             // crossed paths. Submit overhead layers in priority order.
             for(unsigned i=0;i<rows.count;++i){
@@ -11563,7 +11571,7 @@ void EndPair() {
             const bool showAllyWrist=(allyMode&1)&&wristAllyCount&&
                 count+navigationLayers+uint32_t(locationReady)+uint32_t(companionRows>0)+1<=contentLimit;
             if(allyMode&1)wristAllySpace=std::max(previousAllySpace,
-                showAllyWrist?allyhealth::WristHeight(wristAllyCount)+.006f:0.f);
+                showAllyWrist?allyhealth::WristHeight(wristAllyCount,allyPainted.wrist.more)+.006f:0.f);
             const float allySpace=wristAllySpace;
             const float companionSpace=interaction::CompanionSpace(companionRows);
             const float footer=companionSpace+allySpace;
@@ -11594,9 +11602,9 @@ void EndPair() {
             if(showAllyWrist) {
                 auto at=interaction::NavigationMapPanel(interactionInput.Wrist(),interactionInput.head,palm,withVitals,footer);
                 constexpr float width=allyhealth::WristWidth;
-                const float height=allyhealth::WristHeight(wristAllyCount);
-                at.p=at.p+math::Rotate(at.q,allyhealth::WristOffset(interaction::WristMapSize,companionSpace,wristAllyCount));
-                motionQuad(allyWrist,interactionPose(at),width,height,At(panelatlas::Allies,{{0,allyhealth::WristTop},{allyhealth::WristPixels,allyhealth::WristRows(wristAllyCount)*allyhealth::WristRow}}),sharedChain);
+                const float height=allyhealth::WristHeight(wristAllyCount,allyPainted.wrist.more);
+                at.p=at.p+math::Rotate(at.q,allyhealth::WristOffset(interaction::WristMapSize,companionSpace,wristAllyCount,allyPainted.wrist.more));
+                motionQuad(allyWrist,interactionPose(at),width,height,At(panelatlas::Allies,{{0,allyhealth::WristTop},{allyhealth::WristPixels,allyhealth::WristCrop(wristAllyCount,allyPainted.wrist.more)}}),sharedChain);
             }
 
         }

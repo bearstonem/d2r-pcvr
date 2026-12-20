@@ -49,18 +49,26 @@ inline bool Paint(const Display& display,std::vector<uint8_t>& rgba) {
     SelectObject(dc,small);
     for(unsigned i=0;i<wrist.count;++i){
         const auto& e=wrist.entries[i];if(!e.Valid())continue;
-        const int top=WristTop+int(i/3)*WristRow;
-        const int left=int(i%3)*WristCell,right=left+WristCell;
+        const int top=WristTop+int(i/WristColumns)*WristRow;
+        const int left=int(i%WristColumns)*WristCell,right=left+WristCell;
         fill(left,top,right-1,top+WristRow-1,RGB(19,18,16));
         wchar_t text[64]{},percent[16]{};
         MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,e.name.data(),-1,text,64);
         std::swprintf(percent,16,L"%.0f%%",e.Fraction()*100);
-        RECT title{left+1,top,right-2,top+13},hp{left+1,top+13,right-2,top+25};
+        RECT title{left+1,top,right-2,top+12},hp{left+1,top+12,right-2,top+23};
         DrawTextW(dc,text,-1,&title,DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX|DT_CENTER|DT_VCENTER);
-        fill(left+1,top+13,right-2,top+25,RGB(50,25,24));
+        fill(left+1,top+12,right-2,top+23,RGB(50,25,24));
         const int life=int((WristCell-3)*e.Fraction());
-        if(life)fill(left+1,top+13,left+1+life,top+25,RGB(36,120,54));
+        if(life)fill(left+1,top+12,left+1+life,top+23,RGB(36,120,54));
         DrawTextW(dc,percent,-1,&hp,DT_SINGLELINE|DT_CENTER|DT_VCENTER);
+    }
+    const int footer=WristTop+WristRows(wrist.count)*WristRow;
+    if(wrist.more){
+        wchar_t text[32]{};
+        std::swprintf(text,32,L"+%u more",wrist.more);
+        fill(0,footer,WristPixels,footer+WristFooter,RGB(19,18,16));
+        RECT area{0,footer,WristPixels,footer+WristFooter};
+        DrawTextW(dc,text,-1,&area,DT_SINGLELINE|DT_CENTER|DT_VCENTER);
     }
     SelectObject(dc,font);
     GdiFlush();const auto* bgra=static_cast<const uint8_t*>(bits);
@@ -75,7 +83,8 @@ inline bool Paint(const Display& display,std::vector<uint8_t>& rgba) {
         copy(StripX,StripStart+int(row)*StripStride,StripWidth,StripHeight);
     }
     for(unsigned i=0;i<wrist.count;++i)if(wrist.entries[i].Valid())
-        copy(int(i%3)*WristCell,WristTop+int(i/3)*WristRow,WristCell-1,WristRow-1);
+        copy(int(i%WristColumns)*WristCell,WristTop+int(i/WristColumns)*WristRow,WristCell-1,WristRow-1);
+    if(wrist.more)copy(0,footer,WristPixels,WristFooter);
     DeleteObject(small);
     SelectObject(dc,oldFont);DeleteObject(font);SelectObject(dc,old);DeleteObject(image);DeleteDC(dc);return true;
 }

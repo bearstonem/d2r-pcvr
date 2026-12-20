@@ -5,14 +5,15 @@
 #include <cmath>
 #include <cstdint>
 namespace framevr::allyhealth {
-inline constexpr unsigned Capacity=8,WristCapacity=18;
+inline constexpr unsigned Capacity=8,WristCapacity=24;
 inline constexpr int Width=512,RowHeight=60,Height=640;
 // Full labels and a compact health strip share each existing atlas row.
 inline constexpr int LabelWidth=380,StripWidth=128,StripHeight=14,StripX=Width-StripWidth;
 // One fixed-width wrist crop under the overhead labels. All counts use a B slot.
-inline constexpr int WristRow=26,WristTop=484,WristCell=85,WristPixels=3*WristCell,StripStart=0,StripStride=16;
-constexpr int WristRows(unsigned count){return int((std::min(count,WristCapacity)+2)/3);}
-static_assert(RowHeight*Capacity<=WristTop&&WristTop+WristRows(WristCapacity)*WristRow<=Height);
+inline constexpr int WristColumns=4,WristRow=24,WristTop=480,WristCell=64,WristPixels=WristColumns*WristCell,WristFooter=16,StripStart=0,StripStride=16;
+constexpr int WristRows(unsigned count){return int((std::min(count,WristCapacity)+WristColumns-1)/WristColumns);}
+constexpr int WristCrop(unsigned count,unsigned more){return WristRows(count)*WristRow+(more?WristFooter:0);}
+static_assert(RowHeight*Capacity<=WristTop&&WristTop+WristCrop(WristCapacity,1)<=Height);
 static_assert(WristPixels<=256&&WristRows(WristCapacity)*WristRow<=256&&StripStride*Capacity<=WristTop);
 enum class Scope { All, Highlighted, Mercenary, Major };
 // Native pet families from companions.h, including item-granted summons.
@@ -44,7 +45,7 @@ struct Entry {
 };
 template<unsigned Limit> struct Rows {
     uint64_t session=0,at=0;
-    unsigned count=0;
+    unsigned count=0,more=0;
     std::array<Entry,Limit> entries{};
     // A changed health value needs a repaint, but the previous pixels still
     // belong to this ally. Never bridge a session, reorder, or death/revive.
@@ -58,7 +59,7 @@ template<unsigned Limit> struct Rows {
         return true;
     }
     bool SameImage(const Rows& b)const {
-        if(session!=b.session||count!=b.count||count>Limit)return false;
+        if(session!=b.session||count!=b.count||more!=b.more||count>Limit)return false;
         for(unsigned i=0;i<count;++i)if(!entries[i].SameImage(b.entries[i]))return false;
         return true;
     }

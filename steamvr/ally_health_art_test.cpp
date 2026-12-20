@@ -23,11 +23,15 @@ int main(int argc,char** argv){
     assert(pixels[((StripStart+StripStride+5)*Width+StripX+25)*4+1]==175);
     assert(pixels[((StripStart+StripStride+5)*Width+StripX+100)*4+1]==25);
     assert(pixels[((WristTop+20)*Width+WristCell+5)*4+1]==120);
-    assert(pixels[((WristTop+20)*Width+WristCell+78)*4+1]==25);
-    assert(pixels[((WristTop+5*WristRow+20)*Width+2*WristCell+5)*4+3]==240);
-    static_assert(WristRows(1)==1&&WristRows(3)==1&&WristRows(4)==2&&WristRows(18)==6);
+    assert(pixels[((WristTop+20)*Width+WristCell+58)*4+1]==25);
+    assert(pixels[((WristTop+5*WristRow+20)*Width+3*WristCell+5)*4+3]==240);
+    static_assert(WristRows(1)==1&&WristRows(3)==1&&WristRows(4)==1&&WristRows(5)==2&&WristRows(24)==6);
     static_assert(MajorPet(2)&&MajorPet(3)&&MajorPet(15)&&MajorPet(16)&&MajorPet(21));
     static_assert(!MajorPet(4)&&!MajorPet(17)&&!MajorPet(20));
+    auto full=wrist;wrist.more=6;
+    assert(!wrist.SameImage(full)&&Paint(display,pixels));
+    assert(pixels[((Height-1)*Width+5)*4+3]==240);
+    wrist.more=0;
     if(argc>1){FILE* out=std::fopen(argv[1],"wb");assert(out);assert(std::fwrite(pixels.data(),1,pixels.size(),out)==pixels.size());std::fclose(out);}
     list.entries[0].health=std::numeric_limits<float>::quiet_NaN();assert(!list.entries[0].Valid());
     assert(Paint(display,pixels));for(int y=0;y<RowHeight;++y)for(int x=0;x<LabelWidth;++x)
