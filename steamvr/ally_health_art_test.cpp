@@ -25,7 +25,8 @@ int main(int argc,char** argv){
     assert(pixels[((WristTop+WristRow+20)*Width+25)*4+3]==240);
     assert(pixels[((WristTop+WristRow+20)*Width+StripWidth+25)*4+3]==0);
     static_assert(WristRows(1)==1&&WristRows(2)==1&&WristRows(8)==4);
-    static_assert(MajorPet(21)&&MajorPet(2)&&MajorPet(15)&&!MajorPet(4)&&!MajorPet(20));
+    static_assert(MajorPet(2)&&MajorPet(3)&&MajorPet(15)&&MajorPet(16)&&MajorPet(21));
+    static_assert(!MajorPet(4)&&!MajorPet(17)&&!MajorPet(20));
     if(argc>1){FILE* out=std::fopen(argv[1],"wb");assert(out);assert(std::fwrite(pixels.data(),1,pixels.size(),out)==pixels.size());std::fclose(out);}
     list.entries[0].health=std::numeric_limits<float>::quiet_NaN();assert(!list.entries[0].Valid());
     assert(Paint(list,pixels));for(int y=0;y<RowHeight;++y)for(int x=0;x<LabelWidth;++x)

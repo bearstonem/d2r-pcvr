@@ -15,7 +15,18 @@ constexpr int WristRows(unsigned count){return int((std::min(count,Capacity)+1)/
 static_assert(RowHeight*Capacity<=WristTop&&WristTop+WristRows(Capacity)*WristRow<=Height);
 static_assert(WristPixels<=256&&WristRows(Capacity)*WristRow<=256&&StripStride*Capacity<=WristTop);
 enum class Scope { All, Highlighted, Mercenary, Major };
-constexpr bool MajorPet(unsigned type){return type==21||type==2||type==15;} // bound demon, Valkyrie, Grizzly
+// Native pet families from companions.h, including item-granted summons.
+constexpr bool MajorPet(unsigned type){
+    switch(type){
+        case 2:  // Valkyrie
+        case 3:  // Clay, Blood, Iron and Fire Golems
+        case 15: // Grizzly
+        case 16: // Shadow Warrior and Shadow Master
+        case 21: // Bound demon
+            return true;
+        default:return false;
+    }
+}
 struct Entry {
     uint32_t id=0;
     bool mercenary=false;

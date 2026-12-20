@@ -363,7 +363,7 @@ inline constexpr Option AllyStyleOptions[]={
 };
 inline constexpr Option AllyScopeOptions[]={{0,"All allies","Up to eight green bars. The pointed ally and nearby allies in view take priority."},{1,"Highlighted","Only the ally you point at."},
     {2,"Mercenary only","Always show your mercenary, even while pointing elsewhere."},
-    {3,"Major allies","Always show your mercenary, bound demon, Valkyrie and Grizzly."}};
+    {3,"Major allies","Always show your mercenary, bound demon, Valkyrie, Grizzly, golems and Assassin shadows."}};
 inline constexpr Option AllyHealthOptions[]={
     {1,"Wrist","Beside the wrist map."},{2,"Overhead","Above each visible ally."},{3,"Both","Wrist and overhead."},
 };
@@ -761,7 +761,7 @@ inline constexpr Override Overrides[]={
     {.id="hud.ally_bar_style",.page=View::Labels,.section="Ally health",.kind=RowKind::Choice,.label="Ally health bars",
      .help="Original shows one red bar on aim. Green shows VR bars. Both adds the single red bar on aim to your green bars.",FRAMEVR_OPTIONS(AllyStyleOptions)},
     {.id="hud.ally_bar_scope",.page=View::Labels,.section="Ally health",.kind=RowKind::Choice,.label="Green bars for",
-     .help="Major allies always includes your mercenary, bound demon, Valkyrie and Grizzly when present. Mercenary only excludes all summons.",FRAMEVR_OPTIONS(AllyScopeOptions)},
+     .help="Major allies shows your mercenary, bound demon, Valkyrie, Grizzly, any golem, Shadow Warrior and Shadow Master. Mercenary only excludes all summons.",FRAMEVR_OPTIONS(AllyScopeOptions)},
     {.id="interactions.ally_health_bars",.page=View::Labels,.section="Ally health",.kind=RowKind::Choice,.label="Green bar placement",
      .help="Place green bars on your wrist, above allies or both. This does not move original game bars.",FRAMEVR_OPTIONS(AllyHealthOptions)},
     // Loot beams page
