@@ -646,7 +646,6 @@ XrSwapchain slotChain=XR_NULL_HANDLE;
 std::vector<XrSwapchainImageD3D12KHR> slotImages;
 std::vector<std::array<layerslots::CopyStamp,layerslots::PlaceCount>> slotContents;
 uint32_t slotLastImage=UINT32_MAX;
-int leatherVitalsPlace=-1;
 ComPtr<ID3D12Resource> staticMaster,slotClear;
 ComPtr<ID3D12CommandAllocator> slotAllocator;
 ComPtr<ID3D12GraphicsCommandList> slotCommands;
@@ -1546,6 +1545,8 @@ std::atomic<bool> leatherOn{true},leatherWorld{true},leatherShown{false},leather
 std::atomic<bool> leatherHide{true};   // Leather On: the hide; false with Menu only (the menu alone in the hand)
 std::atomic<float> leatherMenuWidth{leather::DefaultMenuWidth},leatherTilt{leather::DefaultTilt};
 bool leatherMode=false;
+// Native menu commands can outlive the UI close event by one stereo pair.
+bool leatherClosePending=false,leatherClosePair=false;
 // The tabbed menu's Advanced Stats button (stats_button.h): painted into the static
 // image; shown and lit this frame (MenuPointer); its press sends the game one View.
 bool menuAlertReady=false;
@@ -2682,7 +2683,7 @@ bool CopySlots(const SlotCopy* copies,size_t n) {
             // The image to be copied into, and each atlas copied from (resting as copy destinations).
             std::array<ID3D12Resource*,2> sources{};size_t sourceCount=0;
             for(size_t i=0;i<n;++i)
-                if(copies[i].source&&std::find(sources.begin(),sources.begin()+sourceCount,copies[i].source)==sources.begin()+sourceCount&&sourceCount<sources.size())
+                if(std::find(sources.begin(),sources.begin()+sourceCount,copies[i].source)==sources.begin()+sourceCount&&sourceCount<sources.size())
                     sources[sourceCount++]=copies[i].source;
             std::array<D3D12_RESOURCE_BARRIER,3> b{};
             for(auto& x:b){x.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;x.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;}
@@ -2698,7 +2699,6 @@ bool CopySlots(const SlotCopy* copies,size_t n) {
                     const D3D12_BOX box{0,0,0,UINT(c.cell.w),UINT(c.cell.h),1};
                     slotCommands->CopyTextureRegion(&to,UINT(c.cell.x),UINT(c.cell.y),0,&clear,&box);
                 }
-                if(!c.source)continue; // clear-only handoff
                 D3D12_TEXTURE_COPY_LOCATION from{};from.pResource=c.source;from.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
                 const D3D12_BOX box{UINT(c.from.offset.x),UINT(c.from.offset.y),0,UINT(c.from.offset.x+c.from.extent.width),UINT(c.from.offset.y+c.from.extent.height),1};
                 slotCommands->CopyTextureRegion(&to,UINT(c.x),UINT(c.y),0,&from,&box);
@@ -2763,7 +2763,7 @@ XrRect2Di slotHideRect{};   // the hide's rect in the static atlas, for its plac
 // the frame's changed quads and stand-ins. False when the copies failed: layers are left as they were.
 bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uint32_t& count,uint32_t capacity,
                   std::array<XrCompositionLayerQuad,layerslots::PlaceCount>& quads,uint32_t& standIns,
-                  const XrCompositionLayerQuad& caption,const XrCompositionLayerQuad& hudVitals,uint32_t optionalTail=0) {
+                  const XrCompositionLayerQuad& caption,uint32_t optionalTail=0) {
     using namespace layerslots;
     const int places=int(std::min<uint32_t>(capacity,uint32_t(PlaceCount)));
     std::array<Kind,32> kinds{};std::array<int,32> placeOf{};
@@ -2788,23 +2788,15 @@ bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uin
         if(k==Kind::Eye)eye=true;
         kinds[i]=k;
     }
-    // SteamVR can present the new picture with the previous pose on a
-    // slot handoff. Retire the above-menu HUD with a transparent image
-    // before allowing a world-space bar to occupy its place.
-    const int retiring=!hudVitals.subImage.swapchain&&leatherVitalsPlace>0&&leatherVitalsPlace<places
-        ?leatherVitalsPlace:-1;
-    int left=Assign(kinds.data(),int(count),places,placeOf.data(),retiring);
+    int left=Assign(kinds.data(),int(count),places,placeOf.data());
     // The last optionalTail pictures (the hit indicator's glows) are the least: last in, so they take only a place
     // nothing before them wanted, and one with no place left is simply not shown, not counted as left out.
     for(uint32_t i=count-std::min(optionalTail,count);i<count;++i)if(placeOf[i]<0)--left;
     std::array<const XrCompositionLayerBaseHeader*,32> placed{};
     std::array<SlotCopy,PlaceCount> copies{};size_t copyCount=0;
-    int nextVitalsPlace=-1;
-    if(retiring>0)copies[copyCount++]={nullptr,{},0,0,CellOf(retiring),retiring,0};
     for(uint32_t i=0;i<count;++i) {
         const int p=placeOf[i];if(p<0)continue;
         if(Copied(PlaceKind(p))) {
-            if(layers[i]==reinterpret_cast<const XrCompositionLayerBaseHeader*>(&hudVitals))nextVitalsPlace=p;
             auto q=*reinterpret_cast<const XrCompositionLayerQuad*>(layers[i]);
             const auto r=q.subImage.imageRect;const Cell cell=CellOf(p);const Fit fit=Centre(cell,r.extent.width,r.extent.height);
             // Only blood currently supplies a content revision here. Other panels
@@ -2819,7 +2811,6 @@ bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uin
         } else placed[size_t(p)]=layers[i];
     }
     if(copyCount&&!CopySlots(copies.data(),copyCount))return false;
-    leatherVitalsPlace=nextVitalsPlace;
     for(int p=0;p<places;++p) {
         if(!placed[size_t(p)]||PlaceKind(p)==Kind::Eye)continue;
         const auto& q=*reinterpret_cast<const XrCompositionLayerQuad*>(placed[size_t(p)]);
@@ -9032,15 +9023,20 @@ bool Begin(bool pair=false) {
     if(surfaceChanged||npc!=npcChoicesMode){ReleasePanelInput();panelMouse.Suspend();}
     const bool opaque=spatial&&!death&&gamestate::OpaqueMenuOpen()&&!sheet;
     if(opaque!=opaqueMenuMode)Say(opaque?"Frame panels: shared black menu background":"Frame panels: spatial background restored");
+    if(leatherMode&&!sheet)leatherClosePending=true;
+    if(spatial||cinema||!loaded||campfirePointer.load())leatherClosePending=false;
+    // Keep the old stencil and native UI out of both eyes. No XR menu,
+    // input ownership or leather HUD is retained during the handoff.
+    leatherClosePair=leatherClosePending&&pair&&render;
     leatherMode=sheet;leatherShown=sheet&&leatherWorld.load();
     // The game's stencil hole behind its menu, filled - on the leather, and at the campfire: its
     // menu's boxes cut dark holes into the scene there (where the board's strip is drawn by the game).
-    uiworld::ShowWorldBehindMenu(death||leatherShown.load()||campfirePointer.load()||StashMenuWorld());
+    uiworld::ShowWorldBehindMenu(leatherClosePair||death||leatherShown.load()||campfirePointer.load()||StashMenuWorld());
     spatialMode=spatial;journalMode=book;npcChoicesMode=npc;opaqueMenuMode=opaque;upperBandMenuMode=spatial&&gamestate::UpperBandMenuOpen();uiEye.copied=false;
     mapEye.copied=false;hud::MapFrame();hud::ChatFrame(chatSourceRequested||chatShown||wristchatnative::Ready(),chatModel.editing&&wristchatnative::Typing(),chatShown,chatModel.session);
     // The campfire draws no pair (no BeginEye): this frame begins at the present, after the menu
     // was drawn and copied - the copy is kept (-1), not dropped as a new pair's would be.
-    hud::UiFrame(spatialMode,!journalMode,campfirePointer.load()?-1:0);
+    hud::UiFrame(spatialMode||leatherClosePair,!journalMode,campfirePointer.load()?-1:0);
     // A world with no menu open (the campfire: the board wanted, or not to be had) is never the flat panel.
     const bool panel=cinema||(wantsPanel&&wantsPanel()&&!spatialMode&&!campfirePointer.load()&&!(inWorld&&inWorld()&&!gamestate::MenuOpen()));
     if(panel!=panelMode){ReleasePanelInput();panelMouse.Suspend();panelMode=panel;menuPlaced=false;Say(panel?"Frame OpenXR: flat menu panel active":"Frame OpenXR: stereo gameplay active");}
@@ -11258,8 +11254,10 @@ bool GazeAimLocal(float local[3],uint64_t& at) {
     return gazeAimSampled.valid;
 }
 void BeginEye(int eye) {
-    hud::UiFrame(spatialMode,!journalMode,eye);
+    hud::UiFrame(spatialMode||leatherClosePair,!journalMode,eye);
     RenderScope lock;
+    // Consume on an actual eye draw. The pair latch still covers the other eye.
+    if(leatherClosePair)leatherClosePending=false;
     // By turns the game's interface comes out of the picture: Copy and TurnEye lay it back.
     hud::TakeInterface(Active()&&keepDepth&&!layersFailed&&turnWarp.InterfaceReady()&&
         RenderTargetCompatible(format,UnormView(turnFormat))&&TypelessFamily(turnFormat)!=DXGI_FORMAT_UNKNOWN);
@@ -12198,8 +12196,7 @@ void EndPair() {
     // Steady places (layer_slots.h): every place keeps one size, so SteamVR never remakes its copy of one
     // (each remake flashes across the view on SteamVR 2.19). Without the slot image, as before below.
     std::array<XrCompositionLayerQuad,layerslots::PlaceCount> slotQuads{};uint32_t standInCount=0;
-    const bool slotted=steadyPlaces.load()&&!padQuads&&headSpace&&count&&(slotChain||MakeSlots())&&PlaceInSlots(layers,count,capacity,slotQuads,standInCount,caption,hudVitals,hitShown);
-    if(!slotted)leatherVitalsPlace=-1;
+    const bool slotted=steadyPlaces.load()&&!padQuads&&headSpace&&count&&(slotChain||MakeSlots())&&PlaceInSlots(layers,count,capacity,slotQuads,standInCount,caption,hitShown);
     // Else each layer at a place whose SteamVR copy has its size, stand-ins between.
     std::array<XrCompositionLayerQuad,composition::MaxPlaces> standIns{};
     if(!slotted&&!padQuads&&headSpace&&pointerChain&&count) {
@@ -13092,7 +13089,7 @@ void Shutdown(bool preserveResolution) {
     if(fence&&!WaitGpu())failed=true;
     palettePending.store(0);
     paletteRetirement.fill(0);
-    if(uiEye.chain&&pDestroySwapchain)pDestroySwapchain(uiEye.chain);uiEye={};journalMode=spatialMode=workspacePlaced=leatherMode=false;leatherShown=false;uiworld::ShowWorldBehindMenu(false);hud::UiFrame(false,false,0);uiSupported=false;uiBlit={};potionModels.Reset();potionScene={};
+    if(uiEye.chain&&pDestroySwapchain)pDestroySwapchain(uiEye.chain);uiEye={};journalMode=spatialMode=workspacePlaced=leatherMode=leatherClosePending=leatherClosePair=false;leatherShown=false;uiworld::ShowWorldBehindMenu(false);hud::UiFrame(false,false,0);uiSupported=false;uiBlit={};potionModels.Reset();potionScene={};
     elementalRenderer.Reset();elementalState.Reset();elementalScene={};elementalEffects.Reset();psychicWardScene={};psychicWardEffects.Reset();cycloneMistScene={};cycloneMistEffects.Reset();assassinChargeScene={};wipeDust.Reset();wipeDustScene={};
     if(mapEye.chain&&pDestroySwapchain)pDestroySwapchain(mapEye.chain);mapEye={};mapSupported=false;mapBlit={};gamestate::MenuMap(false);hud::MenuMapCapture(false);
     CancelChatTyping();chatModel.Close();chatShown=chatConsumes=chatAtlasPending=chatImageReady=chatNativeCaptured=false;chatPaintKey.clear();
@@ -13103,7 +13100,7 @@ void Shutdown(bool preserveResolution) {
     if(sharedChain&&pDestroySwapchain)pDestroySwapchain(sharedChain);sharedChain=XR_NULL_HANDLE;
     sharedImages.clear();sharedMaster.Reset();sharedCommands.Reset();sharedAllocator.Reset();sharedFence=0;sharedDirty=false;sharedLag={};sharedSeen={};
     if(slotChain&&pDestroySwapchain)pDestroySwapchain(slotChain);slotChain=XR_NULL_HANDLE;
-    slotImages.clear();slotContents.clear();slotLastImage=UINT32_MAX;slotClear.Reset();slotCommands.Reset();slotAllocator.Reset();slotFence=0;slotsFailed=false;leatherVitalsPlace=-1;slotUiRect={};slotHideRect={};slotUiChain=slotMapChain=XR_NULL_HANDLE;
+    slotImages.clear();slotContents.clear();slotLastImage=UINT32_MAX;slotClear.Reset();slotCommands.Reset();slotAllocator.Reset();slotFence=0;slotsFailed=false;slotUiRect={};slotHideRect={};slotUiChain=slotMapChain=XR_NULL_HANDLE;
     atlasUploads.clear();atlasStagingFree.clear();atlasChains.clear();interactionPaintKey=~0ull;interactionPrefetchSession=0;interactionPrefetchRevision=~0u;interactions.Reset();interactionstate::Cancel();
     interactionPaintRequest=0;interactionRequestedKey=~0ull;interactionPaintValid=false;interactionPaintContext={};interactionRequestedContext={};interactionPaintAt=0;
     allyAtlasPending=allyPaintValid=false;allyPaintRequest=allyPaintAt=allyMatchAt=wristMatchAt=wristRosterAt=0;wristAllySpace=0;allyPainted={};allyCurrent={};
