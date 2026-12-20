@@ -50,8 +50,8 @@ constexpr int PanelWidth=Width,PanelHeight=Height;   // 1280 x 1024, the canvas
 constexpr int MinTarget=64;                          // every pressable element is at least this tall and wide
 constexpr int MinGap=12;                             // and this far from the next pressable element
 // A numeric row's value drags (PointerFilter): one drag unit per DragMaxStepPx
-// of laser travel, or fewer px so the whole range fits the sweep from the bar's
-// left end (where the handle sits at the minimum) to the panel's right edge:
+// of laser travel, or fewer px so the whole range fits a sweep from either
+// end of the bar to the opposite edge of the settings content:
 // the laser leaving the panel ends a drag. Never under DragMinStepPx, so hand
 // tremor does not flicker the value. A range of more than DragCoarseAbove
 // steps drags at least DragCoarseSteps steps a unit, and any range drags the
@@ -895,7 +895,8 @@ struct Builder {
             }
             if(swatch)value.hue=SwatchHue(r,v);
             if(!cycler&&!swatch){   // a number: drag it along its bar
-                const float sweep=float(PanelInner.x+PanelInner.w-(vx+int(BarInset))-8);
+                // A paired control can leave less room to drag left than right.
+                const float sweep=std::min(PanelInner.x+PanelInner.w-vx,vx+vw-ContentX)-BarInset-8;
                 value.dragPx=DragStepPx(d.min,d.max,d.step,sweep);
                 value.dragSteps=DragSteps(d.min,d.max,d.step);
                 if(value.dragSteps){value.dragCoarse=DragCoarse(d.min,d.max,d.step,sweep);value.dragIndex=std::clamp(int(std::lround((v-d.min)/d.step)),0,value.dragSteps);}

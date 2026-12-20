@@ -363,7 +363,7 @@ inline constexpr Option AllyStyleOptions[]={
 };
 inline constexpr Option AllyScopeOptions[]={{0,"All allies","The pointed ally and nearby allies in view take priority."},{1,"Highlighted","Only the ally you point at."},
     {2,"Mercenary only","Always show your mercenary, even while pointing elsewhere."},
-    {3,"Major allies","Show party members, your mercenary, bound demon, Valkyrie, Grizzly, golems and Assassin shadows."}};
+    {3,"Major allies","Show party members, your mercenary and major summons."}};
 inline constexpr Option AllyHealthOptions[]={
     {1,"Wrist","Beside the wrist map."},{2,"Overhead","Above each visible ally."},{3,"Both","Wrist and overhead."},
 };
