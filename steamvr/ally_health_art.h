@@ -46,19 +46,21 @@ inline bool Paint(const Display& display,std::vector<uint8_t>& rgba) {
         if(life)fill(StripX+2,strip+2,StripX+2+life,strip+StripHeight-2,RGB(65,175,82));
 
     }
+    const unsigned columns=WristColumns(wrist.count);
     SelectObject(dc,small);
     for(unsigned i=0;i<wrist.count;++i){
         const auto& e=wrist.entries[i];if(!e.Valid())continue;
-        const int top=WristTop+int(i/WristColumns)*WristRow;
-        const int left=int(i%WristColumns)*WristCell,right=left+WristCell;
+        const int top=WristTop+int(i/columns)*WristRow;
+        const int left=WristEdge(i%columns,columns),right=WristEdge(i%columns+1,columns);
         fill(left,top,right-1,top+WristRow-1,RGB(19,18,16));
         wchar_t text[64]{},percent[16]{};
         MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,e.name.data(),-1,text,64);
         std::swprintf(percent,16,L"%.0f%%",e.Fraction()*100);
+        if(columns==4&&e.petType==5)std::wcscpy(text,L"Mage");
         RECT title{left+1,top,right-2,top+12},hp{left+1,top+12,right-2,top+23};
         DrawTextW(dc,text,-1,&title,DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX|DT_CENTER|DT_VCENTER);
         fill(left+1,top+12,right-2,top+23,RGB(50,25,24));
-        const int life=int((WristCell-3)*e.Fraction());
+        const int life=int((right-left-3)*e.Fraction());
         if(life)fill(left+1,top+12,left+1+life,top+23,RGB(36,120,54));
         DrawTextW(dc,percent,-1,&hp,DT_SINGLELINE|DT_CENTER|DT_VCENTER);
     }
@@ -82,8 +84,10 @@ inline bool Paint(const Display& display,std::vector<uint8_t>& rgba) {
         copy(0,int(row)*RowHeight,LabelWidth,RowHeight-4);
         copy(StripX,StripStart+int(row)*StripStride,StripWidth,StripHeight);
     }
-    for(unsigned i=0;i<wrist.count;++i)if(wrist.entries[i].Valid())
-        copy(int(i%WristColumns)*WristCell,WristTop+int(i/WristColumns)*WristRow,WristCell-1,WristRow-1);
+    for(unsigned i=0;i<wrist.count;++i)if(wrist.entries[i].Valid()){
+        const int left=WristEdge(i%columns,columns),right=WristEdge(i%columns+1,columns);
+        copy(left,WristTop+int(i/columns)*WristRow,right-left-1,WristRow-1);
+    }
     if(wrist.more)copy(0,footer,WristPixels,WristFooter);
     DeleteObject(small);
     SelectObject(dc,oldFont);DeleteObject(font);SelectObject(dc,old);DeleteObject(image);DeleteDC(dc);return true;

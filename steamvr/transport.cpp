@@ -611,7 +611,7 @@ std::atomic<bool> fireOn{false};std::atomic<float> fireAmbient{.5f},fireBurstGai
 bool allyAtlasPending=false,allyPaintValid=false;
 uint64_t allyPaintRequest=0,allyPaintAt=0,allyMatchAt=0;
 allyhealth::Display allyPainted{},allyCurrent{};
-uint64_t wristRosterAt=0;
+uint64_t wristRosterAt=0,wristMatchAt=0;
 float wristAllySpace=0;
 allyhealth::Scope wristScope=allyhealth::Scope::All;
 std::array<unsigned,allyhealth::Capacity> allyDrawOrder{};
@@ -6622,8 +6622,8 @@ void Input() {
         const auto wristFilter=AllyScope(int(prefs[settings::AllyWristScope]));
         const int placement=(style&1)?int(prefs[settings::AllyHealthBars]):0;
         const bool major=((placement&1)&&wristFilter==AllyScope::Major)||((placement&2)&&overhead==AllyScope::Major);
-        const unsigned limit=(placement&1)&&wristFilter==AllyScope::All?allyhealth::WristCapacity:
-            (placement&2)&&overhead==AllyScope::All?allyhealth::Capacity:0;
+        const bool wristAll=(placement&1)&&wristFilter==AllyScope::All;
+        const unsigned limit=(placement&2)&&overhead==AllyScope::All?allyhealth::Capacity:0;
         allyhealth::Visibility visibility{};
         if((limit||major)&&valid&&stageWorld.valid&&now>=stageWorld.at&&now-stageWorld.at<=250){
             visibility.origin=stageWorld.origin;visibility.hero=stageWorld.hero;
@@ -6636,7 +6636,7 @@ void Input() {
                     {std::tan(f.angleLeft),std::tan(f.angleRight),std::tan(f.angleDown),std::tan(f.angleUp)}};
             }
         }
-        const auto roster=targetlock::Allies(session,now,identities,hand,focus,limit,major,visibility);
+        const auto roster=targetlock::Allies(session,now,identities,hand,focus,limit,wristAll,major,visibility);
         const bool inspect=InspectSummon();
         const auto pet=inspect?targetlock::PointedPet(session,now,hand,AimRulesSkill()==381):targetlock::PetPick{};
         panels::AllyLabels labels{};
@@ -6678,12 +6678,15 @@ void Input() {
                 ++eligible;
                 const float dx=e.world.x-roster.heroX,dz=e.world.z-roster.heroZ;
                 const float d=dx*dx+dz*dz;
-                const int priority=key==labels.pointed?0:visibility.InView(e)?1:2;
+                const int priority=N==allyhealth::WristCapacity?0:key==labels.pointed?0:visibility.InView(e)?1:2;
                 const float distance=e.positionKnown&&e.gridPosition&&std::isfinite(d)?d:1.e30f;
                 unsigned i=0;
                 while(i<rows.count){
                     const auto& other=best[i];
-                    if(priority!=other.priority){if(priority<other.priority)break;}
+                    if constexpr(N==allyhealth::WristCapacity){
+                        if(allyhealth::WristBefore(e,*other.entry))break;
+                    }
+                    else if(priority!=other.priority){if(priority<other.priority)break;}
                     else if(distance!=other.distance){if(distance<other.distance)break;}
                     else if(key<other.key)break;
                     ++i;
@@ -6703,8 +6706,11 @@ void Input() {
             // Stable atlas order avoids repainting just because two pets
             // crossed paths. Submit overhead layers in priority order.
             for(unsigned i=0;i<rows.count;++i){
-                unsigned row=0;
-                for(unsigned j=0;j<rows.count;++j)row+=best[j].key<best[i].key;
+                unsigned row=i;
+                if constexpr(N==allyhealth::Capacity){
+                    row=0;
+                    for(unsigned j=0;j<rows.count;++j)row+=best[j].key<best[i].key;
+                }
                 rows.entries[row]=*best[i].entry;
                 if constexpr(N==allyhealth::Capacity)allyDrawOrder[i]=row;
             }
@@ -6717,17 +6723,24 @@ void Input() {
             AllyPainted painted;
             if(allyPaintRequest&&!allyAtlasPending&&atlasUploads.size()<2&&allyPainter.Take(allyPaintRequest,painted)) {
                 allyPaintRequest=0;
-                if(painted.source.SameRows(allyCurrent)&&painted.source.overhead.Current(interactionInput.session,now)&&
+                // Overhead rows are checked again at submission. A moving
+                // overhead selection must not starve a valid wrist update.
+                const bool wristReady=allyCurrent.wrist.count&&painted.source.wrist.SameRows(allyCurrent.wrist)&&
+                    (!allyPaintValid||!allyPainted.wrist.SameImage(allyCurrent.wrist));
+                if((wristReady||painted.source.SameRows(allyCurrent))&&painted.source.overhead.Current(interactionInput.session,now)&&
                    !painted.pixels.empty()&&(!allyPaintValid||!allyPainted.SameImage(allyCurrent))&&
                    UploadShared(panelatlas::Allies,painted.pixels,&allyAtlasPending)){
-                    allyPaintValid=true;allyPainted=painted.source;allyMatchAt=painted.source.overhead.at;
+                    allyPaintValid=true;allyPainted=painted.source;allyMatchAt=painted.source.overhead.at;wristMatchAt=painted.source.wrist.at;
                 }
             }
             if(allyPaintValid&&allyPainted.SameImage(allyCurrent))allyMatchAt=now;
             else if(!allyPaintRequest&&(now>=allyPaintAt||!allyPainted.SameRows(allyCurrent))) {
                 allyPaintRequest=allyPainter.Submit(allyCurrent);allyPaintAt=now+100;
             }
-            if(allyPaintValid&&allyCurrent.wrist.count&&allyCurrent.wrist.SameRows(allyPainted.wrist))wristRosterAt=now;
+            if(allyPaintValid&&allyCurrent.wrist.count&&allyCurrent.wrist.SameRows(allyPainted.wrist)){
+                wristRosterAt=now;
+                if(allyCurrent.wrist.SameImage(allyPainted.wrist))wristMatchAt=now;
+            }
         } else {
             allyPaintRequest=0;
             if(!wristRosterAt||now-wristRosterAt>200)allyPaintValid=false;
@@ -11529,7 +11542,7 @@ void EndPair() {
     // through roster changes. Only overhead quads require exact live IDs.
     const unsigned wristAllyCount=sharedChain&&allyPaintValid&&wristRosterAt&&
         allyPainted.wrist.session==interactionInput.session&&allyFrameAt-wristRosterAt<=200&&
-        allyFrameAt-allyMatchAt<=1000?allyPainted.wrist.count:0;
+        allyFrameAt-wristMatchAt<=1000?allyPainted.wrist.count:0;
     if(interactionVisible) {
         for(int h=0;h<2;++h)if(!potionModels.Ready()&&interactionOutput.Holding(h)) {
             auto pose=motionInput.hand[h];pose.q=potions::HeldRotation(pose.q);
@@ -13077,7 +13090,7 @@ void Shutdown(bool preserveResolution) {
     slotImages.clear();slotContents.clear();slotLastImage=UINT32_MAX;slotClear.Reset();slotCommands.Reset();slotAllocator.Reset();slotFence=0;slotsFailed=false;slotUiRect={};slotHideRect={};slotUiChain=slotMapChain=XR_NULL_HANDLE;
     atlasUploads.clear();atlasStagingFree.clear();atlasChains.clear();interactionPaintKey=~0ull;interactionPrefetchSession=0;interactionPrefetchRevision=~0u;interactions.Reset();interactionstate::Cancel();
     interactionPaintRequest=0;interactionRequestedKey=~0ull;interactionPaintValid=false;interactionPaintContext={};interactionRequestedContext={};interactionPaintAt=0;
-    allyAtlasPending=allyPaintValid=false;allyPaintRequest=allyPaintAt=allyMatchAt=wristRosterAt=0;wristAllySpace=0;allyPainted={};allyCurrent={};
+    allyAtlasPending=allyPaintValid=false;allyPaintRequest=allyPaintAt=allyMatchAt=wristMatchAt=wristRosterAt=0;wristAllySpace=0;allyPainted={};allyCurrent={};
     companionAtlasPending=companionPaintValid=false;companionPaintContext={};
     compassChain=XR_NULL_HANDLE;wristHeading.Reset();compassFrame=compassAtlasReady=false;   // staticChain, below
     gameplayChain=XR_NULL_HANDLE;

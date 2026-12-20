@@ -19,7 +19,7 @@ int main(){using namespace framevr;constexpr uintptr_t base=0x100000;std::vector
  // Wrist row is centered below the Merc footer, with compact width.
  const auto wrist=allyhealth::WristOffset(.24f,.04f,1);
  assert(std::abs(wrist.x)<.00001f);
- assert(wrist.y<-.12f-.04f&&allyhealth::WristWidth<.20f);
+ assert(wrist.y<-.12f-.04f&&allyhealth::WristWidth==.24f);
  const auto two=allyhealth::WristOffset(.24f,.04f,2);
  assert(two.y==wrist.y&&allyhealth::WristOffset(.24f,.04f,5).y<two.y);
  // Distance must not shrink angular label width.

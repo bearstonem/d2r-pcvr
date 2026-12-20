@@ -1812,7 +1812,7 @@ void PickPets(const std::array<targetlock::PetRay,2>& rays,std::array<targetlock
             entry->id=pet.unitId;
             // Native filtering needs IDs only. Keep the existing pointed skill
             // scan intact even when the green display is disabled.
-            if(!allies->healthLimit&&!(allies->includeMajor&&framevr::allyhealth::MajorPet(pet.petType))){
+            if(!allies->wristAll&&!allies->healthLimit&&!(allies->includeMajor&&framevr::allyhealth::MajorPet(pet.petType))){
                 entry=nullptr;
                 if(!rays[0].scale&&!rays[1].scale)continue;
             }
@@ -1858,8 +1858,20 @@ void PickPets(const std::array<targetlock::PetRay,2>& rays,std::array<targetlock
             if(demon&&score<demons[h].score)demons[h]={bar,true,score,h,pet.petType==21};
         }
     }
-    // Preserve every identity for native filtering, but only sample HP for
-    // the nearest displayable pets. Hand picks above remain unrestricted.
+    // Sample a stable wrist roster first. The overhead heap reuses those reads.
+    if(allies&&allies->wristAll){
+        std::sort(candidates.begin(),candidates.begin()+used,[&](const Candidate& a,const Candidate& b){
+            return framevr::allyhealth::WristBefore(allies->pets[a.index],allies->pets[b.index]);
+        });
+        unsigned valid=0;
+        for(unsigned i=0;i<used&&valid<framevr::allyhealth::WristCapacity;++i){
+            const auto& c=candidates[i];
+            auto& bar=allies->pets[c.index];
+            if(!bar.maxHealth)measure(c.unit,bar);
+            if(bar.Valid()&&bar.health>0)++valid;
+        }
+        if(!allies->healthLimit)return;
+    }
     auto farther=[](const Candidate& a,const Candidate& b){
         if(a.visible!=b.visible)return !a.visible;
         return a.distance!=b.distance?a.distance>b.distance:a.index>b.index;

@@ -22,10 +22,13 @@ int main(int argc,char** argv){
     assert(green(0,350)==175);assert(green(1,155)==175&&green(1,350)==25);assert(green(2,20)==25);
     assert(pixels[((StripStart+StripStride+5)*Width+StripX+25)*4+1]==175);
     assert(pixels[((StripStart+StripStride+5)*Width+StripX+100)*4+1]==25);
+    constexpr int WristCell=WristPixels/4;
     assert(pixels[((WristTop+20)*Width+WristCell+5)*4+1]==120);
     assert(pixels[((WristTop+20)*Width+WristCell+58)*4+1]==25);
     assert(pixels[((WristTop+5*WristRow+20)*Width+3*WristCell+5)*4+3]==240);
-    static_assert(WristRows(1)==1&&WristRows(3)==1&&WristRows(4)==1&&WristRows(5)==2&&WristRows(24)==6);
+    static_assert(WristColumns(1)==1&&WristColumns(2)==2&&WristRows(4)==2&&WristRows(8)==4);
+    static_assert(WristColumns(9)==3&&WristRows(18)==6&&WristColumns(19)==4&&WristRows(24)==6);
+    static_assert(WristRank(true,0)<WristRank(false,0)&&WristRank(false,0)<WristRank(false,3)&&WristRank(false,3)<WristRank(false,4));
     static_assert(MajorPet(2)&&MajorPet(3)&&MajorPet(15)&&MajorPet(16)&&MajorPet(21));
     static_assert(!MajorPet(4)&&!MajorPet(17)&&!MajorPet(20));
     auto full=wrist;wrist.more=6;

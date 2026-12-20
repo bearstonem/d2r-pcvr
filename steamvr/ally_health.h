@@ -10,8 +10,13 @@ inline constexpr int Width=512,RowHeight=60,Height=640;
 // Full labels and a compact health strip share each existing atlas row.
 inline constexpr int LabelWidth=380,StripWidth=128,StripHeight=14,StripX=Width-StripWidth;
 // One fixed-width wrist crop under the overhead labels. All counts use a B slot.
-inline constexpr int WristColumns=4,WristRow=24,WristTop=480,WristCell=64,WristPixels=WristColumns*WristCell,WristFooter=16,StripStart=0,StripStride=16;
-constexpr int WristRows(unsigned count){return int((std::min(count,WristCapacity)+WristColumns-1)/WristColumns);}
+inline constexpr int WristRow=24,WristTop=480,WristPixels=256,WristFooter=16,StripStart=0,StripStride=16;
+constexpr unsigned WristColumns(unsigned count){return count<=1?1:count<=8?2:count<=18?3:4;}
+constexpr int WristRows(unsigned count){
+    const auto columns=WristColumns(count);
+    return int((std::min(count,WristCapacity)+columns-1)/columns);
+}
+constexpr int WristEdge(unsigned column,unsigned columns){return int(column*WristPixels/columns);}
 constexpr int WristCrop(unsigned count,unsigned more){return WristRows(count)*WristRow+(more?WristFooter:0);}
 static_assert(RowHeight*Capacity<=WristTop&&WristTop+WristCrop(WristCapacity,1)<=Height);
 static_assert(WristPixels<=256&&WristRows(WristCapacity)*WristRow<=256&&StripStride*Capacity<=WristTop);
@@ -28,6 +33,11 @@ constexpr bool MajorPet(unsigned type){
         default:return false;
     }
 }
+// Shared by the game-thread HP sample and the wrist display. No pose or
+// distance dependence: moving the headset must not change wrist membership.
+constexpr int WristRank(bool mercenary,unsigned type){
+    return mercenary?0:!type?1:MajorPet(type)?2:3;
+}
 struct Entry {
     uint32_t id=0;
     bool mercenary=false;
@@ -43,6 +53,12 @@ struct Entry {
     }
     float Fraction()const {return Valid()?std::clamp(health/maxHealth,0.f,1.f):0.f;}
 };
+inline bool WristBefore(const Entry& a,const Entry& b){
+    const int x=WristRank(a.mercenary,a.petType),y=WristRank(b.mercenary,b.petType);
+    if(x!=y)return x<y;
+    return a.petType!=b.petType?a.petType<b.petType:a.id<b.id;
+}
+
 template<unsigned Limit> struct Rows {
     uint64_t session=0,at=0;
     unsigned count=0,more=0;
