@@ -6,13 +6,16 @@
 #include <cstdint>
 namespace framevr::allyhealth {
 inline constexpr unsigned Capacity=8;
-inline constexpr int Width=512,RowHeight=80,Height=Capacity*RowHeight;
+inline constexpr int Width=512,RowHeight=66,Height=640;
 // Full labels and a compact health strip share each existing atlas row.
 inline constexpr int LabelWidth=380,StripWidth=128,StripHeight=14,StripX=Width-StripWidth;
-// The right column holds one contiguous wrist list, then the overhead strips.
-inline constexpr int WristRow=26,StripStart=224,StripStride=16;
-static_assert(WristRow*Capacity<=StripStart&&StripStart+StripStride*Capacity<=Height);
-static_assert(StripWidth<=256&&WristRow*Capacity<=256);
+// One fixed-width wrist crop under the overhead labels. All counts use a B slot.
+inline constexpr int WristRow=26,WristTop=536,WristPixels=2*StripWidth,StripStart=0,StripStride=16;
+constexpr int WristRows(unsigned count){return int((std::min(count,Capacity)+1)/2);}
+static_assert(RowHeight*Capacity<=WristTop&&WristTop+WristRows(Capacity)*WristRow<=Height);
+static_assert(WristPixels<=256&&WristRows(Capacity)*WristRow<=256&&StripStride*Capacity<=WristTop);
+enum class Scope { All, Highlighted, Mercenary, Major };
+constexpr bool MajorPet(unsigned type){return type==21||type==2||type==15;} // bound demon, Valkyrie, Grizzly
 struct Entry {
     uint32_t id=0;
     bool mercenary=false;
@@ -20,6 +23,7 @@ struct Entry {
     float health=0,maxHealth=0;
     bool positionKnown=false,gridPosition=false;
     math::Vec world{}; // renderer world coordinates, or grid x/z if gridPosition
+    unsigned petType=0;
     bool SameImage(const Entry& b)const {return id==b.id&&mercenary==b.mercenary&&name==b.name&&health==b.health&&maxHealth==b.maxHealth;}
     bool Valid()const {
         return id&&name[0]&&name.back()==0&&std::isfinite(health)&&std::isfinite(maxHealth)&&

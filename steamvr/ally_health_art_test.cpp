@@ -20,14 +20,17 @@ int main(int argc,char** argv){
     assert(green(0,350)==175);assert(green(1,155)==175&&green(1,350)==25);assert(green(2,20)==25);
     assert(pixels[((StripStart+StripStride+5)*Width+StripX+25)*4+1]==175);
     assert(pixels[((StripStart+StripStride+5)*Width+StripX+100)*4+1]==25);
-    assert(pixels[((WristRow+20)*Width+StripX+25)*4+1]==175);
-    assert(pixels[((WristRow+20)*Width+StripX+100)*4+1]==25);
-    for(size_t i=size_t(StripStart+3*StripStride)*Width*4;i<pixels.size();++i)assert(pixels[i]==0);
+    assert(pixels[((WristTop+20)*Width+StripWidth+25)*4+1]==175);
+    assert(pixels[((WristTop+20)*Width+StripWidth+100)*4+1]==25);
+    assert(pixels[((WristTop+WristRow+20)*Width+25)*4+3]==240);
+    assert(pixels[((WristTop+WristRow+20)*Width+StripWidth+25)*4+3]==0);
+    static_assert(WristRows(1)==1&&WristRows(2)==1&&WristRows(8)==4);
+    static_assert(MajorPet(21)&&MajorPet(2)&&MajorPet(15)&&!MajorPet(4)&&!MajorPet(20));
     if(argc>1){FILE* out=std::fopen(argv[1],"wb");assert(out);assert(std::fwrite(pixels.data(),1,pixels.size(),out)==pixels.size());std::fclose(out);}
     list.entries[0].health=std::numeric_limits<float>::quiet_NaN();assert(!list.entries[0].Valid());
     assert(Paint(list,pixels));for(int y=0;y<RowHeight;++y)for(int x=0;x<LabelWidth;++x)
         assert(pixels[(y*Width+x)*4+3]==0);
-    assert(pixels[(20*Width+StripX+25)*4+3]==0);
+    assert(pixels[((WristTop+20)*Width+25)*4+3]==0);
     list.count=Capacity+1;assert(!Paint(list,pixels));
     std::puts("ally health art: full/half/dead bars, unknown transparency, capacity and freshness passed");
 }

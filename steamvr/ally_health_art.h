@@ -35,9 +35,9 @@ inline bool Paint(const List& list,std::vector<uint8_t>& rgba) {
         RECT name{12,y+4,LabelWidth-112,y+38};DrawTextW(dc,text,-1,&name,DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX|DT_VCENTER);
         wchar_t percent[16]{};std::swprintf(percent,16,L"%.0f%%",e.Fraction()*100);
         RECT value{LabelWidth-110,y+4,LabelWidth-12,y+38};DrawTextW(dc,percent,-1,&value,DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
-        fill(12,y+44,LabelWidth-12,y+63,RGB(50,25,24));
+        fill(12,y+40,LabelWidth-12,y+58,RGB(50,25,24));
         const int end=12+int((LabelWidth-24)*e.Fraction());
-        if(end>12)fill(12,y+44,end,y+63,RGB(65,175,82));
+        if(end>12)fill(12,y+40,end,y+58,RGB(65,175,82));
         const int strip=StripStart+int(i)*StripStride;
         fill(StripX,strip,Width,strip+StripHeight,RGB(104,82,45));
         fill(StripX+2,strip+2,Width-2,strip+StripHeight-2,RGB(50,25,24));
@@ -45,15 +45,16 @@ inline bool Paint(const List& list,std::vector<uint8_t>& rgba) {
         if(life)fill(StripX+2,strip+2,StripX+2+life,strip+StripHeight-2,RGB(65,175,82));
 
         // Keep even eight wrist rows inside a 256-square compositor slot.
-        const int top=int(i)*WristRow;
-        fill(StripX,top,Width,top+WristRow-1,RGB(19,18,16));
+        const int top=WristTop+int(i/2)*WristRow;
+        const int left=int(i%2)*StripWidth,right=left+StripWidth;
+        fill(left,top,right-1,top+WristRow-1,RGB(19,18,16));
         SelectObject(dc,small);
-        RECT title{StripX+2,top,Width-38,top+17},hp{Width-38,top,Width-2,top+17};
+        RECT title{left+2,top,right-38,top+17},hp{right-38,top,right-2,top+17};
         DrawTextW(dc,text,-1,&title,DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX|DT_VCENTER);
         DrawTextW(dc,percent,-1,&hp,DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
         SelectObject(dc,font);
-        fill(StripX+2,top+17,Width-2,top+23,RGB(50,25,24));
-        if(life)fill(StripX+2,top+17,StripX+2+life,top+23,RGB(65,175,82));
+        fill(left+2,top+17,right-2,top+23,RGB(50,25,24));
+        if(life)fill(left+2,top+17,left+2+life,top+23,RGB(65,175,82));
     }
     GdiFlush();const auto* bgra=static_cast<const uint8_t*>(bits);
     auto copy=[&](int left,int top,int w,int h){
@@ -64,7 +65,7 @@ inline bool Paint(const List& list,std::vector<uint8_t>& rgba) {
     };
     for(unsigned row=0;row<list.count;++row)if(list.entries[row].Valid()){
         copy(0,int(row)*RowHeight,LabelWidth,RowHeight-4);
-        copy(StripX,int(row)*WristRow,StripWidth,WristRow-1);
+        copy(int(row%2)*StripWidth,WristTop+int(row/2)*WristRow,StripWidth-1,WristRow-1);
         copy(StripX,StripStart+int(row)*StripStride,StripWidth,StripHeight);
     }
     DeleteObject(small);

@@ -361,7 +361,9 @@ inline constexpr Option AllyStyleOptions[]={
     {0,"Off","Hide all ally health bars."},{1,"Green only","New green VR health bars only."},
     {2,"Original (aim)","One original red bar for the ally you point at."},{3,"Both (1 red)","Green bars plus one original red bar on aim."},
 };
-inline constexpr Option AllyScopeOptions[]={{0,"All allies","Up to eight green bars. The pointed ally and nearby allies in view take priority."},{1,"Highlighted","Only the ally you point at."}};
+inline constexpr Option AllyScopeOptions[]={{0,"All allies","Up to eight green bars. The pointed ally and nearby allies in view take priority."},{1,"Highlighted","Only the ally you point at."},
+    {2,"Mercenary only","Always show your mercenary, even while pointing elsewhere."},
+    {3,"Major allies","Always show your mercenary, bound demon, Valkyrie and Grizzly."}};
 inline constexpr Option AllyHealthOptions[]={
     {1,"Wrist","Beside the wrist map."},{2,"Overhead","Above each visible ally."},{3,"Both","Wrist and overhead."},
 };
@@ -759,7 +761,7 @@ inline constexpr Override Overrides[]={
     {.id="hud.ally_bar_style",.page=View::Labels,.section="Ally health",.kind=RowKind::Choice,.label="Ally health bars",
      .help="Original shows one red bar on aim. Green shows VR bars. Both adds the single red bar on aim to your green bars.",FRAMEVR_OPTIONS(AllyStyleOptions)},
     {.id="hud.ally_bar_scope",.page=View::Labels,.section="Ally health",.kind=RowKind::Choice,.label="Green bars for",
-     .help="Choose up to eight nearby allies or just the one you point at. This only affects green bars.",FRAMEVR_OPTIONS(AllyScopeOptions)},
+     .help="Major allies always includes your mercenary, bound demon, Valkyrie and Grizzly when present. Mercenary only excludes all summons.",FRAMEVR_OPTIONS(AllyScopeOptions)},
     {.id="interactions.ally_health_bars",.page=View::Labels,.section="Ally health",.kind=RowKind::Choice,.label="Green bar placement",
      .help="Place green bars on your wrist, above allies or both. This does not move original game bars.",FRAMEVR_OPTIONS(AllyHealthOptions)},
     // Loot beams page

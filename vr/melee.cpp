@@ -1812,7 +1812,7 @@ void PickPets(const std::array<targetlock::PetRay,2>& rays,std::array<targetlock
             entry->id=pet.unitId;
             // Native filtering needs IDs only. Keep the existing pointed skill
             // scan intact even when the green display is disabled.
-            if(!allies->needHealth){
+            if(!allies->needHealth||(allies->majorOnly&&!framevr::allyhealth::MajorPet(pet.petType))){
                 entry=nullptr;
                 if(!rays[0].scale&&!rays[1].scale)continue;
             }
@@ -1822,7 +1822,7 @@ void PickPets(const std::array<targetlock::PetRay,2>& rays,std::array<targetlock
         if(!unit||!Read(unit,header)||header[0]!=1||header[2]!=pet.unitId||header[3]==0||header[3]==12||!Position(unit,p))continue;
         auto describe=[&] {
             framevr::allyhealth::Entry bar{};
-            bar.id=pet.unitId;bar.positionKnown=bar.gridPosition=true;bar.world=p*.5f;
+            bar.petType=pet.petType;bar.id=pet.unitId;bar.positionKnown=bar.gridPosition=true;bar.world=p*.5f;
             std::snprintf(bar.name.data(),bar.name.size(),"%s",pets::PetName(pet.petType));
             return bar;
         };

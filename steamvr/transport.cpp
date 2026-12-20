@@ -611,7 +611,9 @@ std::atomic<bool> fireOn{false};std::atomic<float> fireAmbient{.5f},fireBurstGai
 bool allyAtlasPending=false,allyPaintValid=false;
 uint64_t allyPaintRequest=0,allyPaintAt=0,allyMatchAt=0;
 allyhealth::List allyPainted{},allyCurrent{};
-unsigned wristAllyCount=0;
+uint64_t wristRosterAt=0;
+float wristAllySpace=0;
+allyhealth::Scope wristScope=allyhealth::Scope::All;
 std::array<unsigned,allyhealth::Capacity> allyDrawOrder{};
 struct AllyPainted {allyhealth::List source;std::vector<uint8_t> pixels;};
 LatestWorker<allyhealth::List,AllyPainted> allyPainter([](const allyhealth::List& list){
@@ -6615,7 +6617,9 @@ void Input() {
         allyhealth::List identities{};
         const auto party=allyhealthstate::Current(session,now,&identities);
         int focus=-1;
-        const bool rankAll=(style&1)&&!prefs[settings::AllyBarScope];
+        const auto scope=allyhealth::Scope(int(prefs[settings::AllyBarScope]));
+        const bool major=scope==allyhealth::Scope::Major;
+        const bool rankAll=(style&1)&&(scope==allyhealth::Scope::All||major);
         allyhealth::Visibility visibility{};
         if(rankAll&&valid&&stageWorld.valid&&now>=stageWorld.at&&now-stageWorld.at<=250){
             visibility.origin=stageWorld.origin;visibility.hero=stageWorld.hero;
@@ -6628,7 +6632,7 @@ void Input() {
                     {std::tan(f.angleLeft),std::tan(f.angleRight),std::tan(f.angleDown),std::tan(f.angleUp)}};
             }
         }
-        const auto roster=targetlock::Allies(session,now,identities,hand,focus,rankAll,visibility);
+        const auto roster=targetlock::Allies(session,now,identities,hand,focus,rankAll,major,visibility);
         const bool inspect=InspectSummon();
         const auto pet=inspect?targetlock::PointedPet(session,now,hand,AimRulesSkill()==381):targetlock::PetPick{};
         panels::AllyLabels labels{};
@@ -6657,7 +6661,9 @@ void Input() {
             auto consider=[&](const allyhealth::Entry& e,bool monster){
                 if(!e.Valid())return;
                 const auto key=labels.Key(monster,e.id);
-                if(!rankAll&&key!=labels.pointed)return;
+                if(scope==allyhealth::Scope::Highlighted&&key!=labels.pointed)return;
+                if(scope==allyhealth::Scope::Mercenary&&!e.mercenary)return;
+                if(major&&!e.mercenary&&!allyhealth::MajorPet(e.petType))return;
                 const float dx=e.world.x-roster.heroX,dz=e.world.z-roster.heroZ;
                 const float d=dx*dx+dz*dz;
                 const int priority=key==labels.pointed?0:visibility.InView(e)?1:2;
@@ -6690,7 +6696,8 @@ void Input() {
                 allyDrawOrder[i]=row;
             }
         }
-        wristAllyCount=allyCurrent.count;
+        if(wristScope!=scope||!(style&1)||allyPainted.session!=session){wristRosterAt=0;wristAllySpace=0;}
+        wristScope=scope;
         if(allyCurrent.Current(interactionInput.session,now)&&allyCurrent.count) {
             AllyPainted painted;
             if(allyPaintRequest&&!allyAtlasPending&&atlasUploads.size()<2&&allyPainter.Take(allyPaintRequest,painted)) {
@@ -6705,7 +6712,11 @@ void Input() {
             else if(!allyPaintRequest&&(now>=allyPaintAt||!allyPainted.SameRows(allyCurrent))) {
                 allyPaintRequest=allyPainter.Submit(allyCurrent);allyPaintAt=now+100;
             }
-        } else {allyPaintValid=false;allyPaintRequest=0;}
+            if(allyPaintValid&&allyCurrent.SameRows(allyPainted))wristRosterAt=now;
+        } else {
+            allyPaintRequest=0;
+            if(!wristRosterAt||now-wristRosterAt>200)allyPaintValid=false;
+        }
     }
     // Quest / level-up notices: queue a card per message, paint the current one.
     {
@@ -11475,6 +11486,9 @@ void EndPair() {
         }else motionQuad(palette,palettePose,paletteWidth,paletteHeight,At(panelatlas::Interaction,{{0,0},{768,768}}),sharedChain);
     }
     XrCompositionLayerQuad menuMap{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    // A shorter roster must not pull the compass and map down mid-glance.
+    const float previousAllySpace=wristAllySpace;
+    wristAllySpace=0;
     wristMapShown=menuMapShown=false;
     if(palette.subImage.swapchain&&mapEye.copied&&interaction::MenuMapWanted(interactionInput,interactionOutput,GetTickCount64())) {
         const auto bounds=interaction::MapContent;
@@ -11496,6 +11510,11 @@ void EndPair() {
     const auto allyFrameAt=GetTickCount64();
     const bool alliesReady=sharedChain&&allyPaintValid&&allyCurrent.Current(interactionInput.session,allyFrameAt)&&
         allyCurrent.SameRows(allyPainted)&&allyFrameAt-allyMatchAt<=1000;
+    // The wrist is a self-contained picture. Keep its last complete crop
+    // through roster changes. Only overhead quads require exact live IDs.
+    const unsigned wristAllyCount=sharedChain&&allyPaintValid&&wristRosterAt&&
+        allyPainted.session==interactionInput.session&&allyFrameAt-wristRosterAt<=200&&
+        allyFrameAt-allyMatchAt<=1000?allyPainted.count:0;
     if(interactionVisible) {
         for(int h=0;h<2;++h)if(!potionModels.Ready()&&interactionOutput.Holding(h)) {
             auto pose=motionInput.hand[h];pose.q=potions::HeldRotation(pose.q);
@@ -11534,9 +11553,11 @@ void EndPair() {
                 sharedChain&&count+navigationLayers+uint32_t(locationReady)+1<=contentLimit&&
                 interaction::CompanionImageCurrent(companionPaintContext,interactionInput.snapshot);
             const int companionRows=companionsReady?wriststatus::Rows(interactionInput.snapshot.companions,interactionInput.snapshot.effects):0;
-            const bool showAllyWrist=alliesReady&&(allyMode&1)&&wristAllyCount&&
+            const bool showAllyWrist=(allyMode&1)&&wristAllyCount&&
                 count+navigationLayers+uint32_t(locationReady)+uint32_t(companionRows>0)+1<=contentLimit;
-            const float allySpace=showAllyWrist?allyhealth::WristHeight(wristAllyCount)+.006f:0;
+            if(allyMode&1)wristAllySpace=std::max(previousAllySpace,
+                showAllyWrist?allyhealth::WristHeight(wristAllyCount)+.006f:0.f);
+            const float allySpace=wristAllySpace;
             const float companionSpace=interaction::CompanionSpace(companionRows);
             const float footer=companionSpace+allySpace;
             if(mapEye.copied){
@@ -11568,7 +11589,7 @@ void EndPair() {
                 constexpr float width=allyhealth::WristWidth;
                 const float height=allyhealth::WristHeight(wristAllyCount);
                 at.p=at.p+math::Rotate(at.q,allyhealth::WristOffset(interaction::WristMapSize,companionSpace,wristAllyCount));
-                motionQuad(allyWrist,interactionPose(at),width,height,At(panelatlas::Allies,{{allyhealth::StripX,0},{allyhealth::StripWidth,int(wristAllyCount)*allyhealth::WristRow}}),sharedChain);
+                motionQuad(allyWrist,interactionPose(at),width,height,At(panelatlas::Allies,{{0,allyhealth::WristTop},{allyhealth::WristPixels,allyhealth::WristRows(wristAllyCount)*allyhealth::WristRow}}),sharedChain);
             }
 
         }
@@ -13041,7 +13062,7 @@ void Shutdown(bool preserveResolution) {
     slotImages.clear();slotContents.clear();slotLastImage=UINT32_MAX;slotClear.Reset();slotCommands.Reset();slotAllocator.Reset();slotFence=0;slotsFailed=false;slotUiRect={};slotHideRect={};slotUiChain=slotMapChain=XR_NULL_HANDLE;
     atlasUploads.clear();atlasStagingFree.clear();atlasChains.clear();interactionPaintKey=~0ull;interactionPrefetchSession=0;interactionPrefetchRevision=~0u;interactions.Reset();interactionstate::Cancel();
     interactionPaintRequest=0;interactionRequestedKey=~0ull;interactionPaintValid=false;interactionPaintContext={};interactionRequestedContext={};interactionPaintAt=0;
-    allyAtlasPending=allyPaintValid=false;allyPaintRequest=allyPaintAt=allyMatchAt=0;allyPainted={};allyCurrent={};
+    allyAtlasPending=allyPaintValid=false;allyPaintRequest=allyPaintAt=allyMatchAt=wristRosterAt=0;wristAllySpace=0;allyPainted={};allyCurrent={};
     companionAtlasPending=companionPaintValid=false;companionPaintContext={};
     compassChain=XR_NULL_HANDLE;wristHeading.Reset();compassFrame=compassAtlasReady=false;   // staticChain, below
     gameplayChain=XR_NULL_HANDLE;

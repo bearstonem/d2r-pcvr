@@ -120,7 +120,7 @@ static const GoldenRow Golden[]={
     {"interactions.loot_pick",View::Labels,0,content::RowKind::Toggle,"Loot pick",0,0},   // #257: Loot pick, Off / On
     {"hud.monster_names",View::Labels,0,content::RowKind::Choice,"Monster names",3,0},   // All / Bosses and elites / None (2026-11-11; the Weak monster bars toggle before)
     {"hud.ally_bar_style",View::Labels,1,content::RowKind::Choice,"Ally health bars",4,0},
-    {"hud.ally_bar_scope",View::Labels,1,content::RowKind::Choice,"Green bars for",2,0},
+    {"hud.ally_bar_scope",View::Labels,1,content::RowKind::Choice,"Green bars for",4,0},
     {"interactions.ally_health_bars",View::Labels,1,content::RowKind::Choice,"Green bar placement",3,0},
     {"loot.beams_brightness",View::LootBeams,0,content::RowKind::Filter,"Loot beams",0,0},   // loot beams: one row, its brightness slider
     {"loot.beams_unique",View::LootBeams,0,content::RowKind::Toggle,"Unique",0,0},           // (2026-11-01) and a Filter button whose

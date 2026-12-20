@@ -371,7 +371,7 @@ inline constexpr std::array<Definition,Count> Definitions{{
     {"Killer spotlight", "How much the world darkens round a pool of light on the killer when you die", L"gameplay",L"death_spotlight_pct",60,0,100,10},
     {"Weapon stains and wear","Rub away blood to see wear from lost durability. Repairs clear wear.",L"hud",L"weapon_blood",1,0,1,1},
     {"Ally health bars","Choose original and VR bars",L"hud",L"ally_bar_style",3,0,3,1},
-    {"Green bars for","All allies or only the pointed ally",L"hud",L"ally_bar_scope",0,0,1,1},
+    {"Green bars for","Choose which allies get green bars",L"hud",L"ally_bar_scope",0,0,3,1},
 }};
 using Values=std::array<float,Count>;
 // The setting holding the skill on glyph shape i (glyph_recognizer.h order): the right hand's (0), or the left's (1).
