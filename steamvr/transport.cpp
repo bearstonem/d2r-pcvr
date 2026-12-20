@@ -610,13 +610,13 @@ std::atomic<bool> fireOn{false};std::atomic<float> fireAmbient{.5f},fireBurstGai
 // (panelatlas::Interaction, Companions, Allies), no swapchains of their own (2026-12-02).
 bool allyAtlasPending=false,allyPaintValid=false;
 uint64_t allyPaintRequest=0,allyPaintAt=0,allyMatchAt=0;
-allyhealth::List allyPainted{},allyCurrent{};
+allyhealth::Display allyPainted{},allyCurrent{};
 uint64_t wristRosterAt=0;
 float wristAllySpace=0;
 allyhealth::Scope wristScope=allyhealth::Scope::All;
 std::array<unsigned,allyhealth::Capacity> allyDrawOrder{};
-struct AllyPainted {allyhealth::List source;std::vector<uint8_t> pixels;};
-LatestWorker<allyhealth::List,AllyPainted> allyPainter([](const allyhealth::List& list){
+struct AllyPainted {allyhealth::Display source;std::vector<uint8_t> pixels;};
+LatestWorker<allyhealth::Display,AllyPainted> allyPainter([](const allyhealth::Display& list){
     AllyPainted result;result.source=list;if(!allyhealth::Paint(list,result.pixels))result.pixels.clear();return result;
 });
 bool companionAtlasPending=false,companionPaintValid=false;
@@ -6617,11 +6617,15 @@ void Input() {
         allyhealth::List identities{};
         const auto party=allyhealthstate::Current(session,now,&identities);
         int focus=-1;
-        const auto scope=allyhealth::Scope(int(prefs[settings::AllyBarScope]));
-        const bool major=scope==allyhealth::Scope::Major;
-        const bool rankAll=(style&1)&&(scope==allyhealth::Scope::All||major);
+        using AllyScope=allyhealth::Scope;
+        const auto overhead=AllyScope(int(prefs[settings::AllyBarScope]));
+        const auto wristFilter=AllyScope(int(prefs[settings::AllyWristScope]));
+        const int placement=(style&1)?int(prefs[settings::AllyHealthBars]):0;
+        const bool major=((placement&1)&&wristFilter==AllyScope::Major)||((placement&2)&&overhead==AllyScope::Major);
+        const unsigned limit=(placement&1)&&wristFilter==AllyScope::All?allyhealth::WristCapacity:
+            (placement&2)&&overhead==AllyScope::All?allyhealth::Capacity:0;
         allyhealth::Visibility visibility{};
-        if(rankAll&&valid&&stageWorld.valid&&now>=stageWorld.at&&now-stageWorld.at<=250){
+        if((limit||major)&&valid&&stageWorld.valid&&now>=stageWorld.at&&now-stageWorld.at<=250){
             visibility.origin=stageWorld.origin;visibility.hero=stageWorld.hero;
             visibility.head=V(head.position);visibility.base=stageWorld.base;
             visibility.upm=stageWorld.upm;visibility.eyeHeight=stageWorld.eyeHeight;
@@ -6632,7 +6636,7 @@ void Input() {
                     {std::tan(f.angleLeft),std::tan(f.angleRight),std::tan(f.angleDown),std::tan(f.angleUp)}};
             }
         }
-        const auto roster=targetlock::Allies(session,now,identities,hand,focus,rankAll,major,visibility);
+        const auto roster=targetlock::Allies(session,now,identities,hand,focus,limit,major,visibility);
         const bool inspect=InspectSummon();
         const auto pet=inspect?targetlock::PointedPet(session,now,hand,AimRulesSkill()==381):targetlock::PetPick{};
         panels::AllyLabels labels{};
@@ -6654,22 +6658,23 @@ void Input() {
         if(bound)panels::boundRequestedAt.store(now);
         panels::boundRequested.store(bound);
         allyCurrent={};
-        if((style&1)&&session){
-            allyCurrent.session=session;allyCurrent.at=now;
+        auto selectBars=[&]<unsigned N>(allyhealth::Rows<N>& rows,AllyScope scope,bool enabled){
+            rows.session=session;rows.at=now;
+            if(!enabled||!session)return;
             struct Choice {const allyhealth::Entry* entry;uint64_t key;float distance;int priority;};
-            std::array<Choice,allyhealth::Capacity> best{};
+            std::array<Choice,N> best{};
             auto consider=[&](const allyhealth::Entry& e,bool monster){
                 if(!e.Valid())return;
                 const auto key=labels.Key(monster,e.id);
                 if(scope==allyhealth::Scope::Highlighted&&key!=labels.pointed)return;
                 if(scope==allyhealth::Scope::Mercenary&&!e.mercenary)return;
-                if(major&&!e.mercenary&&!allyhealth::MajorPet(e.petType))return;
+                if(scope==AllyScope::Major&&monster&&!e.mercenary&&!allyhealth::MajorPet(e.petType))return;
                 const float dx=e.world.x-roster.heroX,dz=e.world.z-roster.heroZ;
                 const float d=dx*dx+dz*dz;
                 const int priority=key==labels.pointed?0:visibility.InView(e)?1:2;
                 const float distance=e.positionKnown&&e.gridPosition&&std::isfinite(d)?d:1.e30f;
                 unsigned i=0;
-                while(i<allyCurrent.count){
+                while(i<rows.count){
                     const auto& other=best[i];
                     if(priority!=other.priority){if(priority<other.priority)break;}
                     else if(distance!=other.distance){if(distance<other.distance)break;}
@@ -6677,8 +6682,8 @@ void Input() {
                     ++i;
                 }
                 if(i==best.size())return;
-                if(allyCurrent.count<best.size())++allyCurrent.count;
-                for(unsigned j=allyCurrent.count-1;j>i;--j)best[j]=best[j-1];
+                if(rows.count<best.size())++rows.count;
+                for(unsigned j=rows.count-1;j>i;--j)best[j]=best[j-1];
                 best[i]={&e,key,distance,priority};
             };
             for(unsigned i=0;i<party.count;++i)consider(party.entries[i],party.entries[i].mercenary);
@@ -6689,30 +6694,32 @@ void Input() {
             }
             // Stable atlas order avoids repainting just because two pets
             // crossed paths. Submit overhead layers in priority order.
-            for(unsigned i=0;i<allyCurrent.count;++i){
+            for(unsigned i=0;i<rows.count;++i){
                 unsigned row=0;
-                for(unsigned j=0;j<allyCurrent.count;++j)row+=best[j].key<best[i].key;
-                allyCurrent.entries[row]=*best[i].entry;
-                allyDrawOrder[i]=row;
+                for(unsigned j=0;j<rows.count;++j)row+=best[j].key<best[i].key;
+                rows.entries[row]=*best[i].entry;
+                if constexpr(N==allyhealth::Capacity)allyDrawOrder[i]=row;
             }
-        }
-        if(wristScope!=scope||!(style&1)||allyPainted.session!=session){wristRosterAt=0;wristAllySpace=0;}
-        wristScope=scope;
-        if(allyCurrent.Current(interactionInput.session,now)&&allyCurrent.count) {
+        };
+        selectBars(allyCurrent.overhead,overhead,placement&2);
+        selectBars(allyCurrent.wrist,wristFilter,placement&1);
+        if(wristScope!=wristFilter||!(placement&1)||allyPainted.wrist.session!=session){wristRosterAt=0;wristAllySpace=0;}
+        wristScope=wristFilter;
+        if(allyCurrent.overhead.count||allyCurrent.wrist.count) {
             AllyPainted painted;
             if(allyPaintRequest&&!allyAtlasPending&&atlasUploads.size()<2&&allyPainter.Take(allyPaintRequest,painted)) {
                 allyPaintRequest=0;
-                if(painted.source.SameRows(allyCurrent)&&painted.source.Current(interactionInput.session,now)&&
+                if(painted.source.SameRows(allyCurrent)&&painted.source.overhead.Current(interactionInput.session,now)&&
                    !painted.pixels.empty()&&(!allyPaintValid||!allyPainted.SameImage(allyCurrent))&&
                    UploadShared(panelatlas::Allies,painted.pixels,&allyAtlasPending)){
-                    allyPaintValid=true;allyPainted=painted.source;allyMatchAt=painted.source.at;
+                    allyPaintValid=true;allyPainted=painted.source;allyMatchAt=painted.source.overhead.at;
                 }
             }
             if(allyPaintValid&&allyPainted.SameImage(allyCurrent))allyMatchAt=now;
             else if(!allyPaintRequest&&(now>=allyPaintAt||!allyPainted.SameRows(allyCurrent))) {
                 allyPaintRequest=allyPainter.Submit(allyCurrent);allyPaintAt=now+100;
             }
-            if(allyPaintValid&&allyCurrent.SameRows(allyPainted))wristRosterAt=now;
+            if(allyPaintValid&&allyCurrent.wrist.count&&allyCurrent.wrist.SameRows(allyPainted.wrist))wristRosterAt=now;
         } else {
             allyPaintRequest=0;
             if(!wristRosterAt||now-wristRosterAt>200)allyPaintValid=false;
@@ -11508,13 +11515,13 @@ void EndPair() {
     std::array<XrCompositionLayerQuad,allyhealth::Capacity> allyOverhead{};
     const int allyMode=int(vrsettings::Read().values[settings::AllyHealthBars]);
     const auto allyFrameAt=GetTickCount64();
-    const bool alliesReady=sharedChain&&allyPaintValid&&allyCurrent.Current(interactionInput.session,allyFrameAt)&&
-        allyCurrent.SameRows(allyPainted)&&allyFrameAt-allyMatchAt<=1000;
+    const bool alliesReady=sharedChain&&allyPaintValid&&allyCurrent.overhead.Current(interactionInput.session,allyFrameAt)&&
+        allyCurrent.overhead.SameRows(allyPainted.overhead)&&allyFrameAt-allyMatchAt<=1000;
     // The wrist is a self-contained picture. Keep its last complete crop
     // through roster changes. Only overhead quads require exact live IDs.
     const unsigned wristAllyCount=sharedChain&&allyPaintValid&&wristRosterAt&&
-        allyPainted.session==interactionInput.session&&allyFrameAt-wristRosterAt<=200&&
-        allyFrameAt-allyMatchAt<=1000?allyPainted.count:0;
+        allyPainted.wrist.session==interactionInput.session&&allyFrameAt-wristRosterAt<=200&&
+        allyFrameAt-allyMatchAt<=1000?allyPainted.wrist.count:0;
     if(interactionVisible) {
         for(int h=0;h<2;++h)if(!potionModels.Ready()&&interactionOutput.Holding(h)) {
             auto pose=motionInput.hand[h];pose.q=potions::HeldRotation(pose.q);
@@ -11953,11 +11960,11 @@ void EndPair() {
     if(alliesReady&&(allyMode&2)&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!bodyCalibration.Active()&&
        stageWorld.valid&&allyNow>=stageWorld.at&&allyNow-stageWorld.at<=250) {
         unsigned shown=0;
-        for(unsigned j=0;j<allyCurrent.count&&count<contentLimit;++j){
+        for(unsigned j=0;j<allyCurrent.overhead.count&&count<contentLimit;++j){
             // Prioritize the pointed ally without invalidating the painted atlas.
             const unsigned i=allyDrawOrder[j];
             math::Vec at;
-            if(!allyhealth::Overhead(allyCurrent.entries[i],stageWorld.origin,stageWorld.hero,stageWorld.base,
+            if(!allyhealth::Overhead(allyCurrent.overhead.entries[i],stageWorld.origin,stageWorld.hero,stageWorld.base,
                 stageWorld.upm,stageWorld.eyeHeight,V(head.position),at))continue;
             allyOverhead[i]={XR_TYPE_COMPOSITION_LAYER_QUAD};
             const float width=allyhealth::OverheadWidth(at,V(head.position));

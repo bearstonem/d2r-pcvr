@@ -5,15 +5,15 @@
 #include <cmath>
 #include <cstdint>
 namespace framevr::allyhealth {
-inline constexpr unsigned Capacity=8;
-inline constexpr int Width=512,RowHeight=66,Height=640;
+inline constexpr unsigned Capacity=8,WristCapacity=18;
+inline constexpr int Width=512,RowHeight=60,Height=640;
 // Full labels and a compact health strip share each existing atlas row.
 inline constexpr int LabelWidth=380,StripWidth=128,StripHeight=14,StripX=Width-StripWidth;
 // One fixed-width wrist crop under the overhead labels. All counts use a B slot.
-inline constexpr int WristRow=26,WristTop=536,WristPixels=2*StripWidth,StripStart=0,StripStride=16;
-constexpr int WristRows(unsigned count){return int((std::min(count,Capacity)+1)/2);}
-static_assert(RowHeight*Capacity<=WristTop&&WristTop+WristRows(Capacity)*WristRow<=Height);
-static_assert(WristPixels<=256&&WristRows(Capacity)*WristRow<=256&&StripStride*Capacity<=WristTop);
+inline constexpr int WristRow=26,WristTop=484,WristCell=85,WristPixels=3*WristCell,StripStart=0,StripStride=16;
+constexpr int WristRows(unsigned count){return int((std::min(count,WristCapacity)+2)/3);}
+static_assert(RowHeight*Capacity<=WristTop&&WristTop+WristRows(WristCapacity)*WristRow<=Height);
+static_assert(WristPixels<=256&&WristRows(WristCapacity)*WristRow<=256&&StripStride*Capacity<=WristTop);
 enum class Scope { All, Highlighted, Mercenary, Major };
 // Native pet families from companions.h, including item-granted summons.
 constexpr bool MajorPet(unsigned type){
@@ -42,14 +42,14 @@ struct Entry {
     }
     float Fraction()const {return Valid()?std::clamp(health/maxHealth,0.f,1.f):0.f;}
 };
-struct List {
+template<unsigned Limit> struct Rows {
     uint64_t session=0,at=0;
     unsigned count=0;
-    std::array<Entry,Capacity> entries{};
+    std::array<Entry,Limit> entries{};
     // A changed health value needs a repaint, but the previous pixels still
     // belong to this ally. Never bridge a session, reorder, or death/revive.
-    bool SameRows(const List& b)const {
-        if(!session||session!=b.session||count!=b.count||count>Capacity)return false;
+    bool SameRows(const Rows& b)const {
+        if(!session||session!=b.session||count!=b.count||count>Limit)return false;
         for(unsigned i=0;i<count;++i){
             const auto& a=entries[i];const auto& other=b.entries[i];
             if(a.id!=other.id||a.mercenary!=other.mercenary||a.name!=other.name||
@@ -57,13 +57,25 @@ struct List {
         }
         return true;
     }
-    bool SameImage(const List& b)const {
-        if(session!=b.session||count!=b.count||count>Capacity)return false;
+    bool SameImage(const Rows& b)const {
+        if(session!=b.session||count!=b.count||count>Limit)return false;
         for(unsigned i=0;i<count;++i)if(!entries[i].SameImage(b.entries[i]))return false;
         return true;
     }
     bool Current(uint64_t owner,uint64_t now)const {
-        return owner&&session==owner&&at<=now&&now-at<=1000&&count<=Capacity;
+        return owner&&session==owner&&at<=now&&now-at<=1000&&count<=Limit;
+    }
+};
+using List=Rows<Capacity>;
+using WristList=Rows<WristCapacity>;
+struct Display {
+    List overhead;
+    WristList wrist;
+    bool SameImage(const Display& other)const {
+        return overhead.SameImage(other.overhead)&&wrist.SameImage(other.wrist);
+    }
+    bool SameRows(const Display& other)const {
+        return overhead.SameRows(other.overhead)&&wrist.SameRows(other.wrist);
     }
 };
 }

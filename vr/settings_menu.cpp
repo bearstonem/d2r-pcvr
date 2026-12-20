@@ -102,6 +102,8 @@ Values Load(const wchar_t* path){
         v[AllyBarStyle]=old==0?0:old==1?1:3;
         if(old==0)v[AllyHealthBars]=3;
     }
+    // Older profiles used the overhead scope for both displays.
+    if(Value(path,L"hud",L"ally_wrist_scope",-1)<0)v[AllyWristScope]=v[AllyBarScope];
     legacyHighlight.store(legacy);
     // Monster names: [hud] monster_names, else the older ordinary_mob_bars, as the plugin reads them.
     v[MonsterNames]=raw[MonsterNames]=float(int(d2rcam::monsterbars::FromIni(
@@ -135,6 +137,11 @@ Result Save(const wchar_t* path,const Request& r){
         // Materialize the mode before replacing legacy snap=0. Changing the
         // stored angle must not implicitly switch a smooth profile to snap.
         else if(i==Snap)ok=write(d.section,d.key,r.values[i])&&write(L"turn",L"smooth",(r.changed&(ChangeMask{1}<<SmoothTurn))?r.values[SmoothTurn]:current[SmoothTurn]);
+        else if(i==AllyBarScope){
+            ok=write(d.section,d.key,r.values[i]);
+            if(!(r.changed&(ChangeMask{1}<<AllyWristScope)))
+                ok=ok&&write(L"hud",L"ally_wrist_scope",current[AllyWristScope]);
+        }
         else if(i==AllyHealthBars||i==AllyBarStyle){
             // Save both halves of a migrated preference even on a placement-only edit.
             const int other=i==AllyHealthBars?AllyBarStyle:AllyHealthBars;

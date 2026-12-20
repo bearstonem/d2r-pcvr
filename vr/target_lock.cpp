@@ -33,7 +33,8 @@ std::atomic<bool> aimingDown{false};
 std::atomic<bool> firstGroundPose{false};
 uint64_t petSession=0,petAt=0,rosterAt=0;
 AllyRoster roster{};
-bool healthWanted=false,majorWanted=false;
+unsigned healthWanted=0;
+bool majorWanted=false;
 framevr::allyhealth::Visibility allyView{};
 std::atomic<bool> networkWanted{false};
 bool SamplePlayer(uint32_t player,targetlock::Snapshot& out){return melee::PlayerTargets(player,out);}
@@ -69,7 +70,7 @@ void __cdecl Refresh(const PluginContext*,void*) noexcept {
     }
     std::array<PetRay,2> rays;
     PetRay groundRay{};uint64_t owner,lastRoster;AllyRoster next{};
-    {std::lock_guard lock(mutex);rays=petRays;groundRay=corpseRay;owner=petSession;lastRoster=rosterAt;next.needHealth=healthWanted;next.majorOnly=majorWanted;next.view=allyView;}
+    {std::lock_guard lock(mutex);rays=petRays;groundRay=corpseRay;owner=petSession;lastRoster=rosterAt;next.healthLimit=healthWanted;next.includeMajor=majorWanted;next.view=allyView;}
     std::array<PetPick,2> picks{},demons{};
     const bool aiming=owner&&n>=0&&owner==gamestate::LocalPlayer()&&(rays[0].scale||rays[1].scale);
     const bool sample=owner&&n>=0&&owner==gamestate::LocalPlayer()&&s.at>=lastRoster+100;
@@ -149,9 +150,9 @@ PetPick PointedPet(uint64_t session,uint64_t now,int hand,bool demonsOnly) {
     return petRays[1].scale&&picks[1].score<picks[0].score?picks[1]:picks[0];
 }
 // Party and mercenary inspection is display-only. Never add them to skill picks.
-AllyRoster Allies(uint64_t session,uint64_t now,const framevr::allyhealth::List& party,int hand,int& pointed,bool needHealth,bool majorOnly,const framevr::allyhealth::Visibility& view) {
+AllyRoster Allies(uint64_t session,uint64_t now,const framevr::allyhealth::List& party,int hand,int& pointed,unsigned healthLimit,bool includeMajor,const framevr::allyhealth::Visibility& view) {
     std::lock_guard lock(mutex);
-    healthWanted=needHealth;majorWanted=majorOnly;allyView=view;
+    healthWanted=healthLimit;majorWanted=includeMajor;allyView=view;
     pointed=-1;
     if(!session||session!=petSession)return {};
     float best=1;

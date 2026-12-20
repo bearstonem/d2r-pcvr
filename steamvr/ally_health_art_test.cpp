@@ -5,7 +5,7 @@
 #include <limits>
 int main(int argc,char** argv){
     using namespace framevr::allyhealth;
-    List list;list.session=1;list.at=100;list.count=3;
+    Display display;auto& list=display.overhead;auto& wrist=display.wrist;list.session=1;list.at=100;list.count=3;
     for(unsigned i=0;i<3;++i){auto& e=list.entries[i];e.id=i+1;e.maxHealth=100;std::strcpy(e.name.data(),i?"Party member":"Mercenary");}
     list.entries[0].health=100;list.entries[1].health=50;list.entries[2].health=0;
     assert(list.Current(1,1100)&&!list.Current(1,1101)&&!list.Current(2,100));
@@ -15,23 +15,25 @@ int main(int argc,char** argv){
     next.entries[0].health=0;assert(!next.SameRows(list));
     next=list;next.entries[0].id++;assert(!next.SameRows(list));
     next=list;next.session++;assert(!next.SameRows(list));
-    std::vector<uint8_t> pixels;assert(Paint(list,pixels));
+    wrist.count=WristCapacity;
+    for(unsigned i=0;i<wrist.count;++i)wrist.entries[i]=list.entries[i%3];
+    std::vector<uint8_t> pixels;assert(Paint(display,pixels));
     const auto green=[&](int row,int x){return pixels[((row*RowHeight+50)*Width+x)*4+1];};
     assert(green(0,350)==175);assert(green(1,155)==175&&green(1,350)==25);assert(green(2,20)==25);
     assert(pixels[((StripStart+StripStride+5)*Width+StripX+25)*4+1]==175);
     assert(pixels[((StripStart+StripStride+5)*Width+StripX+100)*4+1]==25);
-    assert(pixels[((WristTop+20)*Width+StripWidth+25)*4+1]==175);
-    assert(pixels[((WristTop+20)*Width+StripWidth+100)*4+1]==25);
-    assert(pixels[((WristTop+WristRow+20)*Width+25)*4+3]==240);
-    assert(pixels[((WristTop+WristRow+20)*Width+StripWidth+25)*4+3]==0);
-    static_assert(WristRows(1)==1&&WristRows(2)==1&&WristRows(8)==4);
+    assert(pixels[((WristTop+20)*Width+WristCell+5)*4+1]==120);
+    assert(pixels[((WristTop+20)*Width+WristCell+78)*4+1]==25);
+    assert(pixels[((WristTop+5*WristRow+20)*Width+2*WristCell+5)*4+3]==240);
+    static_assert(WristRows(1)==1&&WristRows(3)==1&&WristRows(4)==2&&WristRows(18)==6);
     static_assert(MajorPet(2)&&MajorPet(3)&&MajorPet(15)&&MajorPet(16)&&MajorPet(21));
     static_assert(!MajorPet(4)&&!MajorPet(17)&&!MajorPet(20));
     if(argc>1){FILE* out=std::fopen(argv[1],"wb");assert(out);assert(std::fwrite(pixels.data(),1,pixels.size(),out)==pixels.size());std::fclose(out);}
     list.entries[0].health=std::numeric_limits<float>::quiet_NaN();assert(!list.entries[0].Valid());
-    assert(Paint(list,pixels));for(int y=0;y<RowHeight;++y)for(int x=0;x<LabelWidth;++x)
+    assert(Paint(display,pixels));for(int y=0;y<RowHeight;++y)for(int x=0;x<LabelWidth;++x)
         assert(pixels[(y*Width+x)*4+3]==0);
-    assert(pixels[((WristTop+20)*Width+25)*4+3]==0);
-    list.count=Capacity+1;assert(!Paint(list,pixels));
+    assert(pixels[((WristTop+20)*Width+5)*4+3]==240); // overhead change leaves wrist intact
+    wrist.count=WristCapacity+1;assert(!Paint(display,pixels));wrist.count=0;
+    list.count=Capacity+1;assert(!Paint(display,pixels));
     std::puts("ally health art: full/half/dead bars, unknown transparency, capacity and freshness passed");
 }

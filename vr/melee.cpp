@@ -1812,7 +1812,7 @@ void PickPets(const std::array<targetlock::PetRay,2>& rays,std::array<targetlock
             entry->id=pet.unitId;
             // Native filtering needs IDs only. Keep the existing pointed skill
             // scan intact even when the green display is disabled.
-            if(!allies->needHealth||(allies->majorOnly&&!framevr::allyhealth::MajorPet(pet.petType))){
+            if(!allies->healthLimit&&!(allies->includeMajor&&framevr::allyhealth::MajorPet(pet.petType))){
                 entry=nullptr;
                 if(!rays[0].scale&&!rays[1].scale)continue;
             }
@@ -1865,10 +1865,16 @@ void PickPets(const std::array<targetlock::PetRay,2>& rays,std::array<targetlock
         return a.distance!=b.distance?a.distance>b.distance:a.index>b.index;
     };
     std::make_heap(candidates.begin(),candidates.begin()+used,farther);
-    for(unsigned valid=0;used&&valid<framevr::allyhealth::Capacity;){
+    for(unsigned valid=0;used;){
         std::pop_heap(candidates.begin(),candidates.begin()+used,farther);
         const auto& c=candidates[--used];
         auto& bar=allies->pets[c.index];
+        // An independent Major display must still see a distant companion
+        // after the other display has filled up with nearby minor summons.
+        if(valid>=allies->healthLimit){
+            if(!allies->includeMajor)break;
+            if(!framevr::allyhealth::MajorPet(bar.petType))continue;
+        }
         if(!bar.maxHealth)measure(c.unit,bar);
         if(bar.Valid()&&bar.health>0)++valid;
     }
