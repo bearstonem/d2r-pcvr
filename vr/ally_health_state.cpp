@@ -55,7 +55,7 @@ void PublishMerc(const partyhealth::Report& report){std::lock_guard lock(mutex);
  serverMerc=report;
 }
 void Clear(){std::lock_guard lock(mutex);snapshot={};snapshotLocalId=0;serverMerc={};}
-void Capture(uintptr_t player,uint64_t session,uint32_t localId){
+void Capture(uintptr_t player,uint64_t session,uint32_t localId,NameReader nameReader){
  allyhealth::List result;result.session=session;result.at=GetTickCount64();
  uint32_t header[3]{};
  if(!session||!localId||!Read(player,header,sizeof header)||header[0]!=0||header[2]!=localId){Clear();return;}
@@ -83,8 +83,10 @@ void Capture(uintptr_t player,uint64_t session,uint32_t localId){
    Life(u.pointer,1,u.id,&merc.health,&merc.maxHealth);
   });
   // Owner + hireling class, never proximity. Ambiguous ownership hides the bar.
-  // The native personal name is not yet resolved; the label says Mercenary.
-  if(mercOk&&matches==1&&merc.id&&result.count<allyhealth::Capacity)result.entries[result.count++]=merc;
+  if(mercOk&&matches==1&&merc.id&&result.count<allyhealth::Capacity){
+   if(nameReader)nameReader(session,merc.id,merc.name);
+   result.entries[result.count++]=merc;
+  }
  }
  std::lock_guard lock(mutex);snapshot=result;snapshotLocalId=localId;
 }

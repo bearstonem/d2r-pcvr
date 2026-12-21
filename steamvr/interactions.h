@@ -104,12 +104,13 @@ inline Pose NavigationCompanionsPanel(Pose hand,Pose head,bool palm,bool vitalsO
     panel.p=panel.p+math::Rotate(panel.q,{0,-(WristMapSize+CompanionHeight(rows))*.5f-.006f,0});
     return panel;
 }
-inline bool WristPresented(Pose hand,Pose head) {
+inline bool WristPresented(Pose hand,Pose head,bool keeping=false) {
     if(!Valid(hand)||!Valid(head))return false;
     const Vec toward=head.p-hand.p;
     const float distance2=math::Dot(toward,toward);
-    return distance2>.01f&&distance2<.75f*.75f&&
-        math::Dot(WristNormal(hand),math::Normalized(toward))>.55f;
+    const float reach=keeping?.80f:.75f;
+    return distance2>.01f&&distance2<reach*reach&&
+        math::Dot(WristNormal(hand),math::Normalized(toward))>(keeping?.46f:.55f);
 }
 inline bool PalmPresented(Pose hand,Pose head,bool keeping=false) {
     if(!Valid(hand)||!Valid(head))return false;
@@ -741,6 +742,7 @@ class Engine {
     spellmotion::SoloGrips soloGrips;
     bool beltGrip[2]{};   // spell grips: each grip pressed with its hand at a belt bottle, until let go
     vitals::PalmReveal palmReveal;
+    int presentedHand=-1;
     std::array<Skill,128> choices{};
     std::array<int,128> choiceIndices{};
     std::array<int,skillcategories::Count> categoryCounts{};
@@ -892,7 +894,7 @@ public:
     void Configure(Config c) {config=c;Reset();}
     // Each hand's page (Map, Glyphs, Motions, Developer and its page) and tree filter are kept through a close,
     // a tracking or frame hiccup and character select; only a new game (Step) starts them over. Editors close.
-    void Reset() {quickPressed=false;primed=false;rearm=true;wheelLatch=true;Drop();flight={};pending={};result=Result::None;criticalUntil=criticalAgain=0;editor=0;editSlot=-1;glyphEdit=-1;shoulderSwap.Reset();leatherReach.Reset();}
+    void Reset() {presentedHand=-1;quickPressed=false;primed=false;rearm=true;wheelLatch=true;Drop();flight={};pending={};result=Result::None;criticalUntil=criticalAgain=0;editor=0;editSlot=-1;glyphEdit=-1;shoulderSwap.Reset();leatherReach.Reset();}
     MenuPage Page() const {return developer?MenuPage::Developer:editor==3?MenuPage::EditItems:editor==2?MenuPage::EditSkills:editor?MenuPage::EditSlots:map?MenuPage::Map:motions?MenuPage::Motions:glyphs?MenuPage::Glyphs:MenuPage::Spells;}
     int DeveloperPage() const {return devPage;}
     int TreeFilter() const {return filter;}        // the open hand's kept skill tree (All when none)
@@ -904,7 +906,9 @@ public:
         // still require both hands; a resting/occluded right hand must not hide
         // a correctly presented watch or permit an input through the guard.
         const int wristHand=in.wristHand==0?0:1;
-        out.wrist=in.active&&in.session&&in.tracked[wristHand]&&std::isfinite(in.time)&&WristPresented(in.Wrist(),in.head);
+        out.wrist=in.active&&in.session&&in.tracked[wristHand]&&std::isfinite(in.time)&&WristPresented(in.Wrist(),in.head,
+            presentedHand==wristHand&&session==in.session&&epoch==in.epoch);
+        presentedHand=out.wrist?wristHand:-1;
         const bool palmAllowed=in.active&&in.tracked[wristHand]&&(vitals::Palm(in.vitalsLocation)||vitals::Palm(in.navigationLocation))&&
             !in.wheel&&!in.cancel&&!in.leftCasting&&in.leftTrigger<.2f&&in.grip[wristHand]<.6f&&
             !in.reservedLeft&&!Holding(wristHand)&&holsterHand!=wristHand&&Fresh(in.snapshot,in.session,in.at);

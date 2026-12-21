@@ -31,9 +31,10 @@ struct Visibility {
  math::Vec origin{},hero{},head{};
  math::Quat base{};
  float upm=0,eyeHeight=0;
- bool InView(const Entry& e)const {
+ bool InView(const Entry& e,float height=2.f)const {
     math::Vec at{};
     if(!upm||!Anchor(e,origin,hero,base,upm,eyeHeight,head,at))return false;
+    at.y+=height-2.f; // hostile chest or overhead label
     for(const auto& eye:eyes){
         const auto v=math::Rotate(eye.inverse,at-eye.position);
         const auto& f=eye.slopes;

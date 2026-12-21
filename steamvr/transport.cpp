@@ -630,9 +630,11 @@ LatestWorker<allyhealth::Display,AllyPainted> allyPainter([](const allyhealth::D
 });
 bool companionAtlasPending=false,companionPaintValid=false;
 interaction::PaintContext companionPaintContext{};
+uint64_t companionCurrentAt=0;
 XrSwapchain compassChain=XR_NULL_HANDLE;
 compass::Heading wristHeading;float groundBearing=0;
 bool compassFrame=false,compassAtlasReady=false;
+uint64_t compassLastAt=0,compassOwner=0;
 // VR Settings, the quest card, the blood visor, the strain light and the bow
 // laser share one swapchain (panelatlas): each its region of sharedMaster, a
 // plain texture their pictures are uploaded into; at the end of a frame in
@@ -1301,6 +1303,7 @@ uint32_t lateWaitSwitches=0;
 std::array<XrView,2> views{{{XR_TYPE_VIEW},{XR_TYPE_VIEW}}};
 XrPosef head{};
 std::array<XrView,2> allyRuntimeViews{};
+uint64_t hostileVisibleSession=0,hostileVisibleAt=0;
 math::Vec origin{};
 bool haveOrigin=false;
 // Room-scale (room_scale.h): the stage's turn at the last head view, so a turn pivots at the head; and when
@@ -1936,7 +1939,7 @@ void ClearInput() {
     lootlabels::display.Clear();
     rightStickGestures.Reset();
     meleeImpactAt[0]=meleeImpactAt[1]=shieldImpactAt=parryMissAt=heldClankAt=0;
-    wristHeading.Reset();compassFrame=false;mapZoom.Reset();wristMapLooked=wristMapLookedOnly=false;floatMapWant=floatMapPointed=false;floatMapFrame=0;
+    wristHeading.Reset();compassLastAt=0;compassFrame=false;mapZoom.Reset();wristMapLooked=wristMapLookedOnly=false;floatMapWant=floatMapPointed=false;floatMapFrame=0;
     panelinput::WorldInput(false);
     gamestate::MenuMap(false);
     menuControls.Suspend();menuNavigation.Reset();nativeMenuPad={};laserClick={};npcConfirm.Reset();statsDrag.Reset();panelinput::UseController();
@@ -6640,7 +6643,7 @@ void Input() {
         const bool wristAll=(placement&1)&&wristFilter==AllyScope::All;
         const unsigned limit=(placement&2)&&overhead==AllyScope::All?allyhealth::Capacity:0;
         allyhealth::Visibility visibility{};
-        if((limit||major)&&valid&&stageWorld.valid&&now>=stageWorld.at&&now-stageWorld.at<=250){
+        if(session&&valid&&stageWorld.valid&&now>=stageWorld.at&&now-stageWorld.at<=250){
             visibility.origin=stageWorld.origin;visibility.hero=stageWorld.hero;
             visibility.head=V(head.position);visibility.base=stageWorld.base;
             visibility.upm=stageWorld.upm;visibility.eyeHeight=stageWorld.eyeHeight;
@@ -6651,6 +6654,23 @@ void Input() {
                     {std::tan(f.angleLeft),std::tan(f.angleRight),std::tan(f.angleDown),std::tan(f.angleUp)}};
             }
         }
+        // Use the combat scanner's line-of-sight result, not a second unit scan.
+        // Keep the decision shared by the outline, native hover and green bars.
+        if(session&&visibility.upm>0){
+            const auto enemies=targetlock::Get();
+            if(enemies.at&&now>=enemies.at&&now-enemies.at<=300){
+                allyhealth::Entry body{};
+                body.positionKnown=body.gridPosition=true;
+                for(int i=0;i<enemies.count;++i){
+                    const auto& t=enemies.targets[i];
+                    if(!t.clear||!t.id)continue;
+                    body.world={t.x,0,t.y};
+                    if(!visibility.InView(body,1.f))continue;
+                    hostileVisibleSession=session;hostileVisibleAt=now;
+                    break;
+                }
+            }
+        }
         const auto roster=targetlock::Allies(session,now,identities,hand,focus,limit,wristAll,major,visibility);
         const bool inspect=InspectSummon();
         const auto pet=inspect?targetlock::PointedPet(session,now,hand,AimRulesSkill()==381):targetlock::PetPick{};
@@ -6659,7 +6679,10 @@ void Input() {
         for(unsigned i=0;i<identities.count;++i){
             const auto& e=identities.entries[i];
             labels.Add(e.mercenary,e.id);
-            if(e.mercenary)labels.hireling=labels.Key(1,e.id);
+            if(e.mercenary){
+                labels.hireling=labels.Key(1,e.id);
+                interactionInput.snapshot.companions.mercName=e.name;
+            }
             if(inspect&&int(i)==focus)labels.pointed=labels.Key(e.mercenary,e.id);
         }
         for(unsigned i=0;i<roster.count;++i)labels.Add(1,roster.pets[i].id);
@@ -8473,7 +8496,8 @@ void Input() {
         const bool visible=leatherHudVitals||motionInput.active||interactionOutput.wheel||interactionOutput.wrist||interactionOutput.vitals||interactionOutput.critical||interactionOutput.bottle>=0||
             interactionOutput.nearBelt>=0||interactionOutput.nearHolster>=0||math::Rotate(Q(head.orientation),{0,0,-1}).y<-.60f;
         const auto context=interaction::Context(interactionInput.snapshot,interactionOutput,snapshotFresh,controllerLabels);
-        const bool missingCompanions=snapshotFresh&&wriststatus::Rows(context.companions,context.effects)&&!companionPaintValid;
+        const bool missingCompanions=snapshotFresh&&wriststatus::Rows(context.companions,context.effects)&&
+            (!companionPaintValid||!interaction::CompanionImageCurrent(companionPaintContext,interactionInput.snapshot));
         if(visible&&(!interactionPaintValid||missingCompanions||key!=interactionPaintKey||context!=interactionPaintContext)) {
             if(now>=interactionPaintAt&&(!interactionPaintRequest||key!=interactionRequestedKey||context!=interactionRequestedContext)) {
                 auto paintSnapshot=snapshotFresh?interactionInput.snapshot:interaction::Snapshot{};
@@ -8490,9 +8514,10 @@ void Input() {
                 if(!painted.pixels.empty()&&UploadShared(panelatlas::Interaction,painted.pixels,&interactionAtlasPending,&painted.change,&sharedSeen.interaction)) {
                     share=double(atlasTiming.texels)/(1024.0*1024.0);taken=true;
                     interactionPaintKey=key;interactionPaintContext=context;interactionPaintValid=true;
-                    companionPaintValid=!painted.companions.empty()&&UploadShared(panelatlas::Companions,
-                        painted.companions,&companionAtlasPending);
-                    if(companionPaintValid)companionPaintContext=context;
+                    if(!painted.companions.empty()&&UploadShared(panelatlas::Companions,
+                        painted.companions,&companionAtlasPending)){
+                        companionPaintValid=true;companionPaintContext=context;companionCurrentAt=now;
+                    }
                 }
                 interactionPaintRequest=0;
                 const auto uploadMs=Milliseconds()-uploadStart;
@@ -11599,14 +11624,22 @@ void EndPair() {
         const uint32_t navigationLayers=2+uint32_t(mapEye.copied);
         const bool locationReady=interactionPaintValid&&count+navigationLayers+1<=contentLimit&&
             interaction::LocationImageCurrent(interactionPaintContext,interactionInput.snapshot);
-        if(compassAtlasReady&&compassFrame&&count+navigationLayers<=contentLimit&&
+        if(compassFrame){compassOwner=interactionInput.session;compassLastAt=allyFrameAt;}
+        const bool headingReady=compassFrame||(compassLastAt&&compassOwner==interactionInput.session&&
+            motionHeadTracked&&allyFrameAt-compassLastAt<=100);
+        if(compassAtlasReady&&headingReady&&count+navigationLayers<=contentLimit&&
            interaction::NavigationWanted(interactionInput,interactionOutput,GetTickCount64())) {
             const bool palm=interactionOutput.navigationPalm;
             const bool withVitals=interactionOutput.vitals&&interactionOutput.palm==palm;
+            // While the worker redraws a changed roster, keep the old pixels
+            // and their own crop together. Never borrow another character's row.
+            if(companionPaintValid&&interaction::CompanionImageCurrent(companionPaintContext,interactionInput.snapshot))
+                companionCurrentAt=allyFrameAt;
             const bool companionsReady=vrsettings::Read().values[settings::CompanionCounts]>.5f&&companionPaintValid&&
                 sharedChain&&count+navigationLayers+uint32_t(locationReady)+1<=contentLimit&&
-                interaction::CompanionImageCurrent(companionPaintContext,interactionInput.snapshot);
-            const int companionRows=companionsReady?wriststatus::Rows(interactionInput.snapshot.companions,interactionInput.snapshot.effects):0;
+                companionPaintContext.session==interactionInput.session&&companionPaintContext.fresh&&
+                companionCurrentAt&&allyFrameAt-companionCurrentAt<=250;
+            const int companionRows=companionsReady?wriststatus::Rows(companionPaintContext.companions,companionPaintContext.effects):0;
             const bool showAllyWrist=(allyMode&1)&&wristAllyCount&&
                 count+navigationLayers+uint32_t(locationReady)+uint32_t(companionRows>0)+1<=contentLimit;
             if(allyMode&1)wristAllySpace=std::max(previousAllySpace,
@@ -11636,7 +11669,7 @@ void EndPair() {
                 auto row=interaction::NavigationCompanionsPanel(interactionInput.Wrist(),interactionInput.head,palm,withVitals,companionRows);
                 if(withVitals)row.p=row.p+math::Rotate(row.q,{0,allySpace,0});
                 motionQuad(companionRow,interactionPose(row),interaction::WristMapSize,interaction::CompanionHeight(companionRows),
-                    At(panelatlas::Companions,{{0,0},{companions::Width,wriststatus::UsedHeight(interactionInput.snapshot.companions,interactionInput.snapshot.effects)}}),sharedChain);
+                    At(panelatlas::Companions,{{0,0},{companions::Width,wriststatus::UsedHeight(companionPaintContext.companions,companionPaintContext.effects)}}),sharedChain);
             }
             if(showAllyWrist) {
                 auto at=interaction::NavigationMapPanel(interactionInput.Wrist(),interactionInput.head,palm,withVitals,footer);
@@ -12510,7 +12543,10 @@ bool NativeAimOwnership() {
 }
 bool InspectSummon() {
     std::lock_guard lock(mutex);
-    if(!NativeAimOwnership())return true;
+    if(!NativeAimOwnership()){
+        const auto now=GetTickCount64();
+        return !hostileVisibleAt||hostileVisibleSession!=gamestate::LocalPlayer()||now-hostileVisibleAt>120;
+    }
     const int skill=AimRulesSkill();
     return skill==3||skill==381; // Unsummon and Consume only
 }
@@ -13156,9 +13192,10 @@ void Shutdown(bool preserveResolution) {
     slotImages.clear();slotContents.clear();slotLastImage=UINT32_MAX;slotClear.Reset();slotCommands.Reset();slotAllocator.Reset();slotFence=0;slotsFailed=false;slotUiRect={};slotHideRect={};slotUiChain=slotMapChain=XR_NULL_HANDLE;
     atlasUploads.clear();atlasStagingFree.clear();atlasChains.clear();interactionPaintKey=~0ull;interactionPrefetchSession=0;interactionPrefetchRevision=~0u;interactions.Reset();interactionstate::Cancel();
     interactionPaintRequest=0;interactionRequestedKey=~0ull;interactionPaintValid=false;interactionPaintContext={};interactionRequestedContext={};interactionPaintAt=0;
+    hostileVisibleSession=hostileVisibleAt=0;
     allyAtlasPending=allyPaintValid=false;allyPaintRequest=allyPaintAt=allyMatchAt=wristMatchAt=wristRosterAt=0;wristAllySpace=0;allyPainted={};allyCurrent={};
-    companionAtlasPending=companionPaintValid=false;companionPaintContext={};
-    compassChain=XR_NULL_HANDLE;wristHeading.Reset();compassFrame=compassAtlasReady=false;   // staticChain, below
+    companionAtlasPending=companionPaintValid=false;companionPaintContext={};companionCurrentAt=0;
+    compassChain=XR_NULL_HANDLE;wristHeading.Reset();compassLastAt=0;compassFrame=compassAtlasReady=false;   // staticChain, below
     gameplayChain=XR_NULL_HANDLE;
     {std::lock_guard lock(hitMutex);hitBoard.Clear();}
     bloodScreen.Reset();bloodOutput={};bloodShown=0;bloodPaintKey=bloodRequestedKey=~0ull;bloodPaintRequest=0;bloodPaintAt=0;bloodAtlasPending=bloodImageReady=false;

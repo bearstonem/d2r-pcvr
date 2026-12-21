@@ -23,6 +23,7 @@ struct Roster {
     bool anchorActive=false;
     bool freeRoam=false;
     bool commanderBadge=false;
+    std::array<char,64> mercName{};
     bool operator==(const Roster&) const=default;
 };
 struct Definition {int type,skill;const char* name;};
