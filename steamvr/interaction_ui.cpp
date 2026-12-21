@@ -9,6 +9,7 @@
 #include "hand_text.h"
 #include "wrist_compass.h"
 #include <cctype>
+#include <cstring>
 #include <cstdio>
 #include <string>
 namespace framevr::compass {
@@ -48,6 +49,14 @@ std::vector<uint8_t> Paint() {
     }
     GdiFlush();const auto* b=static_cast<uint8_t*>(bits);std::vector<uint8_t> rgba(Width*Height*4);
     for(int i=0;i<Width*Height;++i){rgba[4*i]=b[4*i+2];rgba[4*i+1]=b[4*i+1];rgba[4*i+2]=b[4*i];rgba[4*i+3]=(b[4*i]||b[4*i+1]||b[4*i+2])?255:0;}
+    // A second marker tile includes the non-scrolling top border. It can
+    // be copied directly over the compass without blending or a new layer.
+    static_assert(MarkerHeight<=20&&2*MarkerWidth<=Width);
+    for(int y=0;y<MarkerHeight;++y)for(int x=0;x<MarkerWidth;++x){
+        const int marker=((StripHeight+y)*Width+x)*4;
+        const int source=rgba[marker+3]?marker:(y*Width+x)*4;
+        std::memcpy(&rgba[marker+MarkerWidth*4],&rgba[source],4);
+    }
     SelectObject(dc,oldFont);DeleteObject(major);DeleteObject(minor);
     SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);return rgba;
 }
