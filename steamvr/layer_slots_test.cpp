@@ -40,20 +40,25 @@ int main() {
                       Kind::B,Kind::B,Kind::B,Kind::Flex,Kind::A,Kind::A,
                       Kind::C,Kind::C,Kind::A,Kind::A};
         int place[16];
-        assert(Assign(kinds,16,16,place,0xfffu,4)==2);
+        assert(Assign(kinds,16,16,place,4)==2);
         for(int i=0;i<14;++i)assert(place[i]>=0);
         assert(place[4]==SpareMap&&place[12]==13&&place[13]==14);
         assert(place[14]<0&&place[15]<0);
         kinds[1]=Kind::Map;
-        assert(Assign(kinds,16,16,place,0xffdu,4)==2);
-        assert(place[1]==SpareMap&&place[4]==1&&place[5]==4);
+        assert(Assign(kinds,16,16,place,4)==2);
+        assert(place[1]==4&&place[4]==1&&place[5]==SpareMap);
     }
     {
-        // A belt label submitted first cannot displace a hit or the wrist.
-        const Kind kinds[]={Kind::A,Kind::A,Kind::A,Kind::A,Kind::A,Kind::Flex,Kind::C,Kind::C};
-        int place[8];
-        assert(Assign(kinds,8,16,place,0x3eu,2)==0);
-        assert(place[0]==8&&place[4]==14&&place[5]==15&&place[6]==6&&place[7]==7);
+        // Two maps, four belt labels, status and a full set of copy cells.
+        // Late hits and ally labels cannot evict anything in the prefix.
+        const Kind kinds[]={Kind::Eye,Kind::Map,Kind::Map,Kind::D,Kind::C,Kind::C,
+                            Kind::B,Kind::B,Kind::B,Kind::Flex,Kind::A,Kind::A,
+                            Kind::A,Kind::A,Kind::A,Kind::C};
+        int place[16],baseline[15];
+        assert(Assign(kinds,15,16,baseline)==1);
+        assert(Assign(kinds,16,16,place,1)==2);
+        for(int i=0;i<15;++i)assert(place[i]==baseline[i]);
+        assert(place[2]==SpareMap&&place[13]==14&&place[14]<0&&place[15]<0);
     }
     // The frame's pictures by their sizes (panel_atlas.h and the painters'): each in the smallest class.
     assert(ClassFor(64,64)==Kind::A&&ClassFor(64,32)==Kind::A&&ClassFor(128,81)==Kind::A&&ClassFor(96,96)==Kind::A&&ClassFor(32,16)==Kind::A);
@@ -79,8 +84,8 @@ int main() {
     {
         const Kind kinds[]={Kind::B,Kind::B,Kind::B,Kind::B,Kind::B,Kind::B,Kind::B,Kind::B};
         int place[8];
-        assert(Assign(kinds,8,16,place)==2);
-        assert(place[0]==8&&place[1]==9&&place[2]==10&&place[3]==6&&place[4]==7&&place[5]==1&&place[6]==-1&&place[7]==-1);
+        assert(Assign(kinds,8,16,place)==1);
+        assert(place[0]==8&&place[1]==9&&place[2]==10&&place[3]==6&&place[4]==7&&place[5]==1&&place[6]==SpareMap&&place[7]==-1);
     }
     // The map and the menus never take a copy class's place; a picture too big for any class is left out.
     {

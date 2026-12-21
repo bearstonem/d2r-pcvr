@@ -95,9 +95,7 @@ constexpr Fit Centre(Cell cell,int w,int h){
 // picture with none of its kind free to a free place of a bigger copy class. placeOf[i]: its place, or
 // -1 (no room: left out this frame). places: how many places the runtime allows (at most PlaceCount).
 // Returns the pictures left out.
-// Reserve wrist and combat pictures before ordinary overlays. The final
-// allies entries arrive in targeting order and may use only unclaimed cells.
-inline int Assign(const Kind* kinds,int n,int places,int* placeOf,uint32_t priority=0,int allies=0){
+inline int Assign(const Kind* kinds,int n,int places,int* placeOf,int allies=0){
     if(places>PlaceCount)places=PlaceCount;
     std::array<bool,PlaceCount> taken{};
     int left=0;
@@ -109,8 +107,6 @@ inline int Assign(const Kind* kinds,int n,int places,int* placeOf,uint32_t prior
         else ++left;
     }
     const int firstAlly=n-allies;
-    int maps=0;
-    for(int i=0;i<firstAlly;++i)if(kinds[i]==Kind::Map)++maps;
     auto take=[&](int i,Kind want){
         for(int p=0;p<places;++p)if(!taken[size_t(p)]&&PlaceKind(p)==want){taken[size_t(p)]=true;placeOf[i]=p;return true;}
         return false;
@@ -119,24 +115,23 @@ inline int Assign(const Kind* kinds,int n,int places,int* placeOf,uint32_t prior
         if(places<=SpareMap||taken[SpareMap])return false;
         taken[SpareMap]=true;placeOf[i]=SpareMap;return true;
     };
-    for(int pass=priority?1:0;pass>=0;--pass)
     for(int rank=Rank(Kind::Eye);rank<=Rank(Kind::A);++rank)
         for(int i=0;i<firstAlly;++i) {
-            if(Rank(kinds[i])!=rank||int(i<32&&((priority>>i)&1u))!=pass)continue;
+            if(Rank(kinds[i])!=rank)continue;
             // The campfire caption is a second native UI crop. Borrow a free
             // map place after real maps have been assigned, without rescaling.
             bool placed=take(i,kinds[i]==Kind::Caption?Kind::Map:kinds[i]);
-            if(!placed&&pass&&kinds[i]==Kind::C){
-                // Keep both maps when there is another unused large cell.
-                if(maps>1)placed=take(i,Kind::Flex)||take(i,Kind::D);
-                if(!placed)placed=spareMap(i);
-            }
             if(!placed&&kinds[i]==Kind::A)placed=take(i,Kind::Flex);
             if(!placed&&Copied(kinds[i]))
                 for(int bigger=Rank(kinds[i])-1;!placed&&bigger>=Rank(Kind::D);--bigger)
                     if(Copied(Kind(bigger)))placed=take(i,Kind(bigger));
+            // Maps and captions have already claimed their native positions.
+            // Only borrow the second one after the normal copy classes fill.
+            if(!placed&&Copied(kinds[i])&&kinds[i]!=Kind::D)placed=spareMap(i);
             if(!placed)++left;
         }
+    // Never let even a pointed ally outrank a smaller HUD picture or hit.
+    // Allocate overhead bars in aim order only after all other submissions.
     for(int i=firstAlly;i<n;++i){
         if(kinds[i]!=Kind::C&&kinds[i]!=Kind::A)continue;
         if(kinds[i]==Kind::C&&(take(i,Kind::C)||spareMap(i)||take(i,Kind::D)))continue;

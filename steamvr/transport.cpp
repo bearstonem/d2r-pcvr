@@ -2783,7 +2783,7 @@ XrRect2Di slotHideRect{};   // the hide's rect in the static atlas, for its plac
 bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uint32_t& count,uint32_t capacity,
                   std::array<XrCompositionLayerQuad,layerslots::PlaceCount>& quads,uint32_t& standIns,
                   const XrCompositionLayerQuad& caption,const XrCompositionLayerQuad& strip,
-                  const XrCompositionLayerQuad& marker,const XrCompositionLayerQuad& status,uint32_t priority,uint32_t allyTail) {
+                  const XrCompositionLayerQuad& marker,const XrCompositionLayerQuad& status,uint32_t optionalTail,uint32_t allyTail) {
     using namespace layerslots;
     const int places=int(std::min<uint32_t>(capacity,uint32_t(PlaceCount)));
     // Fold the marker only on the fixed-slot path. If copying fails, the
@@ -2815,8 +2815,8 @@ bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uin
         if(k==Kind::Eye)eye=true;
         kinds[i]=k;
     }
-    int left=Assign(kinds.data(),int(count),places,placeOf.data(),priority,int(allyTail))-int(fold);
-    for(uint32_t i=count-allyTail;i<count;++i)if(placeOf[i]<0)--left;
+    int left=Assign(kinds.data(),int(count),places,placeOf.data(),int(allyTail))-int(fold);
+    for(uint32_t i=count-optionalTail;i<count;++i)if(placeOf[i]<0)--left;
     std::array<const XrCompositionLayerBaseHeader*,32> placed{};
     std::array<SlotCopy,PlaceCount> copies{};size_t copyCount=0;
     for(uint32_t i=0;i<count;++i) {
@@ -11648,6 +11648,21 @@ void EndPair() {
         allyPainted.wrist.session==interactionInput.session&&allyFrameAt-wristRosterAt<=200&&
         allyFrameAt-wristMatchAt<=1000?allyPainted.wrist.count:0;
     if(interactionVisible) {
+        for(int h=0;h<2;++h)if(!potionModels.Ready()&&interactionOutput.Holding(h)) {
+            auto pose=motionInput.hand[h];pose.q=potions::HeldRotation(pose.q);
+            pose.p=pose.p+math::Rotate(pose.q,{0,.055f,0});
+            motionQuad(bottle[h],XrPose(pose),.075f,.15f,At(panelatlas::Interaction,{{768+128*h,512},{128,256}}),sharedChain);
+        }
+        const bool lookingDown=math::Rotate(Q(head.orientation),{0,0,-1}).y<-.60f;
+        if(lookingDown||interactionOutput.nearBelt>=0)for(int i=0;i<4;++i) {
+            beltQuads[i]={XR_TYPE_COMPOSITION_LAYER_QUAD};auto pose=interactionOutput.belt[i];pose.q=Q(head.orientation);
+            if(potionModels.Ready()) {
+                // Only the small count/type label is a billboard. The actual
+                // bottle stays torso-oriented, with proper per-eye geometry.
+                pose.p.y-=.125f;
+                motionQuad(beltQuads[i],interactionPose(pose),.08f,.0506f,At(panelatlas::Interaction,{{i*128,943},{128,81}}),sharedChain);
+            } else motionQuad(beltQuads[i],interactionPose(pose),.065f,.13f,At(panelatlas::Interaction,{{i*128,768},{128,256}}),sharedChain);
+        }
         if((interactionOutput.vitals||interactionOutput.critical)&&!interactionOutput.wheel) {
             const bool palm=interactionOutput.palm;
             const auto panel=interaction::VitalsPanel(interactionInput.Wrist(),interactionInput.head,palm,interactionInput.vitalsTilt);
@@ -11725,132 +11740,6 @@ void EndPair() {
     // Floating map: the copy belongs here in the draw order (over the wrist panels, under everything below); this layer
     // is its anchor. Pointer, not index: blood, strain and Arcane Decay insert below the HUD later and shift indices.
     const XrCompositionLayerBaseHeader* floatMapAnchor=count?layers[count-1]:nullptr;
-    // The page belongs to the stash alone: with the stash gone (closed, CloseAll / UnloadAll, F7
-    // or the console anywhere else) the flag goes, so no other menu takes the page, its withheld
-    // clicks or its laser (bearstonem's review of #608, point 2).
-    if(collection::TabWanted()&&!gamestate::StashButtonsShown()){collection::TabSetWanted(false);Say("Frame collection: no stash up - the page put away");}
-    collectionOpen=collection::TabWanted();
-    // Head-locked blood: VIEW space, with a bounded angular size so large render
-    // frusta cannot push the rim out of sight. It goes directly above
-    // the world and below every HUD quad, and only into a spare layer slot.
-    // Visor effects must yield the large atlas slot to interactive menus.
-    // Blood is inserted before the wheel; both fit only the single D slot,
-    // so submitting both made the open wheel disappear at low health.
-    XrCompositionLayerQuad bloodQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    if(inWorld&&inWorld()&&gamestate::LocalPlayer()&&!campfirePointer.load()&&bloodImageReady&&!deathMenuMode&&bloodShown&&bloodOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
-       !bodyCalibration.Active()&&headSpace&&count<contentLimit) {
-        const auto extent=blood::VisorExtent(
-            {views[0].fov.angleLeft,views[0].fov.angleRight,views[0].fov.angleDown,views[0].fov.angleUp},
-            {views[1].fov.angleLeft,views[1].fov.angleRight,views[1].fov.angleDown,views[1].fov.angleUp});
-        const float width=extent.width,height=extent.height;
-        if(std::isfinite(width)&&std::isfinite(height)&&width>0&&height>0) {
-            bloodQuad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT; // already premultiplied by the painter
-            bloodQuad.space=headSpace;bloodQuad.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
-            bloodQuad.pose.orientation.w=1;bloodQuad.pose.position.z=-blood::VisorDistance;bloodQuad.size={width,height};
-            bloodQuad.subImage.swapchain=sharedChain;bloodQuad.subImage.imageRect=Rect(panelatlas::Blood);
-            const uint32_t below=count&&layers[0]==layer?1:0;
-            for(uint32_t i=count;i>below;--i)layers[i]=layers[i-1];
-            layers[below]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&bloodQuad);++count;
-        }
-    }
-    // Guard strain light: head-locked, its shape on the blood's visor extent and
-    // the quad grown by the painted image's reach to the edge of the view;
-    // inserted at the same slot after the blood, so it sits directly above the
-    // world and beneath the blood.
-    XrCompositionLayerQuad strainQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    if(strainImageReady&&strainPaintKey&&strainPaintKey!=~0ull&&strainOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
-       !bodyCalibration.Active()&&headSpace) {
-        auto extent=blood::VisorExtent(
-            {views[0].fov.angleLeft,views[0].fov.angleRight,views[0].fov.angleDown,views[0].fov.angleUp},
-            {views[1].fov.angleLeft,views[1].fov.angleRight,views[1].fov.angleDown,views[1].fov.angleUp});
-        extent.width*=strain::Reach(strainShownReach[0]);extent.height*=strain::Reach(strainShownReach[1]);
-        if(count>=contentLimit) {
-            if(!strainSlotReported){Say("Frame guard strain: no spare composition layer; light hidden");strainSlotReported=true;}
-        } else if(std::isfinite(extent.width)&&std::isfinite(extent.height)&&extent.width>0&&extent.height>0) {
-            strainQuad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT|XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
-            strainQuad.space=headSpace;strainQuad.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
-            strainQuad.pose.orientation.w=1;strainQuad.pose.position.z=-blood::VisorDistance;strainQuad.size={extent.width,extent.height};
-            strainQuad.subImage.swapchain=sharedChain;strainQuad.subImage.imageRect=Rect(panelatlas::Strain);
-            const uint32_t below=count&&layers[0]==layer?1:0;
-            for(uint32_t i=count;i>below;--i)layers[i]=layers[i-1];
-            layers[below]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&strainQuad);++count;
-        }
-    }
-    // Arcane Decay: head-locked quad directly above the world scene and beneath HUD panels
-    XrCompositionLayerQuad arcaneQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    if(arcaneImageReady&&arcanePaintKey&&arcanePaintKey!=~0ull&&arcaneOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
-       !bodyCalibration.Active()&&headSpace&&count<contentLimit) {
-        const auto extent=blood::VisorExtent(
-            {views[0].fov.angleLeft,views[0].fov.angleRight,views[0].fov.angleDown,views[0].fov.angleUp},
-            {views[1].fov.angleLeft,views[1].fov.angleRight,views[1].fov.angleDown,views[1].fov.angleUp});
-        const float width=extent.width,height=extent.height;
-        if(std::isfinite(width)&&std::isfinite(height)&&width>0&&height>0) {
-            arcaneQuad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT|XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
-            arcaneQuad.space=headSpace;arcaneQuad.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
-            arcaneQuad.pose.orientation.w=1;arcaneQuad.pose.position.z=-blood::VisorDistance;arcaneQuad.size={width,height};
-            arcaneQuad.subImage.swapchain=sharedChain;arcaneQuad.subImage.imageRect=Rect(panelatlas::ArcaneDecay);
-            const uint32_t below=count&&layers[0]==layer?1:0;
-            for(uint32_t i=count;i>below;--i)layers[i]=layers[i-1];
-            layers[below]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&arcaneQuad);++count;
-            static bool submittedReported=false;
-            if(!submittedReported) {
-                char line[160];
-                std::snprintf(line,sizeof line,"Frame arcane decay: quad SUBMITTED to layers at index %u, size=%.2fx%.2f",below,width,height);
-                Say(line);submittedReported=true;
-            }
-        }
-    } else if(arcaneOutput.visible) {
-        static ULONGLONG failReportAt=0;const auto now=GetTickCount64();
-        if(now>=failReportAt) {
-            char line[240];
-            std::snprintf(line,sizeof line,"Frame arcane decay: quad NOT submitted (ready=%d key=%llx vis=%d layer=%d panel=%d black=%d open=%d count=%u/%u)",
-                arcaneImageReady,arcanePaintKey,arcaneOutput.visible,layer!=nullptr,panelMode,blackMenu,settingsModel.open,count,contentLimit);
-            Say(line);failReportAt=now+2000;
-        }
-    }
-    // Directional hit indicator (hit_indicator.h): a soft red glow on a ring round the view's centre toward each
-    // latest attacker, head-locked like the blood, while the stage-to-world frame is fresh. The way is turned
-    // into the head's heading every frame, so it follows a turn and goes once the attacker is in view ahead.
-    // Suppress these during cinematics and on the death screen.
-    std::array<XrCompositionLayerQuad,hitdir::Slots> hitQuads{};
-    {
-        const auto now=GetTickCount64();
-        std::array<hitdir::Hit,hitdir::Slots> live{};int n=0;
-        {std::lock_guard lock(hitMutex);n=hitBoard.Live(now,live);}
-        if(n&&vrsettings::Read().values[settings::HitIndicator]>.5f&&gameplayChain&&layer&&!(cinemaMode&&!spatialMode)&&!deathMenuMode&&!panelMode&&!blackMenu&&!settingsModel.open&&!bodyCalibration.Active()&&headSpace&&
-           stageWorld.valid&&now>=stageWorld.at&&now-stageWorld.at<=250) {
-            for(int i=0;i<n&&count<contentLimit;++i) {
-                float bearing=0;
-                if(!hitdir::Bearing(hitdir::RoomWay(live[size_t(i)].dx,live[size_t(i)].dy,stageWorld.base),Q(head.orientation),bearing)||!hitdir::Shown(bearing))continue;
-                const int step=hitdir::Step(hitdir::Strength(now-live[size_t(i)].at));
-                if(step<0)continue;
-                const auto place=hitdir::Place(bearing);
-                auto& q=hitQuads[size_t(i)];q={XR_TYPE_COMPOSITION_LAYER_QUAD};
-                q.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;   // premultiplied (PaintGameplay)
-                q.space=headSpace;q.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
-                q.pose=XrPose({place.position,place.orientation});q.size={hitdir::QuadWidth,hitdir::QuadHeight};
-                q.subImage.swapchain=gameplayChain;q.subImage.imageRect=Rect(panelatlas::HitGlow(step));
-                layers[count++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);
-            }
-        }
-    }
-    if(interactionVisible) {
-        for(int h=0;h<2;++h)if(!potionModels.Ready()&&interactionOutput.Holding(h)) {
-            auto pose=motionInput.hand[h];pose.q=potions::HeldRotation(pose.q);
-            pose.p=pose.p+math::Rotate(pose.q,{0,.055f,0});
-            motionQuad(bottle[h],XrPose(pose),.075f,.15f,At(panelatlas::Interaction,{{768+128*h,512},{128,256}}),sharedChain);
-        }
-        const bool lookingDown=math::Rotate(Q(head.orientation),{0,0,-1}).y<-.60f;
-        if(lookingDown||interactionOutput.nearBelt>=0)for(int i=0;i<4;++i) {
-            beltQuads[i]={XR_TYPE_COMPOSITION_LAYER_QUAD};auto pose=interactionOutput.belt[i];pose.q=Q(head.orientation);
-            if(potionModels.Ready()) {
-                // Only the small count/type label is a billboard. The actual
-                // bottle stays torso-oriented, with proper per-eye geometry.
-                pose.p.y-=.125f;
-                motionQuad(beltQuads[i],interactionPose(pose),.08f,.0506f,At(panelatlas::Interaction,{{i*128,943},{128,81}}),sharedChain);
-            } else motionQuad(beltQuads[i],interactionPose(pose),.065f,.13f,At(panelatlas::Interaction,{{i*128,768},{128,256}}),sharedChain);
-        }
-    }
     const bool weaponSkillIndicators=vrsettings::Read().values[settings::WeaponSkillIndicators]>.5f;
     if(weaponSkillIndicators&&gameplayVisible&&!interactionOutput.wheel&&interactionOutput.bottle<0&&
        interactionPaintValid&&interactionPaintContext.cue==interactionOutput.cue&&sharedChain) {
@@ -12090,6 +11979,11 @@ void EndPair() {
     // The Collection panel: open with the stash's Collection tab; painted again
     // when its tab, page, size, an icon or the pointed slot changed, its picture
     // taken into the atlas. Opening places it, then the grip can move it.
+    // The page belongs to the stash alone: with the stash gone (closed, CloseAll / UnloadAll, F7
+    // or the console anywhere else) the flag goes, so no other menu takes the page, its withheld
+    // clicks or its laser (bearstonem's review of #608, point 2).
+    if(collection::TabWanted()&&!gamestate::StashButtonsShown()){collection::TabSetWanted(false);Say("Frame collection: no stash up - the page put away");}
+    collectionOpen=collection::TabWanted();
     collectionView=collection::TabView();
     if(collectionOpen!=collectionWasOpen){
         Say(collectionOpen?"Frame collection: the panel is asked for":"Frame collection: the panel is put away");
@@ -12194,6 +12088,84 @@ void EndPair() {
             motionQuad(dot,dotPose,identifycursor::QuadMetres,identifycursor::QuadMetres,Rect(panelatlas::Cursor),sharedChain);
         else if(pointerHit||keyboardPointer)motionQuad(dot,dotPose,.018f,.018f,At(panelatlas::Pointer,{{0,32},{64,64}}),pointerChain);
     }
+    // Head-locked blood: VIEW space, with a bounded angular size so large render
+    // frusta cannot push the rim out of sight. It goes directly above
+    // the world and below every HUD quad, and only into a spare layer slot.
+    // Visor effects must yield the large atlas slot to interactive menus.
+    // Blood is inserted before the wheel; both fit only the single D slot,
+    // so submitting both made the open wheel disappear at low health.
+    XrCompositionLayerQuad bloodQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    if(inWorld&&inWorld()&&gamestate::LocalPlayer()&&!campfirePointer.load()&&bloodImageReady&&!deathMenuMode&&bloodShown&&bloodOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
+       !bodyCalibration.Active()&&headSpace&&count<contentLimit) {
+        const auto extent=blood::VisorExtent(
+            {views[0].fov.angleLeft,views[0].fov.angleRight,views[0].fov.angleDown,views[0].fov.angleUp},
+            {views[1].fov.angleLeft,views[1].fov.angleRight,views[1].fov.angleDown,views[1].fov.angleUp});
+        const float width=extent.width,height=extent.height;
+        if(std::isfinite(width)&&std::isfinite(height)&&width>0&&height>0) {
+            bloodQuad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT; // already premultiplied by the painter
+            bloodQuad.space=headSpace;bloodQuad.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
+            bloodQuad.pose.orientation.w=1;bloodQuad.pose.position.z=-blood::VisorDistance;bloodQuad.size={width,height};
+            bloodQuad.subImage.swapchain=sharedChain;bloodQuad.subImage.imageRect=Rect(panelatlas::Blood);
+            const uint32_t below=count&&layers[0]==layer?1:0;
+            for(uint32_t i=count;i>below;--i)layers[i]=layers[i-1];
+            layers[below]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&bloodQuad);++count;
+        }
+    }
+    // Guard strain light: head-locked, its shape on the blood's visor extent and
+    // the quad grown by the painted image's reach to the edge of the view;
+    // inserted at the same slot after the blood, so it sits directly above the
+    // world and beneath the blood.
+    XrCompositionLayerQuad strainQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    if(strainImageReady&&strainPaintKey&&strainPaintKey!=~0ull&&strainOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
+       !bodyCalibration.Active()&&headSpace) {
+        auto extent=blood::VisorExtent(
+            {views[0].fov.angleLeft,views[0].fov.angleRight,views[0].fov.angleDown,views[0].fov.angleUp},
+            {views[1].fov.angleLeft,views[1].fov.angleRight,views[1].fov.angleDown,views[1].fov.angleUp});
+        extent.width*=strain::Reach(strainShownReach[0]);extent.height*=strain::Reach(strainShownReach[1]);
+        if(count>=contentLimit) {
+            if(!strainSlotReported){Say("Frame guard strain: no spare composition layer; light hidden");strainSlotReported=true;}
+        } else if(std::isfinite(extent.width)&&std::isfinite(extent.height)&&extent.width>0&&extent.height>0) {
+            strainQuad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT|XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
+            strainQuad.space=headSpace;strainQuad.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
+            strainQuad.pose.orientation.w=1;strainQuad.pose.position.z=-blood::VisorDistance;strainQuad.size={extent.width,extent.height};
+            strainQuad.subImage.swapchain=sharedChain;strainQuad.subImage.imageRect=Rect(panelatlas::Strain);
+            const uint32_t below=count&&layers[0]==layer?1:0;
+            for(uint32_t i=count;i>below;--i)layers[i]=layers[i-1];
+            layers[below]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&strainQuad);++count;
+        }
+    }
+    // Arcane Decay: head-locked quad directly above the world scene and beneath HUD panels
+    XrCompositionLayerQuad arcaneQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    if(arcaneImageReady&&arcanePaintKey&&arcanePaintKey!=~0ull&&arcaneOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
+       !bodyCalibration.Active()&&headSpace&&count<contentLimit) {
+        const auto extent=blood::VisorExtent(
+            {views[0].fov.angleLeft,views[0].fov.angleRight,views[0].fov.angleDown,views[0].fov.angleUp},
+            {views[1].fov.angleLeft,views[1].fov.angleRight,views[1].fov.angleDown,views[1].fov.angleUp});
+        const float width=extent.width,height=extent.height;
+        if(std::isfinite(width)&&std::isfinite(height)&&width>0&&height>0) {
+            arcaneQuad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT|XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
+            arcaneQuad.space=headSpace;arcaneQuad.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
+            arcaneQuad.pose.orientation.w=1;arcaneQuad.pose.position.z=-blood::VisorDistance;arcaneQuad.size={width,height};
+            arcaneQuad.subImage.swapchain=sharedChain;arcaneQuad.subImage.imageRect=Rect(panelatlas::ArcaneDecay);
+            const uint32_t below=count&&layers[0]==layer?1:0;
+            for(uint32_t i=count;i>below;--i)layers[i]=layers[i-1];
+            layers[below]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&arcaneQuad);++count;
+            static bool submittedReported=false;
+            if(!submittedReported) {
+                char line[160];
+                std::snprintf(line,sizeof line,"Frame arcane decay: quad SUBMITTED to layers at index %u, size=%.2fx%.2f",below,width,height);
+                Say(line);submittedReported=true;
+            }
+        }
+    } else if(arcaneOutput.visible) {
+        static ULONGLONG failReportAt=0;const auto now=GetTickCount64();
+        if(now>=failReportAt) {
+            char line[240];
+            std::snprintf(line,sizeof line,"Frame arcane decay: quad NOT submitted (ready=%d key=%llx vis=%d layer=%d panel=%d black=%d open=%d count=%u/%u)",
+                arcaneImageReady,arcanePaintKey,arcaneOutput.visible,layer!=nullptr,panelMode,blackMenu,settingsModel.open,count,contentLimit);
+            Say(line);failReportAt=now+2000;
+        }
+    }
     // Floating map: the pulled copy is added last, only while a content slot is free, so a full layer budget drops only
     // the copy, never another layer; then it is moved back to its place just above floatMapAnchor (the wrist panels), so
     // the bow laser, skill cues, notices and HUD vitals still draw over it.
@@ -12268,13 +12240,32 @@ void EndPair() {
         }
         count=kept;
     }
-    // Use final pointers because the floating map and visor reorder the list.
-    uint32_t priority=0;
-    for(uint32_t i=0;i<count;++i){
-        const auto* q=reinterpret_cast<const XrCompositionLayerQuad*>(layers[i]);
-        if(q==&wrist||q==&wristMap||q==&wristCompass||q==&compassMarker||q==&navigationInfo||
-           q==&companionRow||q==&allyWrist||q==&bloodQuad||q==&strainQuad||q==&arcaneQuad)priority|=1u<<i;
-        for(const auto& hit:hitQuads)if(q==&hit)priority|=1u<<i;
+    const uint32_t firstHit=count;
+    // Directional hit indicator (hit_indicator.h): a soft red glow on a ring round the view's centre toward each
+    // latest attacker, head-locked like the blood, while the stage-to-world frame is fresh. The way is turned
+    // into the head's heading every frame, so it follows a turn and goes once the attacker is in view ahead.
+    // Suppress these during cinematics and on the death screen.
+    std::array<XrCompositionLayerQuad,hitdir::Slots> hitQuads{};
+    {
+        const auto now=GetTickCount64();
+        std::array<hitdir::Hit,hitdir::Slots> live{};int n=0;
+        {std::lock_guard lock(hitMutex);n=hitBoard.Live(now,live);}
+        if(n&&vrsettings::Read().values[settings::HitIndicator]>.5f&&gameplayChain&&layer&&!(cinemaMode&&!spatialMode)&&!deathMenuMode&&!panelMode&&!blackMenu&&!settingsModel.open&&!bodyCalibration.Active()&&headSpace&&
+           stageWorld.valid&&now>=stageWorld.at&&now-stageWorld.at<=250) {
+            for(int i=0;i<n&&count<contentLimit;++i) {
+                float bearing=0;
+                if(!hitdir::Bearing(hitdir::RoomWay(live[size_t(i)].dx,live[size_t(i)].dy,stageWorld.base),Q(head.orientation),bearing)||!hitdir::Shown(bearing))continue;
+                const int step=hitdir::Step(hitdir::Strength(now-live[size_t(i)].at));
+                if(step<0)continue;
+                const auto place=hitdir::Place(bearing);
+                auto& q=hitQuads[size_t(i)];q={XR_TYPE_COMPOSITION_LAYER_QUAD};
+                q.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;   // premultiplied (PaintGameplay)
+                q.space=headSpace;q.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
+                q.pose=XrPose({place.position,place.orientation});q.size={hitdir::QuadWidth,hitdir::QuadHeight};
+                q.subImage.swapchain=gameplayChain;q.subImage.imageRect=Rect(panelatlas::HitGlow(step));
+                layers[count++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);
+            }
+        }
     }
     const uint32_t firstAlly=count;
     // Optional ally markers consume only spare layers, after primary controls.
@@ -12347,7 +12338,7 @@ void EndPair() {
     // Steady places (layer_slots.h): every place keeps one size, so SteamVR never remakes its copy of one
     // (each remake flashes across the view on SteamVR 2.19). Without the slot image, as before below.
     std::array<XrCompositionLayerQuad,layerslots::PlaceCount> slotQuads{};uint32_t standInCount=0;
-    const bool slotted=steadyPlaces.load()&&!padQuads&&headSpace&&count&&(slotChain||MakeSlots())&&PlaceInSlots(layers,count,capacity,slotQuads,standInCount,caption,wristCompass,compassMarker,companionRow,priority,allyTail);
+    const bool slotted=steadyPlaces.load()&&!padQuads&&headSpace&&count&&(slotChain||MakeSlots())&&PlaceInSlots(layers,count,capacity,slotQuads,standInCount,caption,wristCompass,compassMarker,companionRow,count-firstHit,allyTail);
     // Else each layer at a place whose SteamVR copy has its size, stand-ins between.
     std::array<XrCompositionLayerQuad,composition::MaxPlaces> standIns{};
     if(!slotted&&!padQuads&&headSpace&&pointerChain&&count) {
