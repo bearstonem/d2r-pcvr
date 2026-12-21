@@ -341,7 +341,7 @@ std::atomic<uint32_t> g_menu{0};
 std::atomic<uint32_t> g_menuEpoch{0};
 std::atomic<bool> g_journalOnly{false};
 std::atomic<bool> g_opaqueMenu{false};
-std::atomic<bool> g_upperBandMenu{false},g_deathMenu{false};
+std::atomic<bool> g_upperBandMenu{false},g_deathMenu{false},g_endScreen{false};
 std::atomic<bool> g_leatherMenu{false};
 std::atomic<bool> g_stashButtons{false};
 std::atomic<bool> g_statsButton{false};   // the tabbed menu alone: its Advanced Stats button (stats_button.h)
@@ -1219,6 +1219,9 @@ SharedEvents::UiMessageAction __cdecl OnUiMessage(const PluginContext* ctx, cons
         if (!strcmp(command, "OpenPanel") || !strcmp(command, "OpenExclusivePanel")) { if (*text) g_panels.insert(text); }
         else if (!strcmp(command, "ClosePanel") || !strcmp(command, "UnloadPanel")) g_panels.erase(text);
         else if (!strcmp(command, "UnloadAll") || !strcmp(command, "CloseAll")) g_panels.clear();
+        // The end screen's OK leaves the game and closes nothing: without this it stayed an open menu until the next game.
+        if (framevr::panels::EndsEndScreen(command, text))
+            std::erase_if(g_panels, [](const auto& name) { return framevr::panels::EndScreen(name); });
         // An old layout's TogglePanel (the tab before the runtime routing) still means "show the page".
         // (A TogglePanel is not tracked in the set, as on main: one the game ignored left a stale
         // entry, and the old layout's toggle took the open stash out of it - review of #608, point 9.)
@@ -1248,6 +1251,8 @@ SharedEvents::UiMessageAction __cdecl OnUiMessage(const PluginContext* ctx, cons
             if (g_goldBox.exchange(gold) != gold) Log(gold ? "gamestate: a gold box is up (the gold pad shows)" : "gamestate: the gold box is gone");
         }
         g_deathMenu.store(g_panels.count(framevr::panels::DeathMenu)!=0);
+        g_endScreen.store(std::any_of(g_panels.begin(),g_panels.end(),
+            [](const auto& name){return framevr::panels::EndScreen(name);}));
         g_upperBandMenu.store(std::any_of(g_panels.begin(),g_panels.end(),
             [](const auto& name){return framevr::panels::UpperBand(name);}));
         g_opaqueMenu.store(std::any_of(g_panels.begin(),g_panels.end(),
@@ -1565,6 +1570,7 @@ bool JournalOnly(){return g_journalOnly.load();}
 bool OpaqueMenuOpen(){return g_opaqueMenu.load();}
 bool UpperBandMenuOpen(){return g_upperBandMenu.load();}
 bool DeathMenuOpen(){return g_deathMenu.load();}
+bool EndScreenOpen(){return g_endScreen.load();}
 bool LeatherMenuOpen(){return g_leatherMenu.load();}
 bool StashButtonsShown(){return g_stashButtons.load();}
 // All WidgetHandle values stay inside the SDK. Draw the persistent marks as
