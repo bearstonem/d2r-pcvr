@@ -51,6 +51,12 @@ int main(){
     assert(flow.Sync(draft,true)&&control->mode==3); // A frame update must not cancel recording.
     ++control->telemetry.padding;flow.Poll(draft);assert(flow.Sync(draft,true)&&control->mode==1);
     assert(flow.Sync(draft,false)&&control->mode==2); // Closing restores On, not Off.
+    // A VR session rebuild (transport Shutdown -> Close) tells the helper to exit; the next frame must republish
+    // saved casting instead of keeping it dead until the Voice page is visited (2026-12-21).
+    {const auto before=control->generation;flow.Close();assert(control->mode==0&&control->reserved==1&&control->generation>before);
+     const auto closed=control->generation;assert(flow.Sync(draft,false)&&control->mode==2&&control->reserved==0&&control->generation>closed);
+     const auto republished=control->generation;assert(flow.Sync(draft,false)&&control->generation==republished);} // Steady frames publish nothing new.
+    assert(!flow.HasEvents()); // No helper process in this fixture: nothing to log.
     draft.Edit(5,0);assert(flow.Save(draft)&&control->mode==0);
     // A failed action publication must not latch recording and block page sync.
     voice::Runtime missingHelper;voice::Editor missing;missingHelper.SelectCharacter(missing,"Fixture",4,0);missingHelper.Load(missing);
@@ -78,6 +84,7 @@ int main(){
     restart.SelectCharacter(reload,barb,4,0);assert(reload.savedMode==2&&reload.bindings[0].skill==149);
     restart.SelectCharacter(reload,barb,4,1);assert(reload.savedMode==0&&reload.bindings[0].skill==-1);
     std::puts("Six saved bindings, unsaved isolation, automatic validation, recording and saved On resume passed");
+    std::puts("Saved casting republished after a VR session rebuild passed");
     std::puts("VR recorded sound controls, action assignment, hit targets and saved tolerance round-trip passed");
 }
 

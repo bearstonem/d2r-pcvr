@@ -75,7 +75,11 @@ public static class SoundStore {
     public static List<double[][]>[] Load(string directory){var result=new List<double[][]>[6];for(int slot=0;slot<6;slot++){result[slot]=new List<double[][]>();for(int sample=0;sample<3;sample++){string path=FileName(directory,slot,sample);if(System.IO.File.Exists(path))result[slot].Add(SoundFeatures.Extract(Read(path)));}}return result;}
 }
 public static class RecordedSounds {
-    public static int Run(int pid,Func<int,ISoundInput> capture=null,Action<string> playback=null){
+    // Listening (modes 1 and 2) never switches itself off: a microphone that stops delivering audio for
+    // silenceMs, or fails, is closed and reopened, at most once per retryMs, with the same configuration.
+    // Before 2026-12-21 a single 3 s gap (a Virtual Desktop forwarding pause, a default-device change)
+    // left recognition off until the Voice page sent a new configuration. Recording keeps its 3 s limit.
+    public static int Run(int pid,Func<int,ISoundInput> capture=null,Action<string> playback=null,int silenceMs=5000,int retryMs=5000){
         if(capture==null)capture=id=>new Microphone(id);
         if(playback==null)playback=file=>{using(var player=new SoundPlayer(file)){player.Load();player.PlaySync();}};
         using(var parent=System.Diagnostics.Process.GetProcessById(pid))
@@ -87,13 +91,13 @@ public static class RecordedSounds {
             Action<string> report=delegate(string text){byte[] bytes=Encoding.UTF8.GetBytes(text);locked(delegate{byte[] line=new byte[240];Buffer.BlockCopy(bytes,0,line,0,Math.Min(239,bytes.Length));view.WriteArray(16,line,0,line.Length);});};
             uint resultSerial=0,completed=0;Action finished=()=>{++completed;};
             Action<string,int,double> resultReport=delegate(string text,int slot,double distance){locked(delegate{view.Write(7696,slot);view.Write(7700,++resultSerial);view.Write(7704,(float)distance);byte[] line=new byte[240];byte[] bytes=Encoding.UTF8.GetBytes(text);Buffer.BlockCopy(bytes,0,line,0,Math.Min(239,bytes.Length));view.WriteArray(7708,line,0,line.Length);view.WriteArray(16,line,0,line.Length);});};
-            uint generation=0,mode=0;int lastRecognized=-1;ISoundInput mic=null;SoundConfig config=null;List<double[][]>[] profiles=null;var segment=new SoundSegmenter();ulong started=0,lastAudio=0,lastSent=0,lastAck=0,session=0,meterAt=0,heardAt=0;bool wasAllowed=false,hasExamples=false;
+            uint generation=0,mode=0;int lastRecognized=-1;ISoundInput mic=null;SoundConfig config=null;List<double[][]>[] profiles=null;var segment=new SoundSegmenter();ulong reopenAt=0,openedAt=0,started=0,lastAudio=0,lastSent=0,lastAck=0,session=0,meterAt=0,heardAt=0;bool wasAllowed=false,hasExamples=false,recovered=false;
             try{while(!parent.HasExited){
                 uint incoming=0,nextMode=0;bool exit=false;string json=null;
                 locked(delegate{exit=view.ReadUInt32(12)!=0;incoming=view.ReadUInt32(0);nextMode=view.ReadUInt32(4);uint n=view.ReadUInt32(8);if(incoming!=generation&&n>0&&n<7424){byte[] data=new byte[n];view.ReadArray(256,data,0,data.Length);json=Encoding.UTF8.GetString(data);}});
                 if(exit)break;
                 if(incoming!=0&&incoming!=generation&&json!=null){
-                    generation=incoming;mode=nextMode;bridge.Tick(false);if(mic!=null)mic.Dispose();mic=null;segment.Reset();wasAllowed=false;
+                    generation=incoming;mode=nextMode;bridge.Tick(false);if(mic!=null)mic.Dispose();mic=null;segment.Reset();wasAllowed=false;reopenAt=0;recovered=false;
                     try{config=new JavaScriptSerializer().Deserialize<SoundConfig>(json);
                         if(config==null||config.Bindings==null||config.Bindings.Count!=6||String.IsNullOrEmpty(config.Storage))throw new Exception("Invalid sound configuration");
                         string file=SoundStore.FileName(config.Storage,config.Slot,config.Sample);
@@ -104,16 +108,24 @@ public static class RecordedSounds {
                             if(mode!=3)profiles=SoundStore.Load(config.Storage);
                             hasExamples=mode!=3&&profiles.Any(p=>p.Count>0);
                             if(mode==2&&!hasExamples)throw new Exception("Open Voice and record an example to enable casting.");
-                            mic=capture(config.Microphone);started=lastAudio=Native.GetTickCount64();
-                            report(mode==3?"Recording: make your sound, then pause (10 seconds to start)":!hasExamples?"Mic ready - record your first example":mode==1?"Testing sounds - no casts":"Listening - close settings to cast");heardAt=started;
+                            started=lastAudio=openedAt=Native.GetTickCount64();
+                            if(mode==3)mic=capture(config.Microphone);
+                            else try{mic=capture(config.Microphone);}catch(Exception e){mic=null;reopenAt=started+(ulong)retryMs;report("Microphone unavailable - retrying ("+e.Message+")");}
+                            if(mic!=null)report(mode==3?"Recording: make your sound, then pause (10 seconds to start)":!hasExamples?"Mic ready - record your first example":mode==1?"Testing sounds - no casts":"Listening - close settings to cast");heardAt=started;
                         }
                     }catch(Exception e){if(mode>=3)finished();mode=0;resultReport(e.Message,-1,2);}
+                }
+                if(mic==null&&reopenAt!=0&&(mode==1||mode==2)&&config!=null&&Native.GetTickCount64()>=reopenAt){
+                    ulong now=Native.GetTickCount64();
+                    openedAt=now;try{mic=capture(config.Microphone);lastAudio=heardAt=now;reopenAt=0;segment.Reset();wasAllowed=false;recovered=true;}
+                    catch(Exception e){mic=null;reopenAt=now+(ulong)retryMs;report("Microphone unavailable - retrying ("+e.Message+")");}
                 }
                 bridge.Tick(mode==2&&mic!=null);
                 locked(delegate{view.Write(7680,0x534e4432u);view.Write(7684,mic!=null?mode:0u);view.Write(7688,mic!=null?(uint)segment.Level:0u);view.Write(7692,mic!=null&&segment.Started?1u:0u);view.Write(7948,completed);view.Write(7952,Native.GetTickCount64());});
                 if(mic==null){Thread.Sleep(50);continue;}
                 try{ulong now=Native.GetTickCount64();if(mode==3&&now-started>14000)throw new Exception("Recording timed out. Press Record and try again.");
-                    byte[] bytes=mic.Read();if(bytes==null){if(now-lastAudio>3000)throw new Exception("Microphone stopped. Check Virtual Desktop forwarding.");Thread.Sleep(5);continue;}lastAudio=now;
+                    byte[] bytes=mic.Read();if(bytes==null){if(mode==3&&now-lastAudio>3000)throw new Exception("Microphone stopped. Check Virtual Desktop forwarding.");if(mode!=3&&now-lastAudio>(ulong)silenceMs)throw new Exception("Microphone sent no audio for "+(silenceMs/1000.0).ToString("0.#")+" s - reopening it");Thread.Sleep(5);continue;}lastAudio=now;
+                    if(recovered){recovered=false;heardAt=now;report("Microphone audio is back - listening again");}
                     bool allowed=mode!=2||bridge.Ready;
                     if(allowed!=wasAllowed||session!=bridge.Session){segment.Reset();wasAllowed=allowed;session=bridge.Session;}
                     if(!allowed&&now-meterAt>1000){report("Casting paused - validation still listens");meterAt=now;}
@@ -131,7 +143,10 @@ public static class RecordedSounds {
                         resultReport(result,slot,distance);
                     }
                     if(bridge.Ack!=0&&bridge.Ack!=lastAck){lastAck=bridge.Ack;resultReport("Sound "+(lastRecognized+1)+": "+bridge.Status,lastRecognized,0);heardAt=now;}
-                }catch(Exception e){resultReport(e.Message,-1,2);mic.Dispose();mic=null;if(mode>=3)finished();mode=0;bridge.Tick(false);}
+                }catch(Exception e){resultReport(e.Message,-1,2);mic.Dispose();mic=null;bridge.Tick(false);segment.Reset();
+                    if(mode==1||mode==2)reopenAt=Math.Max(Native.GetTickCount64(),openedAt+(ulong)retryMs);   // keep listening: reopen, at most once per retryMs
+                    else{if(mode>=3)finished();mode=0;}
+                }
             }}finally{if(mic!=null)mic.Dispose();}
         }return 0;
     }
@@ -188,6 +203,44 @@ public static class SoundTests {
             }
         }
     }
+    sealed class Stalled:ISoundInput {public byte[] Read(){Thread.Sleep(5);return null;}public void Dispose(){}}
+    // A listening microphone that stops sending audio, then fails to reopen once, recovers on its own: the next
+    // sound still casts without a new configuration from the Voice page.
+    static void Recovery(){
+        int pid=System.Diagnostics.Process.GetCurrentProcess().Id;
+        string directory=Path.Combine(Path.GetTempPath(),"d2r-recovery-"+Guid.NewGuid().ToString("N"));
+        string name=@"Local\D2RVRVoiceIntegrated"+pid;Exception failure=null;Thread worker=null;int opened=0;ulong failedAt=0,reopenedAt=0;
+        for(int sample=0;sample<3;sample++)SoundStore.Save(SoundStore.FileName(directory,0,sample),Sound(0,1,1,.98+.02*sample));
+        using(var mutex=new Mutex(false,name+"Mutex"))
+        using(var map=MemoryMappedFile.CreateOrOpen(name,8192))using(var view=map.CreateViewAccessor())
+        using(var gameMutex=new Mutex(false,@"Local\D2RVRVoicePrototypeMutex1-game-"+pid))
+        using(var gameMap=MemoryMappedFile.CreateOrOpen(@"Local\D2RVRVoicePrototype1-game-"+pid,14208))using(var game=gameMap.CreateViewAccessor()){
+            Action<Action> control=a=>{mutex.WaitOne();try{a();}finally{mutex.ReleaseMutex();}};
+            Action heartbeat=()=>{gameMutex.WaitOne();try{game.Write(0,0x564f4931u);game.Write(8,Native.GetTickCount64());game.Write(24,71UL);game.Write(33,(byte)1);}finally{gameMutex.ReleaseMutex();}};
+            Func<ulong> sequence=()=>{gameMutex.WaitOne();try{return game.ReadUInt64(14040);}finally{gameMutex.ReleaseMutex();}};
+            Func<string> status=()=>{string result="";control(()=>{byte[] data=new byte[240];view.ReadArray(16,data,0,240);int n=Array.IndexOf(data,(byte)0);result=Encoding.UTF8.GetString(data,0,n<0?240:n);});return result;};
+            try{
+                control(()=>{view.WriteArray(0,new byte[8192],0,8192);});heartbeat();
+                worker=new Thread(()=>{try{RecordedSounds.Run(pid,id=>{int n=Interlocked.Increment(ref opened);
+                    if(n==1)return new Stalled();
+                    if(n==2){failedAt=Native.GetTickCount64();throw new Exception("device busy");}
+                    reopenedAt=Native.GetTickCount64();return new Input(Sound(0,1.2,.55,1.04));},null,300,100);}catch(Exception e){failure=e;}});
+                worker.IsBackground=true;worker.Start();
+                var config=new SoundConfig{Storage=directory,Slot=0,Sample=0,Tolerance=1,Microphone=-1,Bindings=Enumerable.Range(0,6).Select(i=>new Binding{Skill=149+i}).ToList()};
+                byte[] json=Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(config));
+                control(()=>{view.WriteArray(256,json,0,json.Length);view.Write(8,(uint)json.Length);view.Write(4,2u);view.Write(12,0u);view.Write(16,(byte)0);view.Write(0,1u);});
+                ulong end=Native.GetTickCount64()+6000;
+                while(!status().Contains(" - sent")){if(failure!=null)throw new Exception("Worker failed",failure);if(Native.GetTickCount64()>end)throw new Exception("Recovery expected a cast; got "+status());heartbeat();Thread.Sleep(5);}
+                Check(sequence()!=0,"Recovered microphone casts");
+                Check(opened==3,"Stalled microphone reopened, failed reopen retried, then kept: "+opened+" opens");
+                Check(reopenedAt-failedAt>=90,"Failed reopen waits for the retry interval: "+(reopenedAt-failedAt)+" ms");
+                control(()=>Check(view.ReadUInt32(7684)==2u,"Telemetry reports gameplay listening again"));
+            }finally{
+                control(()=>{view.Write(12,1u);});if(worker!=null)Check(worker.Join(5000),"Worker shuts down");
+                if(Directory.Exists(directory))Directory.Delete(directory,true);
+            }
+        }
+    }
     public static int Run(){try{
         var profiles=new List<double[][]>[6];for(int i=0;i<6;i++)profiles[i]=new List<double[][]>();
         for(int i=0;i<2;i++)foreach(double pitch in new[]{.98,1.0,1.02})profiles[i].Add(SoundFeatures.Extract(Sound(i,1,1,pitch)));
@@ -208,7 +261,9 @@ public static class SoundTests {
         segment.Reset();byte[] longResult=null;for(int i=0;i<100;i++){var result=segment.Feed(clip.Skip(8000).Take(1600).ToArray());if(result!=null)longResult=result;}for(int i=0;i<10;i++){var result=segment.Feed(new byte[1600]);if(result!=null)longResult=result;}Check(longResult!=null&&longResult.Length==0,"Overlong audio discarded, not matched as a fragment");
         string directory=Path.Combine(Path.GetTempPath(),"d2r-sound-test-"+Guid.NewGuid().ToString("N"));try{string file=SoundStore.FileName(directory,0,0);SoundStore.Save(file,clip);Check(SoundStore.Read(file).SequenceEqual(clip),"Playback WAV preserves recording");SoundStore.Save(file,Sound(1));Check(SoundStore.Read(file).SequenceEqual(Sound(1)),"Re-record replaces previous sample atomically");}finally{if(Directory.Exists(directory))Directory.Delete(directory,true);}
         Pipeline();
+        Recovery();
         Console.WriteLine("Recording-to-cast pipeline, test/playback suppression and busy-game rejection passed");
+        Console.WriteLine("Microphone stall and failed-reopen recovery without the Voice page passed");
         Console.WriteLine("Recorded sound timing/gain/pitch tolerance, ambiguity, VAD, overlong rejection and WAV round-trip passed");return 0;
     }catch(Exception e){Console.Error.WriteLine(e);return 1;}}
 }

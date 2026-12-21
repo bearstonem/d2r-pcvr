@@ -7517,6 +7517,7 @@ void Input() {
         }
         if(voiceRuntime.Poll(settingsModel.voice))++settingsModel.revision;
         voiceRuntime.Sync(settingsModel.voice,settingsModel.open&&settingsModel.view==settings::View::Voice);
+        if(voiceRuntime.HasEvents())for(const auto& line:voiceRuntime.TakeEvents()){const auto text="Frame voice: "+line;Say(text.c_str());}
         if(at>=voiceOpenAt){voiceBridge.Open(false,GetCurrentProcessId());voiceOpenAt=at+1000;}
         const bool allowed=settingsModel.voice.savedMode==2&&quickFresh&&motionInput.active&&gameplayChain&&focused&&offlinedifficulty::ClientMode()==0&&
             !panelMode&&!spatialMode&&!settingsOwned&&!interactionOutput.wheel&&!interactionOutput.settings&&

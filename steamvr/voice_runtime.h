@@ -4,6 +4,8 @@
 #include <filesystem>
 #include <cstring>
 #include <map>
+#include <string>
+#include <vector>
 #include "voice_settings.h"
 namespace framevr::voice {
 // A private control channel owned by this game process. The recognizer is isolated
@@ -18,9 +20,12 @@ inline std::string Quote(const std::string& s){std::string out="\"";for(unsigned
 class Runtime {
     std::string profile;
     std::map<std::string,Editor> drafts;
-    HANDLE map=nullptr,mutex=nullptr,process=nullptr;Control* control=nullptr;
-    std::filesystem::path directory,file,storage;ULONGLONG pollAt=0,retryAt=0;unsigned generation=0,completed=0;bool pageOpen=false,actionPending=false,launch=true;std::string published;
+    HANDLE map=nullptr,mutex=nullptr,process=nullptr,exiting=nullptr;Control* control=nullptr;
+    std::filesystem::path directory,file,storage;ULONGLONG pollAt=0,retryAt=0,launchedAt=0,closedAt=0;unsigned generation=0,completed=0,restarts=0;bool pageOpen=false,actionPending=false,launch=true,terminated=false;std::string published,loggedStatus;std::vector<std::string> events;
     template<class F> bool With(F f){if(!control)return false;DWORD result=WaitForSingleObject(mutex,0);if(result!=WAIT_OBJECT_0&&result!=WAIT_ABANDONED)return false;f(*control);ReleaseMutex(mutex);return true;}
+    void Note(std::string line){if(events.size()<16)events.push_back(std::move(line));}
+    // A helper that exits on its own is relaunched after 10 s, doubling up to 5 min while it keeps failing.
+    ULONGLONG RestartDelay()const{return std::min<ULONGLONG>(300000,10000ull<<std::min(restarts,5u));}
 public:
     explicit Runtime(bool startProcess=true):launch(startProcess){}
     bool SelectCharacter(Editor& e,const std::string& name,int characterClass,unsigned bank){
@@ -39,8 +44,28 @@ public:
         With([&](Control& c){c.mode=0;c.generation=++generation;c.telemetry={};completed=0;});
         Load(e);return true;
     }
-    ~Runtime(){Close();}
-    void Close(){With([](Control& c){c.mode=0;c.reserved=1;++c.generation;});if(control)UnmapViewOfFile(control);if(map)CloseHandle(map);if(mutex)CloseHandle(mutex);if(process)CloseHandle(process);map=mutex=process=nullptr;control=nullptr;}
+    ~Runtime(){Close();if(exiting)CloseHandle(exiting);exiting=nullptr;}
+    // Called on every VR session rebuild (transport Shutdown), not only at exit. The helper is told to exit, so
+    // nothing published survives: the next Sync must republish and relaunch it (2026-12-21: voice stayed dead
+    // after a rebuild until the Voice page changed the published signature). No waiting here: the old helper is
+    // remembered as exiting and Publish holds the new one back until it is gone (see Retired).
+    void Close(){With([&](Control& c){c.mode=0;c.reserved=1;c.generation=++generation;});if(control)UnmapViewOfFile(control);if(map)CloseHandle(map);if(mutex)CloseHandle(mutex);
+        if(process){if(exiting)CloseHandle(exiting);exiting=process;closedAt=GetTickCount64();terminated=false;}
+        map=mutex=process=nullptr;control=nullptr;
+        published.clear();loggedStatus.clear();actionPending=false;retryAt=pollAt=launchedAt=0;completed=0;}
+    // True once the helper told to exit by Close is gone. Until then no new configuration is written, so the old
+    // helper cannot pick it up and run beside a new one on the same microphone. One that has not exited 3 s after
+    // Close is ended; after 6 s it is let go (a non-blocking check, called from the frame path).
+    bool Retired(){
+        if(!exiting)return true;
+        if(WaitForSingleObject(exiting,0)!=WAIT_OBJECT_0){
+            const auto waited=GetTickCount64()-closedAt;
+            if(waited<3000)return false;
+            if(!terminated){terminated=true;TerminateProcess(exiting,1);Note("recognition helper did not exit; ended it");return false;}
+            if(waited<6000)return false;
+        }
+        CloseHandle(exiting);exiting=nullptr;return true;
+    }
     void Load(Editor& e){
         if(e.loaded)return;e.loaded=true;
         HMODULE module=nullptr;wchar_t path[32768]{};
@@ -82,6 +107,7 @@ public:
     bool Sync(Editor& e,bool settingsPage){Load(e);pageOpen=settingsPage;if(profile.empty())return Publish(e,0,false);if(settingsPage||e.savedMode)ListMicrophones(e);if(actionPending&&settingsPage)return true;if(!settingsPage)actionPending=false;return Publish(e,settingsPage?1u:unsigned(e.savedMode),settingsPage);}
     bool Publish(Editor& e,unsigned mode,bool draft){
         std::string bindings;for(const auto& b:draft?e.bindings:e.savedBindings){if(!bindings.empty())bindings+=',';bindings+="{\"Phrase\":"+Quote(b.phrase)+",\"Skill\":"+std::to_string(b.skill)+"}";}
+        if(!Retired())return false;
         if(!control){
             auto name=L"Local\\D2RVRVoiceIntegrated"+std::to_wstring(GetCurrentProcessId());
             mutex=CreateMutexW(nullptr,FALSE,(name+L"Mutex").c_str());map=CreateFileMappingW(INVALID_HANDLE_VALUE,nullptr,PAGE_READWRITE,0,sizeof(Control),name.c_str());
@@ -102,10 +128,14 @@ public:
             std::wstring command=L"\""+exe.wstring()+L"\" --embedded "+std::to_wstring(GetCurrentProcessId());
             STARTUPINFOW si{};si.cb=sizeof si;si.dwFlags=STARTF_USESHOWWINDOW;si.wShowWindow=SW_HIDE;PROCESS_INFORMATION pi{};
             if(!CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,directory.c_str(),&si,&pi)){retryAt=GetTickCount64()+2000;e.status="Cannot start voice helper. Check installation / antivirus.";return false;}
-            process=pi.hProcess;CloseHandle(pi.hThread);
+            process=pi.hProcess;CloseHandle(pi.hThread);launchedAt=GetTickCount64();completed=0;
+            Note(restarts?"recognition helper relaunched":"recognition helper started");
         }
         published=signature;return true;
     }
+    // Lines for the frame log, drained by the caller (at most 16 kept between drains).
+    bool HasEvents()const{return !events.empty();}
+    std::vector<std::string> TakeEvents(){std::vector<std::string> out;out.swap(events);return out;}
     bool Poll(Editor& e){Load(e);auto now=GetTickCount64();if(now<pollAt)return false;pollAt=now+200;std::string status;bool changed=false;
         With([&](Control& c){status.assign(c.status,strnlen(c.status,sizeof c.status));
             const auto& t=c.telemetry;if(t.padding!=completed){completed=t.padding;published.clear();actionPending=false;}
@@ -114,7 +144,17 @@ public:
             if(e.level!=level||e.activeMode!=mode||e.signal!=signal){e.level=level;e.activeMode=mode;e.signal=signal;changed=true;}
             if(t.magic==0x534e4432&&e.resultSerial!=t.serial){e.resultSerial=t.serial;e.matchedSlot=t.matched;e.lastResult.assign(t.result,strnlen(t.result,sizeof t.result));changed=true;}
         });
-        if(process&&WaitForSingleObject(process,0)==WAIT_OBJECT_0){CloseHandle(process);process=nullptr;status="Recognition stopped. Save / retry to restart.";}
+        if(process&&WaitForSingleObject(process,0)==WAIT_OBJECT_0){
+            // A helper that ran a minute counts as healthy again; one that keeps dying backs off.
+            if(launchedAt&&now-launchedAt>60000)restarts=0;
+            CloseHandle(process);process=nullptr;published.clear();actionPending=false;retryAt=now+RestartDelay();
+            Note("recognition helper exited; relaunching in "+std::to_string(RestartDelay()/1000)+" s");++restarts;
+            With([](Control& c){c.status[0]=0;});   // the dead helper's last line must not replace this one
+            status="Recognition stopped - restarting automatically";
+        }
+        // Microphone and helper state changes go to the frame log; the meter and match lines do not.
+        const bool notable=status.find("icrophone")!=std::string::npos||status.find("Recognition")!=std::string::npos;
+        if(notable&&status!=loggedStatus){loggedStatus=status;Note(status);}else if(!notable&&!status.empty())loggedStatus.clear();
         // Which examples are recorded matters to the Voice page only: no file checks on the frame path otherwise.
         if(pageOpen)for(int slot=0;slot<6;++slot){unsigned mask=0;for(int sample=0;sample<3;++sample){auto path=storage/(L"sound-"+std::to_wstring(slot+1)+L"-"+std::to_wstring(sample+1)+L".wav");if(GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES)mask|=1u<<sample;}if(e.samples[size_t(slot)]!=mask){e.samples[size_t(slot)]=mask;changed=true;}}
         if(!status.empty()&&status!=e.status){e.status=status;return true;}return changed;
