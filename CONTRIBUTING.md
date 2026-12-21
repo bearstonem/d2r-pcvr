@@ -95,6 +95,10 @@ Test only with offline characters; do not test this injected mod in online play.
 
 ### Panels in the headset: one size per place (the Steam Frame flash)
 
+Before adding or resizing a HUD element, review the [layer allocation and
+regression guide](docs/VR_LAYER_CHECKLIST.md). Include the busiest affected
+frame in your PR and explain which pictures keep their places when it fills.
+
 SteamVR keeps its own copy of every layer the mod submits, one per place in the
 frame's layer list, sized to that layer's picture. When the picture at a place
 changes size, SteamVR remakes the copy, and on SteamVR 2.19 (the public branch

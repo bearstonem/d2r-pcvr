@@ -41,6 +41,49 @@ namespace nativeui {
 namespace {
 const D2RL::PluginContext* context=nullptr;
 const D2RL::LocalizationService* strings=nullptr;
+const D2RL::WidgetService* hirelingWidgets=nullptr;
+// hireling.txt NameFirst/NameLast mapped through mercenaries.json.
+bool HirelingString(uint32_t cls,uint16_t key){
+    switch(cls){
+        case 271:return key>=3411&&key<=3451;
+        case 338:return key>=1019&&key<=1039;
+        case 359:return key>=1040&&key<=1059;
+        case 560:case 561:return key>=10835&&key<=10901;
+        default:return false;
+    }
+}
+// UI thread only. Resolve the matching live hireling before consulting the sheet.
+void ReadHirelingName(uint64_t session,uint32_t id,uint32_t cls,uint16_t key,std::array<char,64>& label){
+    using namespace D2RL;
+    static uint64_t owner=0,next=0;
+    static uint32_t unit=0;
+    static std::array<char,64> cached{};
+    if(owner!=session||unit!=id){owner=session;unit=id;next=0;cached={};}
+    const auto now=GetTickCount64();
+    static uint16_t resolved=0;
+    if(!cached[0])resolved=0;
+    if(HirelingString(cls,key)&&strings&&strings->getStringById){
+        if(resolved!=key){
+            std::array<char,64> text{};
+            if(strings->getStringById(context,key,text.data(),uint32_t(text.size()),nullptr)==Localization::Result::Success&&
+               text[0]&&!text.back()&&MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,text.data(),-1,nullptr,0)>1){
+                cached=text;resolved=key;
+            }
+        }
+    }
+    if(!resolved&&hirelingWidgets&&now>=next){
+        next=now+500;
+        Widgets::WidgetHandle panel=0,widget=0;
+        uint32_t required=0;
+        std::array<char,64> text{};
+        if(hirelingWidgets->findPanel(context,"HirelingInventoryPanel",&panel)==Widgets::Result::Success&&panel&&
+           hirelingWidgets->findWidget(context,panel,"CharacterName",&widget)==Widgets::Result::Success&&widget&&
+           hirelingWidgets->getText(context,widget,text.data(),uint32_t(text.size()),&required)==Widgets::Result::Success&&
+           text[0]&&!text.back()&&std::strpbrk(text.data(),"<>\r\n")==nullptr&&
+           MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,text.data(),-1,nullptr,0)>1)cached=text;
+    }
+    if(cached[0])label=cached;
+}
 const D2RL::DataTableService* tables=nullptr;
 D2RL::Reimplementations::GetLevelIdFromUnitFn getLevelId=nullptr;
 std::map<int,std::string> names;
@@ -301,6 +344,9 @@ uint32_t DesktopPoseUnit(uint64_t session){std::lock_guard lock(desktopMutex);
 }
 void Init(const D2RL::PluginContext* c){
     context=c;c->QueryService(&strings);c->QueryService(&tables);
+    if(c->QueryService(&hirelingWidgets)!=D2RL::ServiceQueryResult::Success||
+       !D2RL::HasWidgetServiceField(hirelingWidgets,D2RL::WidgetServiceGetTextFieldEnd)||
+       !hirelingWidgets->findPanel||!hirelingWidgets->findWidget||!hirelingWidgets->getText)hirelingWidgets=nullptr;
     const auto core=GetModuleHandleW(L"D2RCore.dll");
     getLevelId=core?reinterpret_cast<D2RL::Reimplementations::GetLevelIdFromUnitFn>(
         GetProcAddress(core,MAKEINTRESOURCEA(D2RL::Reimplementations::GetLevelIdFromUnitInfo.ordinal))):nullptr;
@@ -413,7 +459,7 @@ void Capture(framevr::interaction::Snapshot& s) {
     if(!combat::LocalPlayerId(id))return;
     reason=5;if(id!=h[2])return;
     PublishParty(ReadParty(s.session,id));
-    allyhealthstate::Capture(player,s.session,id);allyRead=true;
+    allyhealthstate::Capture(player,s.session,id,ReadHirelingName,s.companions.mercUnit,s.companions.mercNameId);allyRead=true;
     s.devClass=framevr::dev::ExpansionClass(h[1],gamestate::DataBank());
     s.skillClass=h[1]<framevr::skillcategories::Classes.size()?int(h[1]):-1;
     // Player-specific unit data starts with the bounded character save name.

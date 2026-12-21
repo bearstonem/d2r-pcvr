@@ -17,7 +17,7 @@ Request queued;
 bool busy=false;
 std::wstring requestedCharacter;
 // Only Poll accesses the active key and profile files.
-std::wstring activeCharacter;
+std::wstring activeCharacter,allyCharacter;
 // Persist by item, including transfers through shared stash. Keep disk I/O
 // on the settings worker and outside the pose/game thread lock.
 void PollStains(const wchar_t* path){
@@ -68,7 +68,11 @@ void PollStains(const wchar_t* path){
 }
 // The loot filters end where the diagnostics keys begin: those stay in [debug] for every character.
 bool LootKey(int i){return (i>=LootBeamUnique&&i<=LootBeamBrightness)||i==LootBeamRuneMin||(i>=LootBeamMagicBrightness&&i<GpuCrashReport);}
-const wchar_t* Section(int i){return LootKey(i)&&!activeCharacter.empty()?activeCharacter.c_str():Definitions[i].section;}
+bool AllyKey(int i){return i==AllyBarStyle||i==AllyHealthBars||i==AllyBarScope||i==AllyWristScope||i==WristPortraits;}
+const wchar_t* Section(int i){
+    if(AllyKey(i)&&!allyCharacter.empty())return allyCharacter.c_str();
+    return LootKey(i)&&!activeCharacter.empty()?activeCharacter.c_str():Definitions[i].section;
+}
 std::atomic<bool> depthActive{true},legacyHighlight{false};
 float Value(const wchar_t* path,const wchar_t* section,const wchar_t* key,float fallback){
     wchar_t def[64],text[128];std::swprintf(def,64,L"%.6g",double(fallback));
@@ -95,6 +99,16 @@ Values Load(const wchar_t* path){
                              d.defaultValue;
         raw[i]=Value(path,Section(i),d.key,(LootKey(i)&&i<LootBeamMagicBrightness)?Value(path,d.section,d.key,fallback):fallback);v[i]=Normalize(Key(i),raw[i]);
         if(HighlightKey(Key(i))&&fallback!=d.defaultValue&&Value(path,d.section,d.key,-1)<0)legacy=true;   // no own key: the old color counted
+    }
+    // Legacy global choices only apply outside a character profile.
+    if(allyCharacter.empty()){
+        if(Value(path,L"hud",L"ally_bar_style",-1)<0){
+            const auto old=Value(path,L"interactions",L"ally_health_bars",-1);
+            if(old>=0)v[AllyBarStyle]=old==0?0:old==1?1:3;
+            if(old==0)v[AllyHealthBars]=3;
+        }
+        if(Value(path,L"hud",L"ally_wrist_scope",-1)<0&&Value(path,L"hud",L"ally_bar_scope",-1)>=0)
+            v[AllyWristScope]=v[AllyBarScope];
     }
     legacyHighlight.store(legacy);
     // Monster names: [hud] monster_names, else the older ordinary_mob_bars, as the plugin reads them.
@@ -129,7 +143,20 @@ Result Save(const wchar_t* path,const Request& r){
         // Materialize the mode before replacing legacy snap=0. Changing the
         // stored angle must not implicitly switch a smooth profile to snap.
         else if(i==Snap)ok=write(d.section,d.key,r.values[i])&&write(L"turn",L"smooth",(r.changed&(ChangeMask{1}<<SmoothTurn))?r.values[SmoothTurn]:current[SmoothTurn]);
-        // Monster names, and the older key beside it for a build from before it (1 only for All).
+        else if(AllyKey(i)&&!allyCharacter.empty())ok=write(Section(i),d.key,r.values[i]);
+        else if(i==AllyBarScope){
+            ok=write(d.section,d.key,r.values[i]);
+            if(!(r.changed&(ChangeMask{1}<<AllyWristScope)))
+                ok=ok&&write(L"hud",L"ally_wrist_scope",current[AllyWristScope]);
+        }
+        else if(i==AllyHealthBars||i==AllyBarStyle){
+            // Save both halves of a migrated preference even on a placement-only edit.
+            const int other=i==AllyHealthBars?AllyBarStyle:AllyHealthBars;
+            ok=write(d.section,d.key,r.values[i]);
+            if(!(r.changed&(ChangeMask{1}<<other)))
+                ok=ok&&write(Definitions[other].section,Definitions[other].key,current[other]);
+        }
+        // Keep the older Monster names key for builds predating it.
         else if(i==MonsterNames)ok=write(d.section,d.key,r.values[i])&&write(L"hud",L"ordinary_mob_bars",r.values[i]==0?1.f:0.f);
         else ok=write(Section(i),d.key,r.values[i]);
     }
@@ -188,6 +215,10 @@ bool Poll(const wchar_t* path){
     Request request;bool characterChanged=false;uint64_t profile=0;
     {std::lock_guard lock(mutex);request=queued;queued={};profile=published.lootProfile;
      characterChanged=activeCharacter!=requestedCharacter;activeCharacter=requestedCharacter;}
+    if(characterChanged){
+        allyCharacter=activeCharacter;
+        if(!allyCharacter.empty())allyCharacter.replace(0,4,L"ally");
+    }
     // Never redirect a queued save to a newly selected character.
     const bool rejected=request.sequence&&(characterChanged||request.lootProfile!=profile);
     // The update thread polls twice a second. Read profile values only when

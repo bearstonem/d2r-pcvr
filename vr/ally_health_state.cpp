@@ -55,7 +55,7 @@ void PublishMerc(const partyhealth::Report& report){std::lock_guard lock(mutex);
  serverMerc=report;
 }
 void Clear(){std::lock_guard lock(mutex);snapshot={};snapshotLocalId=0;serverMerc={};}
-void Capture(uintptr_t player,uint64_t session,uint32_t localId){
+void Capture(uintptr_t player,uint64_t session,uint32_t localId,NameReader nameReader,uint32_t mercUnit,uint16_t mercNameId){
  allyhealth::List result;result.session=session;result.at=GetTickCount64();
  uint32_t header[3]{};
  if(!session||!localId||!Read(player,header,sizeof header)||header[0]!=0||header[2]!=localId){Clear();return;}
@@ -72,25 +72,28 @@ void Capture(uintptr_t player,uint64_t session,uint32_t localId){
  if(table&&StatsReady()){
   const bool playersOk=allynative::Scan(table,0,Read,[&](const allynative::Unit& u){
    for(unsigned i=0;i<result.count;++i)if(result.entries[i].id==u.id){
-    auto& e=result.entries[i];Position(e,u);Life(u.pointer,0,u.id,&e.health,&e.maxHealth);
+    auto& e=result.entries[i];e.unitClass=u.cls;Position(e,u);Life(u.pointer,0,u.id,&e.health,&e.maxHealth);
    }
   });
   if(!playersOk)for(unsigned i=0;i<result.count;++i){auto& e=result.entries[i];e.positionKnown=false;e.health=e.maxHealth=0;}
   allyhealth::Entry merc;unsigned matches=0;
   const bool mercOk=allynative::Scan(table,1,Read,[&](const allynative::Unit& u){
    if(!allynative::OwnMercenary(u,localId))return;++matches;
-   merc.id=u.id;merc.mercenary=true;std::strcpy(merc.name.data(),"Mercenary");Position(merc,u);
+   merc.unitClass=u.cls;merc.id=u.id;merc.mercenary=true;std::strcpy(merc.name.data(),"Mercenary");Position(merc,u);
    Life(u.pointer,1,u.id,&merc.health,&merc.maxHealth);
   });
   // Owner + hireling class, never proximity. Ambiguous ownership hides the bar.
-  // The native personal name is not yet resolved; the label says Mercenary.
-  if(mercOk&&matches==1&&merc.id&&result.count<allyhealth::Capacity)result.entries[result.count++]=merc;
+  if(mercOk&&matches==1&&merc.id&&result.count<allyhealth::Capacity){
+   if(nameReader)nameReader(session,merc.id,merc.unitClass,mercUnit==merc.id?mercNameId:0,merc.name);
+   result.entries[result.count++]=merc;
+  }
  }
  std::lock_guard lock(mutex);snapshot=result;snapshotLocalId=localId;
 }
-allyhealth::List Current(uint64_t session,uint64_t now){
+allyhealth::List Current(uint64_t session,uint64_t now,allyhealth::List* identities){
  allyhealth::List source;partyhealth::Report authoritative;
  {std::lock_guard lock(mutex);source=snapshot;authoritative=serverMerc;}
+ if(identities)*identities=source.Current(session,now)?source:allyhealth::List{};
  if(!source.Current(session,now))return {};
  partyhealth::Report remotes[partyhealth::kCapacity]{};
  const auto n=partyhealthreports::Remote(session,now,remotes,partyhealth::kCapacity);

@@ -17,7 +17,58 @@ import zlib
 from pathlib import Path
 from game_assets import open_assets, build_hash
 
-VERSION = 2
+VERSION = 4
+PORTRAITS = 'hireables.bgra'
+
+
+def hireable_art(assets, pets):
+    # Fixed slots, each with a four-byte pettype.txt selector and native pixels.
+    records = bytearray(b'HIR1')
+
+    def add(kind, cls, mode, name):
+        if not name:
+            return
+        path = 'data/hd/global/ui/hireables/' + name.lower() + '.sprite'
+        w, h, rgba = sprite_frame(assets.read(path))
+        if (w, h) != (120, 120):
+            raise ValueError(f'Unexpected portrait size for {path}')
+        records.extend(struct.pack('<BBH', kind, mode, cls))
+        pixels = bytearray(rgba)
+        pixels[0::4], pixels[2::4] = rgba[2::4], rgba[0::4]
+        records.extend(pixels)
+
+    for cls, hero in enumerate(('amazon', 'sorceress', 'necromancer', 'paladin',
+                                'barbarian', 'druid', 'assassin', 'warlock')):
+        add(0, cls, 5, hero + 'icon')
+    for kind, row in enumerate(pets):
+        mode = int(row['icontype'] or 0) | (4 if row['drawhp'] == '1' else 0)
+        add(kind, 65535, mode, row['baseicon'])
+        for i in '1234':
+            if row['micon' + i]:
+                add(kind, int(row['mclass' + i]), mode, row['micon' + i])
+    size = 4 + 40 * (4 + 120 * 120 * 4)
+    if len(records) > size:
+        raise ValueError('Too many hireable portraits')
+    return records.ljust(size, bytes(1))
+
+
+ALLY_ART = 'ally-health.bgra'
+
+
+def ally_art(assets):
+    # Fixed-size, top-down DIBs for the ally painter. Keep the two end caps
+    # separate so widening the overhead nameplate never stretches its trim.
+    frame = 'controller/hud/monsterhealth/monster_healthbar_normal'
+    data = bytearray(b'AHB1')
+    for path, w, h in [('hireables/healthbar', 166, 18), ('hireables/healthbarback', 166, 18),
+                       (frame, 16, 72), (frame + '_left_cap', 8, 72), (frame + '_right_cap', 8, 72)]:
+        width, height, rgba = sprite_frame(assets.read('data/hd/global/ui/' + path + '.sprite'))
+        if (width, height) != (w, h):
+            raise ValueError(f'Unexpected ally sprite size for {path}: {width}x{height}')
+        pixels = bytearray(rgba)
+        pixels[0::4], pixels[2::4] = rgba[2::4], rgba[0::4]
+        data.extend(pixels)
+    return data
 
 
 def sprite_frame(data, frame=0):
@@ -68,6 +119,7 @@ def prepare(game, destination=None, force=False, casclib=None):
             old = json.loads(metadata.read_text())
             if (old['version'] == VERSION and old['build'] == build
                     and (destination / 'manifest.tsv').is_file()
+                    and ALLY_ART in old['images'] and PORTRAITS in old['images']
                     and all((destination / name).is_file() for name in old['images'])):
                 return old
         except (ValueError, KeyError, OSError):
@@ -173,6 +225,24 @@ def prepare(game, destination=None, force=False, casclib=None):
                 add(key, path, frame)
         if not any(key.startswith('s') for key in manifest) or not any(key.startswith('i') for key in manifest):
             raise ValueError('No native skill/item icons resolved; refusing incomplete cache')
+        try:
+            art = ally_art(assets)
+        except (KeyError, ValueError, OSError) as error:
+            print(f'Native ally bars unavailable, using painted bars: {error}')
+        else:
+            temporary = destination / (ALLY_ART + '.tmp')
+            temporary.write_bytes(art)
+            os.replace(temporary, destination / ALLY_ART)
+            images.add(ALLY_ART)
+        try:
+            portraits = hireable_art(assets, table('pettype'))
+        except (KeyError, ValueError, OSError) as error:
+            print(f'Native portraits unavailable, using individual bars: {error}')
+        else:
+            temporary = destination / (PORTRAITS + '.tmp')
+            temporary.write_bytes(portraits)
+            os.replace(temporary, destination / PORTRAITS)
+            images.add(PORTRAITS)
         result = {'version': VERSION, 'build': assets.build_hash, 'icons': len(manifest),
                   'images': sorted(images), 'missing': failures}
         text = ''.join(f'{key}\t{filename}\n' for key, filename in sorted(manifest.items()))

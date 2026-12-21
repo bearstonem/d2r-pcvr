@@ -56,7 +56,12 @@ std::vector<uint8_t> PaintCompanions(const companions::Roster& roster) {
         RECT value{left+iconSize+3,y+13,x+cell-6,y+88};
         DrawTextA(dc,text,-1,&value,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
         SelectObject(dc,label);SetTextColor(dc,alive?RGB(222,206,174):RGB(175,142,124));
-        RECT name{x+4,y+98,x+cell-4,y+132};DrawTextA(dc,d.name,-1,&name,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
+        RECT name{x+4,y+98,x+cell-4,y+132};
+        wchar_t personal[64]{};
+        constexpr UINT format=DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX;
+        if(d.type==7&&alive&&roster.mercName[0]&&MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,roster.mercName.data(),-1,personal,64))
+            DrawTextW(dc,personal,-1,&name,format);
+        else DrawTextA(dc,d.name,-1,&name,format);
         ++index;
     }
     if(roster.commanderBadge&&(roster.relevant&ArmyTypeMask)!=0) {

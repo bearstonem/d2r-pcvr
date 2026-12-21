@@ -305,7 +305,7 @@ inline constexpr ContentSection SectionTable[]={
     {View::Vibration,"Strength"},
     {View::Wrist,"Life and mana"},{View::Wrist,"Map"},{View::Wrist,"Allies"},
     {View::Menus,"Game menus"},{View::Menus,"Controller menus"},
-    {View::Labels,"Names and bars"},
+    {View::Labels,"Names and bars"},{View::Labels,"Ally health"},
     {View::LootBeams,"Loot beams"},
     {View::Outlines,"Monster outline"},
     {View::Warnings,"Low life"},{View::Warnings,"Low mana"},{View::Warnings,"When hit"},
@@ -357,9 +357,15 @@ inline constexpr Option VitalsLocationOptions[]={
     {3,"Off","Not shown on your hand."},
 };
 // map_top_down 0-3 (MapViewTopDown, MapViewFull): the corner minimap or the game's full map.
+inline constexpr Option AllyStyleOptions[]={
+    {0,"Off","Hide all ally health bars."},{1,"Green only","New green VR health bars only."},
+    {2,"Original (aim)","One original red bar for the ally you point at."},{3,"Both (1 red)","Green bars plus one original red bar on aim."},
+};
+inline constexpr Option AllyScopeOptions[]={{0,"All allies","The pointed ally and nearby allies in view take priority."},{1,"Highlighted","Only the ally you point at."},
+    {2,"Mercenary only","Always show your mercenary, even while pointing elsewhere."},
+    {3,"Major allies","Show party members, your mercenary and major summons."}};
 inline constexpr Option AllyHealthOptions[]={
-    {0,"Off","Hide ally health bars."},{1,"Wrist","Names and live health beside the wrist map."},
-    {2,"Overhead","Names and live health above located allies."},{3,"Both","Show wrist and overhead bars."},
+    {1,"Wrist","Beside the wrist map."},{2,"Overhead","Above each visible ally."},{3,"Both","Wrist and overhead."},
 };
 inline constexpr Option MapPlacementOptions[]={{0,"HUD","Leave the map where you release it."},{1,"Floor","Lay the map ahead of you. A sustained head turn brings it around."}};
 inline constexpr Option MapViewOptions[]={
@@ -752,11 +758,16 @@ inline constexpr Override Overrides[]={
     {.id="hud.monster_names",.page=View::Labels,.section="Names and bars",.kind=RowKind::Choice,.label="Monster names",
      .help="Which monsters show their name and health when they are your target. NPC, mercenary, player and item names always show.",
      FRAMEVR_OPTIONS(MonsterNamesOptions)},
-    // Ally health bars (#519): on Labels > Names and bars beside the monsters' - the Wrist page holds at most 8 rows
-    // and is full with the map settings (2026-11-17 dev build).
-    {.id="interactions.ally_health_bars",.page=View::Labels,.section="Names and bars",.kind=RowKind::Choice,.label="Ally health bars",
-     .help="Wrist shows party and mercenary health beside the map. Overhead also shows the summon you point at.",
-     FRAMEVR_OPTIONS(AllyHealthOptions)},
+    {.id="hud.ally_bar_style",.page=View::Labels,.section="Ally health",.kind=RowKind::Choice,.label="Ally health bars",
+     .help="Original shows one red bar on aim. Green shows VR bars. Both adds the single red bar on aim to your green bars.",FRAMEVR_OPTIONS(AllyStyleOptions)},
+    {.id="interactions.ally_health_bars",.page=View::Labels,.section="Ally health",.kind=RowKind::Choice,.label="Green bar placement",
+     .help="Place green bars on your wrist, above allies or both. This does not move original game bars.",FRAMEVR_OPTIONS(AllyHealthOptions)},
+    {.id="hud.ally_bar_scope",.page=View::Labels,.section="Ally health",.kind=RowKind::Choice,.label="Overhead bars for",
+     .help="Up to 8 overhead bars. Major allies includes party members, your mercenary, bound demon, Valkyrie, Grizzly, golems and Assassin shadows.",FRAMEVR_OPTIONS(AllyScopeOptions)},
+    {.id="hud.ally_wrist_scope",.page=View::Labels,.section="Ally health",.kind=RowKind::Choice,.label="Wrist bars for",
+     .help="Up to 24 bars in 1-4 columns. Major allies includes party members, your mercenary, bound demon, Valkyrie, Grizzly, golems and Assassin shadows.",FRAMEVR_OPTIONS(AllyScopeOptions)},
+    {.id="hud.wrist_portraits",.page=View::Labels,.section="Ally health",.kind=RowKind::Toggle,.label="Wrist portraits",
+     .help="Use the game’s party and summon portraits on the wrist. Counted summons share a health bar. Off shows individual text bars."},
     // Loot beams page
     // Loot beams (vr/loot_beam_scan.cpp): one row - its brightness slider, then a Filter button
     // opening a card of four switches (owner 2026-10-31: "one line item that says loot beams and

@@ -3,6 +3,7 @@
 #include <D2RLPlugin/api.h>
 #include <atomic>
 #include <cmath>
+#include <algorithm>
 #include <cstdio>
 #include <mutex>
 #include "melee.h"
@@ -30,7 +31,11 @@ CorpsePick shownCorpse{};
 uint64_t shownAt=0,nearbyAt=0;
 std::atomic<bool> aimingDown{false};
 std::atomic<bool> firstGroundPose{false};
-uint64_t petSession=0,petAt=0;
+uint64_t petSession=0,petAt=0,rosterAt=0;
+AllyRoster roster{};
+unsigned healthWanted=0;
+bool portraitsWanted=false,wristWanted=false,majorWanted=false;
+framevr::allyhealth::Visibility allyView{};
 std::atomic<bool> networkWanted{false};
 bool SamplePlayer(uint32_t player,targetlock::Snapshot& out){return melee::PlayerTargets(player,out);}
 std::atomic<bool> scheduled{false};
@@ -64,15 +69,18 @@ void __cdecl Refresh(const PluginContext*,void*) noexcept {
         }
     }
     std::array<PetRay,2> rays;
-    PetRay groundRay{};uint64_t owner;
-    {std::lock_guard lock(mutex);rays=petRays;groundRay=corpseRay;owner=petSession;}
+    PetRay groundRay{};uint64_t owner,lastRoster;AllyRoster next{};
+    {std::lock_guard lock(mutex);rays=petRays;groundRay=corpseRay;owner=petSession;lastRoster=rosterAt;next.healthLimit=healthWanted;next.wristAll=wristWanted;next.portraits=portraitsWanted;next.includeMajor=majorWanted;next.view=allyView;}
     std::array<PetPick,2> picks{},demons{};
     const bool aiming=owner&&n>=0&&owner==gamestate::LocalPlayer()&&(rays[0].scale||rays[1].scale);
-    if(aiming)melee::PickPets(rays,picks,demons);
+    const bool sample=owner&&n>=0&&owner==gamestate::LocalPlayer()&&s.at>=lastRoster+100;
+    next.heroX=heroX;next.heroZ=heroY;
+    if(aiming||sample)melee::PickPets(rays,picks,demons,sample?&next:nullptr);
     const auto bodies=owner&&owner==gamestate::LocalPlayer()&&n>=0&&groundRay.scale
         ?melee::NearbyCorpses(groundRay):CorpseList{};
     {std::lock_guard lock(mutex);latest=s;
         if(owner==petSession){petPicks=picks;demonPicks=demons;petAt=s.at;
+            if(sample){roster=next;rosterAt=s.at;}
             if(groundRay.scale){nearby=bodies;nearbyAt=s.at;}
         }
     }
@@ -116,7 +124,7 @@ CorpsePick PointedCorpse(uint64_t session,uint64_t now) {
 }
 void AimPets(uint64_t session,const std::array<PetRay,2>& rays,PetRay groundRay) {
     std::lock_guard lock(mutex);
-    if(petSession!=session){petPicks={};demonPicks={};petAt=0;nearby={};nearbyAt=0;shownCorpse={};shownAt=0;}
+    if(petSession!=session){rosterAt=0;roster={};petPicks={};demonPicks={};petAt=0;nearby={};nearbyAt=0;shownCorpse={};shownAt=0;}
     for(int h=0;h<2;++h)if(!rays[h].scale){petPicks[h]={};demonPicks[h]={};}
     // Switch on this pose, without waiting for another server scan or dwell.
     const auto now=GetTickCount64();
@@ -140,6 +148,32 @@ PetPick PointedPet(uint64_t session,uint64_t now,int hand,bool demonsOnly) {
     if(hand>=0&&hand<2&&petRays[hand].scale&&(demonsOnly||picks[hand].bar.id))return picks[hand];
     if(!petRays[0].scale)return petRays[1].scale?picks[1]:PetPick{};
     return petRays[1].scale&&picks[1].score<picks[0].score?picks[1]:picks[0];
+}
+// Party and mercenary inspection is display-only. Never add them to skill picks.
+AllyRoster Allies(uint64_t session,uint64_t now,const framevr::allyhealth::List& party,int hand,int& pointed,unsigned healthLimit,bool wristAll,bool includeMajor,const framevr::allyhealth::Visibility& view,bool portraits) {
+    std::lock_guard lock(mutex);
+    portraitsWanted=portraits;healthWanted=healthLimit;wristWanted=wristAll;majorWanted=includeMajor;allyView=view;
+    pointed=-1;
+    if(!session||session!=petSession)return {};
+    float best=1;
+    for(int h=0;h<2;++h){
+        const auto& r=petRays[h];
+        if(!(r.scale>0)||(hand>=0&&hand!=h))continue;
+        const auto d=r.direction;
+        const float flat=d.x*d.x+d.z*d.z;
+        if(flat<.001f)continue;
+        for(unsigned i=0;i<party.count;++i){
+            const auto& e=party.entries[i];
+            if(!e.positionKnown||!e.gridPosition)continue;
+            const auto v=(framevr::coordinates::RenderGround(e.world*2.f,r.floor)-r.origin)*(1.f/r.scale);
+            const float t=(v.x*d.x+v.z*d.z)/flat;
+            if(!(t>0&&t<25))continue;
+            const float y=t*d.y-v.y;
+            const float score=std::hypot(std::hypot(v.x-t*d.x,v.z-t*d.z),y-std::clamp(y,.15f,1.9f))/(.32f+.045f*t)+.004f*t;
+            if(score<best){pointed=int(i);best=score;}
+        }
+    }
+    return rosterAt&&now>=rosterAt&&now-rosterAt<=500?roster:AllyRoster{};
 }
 void Pump(bool wanted) {
     networkWanted=wanted;

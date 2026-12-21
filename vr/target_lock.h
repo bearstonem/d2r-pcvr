@@ -3,7 +3,8 @@
 #include <cstdint>
 #include "../steamvr/world_coordinates.h"
 #include "../steamvr/target_cone.h"
-#include "../steamvr/ally_health.h"
+#include "../steamvr/ally_health_position.h"
+#include "../steamvr/companions.h"
 namespace D2RL {struct PluginContext;}
 
 // Target lock: hostile monsters near the hero, read on the owning game
@@ -12,6 +13,15 @@ namespace targetlock {
 // Kept separate from Snapshot so attack, projectile and tactical locks never see pets.
 struct PetRay {framevr::math::Vec origin{},direction{};float floor=0,scale=0;};
 struct PetPick {framevr::allyhealth::Entry bar{};bool demon=false;float score=100;int hand=-1;bool bound=false;};
+struct AllyRoster {
+    std::array<framevr::allyhealth::Entry,framevr::companions::MaxAlivePets> pets{};
+    unsigned count=0;
+    unsigned healthLimit=0;
+    bool wristAll=false,includeMajor=false,portraits=false;
+    framevr::allyhealth::Visibility view{};
+    float heroX=0,heroZ=0;
+};
+AllyRoster Allies(uint64_t session,uint64_t now,const framevr::allyhealth::List& party,int hand,int& pointed,unsigned healthLimit,bool wristAll,bool includeMajor,const framevr::allyhealth::Visibility& view,bool portraits=false);
 struct CorpsePick {uint32_t id=0;float x=0,y=0;};
 // Only positions and IDs cross threads. Re-score nearby visible bodies with
 // the current hand pose between game updates.

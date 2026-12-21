@@ -715,6 +715,28 @@ bool __fastcall HookUnitToScreen(void* context,void* unit,float* out,uint8_t abo
         if(const int parked=ParkDeathPlate(context,unit,out);parked>=0)return parked!=0;
     if(above&&StereoUiPass()) {
         const uintptr_t address=reinterpret_cast<uintptr_t>(unit);
+        const auto& allies=framevr::panels::eyeAllies;
+        if(address&&allies.count){
+            uint32_t header[3]{};
+            if(framevr::ReadMemory(header,unit,sizeof header)&&header[0]<=1){
+                const auto key=framevr::panels::AllyLabels::Key(header[0],header[2]);
+                if(allies.Contains(key)){
+                    auto& plate=framevr::panels::boundPlate;
+                    const bool monsterPanel=header[0]==1&&key!=allies.hireling;
+                    if(plate.unit!=address)plate.anchored=false;
+                    if(!allies.original||(allies.one&&key!=allies.pointed)||(monsterPanel&&plate.received&&plate.unit!=address)){
+                        if(out)out[0]=out[1]=-1000000.f;
+                        if(monsterPanel&&!plate.received)t_panelGate.Anchor(monsterbars::Kind::Elite,true,false);
+                        return false;
+                    }
+                    // Native ally anchors are independent of the enemy name filter.
+                    const bool placed=UnitAnchor(context,unit,out,above,reinterpret_cast<uintptr_t>(_ReturnAddress()));
+                    plate.anchored=plate.unit==address&&placed;
+                    if(monsterPanel&&!plate.received)t_panelGate.Anchor(monsterbars::Kind::Elite,false,placed);
+                    return placed;
+                }
+            }
+        }
         auto& seen=t_kindSeen;
         if(seen.unit!=address||seen.pass!=t_uiPass)
             seen={address,t_uiPass,monsterbars::Classify(address,[](uintptr_t at,auto& value) {
@@ -933,6 +955,12 @@ void SetStereoUiEye(int eye){
 #ifdef D2RVR_NATIVE_OPENXR
     t_stereoUiEye=eye;
     framevr::panels::boundPlate={eye>=0};
+    if(eye>=0){
+        using namespace framevr::panels;
+        std::lock_guard lock(allyLabelMutex);
+        eyeAllies=allyLabels;
+        if(GetTickCount64()>eyeAllies.at+500)eyeAllies={};
+    }
     t_panelGate.BeginPass();++t_uiPass;   // each eye pass starts with no monster seen
 #else
     (void)eye;

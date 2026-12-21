@@ -108,11 +108,11 @@ Snapshot Collect() {
     BeltRead belt{&s};
     s.beltKnown=inventory->forEachInventoryItem(context,player,&filter,&BeltItem,&belt)==Inventory::Result::Success&&!belt.invalid;
     for(auto& b:s.belt)b.known=s.beltKnown;
+    {std::lock_guard lock(mutex);if(mercSession==s.session&&s.at>=mercAt&&s.at-mercAt<=MercMaxAge){s.merc=merc;s.companions=companions;s.effects=effects;s.effectsAt=mercAt;s.cooldowns=cooldowns;}}
     nativeui::Capture(s);
     quickitems::Capture(s);
     {std::lock_guard lock(mutex);SuggestBelt(s,snapshot);}
     devscenarios::Capture(s);
-    {std::lock_guard lock(mutex);if(mercSession==s.session&&s.at>=mercAt&&s.at-mercAt<=MercMaxAge){s.merc=merc;s.companions=companions;s.effects=effects;s.effectsAt=mercAt;s.cooldowns=cooldowns;}}
     if(s.companions.known) {
         for(unsigned i=0;i<s.skillCount&&i<s.catalog.size();++i)
             if(s.catalog[i].known&&s.catalog[i].available)
