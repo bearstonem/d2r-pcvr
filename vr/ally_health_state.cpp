@@ -55,7 +55,7 @@ void PublishMerc(const partyhealth::Report& report){std::lock_guard lock(mutex);
  serverMerc=report;
 }
 void Clear(){std::lock_guard lock(mutex);snapshot={};snapshotLocalId=0;serverMerc={};}
-void Capture(uintptr_t player,uint64_t session,uint32_t localId,NameReader nameReader){
+void Capture(uintptr_t player,uint64_t session,uint32_t localId,NameReader nameReader,uint32_t mercUnit,uint16_t mercNameId){
  allyhealth::List result;result.session=session;result.at=GetTickCount64();
  uint32_t header[3]{};
  if(!session||!localId||!Read(player,header,sizeof header)||header[0]!=0||header[2]!=localId){Clear();return;}
@@ -84,7 +84,7 @@ void Capture(uintptr_t player,uint64_t session,uint32_t localId,NameReader nameR
   });
   // Owner + hireling class, never proximity. Ambiguous ownership hides the bar.
   if(mercOk&&matches==1&&merc.id&&result.count<allyhealth::Capacity){
-   if(nameReader)nameReader(session,merc.id,merc.name);
+   if(nameReader)nameReader(session,merc.id,merc.unitClass,mercUnit==merc.id?mercNameId:0,merc.name);
    result.entries[result.count++]=merc;
   }
  }

@@ -155,13 +155,12 @@ inline bool Paint(const Display& display,std::vector<uint8_t>& rgba,const std::v
     const unsigned columns=WristColumns(wrist.count);
     SelectObject(dc,small);
     const bool portraits=wrist.portraits&&icons.Ready();
-    const int rows=PortraitRows(wrist.count),pitch=PortraitHeight(wrist.count);
-    const int cols=(int(wrist.count)+rows-1)/rows;
-    const int side=pitch==78?56:pitch==48?34:24;
+    const int pitch=PortraitHeight(wrist.count);
+    constexpr int cell=WristPixels/PortraitColumns;
+    const int side=std::min(56,(pitch-(pitch<48?1:11))*120/138);
     auto tile=[&](int i){
-        const int col=i/rows;
-        const int left=(WristPixels-cols*(side+6))/2+col*(side+6)+3;
-        return POINT{left,WristTop+(i%rows)*pitch};
+        const int left=(i%PortraitColumns)*cell;
+        return POINT{left,WristTop+(i/PortraitColumns)*pitch};
     };
     for(unsigned i=0;i<wrist.count;++i){
         if(portraits){
@@ -169,8 +168,9 @@ inline bool Paint(const Display& display,std::vector<uint8_t>& rgba,const std::v
             if(!e.portrait||e.portrait>Portraits::Slots)continue;
             const auto* record=icons.Record(e.portrait);
             const auto pos=tile(i);
-            const int x=pos.x,y=pos.y,bar=(side*18+60)/120;
-            fill(x,y,x+side,y+pitch-1,RGB(19,18,16));
+            const bool beside=pitch<48&&(e.mercenary||!e.petType);
+            const int x=pos.x+(beside?0:(cell-side)/2),y=pos.y,bar=(side*18+60)/120;
+            fill(pos.x,y,pos.x+cell-1,y+pitch-1,RGB(19,18,16));
             auto src=info;src.bmiHeader.biWidth=120;src.bmiHeader.biHeight=-120;
             SetStretchBltMode(dc,HALFTONE);SetBrushOrgEx(dc,0,0,nullptr);
             StretchDIBits(dc,x,y+bar,side,side,0,0,120,120,record+4,&src,DIB_RGB_COLORS,SRCCOPY);
@@ -186,7 +186,7 @@ inline bool Paint(const Display& display,std::vector<uint8_t>& rgba,const std::v
             if(e.mercenary||!e.petType){
                 wchar_t name[64]{};
                 MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,e.name.data(),-1,name,64);
-                RECT label{x,y+bar+side,x+side,y+pitch};
+                RECT label{beside?pos.x+side:pos.x,beside?y:y+bar+side,pos.x+cell-1,y+pitch};
                 SetTextColor(dc,RGB(222,188,128));
                 DrawTextW(dc,name,-1,&label,DT_CENTER|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
             }
@@ -236,7 +236,7 @@ inline bool Paint(const Display& display,std::vector<uint8_t>& rgba,const std::v
     }
     for(unsigned i=0;i<wrist.count;++i)if(portraits){
         const auto pos=tile(i);
-        copy(pos.x,pos.y,side,pitch-1);
+        copy(pos.x,pos.y,cell-1,pitch-1);
     }else if(wrist.entries[i].Valid()){
         const int left=WristEdge(i%columns,columns),right=WristEdge(i%columns+1,columns);
         copy(left,WristTop+int(i/columns)*WristRow,right-left-1,WristRow);

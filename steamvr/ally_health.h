@@ -18,8 +18,9 @@ constexpr int WristRows(unsigned count){
 }
 constexpr int WristEdge(unsigned column,unsigned columns){return int(column*WristPixels/columns);}
 // Keep the native 120:18 portrait-to-bar ratio within the existing wrist slot.
-constexpr int PortraitRows(unsigned n){return n<=2?1:n<=8?2:n<=18?3:4;}
-constexpr int PortraitHeight(unsigned n){return n<=8?78:n<=18?48:36;}
+constexpr int PortraitColumns=4;
+constexpr int PortraitRows(unsigned n){return int((n+PortraitColumns-1)/PortraitColumns);}
+constexpr int PortraitHeight(unsigned n){return n<=8?78:144/PortraitRows(n);}
 constexpr int WristCrop(unsigned count,unsigned more,bool portraits=false){
     if(portraits&&count)return PortraitRows(count)*PortraitHeight(count)+(more?WristFooter:0);
     return WristRows(count)*WristRow+(more?WristFooter:0);}

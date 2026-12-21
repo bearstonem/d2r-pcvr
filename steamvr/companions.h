@@ -24,6 +24,8 @@ struct Roster {
     bool freeRoam=false;
     bool commanderBadge=false;
     std::array<char,64> mercName{};
+    uint32_t mercUnit=0;
+    uint16_t mercNameId=0;
     bool operator==(const Roster&) const=default;
 };
 struct Definition {int type,skill;const char* name;};
@@ -79,7 +81,10 @@ Roster ReadRoster(uintptr_t player,unsigned typeCount,Read read) {
     if(!pets){result.known=true;return result;}
     if(!read(pets,lists)||!lists||lists>UINTPTR_MAX-typeCount*32)return result;
     struct List {uintptr_t head;int32_t current,maximum;};
-    struct Node {uint32_t flags,id;uint8_t reserved[16];uintptr_t next;};
+    // The game copies the pet information at +8 (0x500f08) and reads
+    // the hireling name as a word at +0xc (0x5012da).
+    struct Node {uint32_t flags,id,seed;uint16_t nameId;uint8_t reserved[10];uintptr_t next;};
+    static_assert(offsetof(Node,nameId)==12);
     static_assert(sizeof(List)==16&&offsetof(Node,next)==24&&sizeof(Node)==32);
     std::array<uintptr_t,512> seen{};unsigned visited=0;
     for(unsigned type=1;type<typeCount;++type) {
@@ -91,6 +96,10 @@ Roster ReadRoster(uintptr_t player,unsigned typeCount,Read read) {
             for(unsigned i=0;i<visited;++i)if(seen[i]==node)return {};
             seen[visited++]=node;
             Node value{};if(!read(node,value)||value.id==UINT32_MAX)return {};
+            if(type==7&&!(value.flags&1)){
+                result.mercUnit=alive?0:value.id;
+                result.mercNameId=alive?0:value.nameId;
+            }
             ++members;if(!(value.flags&1))++alive;node=value.next;
         }
         if(members!=unsigned(list.current))return {};
