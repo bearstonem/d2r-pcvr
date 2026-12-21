@@ -623,7 +623,7 @@ LatestWorker<allyhealth::Display,AllyPainted> allyPainter([](const allyhealth::D
         if(!ReadIconCache(L"ally-health.bgra",data)||!allyhealth::ValidArt(data)){
             Say("Frame allies: native art unavailable, using painted bars");
             data.clear();
-        }
+        }else allyhealth::TintLife(data);
         return data;
     }();
     AllyPainted result;result.source=list;if(!allyhealth::Paint(list,result.pixels,art))result.pixels.clear();return result;
@@ -12006,6 +12006,44 @@ void EndPair() {
     const auto allyNow=GetTickCount64();
     if(alliesReady&&(allyMode&2)&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!bodyCalibration.Active()&&
        stageWorld.valid&&allyNow>=stageWorld.at&&allyNow-stageWorld.at<=250) {
+        // XR overlays have no shared depth buffer. Cache wrist bounds in
+        // head-facing slope space once per eye, before slot padding.
+        struct WristBounds {float left,right,bottom,top;};
+        const XrCompositionLayerQuad* panels[]={&wrist,&wristMap,&wristCompass,&compassMarker,&navigationInfo,&companionRow,&allyWrist};
+        WristBounds bounds[2][std::size(panels)]{};
+        unsigned used[2]{};
+        const auto inverse=math::Conjugate(Q(head.orientation));
+        for(const auto* panel:panels){
+            if(!panel->subImage.swapchain)continue;
+            const auto pose=MotionPose(panel->pose);
+            const auto dx=math::Rotate(pose.q,{panel->size.width*.5f,0,0});
+            const auto dy=math::Rotate(pose.q,{0,panel->size.height*.5f,0});
+            for(int eye=0;eye<2;++eye){
+                const auto center=pose.p-V(allyRuntimeViews[eye].pose.position);
+                WristBounds box{1e6f,-1e6f,1e6f,-1e6f};
+                for(auto corner:{center-dx-dy,center-dx+dy,center+dx-dy,center+dx+dy}){
+                    const auto v=math::Rotate(inverse,corner);
+                    if(v.z>=-.001f)continue;
+                    const float x=v.x/-v.z,y=v.y/-v.z;
+                    box.left=std::min(box.left,x);box.right=std::max(box.right,x);
+                    box.bottom=std::min(box.bottom,y);box.top=std::max(box.top,y);
+                }
+                if(box.left<=box.right)bounds[eye][used[eye]++]=box;
+            }
+        }
+        auto overlapsWrist=[&](math::Vec center,float width,float height){
+            for(int eye=0;eye<2;++eye){
+                if(!used[eye])continue;
+                const auto v=math::Rotate(inverse,center-V(allyRuntimeViews[eye].pose.position));
+                if(v.z>=0)continue;
+                for(unsigned b=0;b<used[eye];++b){
+                    const auto& r=bounds[eye][b];
+                    if(v.x+width*.5f>=-v.z*r.left&&v.x-width*.5f<=-v.z*r.right&&
+                       v.y+height*.5f>=-v.z*r.bottom&&v.y-height*.5f<=-v.z*r.top)return true;
+                }
+            }
+            return false;
+        };
         unsigned shown=0;
         for(unsigned j=0;j<allyCurrent.overhead.count&&count<contentLimit;++j){
             // Prioritize the pointed ally without invalidating the painted atlas.
@@ -12015,10 +12053,12 @@ void EndPair() {
                 stageWorld.upm,stageWorld.eyeHeight,V(head.position),at))continue;
             allyOverhead[i]={XR_TYPE_COMPOSITION_LAYER_QUAD};
             const float width=allyhealth::OverheadWidth(at,V(head.position));
-            const bool small=shown++>=2;
+            const bool small=shown>=2;
             const int w=small?allyhealth::StripWidth:allyhealth::LabelWidth;
             const int h=small?allyhealth::StripHeight:allyhealth::RowHeight;
             const float size=small?width*.68f:width;
+            if(overlapsWrist(at,size,size*h/w))continue;
+            ++shown;
             motionQuad(allyOverhead[i],XrPose({at,Q(head.orientation)}),size,size*h/w,
                 At(panelatlas::Allies,{{small?allyhealth::StripX:0,small?allyhealth::StripStart+int(i)*allyhealth::StripStride:int(i)*allyhealth::RowHeight},{w,h}}),sharedChain);
         }

@@ -12,6 +12,27 @@ inline constexpr size_t LifeArt=4,BackArt=LifeArt+166*18*4,FrameArt=BackArt+166*
 inline bool ValidArt(const std::vector<uint8_t>& art){
     return art.size()==ArtBytes&&std::memcmp(art.data(),"AHB1",4)==0;
 }
+// Build the three HP tints once from the native BGRA fill. Keep the
+// highlight and bevel, but compress the dark foot of the 18px sprite
+// so it does not become a black stripe on a short wrist bar.
+inline constexpr size_t FillBytes=BackArt-LifeArt;
+inline void TintLife(std::vector<uint8_t>& art){
+    if(!ValidArt(art))return;
+    art.resize(ArtBytes+2*FillBytes);
+    for(size_t i=0;i<FillBytes;i+=4){
+        const int light=128+art[LifeArt+i+1]/2;
+        const int shine=art[LifeArt+i]/3;
+        auto tint=[&](size_t base,int r,int g,int b){
+            art[base+i]=uint8_t(b*light/255+shine);
+            art[base+i+1]=uint8_t(g*light/255+shine);
+            art[base+i+2]=uint8_t(r*light/255+shine);
+            art[base+i+3]=255;
+        };
+        tint(LifeArt,35,135,76);
+        tint(ArtBytes,183,120,32);
+        tint(ArtBytes+FillBytes,174,47,38);
+    }
+}
 // One atlas: the wrist samples the whole list; overhead quads sample one row.
 inline bool Paint(const Display& display,std::vector<uint8_t>& rgba,const std::vector<uint8_t>& art={}) {
     rgba.assign(size_t(Width)*Height*4,0);
@@ -32,19 +53,39 @@ inline bool Paint(const Display& display,std::vector<uint8_t>& rgba,const std::v
     if(!small){DeleteObject(font);SelectObject(dc,old);DeleteObject(image);DeleteDC(dc);return false;}
     const auto oldFont=SelectObject(dc,font);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,RGB(240,233,215));
     auto fill=[&](int l,int t,int rr,int b,COLORREF color){RECT box{l,t,rr,b};HBRUSH brush=CreateSolidBrush(color);FillRect(dc,&box,brush);DeleteObject(brush);};
-    const bool native=ValidArt(art);
-    auto sprite=[&](size_t offset,int sw,int sh,int x,int y,int w,int h,int visible=0){
+    const bool native=art.size()==ArtBytes+2*FillBytes&&std::memcmp(art.data(),"AHB1",4)==0;
+    // The default BLACKONWHITE combines discarded rows with a bitwise AND.
+    SetStretchBltMode(dc,COLORONCOLOR);
+    auto sprite=[&](size_t offset,int sw,int sh,int x,int y,int w,int h,int sx=0,int span=0){
         auto src=info;src.bmiHeader.biWidth=sw;src.bmiHeader.biHeight=-sh;
-        StretchDIBits(dc,x,y,w,h,0,0,visible?visible:sw,sh,art.data()+offset,&src,DIB_RGB_COLORS,SRCCOPY);
+        StretchDIBits(dc,x,y,w,h,sx,0,span?span:sw,sh,art.data()+offset,&src,DIB_RGB_COLORS,SRCCOPY);
     };
     auto lifeBar=[&](int x,int y,int w,int h,float fraction,COLORREF green){
         const int life=int(w*fraction);
+        const size_t source=fraction<.25f?ArtBytes+FillBytes:fraction<.50f?ArtBytes:LifeArt;
+        const auto color=source==LifeArt?green:source==ArtBytes?RGB(183,120,32):RGB(174,47,38);
         if(native){
-            sprite(BackArt,166,18,x,y,w,h);
-            if(life)sprite(LifeArt,166,18,x,y,life,h,std::max(1,int(166*fraction)));
+            // Scale the ends with height and stretch only the center.
+            // Clip the full-width artwork so damage never rescales the fill.
+            const int cap=std::max(1,(4*h+9)/18);
+            auto band=[&](size_t offset){
+                sprite(offset,166,18,x,y,cap,h,0,4);
+                sprite(offset,166,18,x+cap,y,w-2*cap,h,4,158);
+                sprite(offset,166,18,x+w-cap,y,cap,h,162,4);
+            };
+            if(life<w)band(BackArt);
+            if(life==w)band(source);
+            else if(life>0){
+                const int saved=SaveDC(dc);
+                if(saved){
+                    IntersectClipRect(dc,x,y,x+life,y+h);
+                    band(source);
+                    RestoreDC(dc,saved);
+                }else fill(x,y,x+life,y+h,color);
+            }
         }else{
             fill(x,y,x+w,y+h,RGB(50,25,24));
-            if(life)fill(x,y,x+life,y+h,green);
+            if(life)fill(x,y,x+life,y+h,color);
         }
     };
     for(unsigned i=0;i<list.count;++i) {
@@ -78,18 +119,20 @@ inline bool Paint(const Display& display,std::vector<uint8_t>& rgba,const std::v
         const auto& e=wrist.entries[i];if(!e.Valid())continue;
         const int top=WristTop+int(i/columns)*WristRow;
         const int left=WristEdge(i%columns,columns),right=WristEdge(i%columns+1,columns);
-        fill(left,top,right-1,top+WristRow-1,RGB(19,18,16));
+        fill(left,top,right-1,top+WristRow,RGB(19,18,16));
         wchar_t text[64]{},percent[16]{};
         MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,e.name.data(),-1,text,64);
         std::swprintf(percent,16,L"%.0f%%",e.Fraction()*100);
         if(columns==4&&e.petType==5)std::wcscpy(text,L"Mage");
-        RECT title{left+1,top,right-2,top+12},hp{left+1,top+12,right-2,top+23};
+        RECT title{left+1,top,right-2,top+12},hp{left+1,top+12,right-2,top+WristRow};
         DrawTextW(dc,text,-1,&title,DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX|DT_CENTER|DT_VCENTER);
-        lifeBar(left+1,top+12,right-left-3,11,e.Fraction(),RGB(36,120,54));
+        lifeBar(left+1,top+12,right-left-3,WristRow-12,e.Fraction(),RGB(36,120,54));
         if(native){
-            RECT shadow=hp;OffsetRect(&shadow,1,1);
-            SetTextColor(dc,RGB(0,0,0));
-            DrawTextW(dc,percent,-1,&shadow,DT_SINGLELINE|DT_CENTER|DT_VCENTER);
+            SetTextColor(dc,RGB(8,16,10));
+            for(POINT shift:{POINT{-1,0},POINT{1,0},POINT{0,-1},POINT{0,1}}){
+                RECT shadow=hp;OffsetRect(&shadow,shift.x,shift.y);
+                DrawTextW(dc,percent,-1,&shadow,DT_SINGLELINE|DT_CENTER|DT_VCENTER);
+            }
             SetTextColor(dc,RGB(240,233,215));
         }
         DrawTextW(dc,percent,-1,&hp,DT_SINGLELINE|DT_CENTER|DT_VCENTER);
@@ -116,7 +159,7 @@ inline bool Paint(const Display& display,std::vector<uint8_t>& rgba,const std::v
     }
     for(unsigned i=0;i<wrist.count;++i)if(wrist.entries[i].Valid()){
         const int left=WristEdge(i%columns,columns),right=WristEdge(i%columns+1,columns);
-        copy(left,WristTop+int(i/columns)*WristRow,right-left-1,WristRow-1);
+        copy(left,WristTop+int(i/columns)*WristRow,right-left-1,WristRow);
     }
     if(wrist.more)copy(0,footer,WristPixels,WristFooter);
     DeleteObject(small);
