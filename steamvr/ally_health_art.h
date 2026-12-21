@@ -159,8 +159,10 @@ inline bool Paint(const Display& display,std::vector<uint8_t>& rgba,const std::v
     constexpr int cell=WristPixels/PortraitColumns;
     const int side=std::min(56,(pitch-(pitch<48?1:11))*120/138);
     auto tile=[&](int i){
-        const int left=(i%PortraitColumns)*cell;
-        return POINT{left,WristTop+(i/PortraitColumns)*pitch};
+        const int row=i/PortraitColumns;
+        const int used=std::min(PortraitColumns,int(wrist.count)-row*PortraitColumns);
+        const int left=(WristPixels-used*cell)/2+(i%PortraitColumns)*cell;
+        return POINT{left,WristTop+row*pitch};
     };
     for(unsigned i=0;i<wrist.count;++i){
         if(portraits){
