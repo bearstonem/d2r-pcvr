@@ -1456,7 +1456,7 @@ struct TurnCapture {
 } turnCapture;
 std::atomic<int> turnCaptureWriting{0},turnCaptureWritten{0},turnCaptureFailed{0};
 std::atomic<bool> uiSupported{false};
-bool journalMode=false,spatialMode=false,workspacePlaced=false,opaqueMenuMode=false,upperBandMenuMode=false,deathMenuMode=false;
+bool journalMode=false,spatialMode=false,workspacePlaced=false,opaqueMenuMode=false,upperBandMenuMode=false,deathMenuMode=false,endScreenMode=false;
 bool npcChoicesMode=false;
 deathcam::Camera deathView;uint64_t deathViewFrame=0;math::Quat deathViewBase{0,0,0,1};
 std::atomic<bool> deathCameraOn{true};
@@ -3332,6 +3332,9 @@ panels::Size PlacedSurfaceSize() {
     if(leatherMode){const auto sheet=leather::Measure(leatherArt,leatherMenuWidth.load());return {sheet.menuWidth,sheet.menuHeight};}
     // The campfire's menu board: the menu's lower strip only (hud's workspace band), its own width.
     if(campfirePointer.load()&&uiCrop[2]>0&&uiCrop[3]>0){const float w=campfireMenuWidth.load();return {w,w*float(uiCrop[3])/float(uiCrop[2])};}
+    // A finished difficulty's picture fills its band: as wide as the cinema screen looks, not as a menu's canvas.
+    if(endScreenMode)return panels::Fit(uiCrop[2]>0?unsigned(uiCrop[2]):0,uiCrop[3]>0?unsigned(uiCrop[3]):0,
+        panels::EndScreenWidth(int(vrsettings::Read().values[settings::MenuDistance])));
     // The stash window is scaled on its own (SetStashScale); other native menus fit Width.
     const float maxWidth=panels::Width*(!deathMenuMode&&gamestate::StashButtonsShown()?stashScale.load():1.f);
     return panels::Fit(uiCrop[2]>0?unsigned(uiCrop[2]):0,uiCrop[3]>0?unsigned(uiCrop[3]):0,maxWidth);
@@ -8881,7 +8884,9 @@ bool Begin(bool pair=false) {
     const bool npc=spatial&&gamestate::NpcChoicesOnly();
     // The tabbed menu (any page) and a cube opened from it: on the leather in the left hand.
     const bool sheet=spatial&&!death&&!book&&leatherOn.load()&&gamestate::LeatherMenuOpen();
-    const bool surfaceChanged=spatial!=spatialMode||book!=journalMode||sheet!=leatherMode||death!=deathMenuMode;
+    // The picture after a finished difficulty: on the workspace, against black (native_panels.h EndScreen).
+    const bool ending=spatial&&!death&&gamestate::EndScreenOpen();
+    const bool surfaceChanged=spatial!=spatialMode||book!=journalMode||sheet!=leatherMode||death!=deathMenuMode||ending!=endScreenMode;
     static panels::Offset beforeDeathOffset{};
     if(death!=deathMenuMode) {
         deathView.Reset();deathViewFrame=0;deathcamera::followingAt.store(0);
@@ -8892,6 +8897,7 @@ bool Begin(bool pair=false) {
         else menuOffset=beforeDeathOffset;
     }
     deathMenuMode=death;
+    if(ending!=endScreenMode){endScreenMode=ending;Say(ending?"Frame panels: the end screen, on its own panel":"Frame panels: the end screen is gone");}
     if(surfaceChanged) {
         workspacePlaced=false;uiMissingFrames=0;std::fill_n(uiCrop,4,0);npcMenuPull=1;
         if(book)journalPlacement.Open();
@@ -10610,7 +10616,8 @@ bool CopyUi(reshade::api::command_queue* rq) {
     }
     completeNpcLogged=npcChoicesMode;
     // On the leather only the menu's 16:9 band: nothing beyond it leaves the sheet.
-    if(leatherMode||deathMenuMode) {
+    if(leatherMode||deathMenuMode||endScreenMode) {
+        // The end screen's picture is taller than the band and runs on below it: only the band.
         // The native death title, subtitle and Continue button all occupy the
         // 16:9 layout (HD y=700/900/1100). Keep the entire layout together.
         const auto band=leather::Band(int(w),int(h));   // the tabbed menu's and the cube's band alike

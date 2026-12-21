@@ -491,6 +491,14 @@ missed, and nothing lasts past 12 minutes. No game build or code bytes are
 assumed. `[cinema] enabled=0` in `d2r_pcvr.ini` leaves cinematics as they were;
 `distance` and `width` (metres) set the screen. Logs: `Frame cinema:`.
 
+After the last video of a difficulty the game shows a picture with an OK button
+(`EndScreenPanel` in a classic game, `EndScreenPanelExpansion` after Baal). It is a
+panel in front of you against black, as wide in the view as the cinema screen;
+press A, or point the laser at OK and pull the trigger. Before, it was drawn over
+the top of each eye, cut off, with the black world below it (owner 2026-12-21).
+OK leaves the game without closing the panel, so the HUD being unloaded or the
+main menu opening ends it. Logs: `Frame panels: the end screen`.
+
 ### The menu on leather
 
 Reach your **left hand over your left shoulder** and grip (as if pulling a

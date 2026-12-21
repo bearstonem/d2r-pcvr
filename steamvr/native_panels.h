@@ -5,17 +5,27 @@
 namespace framevr::panels {
 inline constexpr char TabbedMenu[]="UISwitcher";
 inline constexpr char DeathMenu[]="YouDiedModal";
+// The picture with an OK button after a finished difficulty (owner 2026-12-21), once its video is over:
+// EndScreenPanel in a classic game, EndScreenPanelExpansion after Baal. One panel for every difficulty,
+// class, softcore and hardcore. It fills the whole 16:9 interface band. Left out of Modal, it was drawn
+// over the top of each eye, its title above the view and the world black below it.
+inline bool EndScreen(std::string_view name) {return name.starts_with("EndScreenPanel");}
+// OK leaves the game without closing the panel: a PanelManager message that says it is gone all the same
+// (the HUD unloaded as the game is left, another exclusive panel opened).
+inline bool EndsEndScreen(std::string_view command,std::string_view text) {
+    return (command=="UnloadPanel"&&text=="HUDPanel")||(command=="OpenExclusivePanel"&&!EndScreen(text));
+}
 // Shops and conversations use the upper widescreen content band. Keep this
 // independent of opacity: conversations retain the stereo world behind them.
 inline bool UpperBand(std::string_view name) {
-    return name==DeathMenu||name==TabbedMenu||name.starts_with("Vendor")||
+    return name==DeathMenu||name==TabbedMenu||EndScreen(name)||name.starts_with("Vendor")||
         name.starts_with("Trade")||name.starts_with("Gamble")||
         name=="NpcDialogPanel"||name=="ScrollSpeechPanel";
 }
 // These management and waypoint canvases share one opaque image against black in XR.
 // VendorPanelLayout also hosts NPC gambling; keep speech/quest panels spatial.
 inline bool OpaqueBackground(std::string_view name) {
-    return name==TabbedMenu||name.starts_with("Waypoint")||name.starts_with("Vendor")||
+    return name==TabbedMenu||EndScreen(name)||name.starts_with("Waypoint")||name.starts_with("Vendor")||
         name.starts_with("Trade")||name.starts_with("Gamble")||
         name.starts_with("Bank")||name.starts_with("Stash")||
         name.starts_with("PlayerInventory")||name.starts_with("HoradricCube")||
@@ -29,7 +39,7 @@ inline bool BlockWorldEffects(bool menuOpen,bool spatialMenuReady,bool opaqueMen
 }
 // Persistent HUD roots are not modal. Speech can outlive NpcDialogPanel.
 inline bool Modal(std::string_view name) {
-    if(name==DeathMenu||name==TabbedMenu||name=="ControllerOverlay")return true;
+    if(name==DeathMenu||name==TabbedMenu||name=="ControllerOverlay"||EndScreen(name))return true;
     if(name.starts_with("HUD")||name.starts_with("MiniMenu"))return false;
     for(auto key:{"Vendor","PlayerInventory","Bank","Stash","HoradricCube","CharacterStats",
         "SkillsTree","SkillSelect","QuestLog","Pause","Waypoint","Npc","NPC","Trade","Gamble",
@@ -48,6 +58,9 @@ constexpr float Width=1.9f,Distance=.55f,MainDistance=.70f;
 inline float MenuDistance(int preset,bool main=false) {
     return (main?MainDistance:Distance)+.30f*std::clamp(preset,0,2);
 }
+// The end screen's picture fills its whole canvas, where other menus leave most of theirs empty: at Width it
+// would be about 100 degrees across. As wide as the cinema screen its video just played on (6 m at 5 m).
+inline float EndScreenWidth(int preset) {return MenuDistance(preset)*1.2f;}
 struct Size {float width,height;};
 struct Placement {math::Vec position;math::Quat orientation;};
 // A grabbed panel, kept in its default placement's own frame so it reopens in

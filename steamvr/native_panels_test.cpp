@@ -15,6 +15,20 @@ int main(){
     Check(panels::UpperBand("YouDiedModal"),"death content uses the native widescreen layout");
     Check(!panels::OpaqueBackground("YouDiedModal"),"death prompt keeps the corpse camera visible behind its native tint");
     Check(!panels::Modal("YouDiedModalMessage"),"death command target is not a panel");
+    for(auto name:{"EndScreenPanel","EndScreenPanelExpansion"}) {   // classic, and after Baal
+        Check(panels::EndScreen(name)&&panels::Modal(name),"a finished difficulty's picture is a menu, not drawn over the eyes");
+        Check(panels::UpperBand(name)&&panels::OpaqueBackground(name),"it fills the widescreen band, against black");
+        Check(!panels::EndsEndScreen("OpenExclusivePanel",name),"its own opening does not end it");
+    }
+    Check(!panels::EndScreen("EndGameTimerPanel")&&!panels::Modal("EndGameTimerPanel"),"another panel's name is not the end screen's");
+    Check(panels::EndsEndScreen("UnloadPanel","HUDPanel")&&panels::EndsEndScreen("OpenExclusivePanel","MainMenuPanel"),
+        "OK leaves the game without closing it: the HUD unloaded or the main menu ends it");
+    Check(!panels::EndsEndScreen("ClosePanel","HUDPanel")&&!panels::EndsEndScreen("UnloadPanel","SkillSelect")&&
+          !panels::EndsEndScreen("OpenPanel","TooltipsPanel"),"other panel traffic leaves it up");
+    for(int preset=0;preset<3;++preset) {
+        const float across=2*std::atan(panels::EndScreenWidth(preset)*.5f/panels::MenuDistance(preset));
+        Check(across>1.0f&&across<1.1f,"the whole picture is in view (about 62 degrees) at every menu distance");
+    }
     for(int preset=0;preset<3;++preset)for(bool main:{false,true}) {
         const float distance=panels::MenuDistance(preset,main);
         Check(std::fabs(distance-(main?.70f:.55f)-.30f*preset)<.00001f,"distance presets add 30 cm without changing canvas scale");
