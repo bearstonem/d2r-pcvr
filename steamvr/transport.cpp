@@ -11671,7 +11671,10 @@ void EndPair() {
                 sharedChain&&count+navigationLayers+uint32_t(locationReady)+1<=contentLimit&&
                 companionPaintContext.session==interactionInput.session&&companionPaintContext.fresh&&
                 companionCurrentAt&&allyFrameAt-companionCurrentAt<=250;
-            const int companionRows=companionsReady?wriststatus::Rows(companionPaintContext.companions,companionPaintContext.effects):0;
+            // The status atlas stacks buffs below the legacy counts. Crop the
+            // painted image without changing the roster used for wheel input.
+            const int skipRows=allyCurrent.wrist.portraits?companions::Rows(companionPaintContext.companions):0;
+            const int companionRows=companionsReady?wriststatus::Rows(companionPaintContext.companions,companionPaintContext.effects)-skipRows:0;
             const bool showAllyWrist=(allyMode&1)&&wristAllyCount&&
                 count+navigationLayers+uint32_t(locationReady)+uint32_t(companionRows>0)+1<=contentLimit;
             if(allyMode&1)wristAllySpace=std::max(previousAllySpace,
@@ -11701,7 +11704,7 @@ void EndPair() {
                 auto row=interaction::NavigationCompanionsPanel(interactionInput.Wrist(),interactionInput.head,palm,withVitals,companionRows);
                 if(withVitals)row.p=row.p+math::Rotate(row.q,{0,allySpace,0});
                 motionQuad(companionRow,interactionPose(row),interaction::WristMapSize,interaction::CompanionHeight(companionRows),
-                    At(panelatlas::Companions,{{0,0},{companions::Width,wriststatus::UsedHeight(companionPaintContext.companions,companionPaintContext.effects)}}),sharedChain);
+                    At(panelatlas::Companions,{{0,skipRows*companions::RowHeight},{companions::Width,companionRows*companions::RowHeight}}),sharedChain);
             }
             if(showAllyWrist) {
                 auto at=interaction::NavigationMapPanel(interactionInput.Wrist(),interactionInput.head,palm,withVitals,footer);
