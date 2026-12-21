@@ -5218,7 +5218,12 @@ void SettingsPointer(bool grip) {
     // A new view starts with a fresh pointer and card; Open's focus key points
     // the card at the row it named (with the card buttons' guard).
     if(settings::layout::OpenGroup(settingsModel)!=previousGroup)settingsPointer.GuardRail(ms);
-    if(settingsModel.view!=previousView){settingsPointer.Reset();settingsCard.Reset();settingsCard.Focus(settings::NoHelp,ms);settingsHover=settingsPressed={};}
+    if(settingsModel.view!=previousView){
+        settingsPointer.Reset();settingsCard.Reset();settingsCard.Focus(settings::NoHelp,ms);settingsHover=settingsPressed={};
+        // Supersede any outstanding hover/press image from the old page.
+        // Leave the displayed panel intact until the new page is uploaded.
+        settingsPaintRequest=0;settingsPaintAt=0;
+    }
     if(settingsModel.focusKey>=0){settingsCard.Focus(settingsModel.focusKey,ms);settingsModel.focusKey=-1;}
     // An open popover closes when the laser stays off it and its row (or off the panel).
     if(settingsModel.popoverKey>=0&&settingsLayout.view==settingsModel.view&&
@@ -6814,18 +6819,21 @@ void Input() {
             AllyPainted painted;
             if(allyPaintRequest&&!allyAtlasPending&&atlasUploads.size()<2&&allyPainter.Take(allyPaintRequest,painted)) {
                 allyPaintRequest=0;
-                // Overhead rows are checked again at submission. A moving
-                // overhead selection must not starve a valid wrist update.
-                const bool wristReady=allyCurrent.wrist.count&&painted.source.wrist.SameRows(allyCurrent.wrist)&&
-                    (!allyPaintValid||!allyPainted.wrist.SameImage(allyCurrent.wrist));
-                if((wristReady||painted.source.SameRows(allyCurrent))&&painted.source.overhead.Current(interactionInput.session,now)&&
+                // The wrist is a single crop. Overhead rows are addressed
+                // individually so we can also use a partially matching result.
+                const bool usable=!allyPaintValid||painted.source.overhead.SameRows(allyCurrent.overhead)||
+                    allyhealth::KeepsVisible(allyCurrent.overhead,allyPainted.overhead,painted.source.overhead);
+                if(usable&&painted.source.wrist.SameRows(allyCurrent.wrist)&&
+                   painted.source.overhead.Current(interactionInput.session,now)&&
                    !painted.pixels.empty()&&(!allyPaintValid||!allyPainted.SameImage(allyCurrent))&&
                    UploadShared(panelatlas::Allies,painted.pixels,&allyAtlasPending)){
                     allyPaintValid=true;allyPainted=painted.source;allyMatchAt=painted.source.overhead.at;wristMatchAt=painted.source.wrist.at;
                 }
             }
-            if(allyPaintValid&&allyPainted.SameImage(allyCurrent))allyMatchAt=now;
-            else if(!allyPaintRequest&&(now>=allyPaintAt||!allyPainted.SameRows(allyCurrent))) {
+            const bool overheadCurrent=allyPaintValid&&allyPainted.overhead.SameImage(allyCurrent.overhead);
+            if(overheadCurrent)allyMatchAt=now;
+            if(!allyPaintRequest&&(!overheadCurrent||!allyPainted.wrist.SameImage(allyCurrent.wrist))&&
+               (now>=allyPaintAt||!allyPainted.SameRows(allyCurrent))) {
                 allyPaintRequest=allyPainter.Submit(allyCurrent);allyPaintAt=now+100;
             }
             if(allyPaintValid&&allyCurrent.wrist.count&&allyCurrent.wrist.SameRows(allyPainted.wrist)){
@@ -11641,7 +11649,7 @@ void EndPair() {
     const int allyMode=int(vrsettings::Read().values[settings::AllyHealthBars]);
     const auto allyFrameAt=GetTickCount64();
     const bool alliesReady=sharedChain&&allyPaintValid&&allyCurrent.overhead.Current(interactionInput.session,allyFrameAt)&&
-        allyCurrent.overhead.SameRows(allyPainted.overhead)&&allyFrameAt-allyMatchAt<=1000;
+        allyPainted.overhead.session==interactionInput.session;
     // The wrist is a self-contained picture. Keep its last complete crop
     // through roster changes. Only overhead quads require exact live IDs.
     const unsigned wristAllyCount=sharedChain&&allyPaintValid&&wristRosterAt&&
@@ -12313,9 +12321,14 @@ void EndPair() {
         unsigned shown=0;
         for(unsigned j=0;j<allyCurrent.overhead.count&&count<contentLimit;++j){
             // Prioritize the pointed ally without invalidating the painted atlas.
-            const unsigned i=allyDrawOrder[j];
+            const auto& live=allyCurrent.overhead.entries[allyDrawOrder[j]];
+            const unsigned i=allyhealth::PaintedRow(allyPainted.overhead,live);
+            if(i==allyhealth::Capacity)continue;
+            // Expire only outdated HP. Unchanged rows remain accurate even
+            // while other units enter or leave the selected set.
+            if(allyFrameAt-allyMatchAt>1000&&!live.SameImage(allyPainted.overhead.entries[i]))continue;
             math::Vec at;
-            if(!allyhealth::Overhead(allyCurrent.overhead.entries[i],stageWorld.origin,stageWorld.hero,stageWorld.base,
+            if(!allyhealth::Overhead(live,stageWorld.origin,stageWorld.hero,stageWorld.base,
                 stageWorld.upm,stageWorld.eyeHeight,V(head.position),at))continue;
             allyOverhead[i]={XR_TYPE_COMPOSITION_LAYER_QUAD};
             const float width=allyhealth::OverheadWidth(at,V(head.position));

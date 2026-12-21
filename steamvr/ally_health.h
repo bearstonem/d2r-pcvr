@@ -55,7 +55,13 @@ struct Entry {
     unsigned petType=0;
     uint32_t unitClass=UINT32_MAX;
     unsigned portrait=0,counter=0;
-    bool SameImage(const Entry& b)const {return portrait==b.portrait&&counter==b.counter&&id==b.id&&mercenary==b.mercenary&&name==b.name&&health==b.health&&maxHealth==b.maxHealth;}
+    bool SameUnit(const Entry& b)const {
+        return id==b.id&&mercenary==b.mercenary&&petType==b.petType&&unitClass==b.unitClass&&
+            (health>0)==(b.health>0)&&name==b.name;
+    }
+    bool SameImage(const Entry& b)const {
+        return portrait==b.portrait&&counter==b.counter&&SameUnit(b)&&health==b.health&&maxHealth==b.maxHealth;
+    }
     bool Valid()const {
         return id&&name[0]&&name.back()==0&&std::isfinite(health)&&std::isfinite(maxHealth)&&
             health>=0&&maxHealth>0&&maxHealth<1000000&&health<=maxHealth*2;
@@ -79,8 +85,7 @@ template<unsigned Limit> struct Rows {
         if(!session||portraits!=b.portraits||session!=b.session||count!=b.count||count>Limit)return false;
         for(unsigned i=0;i<count;++i){
             const auto& a=entries[i];const auto& other=b.entries[i];
-            if(a.portrait!=other.portrait||a.id!=other.id||a.mercenary!=other.mercenary||a.name!=other.name||
-               (a.health>0)!=(other.health>0))return false;
+            if(a.portrait!=other.portrait||!a.SameUnit(other))return false;
         }
         return true;
     }
@@ -95,6 +100,26 @@ template<unsigned Limit> struct Rows {
 };
 using List=Rows<Capacity>;
 using WristList=Rows<WristCapacity>;
+
+// Atlas rows are sorted by ID, but the live selection can change between
+// submitting the paint job and displaying it. Both bar styles use this row.
+inline unsigned PaintedRow(const List& painted,const Entry& live){
+    for(unsigned i=0;i<painted.count&&i<Capacity;++i){
+        const auto& e=painted.entries[i];
+        if(e.SameUnit(live))return i;
+    }
+    return Capacity;
+}
+// A late combined wrist/overhead paint must not evict a still-visible row.
+inline bool KeepsVisible(const List& live,const List& previous,const List& incoming){
+    if(incoming.session!=live.session)return false;
+    if(previous.session!=live.session)return true;
+    for(unsigned i=0;i<live.count&&i<Capacity;++i){
+        const auto& e=live.entries[i];
+        if(PaintedRow(previous,e)!=Capacity&&PaintedRow(incoming,e)==Capacity)return false;
+    }
+    return true;
+}
 struct Display {
     List overhead;
     WristList wrist;

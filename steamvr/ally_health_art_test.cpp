@@ -15,6 +15,19 @@ int main(int argc,char** argv){
     next.entries[0].health=0;assert(!next.SameRows(list));
     next=list;next.entries[0].id++;assert(!next.SameRows(list));
     next=list;next.session++;assert(!next.SameRows(list));
+    // A turn replaces the first ally and shifts the second to a new row.
+    // The existing label and compact strip still belong to atlas row 1.
+    next=list;next.entries[0]=list.entries[1];next.entries[0].health=40;
+    next.entries[1].id=4;
+    assert(PaintedRow(list,next.entries[0])==1);
+    assert(PaintedRow(list,next.entries[1])==Capacity);
+    auto late=next;late.entries[0].id=5;
+    assert(!KeepsVisible(next,list,late));
+    assert(KeepsVisible(next,list,next));
+    next.entries[0].health=0;
+    assert(PaintedRow(list,next.entries[0])==Capacity);
+    next.entries[0]=list.entries[1];next.entries[0].petType=3;
+    assert(PaintedRow(list,next.entries[0])==Capacity);
     wrist.count=WristCapacity;
     for(unsigned i=0;i<wrist.count;++i)wrist.entries[i]=list.entries[i%3];
     std::vector<uint8_t> pixels;assert(Paint(display,pixels));
