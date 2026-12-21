@@ -11,6 +11,7 @@
 //
 // Bump Current, here and in setup_generation.py, with a line below, whenever Setup installs or changes anything
 // the DLL alone does not carry: the loader, layouts, shaders, prepared art, Windows settings it needs.
+//   6  2026-12-21  Native ally health bars in d2r_vr_icons (prepare_icons.py cache v3)
 //   5  2026-12-16  Weapon and shield geometry in d2r_vr_potions for blood stains: held shields, the full shield
 //                  model cache (Necromancer heads, quality variants), asset-indexed melee geometry and animated
 //                  flail parts (prepare_potions.py cache v7-v9)
@@ -19,9 +20,9 @@
 //   2  2026-12-05  Depth-based grip targeting shaders, including D2R_GripSurface.fxh
 //   1  2026-12-03  D2RLoader 1.4.0-beta, Control Flow Guard on for D2RLoader.exe (#649)
 namespace framevr::setupgen {
-inline constexpr int Current = 5;
+inline constexpr int Current = 6;
 // What the current generation needs that an older Setup did not put there, for the player.
-inline constexpr const char* Needs = "Updated weapon and shield geometry for blood stains";
+inline constexpr const char* Needs = "Native wrist and overhead ally health bar artwork";
 
 // The generation an install record says Setup installed: its "setup_generation" number, 0 when the record has none
 // (every Setup before generations were recorded), -1 when there is no record.

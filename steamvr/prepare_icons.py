@@ -17,7 +17,24 @@ import zlib
 from pathlib import Path
 from game_assets import open_assets, build_hash
 
-VERSION = 2
+VERSION = 3
+ALLY_ART = 'ally-health.bgra'
+
+
+def ally_art(assets):
+    # Fixed-size, top-down DIBs for the ally painter. Keep the two end caps
+    # separate so widening the overhead nameplate never stretches its trim.
+    frame = 'controller/hud/monsterhealth/monster_healthbar_normal'
+    data = bytearray(b'AHB1')
+    for path, w, h in [('hireables/healthbar', 166, 18), ('hireables/healthbarback', 166, 18),
+                       (frame, 16, 72), (frame + '_left_cap', 8, 72), (frame + '_right_cap', 8, 72)]:
+        width, height, rgba = sprite_frame(assets.read('data/hd/global/ui/' + path + '.sprite'))
+        if (width, height) != (w, h):
+            raise ValueError(f'Unexpected ally sprite size for {path}: {width}x{height}')
+        pixels = bytearray(rgba)
+        pixels[0::4], pixels[2::4] = rgba[2::4], rgba[0::4]
+        data.extend(pixels)
+    return data
 
 
 def sprite_frame(data, frame=0):
@@ -68,6 +85,7 @@ def prepare(game, destination=None, force=False, casclib=None):
             old = json.loads(metadata.read_text())
             if (old['version'] == VERSION and old['build'] == build
                     and (destination / 'manifest.tsv').is_file()
+                    and ALLY_ART in old['images']
                     and all((destination / name).is_file() for name in old['images'])):
                 return old
         except (ValueError, KeyError, OSError):
@@ -173,6 +191,15 @@ def prepare(game, destination=None, force=False, casclib=None):
                 add(key, path, frame)
         if not any(key.startswith('s') for key in manifest) or not any(key.startswith('i') for key in manifest):
             raise ValueError('No native skill/item icons resolved; refusing incomplete cache')
+        try:
+            art = ally_art(assets)
+        except (KeyError, ValueError, OSError) as error:
+            print(f'Native ally bars unavailable, using painted bars: {error}')
+        else:
+            temporary = destination / (ALLY_ART + '.tmp')
+            temporary.write_bytes(art)
+            os.replace(temporary, destination / ALLY_ART)
+            images.add(ALLY_ART)
         result = {'version': VERSION, 'build': assets.build_hash, 'icons': len(manifest),
                   'images': sorted(images), 'missing': failures}
         text = ''.join(f'{key}\t{filename}\n' for key, filename in sorted(manifest.items()))

@@ -6,8 +6,14 @@
 #include <cwchar>
 #include "ally_health.h"
 namespace framevr::allyhealth {
+// prepare_icons.ally_art writes AHB1 followed by five top-down BGRA sprites.
+inline constexpr size_t LifeArt=4,BackArt=LifeArt+166*18*4,FrameArt=BackArt+166*18*4,
+    LeftArt=FrameArt+16*72*4,RightArt=LeftArt+8*72*4,ArtBytes=RightArt+8*72*4;
+inline bool ValidArt(const std::vector<uint8_t>& art){
+    return art.size()==ArtBytes&&std::memcmp(art.data(),"AHB1",4)==0;
+}
 // One atlas: the wrist samples the whole list; overhead quads sample one row.
-inline bool Paint(const Display& display,std::vector<uint8_t>& rgba) {
+inline bool Paint(const Display& display,std::vector<uint8_t>& rgba,const std::vector<uint8_t>& art={}) {
     rgba.assign(size_t(Width)*Height*4,0);
     const auto& list=display.overhead;const auto& wrist=display.wrist;
     if(list.count>Capacity||wrist.count>WristCapacity)return false;
@@ -26,24 +32,44 @@ inline bool Paint(const Display& display,std::vector<uint8_t>& rgba) {
     if(!small){DeleteObject(font);SelectObject(dc,old);DeleteObject(image);DeleteDC(dc);return false;}
     const auto oldFont=SelectObject(dc,font);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,RGB(240,233,215));
     auto fill=[&](int l,int t,int rr,int b,COLORREF color){RECT box{l,t,rr,b};HBRUSH brush=CreateSolidBrush(color);FillRect(dc,&box,brush);DeleteObject(brush);};
+    const bool native=ValidArt(art);
+    auto sprite=[&](size_t offset,int sw,int sh,int x,int y,int w,int h,int visible=0){
+        auto src=info;src.bmiHeader.biWidth=sw;src.bmiHeader.biHeight=-sh;
+        StretchDIBits(dc,x,y,w,h,0,0,visible?visible:sw,sh,art.data()+offset,&src,DIB_RGB_COLORS,SRCCOPY);
+    };
+    auto lifeBar=[&](int x,int y,int w,int h,float fraction,COLORREF green){
+        const int life=int(w*fraction);
+        if(native){
+            sprite(BackArt,166,18,x,y,w,h);
+            if(life)sprite(LifeArt,166,18,x,y,life,h,std::max(1,int(166*fraction)));
+        }else{
+            fill(x,y,x+w,y+h,RGB(50,25,24));
+            if(life)fill(x,y,x+life,y+h,green);
+        }
+    };
     for(unsigned i=0;i<list.count;++i) {
         const auto& e=list.entries[i];if(!e.Valid())continue;
         const int y=int(i)*RowHeight;
-        fill(0,y,LabelWidth,y+RowHeight-4,RGB(104,82,45));fill(2,y+2,LabelWidth-2,y+RowHeight-6,RGB(19,18,16));
+        if(native){
+            constexpr int cap=6,h=RowHeight-4;
+            sprite(LeftArt,8,72,0,y,cap,h);
+            sprite(FrameArt,16,72,cap,y,LabelWidth-2*cap,h);
+            sprite(RightArt,8,72,LabelWidth-cap,y,cap,h);
+        }else{
+            fill(0,y,LabelWidth,y+RowHeight-4,RGB(104,82,45));
+            fill(2,y+2,LabelWidth-2,y+RowHeight-6,RGB(19,18,16));
+        }
         wchar_t text[64]{};
         if(!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,e.name.data(),-1,text,64))
             std::wcscpy(text,L"Name unavailable");
-        RECT name{12,y+4,LabelWidth-112,y+38};DrawTextW(dc,text,-1,&name,DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX|DT_VCENTER);
+        RECT name{12,y+4,LabelWidth-112,y+(native?34:38)};DrawTextW(dc,text,-1,&name,DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX|DT_VCENTER);
         wchar_t percent[16]{};std::swprintf(percent,16,L"%.0f%%",e.Fraction()*100);
-        RECT value{LabelWidth-110,y+4,LabelWidth-12,y+38};DrawTextW(dc,percent,-1,&value,DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
-        fill(12,y+37,LabelWidth-12,y+53,RGB(50,25,24));
-        const int end=12+int((LabelWidth-24)*e.Fraction());
-        if(end>12)fill(12,y+37,end,y+53,RGB(65,175,82));
+        RECT value{LabelWidth-110,y+4,LabelWidth-12,y+(native?34:38)};DrawTextW(dc,percent,-1,&value,DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
+        lifeBar(12,y+(native?34:37),LabelWidth-24,16,e.Fraction(),RGB(65,175,82));
         const int strip=StripStart+int(i)*StripStride;
-        fill(StripX,strip,Width,strip+StripHeight,RGB(104,82,45));
-        fill(StripX+2,strip+2,Width-2,strip+StripHeight-2,RGB(50,25,24));
-        const int life=int((StripWidth-4)*e.Fraction());
-        if(life)fill(StripX+2,strip+2,StripX+2+life,strip+StripHeight-2,RGB(65,175,82));
+        if(!native)fill(StripX,strip,Width,strip+StripHeight,RGB(104,82,45));
+        const int pad=native?0:2;
+        lifeBar(StripX+pad,strip+pad,StripWidth-2*pad,StripHeight-2*pad,e.Fraction(),RGB(65,175,82));
 
     }
     const unsigned columns=WristColumns(wrist.count);
@@ -59,9 +85,13 @@ inline bool Paint(const Display& display,std::vector<uint8_t>& rgba) {
         if(columns==4&&e.petType==5)std::wcscpy(text,L"Mage");
         RECT title{left+1,top,right-2,top+12},hp{left+1,top+12,right-2,top+23};
         DrawTextW(dc,text,-1,&title,DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX|DT_CENTER|DT_VCENTER);
-        fill(left+1,top+12,right-2,top+23,RGB(50,25,24));
-        const int life=int((right-left-3)*e.Fraction());
-        if(life)fill(left+1,top+12,left+1+life,top+23,RGB(36,120,54));
+        lifeBar(left+1,top+12,right-left-3,11,e.Fraction(),RGB(36,120,54));
+        if(native){
+            RECT shadow=hp;OffsetRect(&shadow,1,1);
+            SetTextColor(dc,RGB(0,0,0));
+            DrawTextW(dc,percent,-1,&shadow,DT_SINGLELINE|DT_CENTER|DT_VCENTER);
+            SetTextColor(dc,RGB(240,233,215));
+        }
         DrawTextW(dc,percent,-1,&hp,DT_SINGLELINE|DT_CENTER|DT_VCENTER);
     }
     const int footer=WristTop+WristRows(wrist.count)*WristRow;

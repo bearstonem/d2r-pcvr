@@ -615,9 +615,18 @@ uint64_t wristRosterAt=0,wristMatchAt=0;
 float wristAllySpace=0;
 allyhealth::Scope wristScope=allyhealth::Scope::All;
 std::array<unsigned,allyhealth::Capacity> allyDrawOrder{};
+bool ReadIconCache(const wchar_t* name,std::vector<uint8_t>& data);
 struct AllyPainted {allyhealth::Display source;std::vector<uint8_t> pixels;};
 LatestWorker<allyhealth::Display,AllyPainted> allyPainter([](const allyhealth::Display& list){
-    AllyPainted result;result.source=list;if(!allyhealth::Paint(list,result.pixels))result.pixels.clear();return result;
+    static const auto art=[]{
+        std::vector<uint8_t> data(allyhealth::ArtBytes);
+        if(!ReadIconCache(L"ally-health.bgra",data)||!allyhealth::ValidArt(data)){
+            Say("Frame allies: native art unavailable, using painted bars");
+            data.clear();
+        }
+        return data;
+    }();
+    AllyPainted result;result.source=list;if(!allyhealth::Paint(list,result.pixels,art))result.pixels.clear();return result;
 });
 bool companionAtlasPending=false,companionPaintValid=false;
 interaction::PaintContext companionPaintContext{};
@@ -2984,17 +2993,21 @@ leather::Art LoadLeather(std::vector<uint8_t>& rgba,std::wstring& from) {
     rgba=leather::PaintPlaceholder(art.width,art.height);from.clear();
     return art;
 }
-bool LoadMenuBadge(std::vector<uint8_t>& rgba,bool srgb,const wchar_t* name=L"menu-stat-add.rgba"){
+bool ReadIconCache(const wchar_t* name,std::vector<uint8_t>& data){
     HMODULE self=nullptr;wchar_t path[MAX_PATH]{};
     if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-        reinterpret_cast<LPCWSTR>(&LoadMenuBadge),&self))return false;
+        reinterpret_cast<LPCWSTR>(&ReadIconCache),&self))return false;
     const DWORD n=GetModuleFileNameW(self,path,MAX_PATH);if(!n||n>=MAX_PATH)return false;
     std::wstring file(path,n);const auto cut=file.find_last_of(L"\\/");if(cut==file.npos)return false;
     file.resize(cut+1);file+=L"d2r_vr_icons\\";file+=name;
     FILE* f=_wfopen(file.c_str(),L"rb");if(!f)return false;
-    std::vector<uint8_t> data(4+64*64*4);const auto got=std::fread(data.data(),1,data.size(),f);
+    const auto got=std::fread(data.data(),1,data.size(),f);
     const bool end=std::fgetc(f)==EOF;std::fclose(f);
-    return got==data.size()&&end&&menualerts::ParseArt(data,rgba,srgb,wcscmp(name,L"menu-stat-add.rgba")!=0);
+    return got==data.size()&&end;
+}
+bool LoadMenuBadge(std::vector<uint8_t>& rgba,bool srgb,const wchar_t* name=L"menu-stat-add.rgba"){
+    std::vector<uint8_t> data(4+64*64*4);
+    return ReadIconCache(name,data)&&menualerts::ParseArt(data,rgba,srgb,wcscmp(name,L"menu-stat-add.rgba")!=0);
 }
 // The painters' threads, and the pictures painted once into one static image
 // (panelatlas): false if it could not be made. The compass or the gameplay art
