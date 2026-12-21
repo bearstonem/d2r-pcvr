@@ -598,19 +598,19 @@ int main(){
 
     vrsettings::SelectLootCharacter("Barb",4,2);vrsettings::Poll(name);
     Check(vrsettings::Read().values[LootBeamJewels]==0&&vrsettings::Read().values[LootBeamArmor]==0&&vrsettings::Read().values[LootBeamPopular]==0&&vrsettings::Read().values[LootBeamClass]==0,"upgrade without saved character filters defaults off");
-    model.Open(vrsettings::Read());model.Set(AllyBarStyle,1);model.Set(AllyHealthBars,2);model.Set(AllyBarScope,2);model.Set(AllyWristScope,1);model.Set(WristPortraits,1);
+    model.Open(vrsettings::Read());model.Set(AllyBarStyle,1);model.Set(AllyHealthBars,2);model.Set(AllyBarScope,2);model.Set(AllyWristScope,1);model.Set(WristPortraits,0);
     model.Set(LootBeamJewels,1);model.Set(LootBeamSmallCharms,1);model.Set(LootBeamShields,1);model.Set(LootBeamNormal,0);model.Set(LootBeamExceptional,0);model.Set(LootBeamPopular,1);model.Set(LootBeamClass,1);model.Set(LootBeamClassNecromancer,1);model.Set(LootBeamClassDruid,1);model.Set(LootBeamRunewordOnly,1);model.Set(LootBeamPopularNormal,0);model.Set(LootBeamPopularExceptional,0);
     request=model.Click({Kind::Apply});Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"character filters save");
     const auto stale=request;
     vrsettings::SelectLootCharacter("Sorc",1,2);vrsettings::Poll(name);
     const auto freshAlly=vrsettings::Read().values;
-    Check(freshAlly[AllyBarStyle]==3&&freshAlly[AllyHealthBars]==3&&freshAlly[AllyBarScope]==3&&freshAlly[AllyWristScope]==0&&freshAlly[WristPortraits]==0,"new character ally defaults");
+    Check(freshAlly[AllyBarStyle]==3&&freshAlly[AllyHealthBars]==3&&freshAlly[AllyBarScope]==3&&freshAlly[AllyWristScope]==0&&freshAlly[WristPortraits]==1,"new character ally defaults");
     Check(!vrsettings::Submit(stale),"old character request cannot save into new character");
     Check(vrsettings::Read().values[LootBeamJewels]==0&&vrsettings::Read().values[LootBeamShields]==0,"second character isolated");
     Check(vrsettings::Read().values[LootBeamPopularNormal]==1&&vrsettings::Read().values[LootBeamPopularExceptional]==1&&vrsettings::Read().values[LootBeamPopularElite]==1&&vrsettings::Read().values[LootBeamPopular]==0&&vrsettings::Read().values[LootBeamClass]==0&&vrsettings::Read().values[LootBeamClassNecromancer]==0&&vrsettings::Read().values[LootBeamClassDruid]==0&&vrsettings::Read().values[LootBeamRunewordOnly]==0&&vrsettings::Read().values[LootBeamNormal]==1&&vrsettings::Read().values[LootBeamExceptional]==1&&vrsettings::Read().values[LootBeamElite]==1,"new filters off and all tiers on for another character");
     vrsettings::SelectLootCharacter("Barb",4,2);vrsettings::Poll(name);
     const auto savedAlly=vrsettings::Read().values;
-    Check(savedAlly[AllyBarStyle]==1&&savedAlly[AllyHealthBars]==2&&savedAlly[AllyBarScope]==2&&savedAlly[AllyWristScope]==1&&savedAlly[WristPortraits]==1,"character ally preferences restored");
+    Check(savedAlly[AllyBarStyle]==1&&savedAlly[AllyHealthBars]==2&&savedAlly[AllyBarScope]==2&&savedAlly[AllyWristScope]==1&&savedAlly[WristPortraits]==0,"character ally preferences restored");
     Check(vrsettings::Read().values[LootBeamJewels]==1&&vrsettings::Read().values[LootBeamSmallCharms]==1&&vrsettings::Read().values[LootBeamShields]==1,"first character restored");
     Check(vrsettings::Read().values[LootBeamPopularNormal]==0&&vrsettings::Read().values[LootBeamPopularExceptional]==0&&vrsettings::Read().values[LootBeamPopularElite]==1&&vrsettings::Read().values[LootBeamPopular]==1&&vrsettings::Read().values[LootBeamClass]==1&&vrsettings::Read().values[LootBeamClassNecromancer]==1&&vrsettings::Read().values[LootBeamClassDruid]==1&&vrsettings::Read().values[LootBeamRunewordOnly]==1&&vrsettings::Read().values[LootBeamNormal]==0&&vrsettings::Read().values[LootBeamExceptional]==0&&vrsettings::Read().values[LootBeamElite]==1,"new character filters restored");
     model.Open(vrsettings::Read());model.Set(GpuCrashReport,1);model.Set(LogSlowFrames,1);model.Set(AdvancedStats,1);

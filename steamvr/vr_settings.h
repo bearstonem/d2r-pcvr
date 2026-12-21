@@ -373,7 +373,7 @@ inline constexpr std::array<Definition,Count> Definitions{{
     {"Ally health bars","Choose original and VR bars",L"hud",L"ally_bar_style",3,0,3,1},
     {"Overhead bars for","Choose allies above their heads",L"hud",L"ally_bar_scope",3,0,3,1},
     {"Wrist bars for","Choose allies beside the wrist map",L"hud",L"ally_wrist_scope",0,0,3,1},
-    {"Wrist portraits","Group wrist bars by native portrait",L"hud",L"wrist_portraits",0,0,1,1},
+    {"Wrist portraits","Group wrist bars by native portrait",L"hud",L"wrist_portraits",1,0,1,1},
 }};
 using Values=std::array<float,Count>;
 // The setting holding the skill on glyph shape i (glyph_recognizer.h order): the right hand's (0), or the left's (1).
