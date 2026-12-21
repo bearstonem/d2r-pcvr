@@ -81,6 +81,7 @@ inline const char* WrittenHelpText(int id) {
         case TooltipTiming:return "How soon item details appear when you point the laser at an item in a game panel.";
         case AllyBarStyle:return "Original shows one red bar on aim. Green shows VR bars. Both adds the single red bar on aim to your green bars.";
         case AllyBarScope:return "Up to 8 overhead bars. Major allies includes party members, your mercenary, bound demon, Valkyrie, Grizzly, golems and Assassin shadows.";
+        case WristPortraits:return "Use the game’s party and summon portraits on the wrist. Counted summons share a health bar. Off shows individual text bars.";
         case AllyWristScope:return "Up to 24 bars in 1-4 columns. Major allies includes party members, your mercenary, bound demon, Valkyrie, Grizzly, golems and Assassin shadows.";
         case AllyHealthBars:return "Place green bars on your wrist, above allies or both. This does not move original game bars.";
         case CompanionCounts:return "Shows companion counts and effects currently affecting your character below the left-hand minimap. This includes received buffs, auras and harmful effects, not just assigned skills. It follows Map and compass placement.";

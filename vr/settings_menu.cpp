@@ -68,7 +68,7 @@ void PollStains(const wchar_t* path){
 }
 // The loot filters end where the diagnostics keys begin: those stay in [debug] for every character.
 bool LootKey(int i){return (i>=LootBeamUnique&&i<=LootBeamBrightness)||i==LootBeamRuneMin||(i>=LootBeamMagicBrightness&&i<GpuCrashReport);}
-bool AllyKey(int i){return i==AllyBarStyle||i==AllyHealthBars||i==AllyBarScope||i==AllyWristScope;}
+bool AllyKey(int i){return i==AllyBarStyle||i==AllyHealthBars||i==AllyBarScope||i==AllyWristScope||i==WristPortraits;}
 const wchar_t* Section(int i){
     if(AllyKey(i)&&!allyCharacter.empty())return allyCharacter.c_str();
     return LootKey(i)&&!activeCharacter.empty()?activeCharacter.c_str():Definitions[i].section;

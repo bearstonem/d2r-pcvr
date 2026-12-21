@@ -6,6 +6,45 @@
 #include <cwchar>
 #include "ally_health.h"
 namespace framevr::allyhealth {
+// The cache contains only the installed game's hireables, indexed by
+// pet type and optional monster class. Zero is reserved for no portrait.
+struct Portraits {
+    static constexpr unsigned Slots=40,Stride=4+120*120*4,Bytes=4+Slots*Stride;
+    std::vector<uint8_t> data;
+    bool Ready()const{return data.size()==Bytes&&!std::memcmp(data.data(),"HIR1",4);}
+    const uint8_t* Record(unsigned slot)const{return data.data()+4+(slot-1)*Stride;}
+    unsigned Find(const Entry& e)const{
+        const unsigned kind=e.mercenary?7:e.petType;
+        unsigned fallback=0;
+        for(unsigned slot=1;slot<=Slots;++slot){
+            const auto* row=Record(slot);
+            if(row[0]!=kind||!row[1])continue;
+            const unsigned cls=row[2]+256u*row[3];
+            if(cls==65535)fallback=slot;
+            else if(cls==e.unitClass)return slot;
+        }
+        return fallback;
+    }
+    void Add(WristList& out,const Entry& e)const{
+        const unsigned slot=Find(e);
+        if(!slot)return;
+        const auto mode=Record(slot)[1];
+        const bool counted=(mode&3)>=2;
+        if(!e.Valid()&&((mode&4)||!e.id||!e.positionKnown))return;
+        if(counted)for(unsigned j=0;j<out.count;++j){
+            auto& group=out.entries[j];
+            if(group.portrait!=slot)continue;
+            ++group.counter;
+            group.id=std::min(group.id,e.id);
+            // A counted group reports combined current HP / combined maximum.
+            group.health+=e.health;group.maxHealth+=e.maxHealth;
+            return;
+        }
+        if(out.count>=WristCapacity){++out.more;return;}
+        auto& row=out.entries[out.count++];
+        row=e;row.portrait=slot;row.counter=counted?1:0;
+    }
+};
 // prepare_icons.ally_art writes AHB1 followed by five top-down BGRA sprites.
 inline constexpr size_t LifeArt=4,BackArt=LifeArt+166*18*4,FrameArt=BackArt+166*18*4,
     LeftArt=FrameArt+16*72*4,RightArt=LeftArt+8*72*4,ArtBytes=RightArt+8*72*4;
@@ -34,7 +73,7 @@ inline void TintLife(std::vector<uint8_t>& art){
     }
 }
 // One atlas: the wrist samples the whole list; overhead quads sample one row.
-inline bool Paint(const Display& display,std::vector<uint8_t>& rgba,const std::vector<uint8_t>& art={}) {
+inline bool Paint(const Display& display,std::vector<uint8_t>& rgba,const std::vector<uint8_t>& art={},const Portraits& icons={}) {
     rgba.assign(size_t(Width)*Height*4,0);
     const auto& list=display.overhead;const auto& wrist=display.wrist;
     if(list.count>Capacity||wrist.count>WristCapacity)return false;
@@ -115,7 +154,45 @@ inline bool Paint(const Display& display,std::vector<uint8_t>& rgba,const std::v
     }
     const unsigned columns=WristColumns(wrist.count);
     SelectObject(dc,small);
+    const bool portraits=wrist.portraits&&icons.Ready();
+    const int rows=PortraitRows(wrist.count),pitch=PortraitHeight(wrist.count);
+    const int cols=(int(wrist.count)+rows-1)/rows;
+    const int side=pitch==78?56:pitch==48?34:24;
+    auto tile=[&](int i){
+        const int col=i/rows;
+        const int left=(WristPixels-cols*(side+6))/2+col*(side+6)+3;
+        return POINT{left,WristTop+(i%rows)*pitch};
+    };
     for(unsigned i=0;i<wrist.count;++i){
+        if(portraits){
+            const auto& e=wrist.entries[i];
+            if(!e.portrait||e.portrait>Portraits::Slots)continue;
+            const auto* record=icons.Record(e.portrait);
+            const auto pos=tile(i);
+            const int x=pos.x,y=pos.y,bar=(side*18+60)/120;
+            fill(x,y,x+side,y+pitch-1,RGB(19,18,16));
+            auto src=info;src.bmiHeader.biWidth=120;src.bmiHeader.biHeight=-120;
+            SetStretchBltMode(dc,HALFTONE);SetBrushOrgEx(dc,0,0,nullptr);
+            StretchDIBits(dc,x,y+bar,side,side,0,0,120,120,record+4,&src,DIB_RGB_COLORS,SRCCOPY);
+            SetStretchBltMode(dc,COLORONCOLOR);
+            if(record[1]&4)lifeBar(x,y,side,bar,e.Fraction(),RGB(65,175,82));
+            if(e.counter){
+                wchar_t count[16]{};std::swprintf(count,16,L"%u",e.counter);
+                RECT box{x+side/10,y+bar+side*7/12,x+side,y+bar+side};
+                RECT shadow=box;OffsetRect(&shadow,1,1);
+                SetTextColor(dc,RGB(0,0,0));DrawTextW(dc,count,-1,&shadow,DT_SINGLELINE|DT_VCENTER);
+                SetTextColor(dc,RGB(250,237,206));DrawTextW(dc,count,-1,&box,DT_SINGLELINE|DT_VCENTER);
+            }
+            if(e.mercenary||!e.petType){
+                wchar_t name[64]{};
+                MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,e.name.data(),-1,name,64);
+                RECT label{x,y+bar+side,x+side,y+pitch};
+                SetTextColor(dc,RGB(222,188,128));
+                DrawTextW(dc,name,-1,&label,DT_CENTER|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
+            }
+            SetTextColor(dc,RGB(240,233,215));
+            continue;
+        }
         const auto& e=wrist.entries[i];if(!e.Valid())continue;
         const int top=WristTop+int(i/columns)*WristRow;
         const int left=WristEdge(i%columns,columns),right=WristEdge(i%columns+1,columns);
@@ -137,7 +214,7 @@ inline bool Paint(const Display& display,std::vector<uint8_t>& rgba,const std::v
         }
         DrawTextW(dc,percent,-1,&hp,DT_SINGLELINE|DT_CENTER|DT_VCENTER);
     }
-    const int footer=WristTop+WristRows(wrist.count)*WristRow;
+    const int footer=WristTop+WristCrop(wrist.count,0,portraits);
     if(wrist.more){
         wchar_t text[32]{};
         std::swprintf(text,32,L"+%u more",wrist.more);
@@ -157,7 +234,10 @@ inline bool Paint(const Display& display,std::vector<uint8_t>& rgba,const std::v
         copy(0,int(row)*RowHeight,LabelWidth,RowHeight-4);
         copy(StripX,StripStart+int(row)*StripStride,StripWidth,StripHeight);
     }
-    for(unsigned i=0;i<wrist.count;++i)if(wrist.entries[i].Valid()){
+    for(unsigned i=0;i<wrist.count;++i)if(portraits){
+        const auto pos=tile(i);
+        copy(pos.x,pos.y,side,pitch-1);
+    }else if(wrist.entries[i].Valid()){
         const int left=WristEdge(i%columns,columns),right=WristEdge(i%columns+1,columns);
         copy(left,WristTop+int(i/columns)*WristRow,right-left-1,WristRow);
     }

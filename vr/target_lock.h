@@ -17,11 +17,11 @@ struct AllyRoster {
     std::array<framevr::allyhealth::Entry,framevr::companions::MaxAlivePets> pets{};
     unsigned count=0;
     unsigned healthLimit=0;
-    bool wristAll=false,includeMajor=false;
+    bool wristAll=false,includeMajor=false,portraits=false;
     framevr::allyhealth::Visibility view{};
     float heroX=0,heroZ=0;
 };
-AllyRoster Allies(uint64_t session,uint64_t now,const framevr::allyhealth::List& party,int hand,int& pointed,unsigned healthLimit,bool wristAll,bool includeMajor,const framevr::allyhealth::Visibility& view);
+AllyRoster Allies(uint64_t session,uint64_t now,const framevr::allyhealth::List& party,int hand,int& pointed,unsigned healthLimit,bool wristAll,bool includeMajor,const framevr::allyhealth::Visibility& view,bool portraits=false);
 struct CorpsePick {uint32_t id=0;float x=0,y=0;};
 // Only positions and IDs cross threads. Re-score nearby visible bodies with
 // the current hand pose between game updates.

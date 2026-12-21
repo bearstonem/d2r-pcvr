@@ -1822,7 +1822,7 @@ void PickPets(const std::array<targetlock::PetRay,2>& rays,std::array<targetlock
         if(!unit||!Read(unit,header)||header[0]!=1||header[2]!=pet.unitId||header[3]==0||header[3]==12||!Position(unit,p))continue;
         auto describe=[&] {
             framevr::allyhealth::Entry bar{};
-            bar.petType=pet.petType;bar.id=pet.unitId;bar.positionKnown=bar.gridPosition=true;bar.world=p*.5f;
+            bar.unitClass=header[1];bar.petType=pet.petType;bar.id=pet.unitId;bar.positionKnown=bar.gridPosition=true;bar.world=p*.5f;
             std::snprintf(bar.name.data(),bar.name.size(),"%s",pets::PetName(pet.petType));
             return bar;
         };
@@ -1864,7 +1864,7 @@ void PickPets(const std::array<targetlock::PetRay,2>& rays,std::array<targetlock
             return framevr::allyhealth::WristBefore(allies->pets[a.index],allies->pets[b.index]);
         });
         unsigned valid=0;
-        for(unsigned i=0;i<used&&valid<framevr::allyhealth::WristCapacity;++i){
+        for(unsigned i=0;i<used&&(allies->portraits||valid<framevr::allyhealth::WristCapacity);++i){
             const auto& c=candidates[i];
             auto& bar=allies->pets[c.index];
             if(!bar.maxHealth)measure(c.unit,bar);

@@ -123,6 +123,7 @@ static const GoldenRow Golden[]={
     {"interactions.ally_health_bars",View::Labels,1,content::RowKind::Choice,"Green bar placement",3,0},
     {"hud.ally_bar_scope",View::Labels,1,content::RowKind::Choice,"Overhead bars for",4,0},
     {"hud.ally_wrist_scope",View::Labels,1,content::RowKind::Choice,"Wrist bars for",4,0},
+    {"hud.wrist_portraits",View::Labels,1,content::RowKind::Toggle,"Wrist portraits",0,0},
     {"loot.beams_brightness",View::LootBeams,0,content::RowKind::Filter,"Loot beams",0,0},   // loot beams: one row, its brightness slider
     {"loot.beams_unique",View::LootBeams,0,content::RowKind::Toggle,"Unique",0,0},           // (2026-11-01) and a Filter button whose
     {"loot.beams_set",View::LootBeams,0,content::RowKind::Toggle,"Set",0,0},                 // card holds Unique, Set, Rare and Runes
@@ -309,7 +310,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==171,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam and weapon stains");
+        Check(tables.rowCount==172,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam and weapon stains");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};

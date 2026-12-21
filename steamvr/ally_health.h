@@ -17,7 +17,13 @@ constexpr int WristRows(unsigned count){
     return int((std::min(count,WristCapacity)+columns-1)/columns);
 }
 constexpr int WristEdge(unsigned column,unsigned columns){return int(column*WristPixels/columns);}
-constexpr int WristCrop(unsigned count,unsigned more){return WristRows(count)*WristRow+(more?WristFooter:0);}
+// Keep the native 120:18 portrait-to-bar ratio within the existing wrist slot.
+constexpr int PortraitRows(unsigned n){return n<=2?1:n<=8?2:n<=18?3:4;}
+constexpr int PortraitHeight(unsigned n){return n<=8?78:n<=18?48:36;}
+constexpr int WristCrop(unsigned count,unsigned more,bool portraits=false){
+    if(portraits&&count)return PortraitRows(count)*PortraitHeight(count)+(more?WristFooter:0);
+    return WristRows(count)*WristRow+(more?WristFooter:0);}
+static_assert(WristTop+WristCrop(WristCapacity,1,true)<=Height);
 static_assert(RowHeight*Capacity<=WristTop&&WristTop+WristCrop(WristCapacity,1)<=Height);
 static_assert(WristPixels<=256&&WristRows(WristCapacity)*WristRow<=256&&StripStride*Capacity<=WristTop);
 enum class Scope { All, Highlighted, Mercenary, Major };
@@ -46,7 +52,9 @@ struct Entry {
     bool positionKnown=false,gridPosition=false;
     math::Vec world{}; // renderer world coordinates, or grid x/z if gridPosition
     unsigned petType=0;
-    bool SameImage(const Entry& b)const {return id==b.id&&mercenary==b.mercenary&&name==b.name&&health==b.health&&maxHealth==b.maxHealth;}
+    uint32_t unitClass=UINT32_MAX;
+    unsigned portrait=0,counter=0;
+    bool SameImage(const Entry& b)const {return portrait==b.portrait&&counter==b.counter&&id==b.id&&mercenary==b.mercenary&&name==b.name&&health==b.health&&maxHealth==b.maxHealth;}
     bool Valid()const {
         return id&&name[0]&&name.back()==0&&std::isfinite(health)&&std::isfinite(maxHealth)&&
             health>=0&&maxHealth>0&&maxHealth<1000000&&health<=maxHealth*2;
@@ -63,19 +71,20 @@ template<unsigned Limit> struct Rows {
     uint64_t session=0,at=0;
     unsigned count=0,more=0;
     std::array<Entry,Limit> entries{};
+    bool portraits=false;
     // A changed health value needs a repaint, but the previous pixels still
     // belong to this ally. Never bridge a session, reorder, or death/revive.
     bool SameRows(const Rows& b)const {
-        if(!session||session!=b.session||count!=b.count||count>Limit)return false;
+        if(!session||portraits!=b.portraits||session!=b.session||count!=b.count||count>Limit)return false;
         for(unsigned i=0;i<count;++i){
             const auto& a=entries[i];const auto& other=b.entries[i];
-            if(a.id!=other.id||a.mercenary!=other.mercenary||a.name!=other.name||
+            if(a.portrait!=other.portrait||a.id!=other.id||a.mercenary!=other.mercenary||a.name!=other.name||
                (a.health>0)!=(other.health>0))return false;
         }
         return true;
     }
     bool SameImage(const Rows& b)const {
-        if(session!=b.session||count!=b.count||more!=b.more||count>Limit)return false;
+        if(portraits!=b.portraits||session!=b.session||count!=b.count||more!=b.more||count>Limit)return false;
         for(unsigned i=0;i<count;++i)if(!entries[i].SameImage(b.entries[i]))return false;
         return true;
     }

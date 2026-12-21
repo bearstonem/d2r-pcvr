@@ -72,14 +72,14 @@ void Capture(uintptr_t player,uint64_t session,uint32_t localId,NameReader nameR
  if(table&&StatsReady()){
   const bool playersOk=allynative::Scan(table,0,Read,[&](const allynative::Unit& u){
    for(unsigned i=0;i<result.count;++i)if(result.entries[i].id==u.id){
-    auto& e=result.entries[i];Position(e,u);Life(u.pointer,0,u.id,&e.health,&e.maxHealth);
+    auto& e=result.entries[i];e.unitClass=u.cls;Position(e,u);Life(u.pointer,0,u.id,&e.health,&e.maxHealth);
    }
   });
   if(!playersOk)for(unsigned i=0;i<result.count;++i){auto& e=result.entries[i];e.positionKnown=false;e.health=e.maxHealth=0;}
   allyhealth::Entry merc;unsigned matches=0;
   const bool mercOk=allynative::Scan(table,1,Read,[&](const allynative::Unit& u){
    if(!allynative::OwnMercenary(u,localId))return;++matches;
-   merc.id=u.id;merc.mercenary=true;std::strcpy(merc.name.data(),"Mercenary");Position(merc,u);
+   merc.unitClass=u.cls;merc.id=u.id;merc.mercenary=true;std::strcpy(merc.name.data(),"Mercenary");Position(merc,u);
    Life(u.pointer,1,u.id,&merc.health,&merc.maxHealth);
   });
   // Owner + hireling class, never proximity. Ambiguous ownership hides the bar.

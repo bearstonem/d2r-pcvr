@@ -766,6 +766,8 @@ inline constexpr Override Overrides[]={
      .help="Up to 8 overhead bars. Major allies includes party members, your mercenary, bound demon, Valkyrie, Grizzly, golems and Assassin shadows.",FRAMEVR_OPTIONS(AllyScopeOptions)},
     {.id="hud.ally_wrist_scope",.page=View::Labels,.section="Ally health",.kind=RowKind::Choice,.label="Wrist bars for",
      .help="Up to 24 bars in 1-4 columns. Major allies includes party members, your mercenary, bound demon, Valkyrie, Grizzly, golems and Assassin shadows.",FRAMEVR_OPTIONS(AllyScopeOptions)},
+    {.id="hud.wrist_portraits",.page=View::Labels,.section="Ally health",.kind=RowKind::Toggle,.label="Wrist portraits",
+     .help="Use the game’s party and summon portraits on the wrist. Counted summons share a health bar. Off shows individual text bars."},
     // Loot beams page
     // Loot beams (vr/loot_beam_scan.cpp): one row - its brightness slider, then a Filter button
     // opening a card of four switches (owner 2026-10-31: "one line item that says loot beams and
