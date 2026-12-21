@@ -8,7 +8,15 @@ then **Choose skill**. Repeat the sound and watch **Last match**. Select **On**
 and **SAVE CHANGES**, then close settings to cast. The bottom hint guides you
 through the next step. Extra examples are optional; playback and deletion are
 available only for a recorded example. **RETRY MICROPHONE** restarts listening
-if it has stopped.
+if it has stopped, but it is not needed for normal recovery: see below.
+
+Recovery without the Voice page: saved casting keeps listening through long
+silence. A microphone that delivers no audio for 5 s (a Virtual Desktop
+forwarding pause, a device change) or fails is reopened, at most once per 5 s,
+with the saved configuration. A VR session rebuild relaunches the recognizer,
+and a recognizer that exits on its own is relaunched after 10 s (backing off to
+5 minutes if it keeps failing). Each of these state changes is written to
+d2r-vr-frame.log as a `Frame voice:` line; nothing is added per frame.
 
 - **On / Off** controls gameplay casting. Press the prominent **SAVE CHANGES**
   button to apply it, along with skill bindings, microphone and sensitivity.
@@ -49,6 +57,7 @@ interactions. Requests expire after 400 ms; voice casts have a 1.5-second cooldo
 
 Automated checks cover saved/draft separation, all six bindings, automatic
 validation, preservation of saved On across recording/playback/settings changes,
-worker recognition and command dispatch, timing/gain/pitch variation and rejection.
+worker recognition and command dispatch, timing/gain/pitch variation and rejection,
+microphone stall / failed-reopen recovery and republishing after a session rebuild.
 Real headset reliability and actual skill execution still require gameplay testing.
 
