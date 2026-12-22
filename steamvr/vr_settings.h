@@ -375,7 +375,7 @@ inline constexpr std::array<Definition,Count> Definitions{{
     {"Wrist bars for","Choose allies beside the wrist map",L"hud",L"ally_wrist_scope",0,0,3,1},
     {"Wrist portraits","Group wrist bars by native portrait",L"hud",L"wrist_portraits",1,0,1,1},
     // foveation_math.h SeeThroughRings: 0 full quality, 4 4x4 edges, 8 4x4 everywhere. Shown at once while the menu is open.
-    {"Rain and smoke reduction","How coarsely rain, smoke and fire are drawn; 0 is full quality",L"render",L"foveation_see_through",4,0,8,1},
+    {"Overlay optimization","Rain, smoke, fire and glows in less detail, for speed; 0 is full quality",L"render",L"foveation_see_through",4,0,8,1},
 }};
 using Values=std::array<float,Count>;
 // The setting holding the skill on glyph shape i (glyph_recognizer.h order): the right hand's (0), or the left's (1).
@@ -643,7 +643,7 @@ inline bool RowShown(Key key,const Values& v,const Context& c){
         case AimFollowsView:return AimedMonsterUsed(v);
         case AimWithEyes:return c.eyeTracker&&AimedMonsterUsed(v);   // beside Aim with your view, on headsets with eye tracking
         case LandingCircles:return v[GroundAim]>.5f;     // ground skills the mod places
-        case FoveationStrength:case SeeThroughDetail:return v[Foveation]>.5f;
+        case FoveationStrength:return v[Foveation]>.5f;
         case Snap:return !SmoothTurning(v[Snap],v[SmoothTurn]);
         case TurnSpeed:return SmoothTurning(v[Snap],v[SmoothTurn]);
         case Waist:return v[Seated]<.5f;   // standing mode only

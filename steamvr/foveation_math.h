@@ -57,7 +57,7 @@ inline FoveationPreset FoveationStrengthPreset(int level) {
     return presets[level>=0&&level<FoveationStrengthCount?level:DefaultFoveationStrength];
 }
 // See-through draws (rain, smoke, fire, glows): [render] foveation_see_through,
-// VR Settings "Rain and smoke reduction". Its own ladder, apart from the solid
+// VR Settings "Overlay optimization". Its own ladder, apart from the solid
 // world's rate, over the strength's radius:
 //   0 full quality              5 4x4 edges, a smaller sharp center
 //   1 2x2, only the outer edge  6 4x4 edges, a tiny sharp center
