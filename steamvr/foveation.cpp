@@ -26,6 +26,7 @@ void (*logger)(const char*)=nullptr;
 void Say(const char* s){if(logger)logger(s);}
 std::atomic<bool> enabled{true},worldDrawing{false},ready{false},gazeDriven{false};
 std::atomic<bool> additionalRates{false};
+std::atomic<bool> solidEye{true};   // BeginEye's solid
 // Off: draws and binds return after one load (foveation_switch.h).
 TrackingSwitch following;
 std::atomic<uint8_t> requestedRate{Rate2x2};
@@ -50,6 +51,13 @@ uint32_t tile=0;
 enum : uint8_t {RejectUnknown=1,RejectPixel=2,RejectDepth=4,RejectBlend=8,RejectSamples=16,RejectCoverage=32};
 uint8_t PeripheralRate(){return requestedRate.load()==Rate4x4&&additionalRates.load()?Rate4x4:Rate2x2;}
 int SeeThroughLevel(){const int preview=previewSeeThrough.load(std::memory_order_relaxed);return preview>=0?preview:requestedSeeThrough.load(std::memory_order_relaxed);}
+// Command lists are followed while either the solid world or the see-through draws take a rate.
+// Configure and PreviewSeeThrough come from different threads: the last one in decides on what both stored.
+NativeMutex followLock;
+void Follow(){
+    std::lock_guard lock(followLock);
+    following.Set(enabled.load()||SeeThroughLevel()>0);
+}
 // The rate image a draw takes now: the solid world's, or a see-through draw's own.
 RateRings Rings(bool seeThrough){
     const bool gaze=gazeDriven.load();
@@ -209,7 +217,8 @@ ID3D12Resource* GetMask(const State& state,const RateRings& rings) {
 void Apply(command_list* cl,State& s) {
     const bool blended=s.reject==RejectBlend;
     s.dirty=false;s.appliedEpoch=maskEpoch.load(std::memory_order_relaxed);
-    const bool want=ready.load(std::memory_order_relaxed)&&enabled.load(std::memory_order_relaxed)&&worldDrawing.load(std::memory_order_relaxed)&&(!s.reject||(blended&&SeeThroughLevel()>0))&&s.targets&&
+    const bool want=ready.load(std::memory_order_relaxed)&&worldDrawing.load(std::memory_order_relaxed)&&
+        (s.reject?blended&&SeeThroughLevel()>0:enabled.load(std::memory_order_relaxed)&&solidEye.load(std::memory_order_relaxed))&&s.targets&&
         s.vp.width>=screenW*.45f&&s.vp.height>=screenH*.45f&&s.vp.x>=0&&s.vp.y>=0&&s.vp.x+s.vp.width<=s.w+1&&s.vp.y+s.vp.height<=s.h+1&&
         std::abs(s.vp.width/s.vp.height-float(screenW)/screenH)<.04f;
     if(!want&&!s.applied){s.hasMask=false;return;}
@@ -385,8 +394,6 @@ void Register(void (*log)(const char*)) {
 }
 void Configure(bool on,float radius,float gazeRadius,int peripheral,int seeThroughLevel){
     const bool changed=enabled.exchange(on)!=on;
-    following.Set(on);
-    if(changed)Say(on?"Frame foveation: on; command lists follow from their next reset":"Frame foveation: off; draw and bind callbacks return early after the lists in flight");
     const float value=std::isfinite(radius)?std::clamp(radius,.35f,.85f):.55f;
     const float gazeValue=std::isfinite(gazeRadius)?std::clamp(gazeRadius,.30f,.65f):.35f;
     const bool gazeChanged=gazeInner.exchange(gazeValue)!=gazeValue;
@@ -394,6 +401,10 @@ void Configure(bool on,float radius,float gazeRadius,int peripheral,int seeThrou
     const bool rateChanged=requestedRate.exchange(rate)!=rate;
     const int level=std::clamp(seeThroughLevel,0,MaxSeeThroughLevel);
     const bool levelChanged=requestedSeeThrough.exchange(level)!=level;
+    Follow();
+    if(changed)Say(on?"Frame foveation: on; command lists follow from their next reset":
+        level>0?"Frame foveation: off for the solid world; see-through draws keep their own level":
+                "Frame foveation: off; draw and bind callbacks return early after the lists in flight");
     if(inner.exchange(value)!=value||changed||gazeChanged||rateChanged||levelChanged)++maskEpoch;
     if(levelChanged&&ready.load())SaySeeThrough();
     if(rateChanged&&ready.load()){
@@ -405,6 +416,7 @@ void PreviewSeeThrough(int level){
     level=std::clamp(level,-1,MaxSeeThroughLevel);
     const int before=SeeThroughLevel();
     if(previewSeeThrough.exchange(level)==level||SeeThroughLevel()==before)return;
+    Follow();
     ++maskEpoch;if(ready.load())SaySeeThrough();
 }
 void Initialize(ID3D12Device* dev,ID3D12CommandQueue* q,uint32_t w,uint32_t h){
@@ -417,7 +429,7 @@ void Initialize(ID3D12Device* dev,ID3D12CommandQueue* q,uint32_t w,uint32_t h){
     if(ready)SaySeeThrough();
     Say("Frame foveation: cached command-list state, deferred rate binding, batched draw statistics");
 }
-void BeginEye(int e,float cx,float cy,bool tracked){following.EyePass();eye=e;centerX=cx;centerY=cy;gazeDriven=tracked;++maskEpoch;worldDrawing=true;}
+void BeginEye(int e,float cx,float cy,bool tracked,bool solid){following.EyePass();solidEye=solid;eye=e;centerX=cx;centerY=cy;gazeDriven=tracked;++maskEpoch;worldDrawing=true;}
 void EndWorld(){if(worldDrawing.exchange(false))++maskEpoch;}
 void Suspend(command_list* cl){auto& s=*Get(cl);s.targets=false;Apply(cl,s);}
 Stats TakeStats(){

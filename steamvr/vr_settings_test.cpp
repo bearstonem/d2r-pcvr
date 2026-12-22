@@ -575,7 +575,7 @@ int main(int argc,char** argv){
         v[SmoothTurn]=1;Check(!RowShown(Snap,v,{})&&RowShown(TurnSpeed,v,{}),"smooth turning: its speed");
         v[Seated]=1;Check(!RowShown(Waist,v,{}),"seated: no standing belt drop");
         v[Foveation]=0;Check(!RowShown(FoveationStrength,v,{}),"no foveation strength while it is Off");
-        Check(RowShown(SeeThroughDetail,v,{})&&!RowEnabled(v,SeeThroughDetail),"the effects quality grays, on its own page");
+        Check(RowShown(SeeThroughDetail,v,{})&&RowEnabled(v,SeeThroughDetail),"the effects quality works without lower detail at edges");
         v[Foveation]=1;v[SeeThroughDetail]=4;
         v[BloodVisor]=0;Check(!RowShown(BloodWipe,v,{}),"no face wipe without blood");
     }

@@ -17,7 +17,7 @@ inline bool ShowsDetectedControllers(Key k){return k==ControllerLabels;}
 // Frame generation: what OFXR Bridge is doing (main's Perf status line) on its row and card.
 inline bool ShowsFrameGenStatus(Key k){return k==FrameGeneration;}
 // Why a row RowEnabled locks is locked.
-inline const char* LockedReason(Key k){return FrameGenRow(k)?"Needs Both":k==SeeThroughDetail?"Needs Lower detail at edges":"Not available now";}
+inline const char* LockedReason(Key k){return FrameGenRow(k)?"Needs Both":"Not available now";}
 // One line a page shows above its rows, or nullptr, naming the chips by their words. Frames: why
 // its rows are gray, or that they are not. It shows in both states, so pressing Eyes drawn per
 // frame moves no row under the laser. A page with this line draws no intro (its card keeps the

@@ -24,7 +24,8 @@ own, whatever the solid world's rate (`SeeThroughRings`, foveation_math.h):
 0 full quality, 1 and 2 2x2 edges, 3 2x2 then 4x4, 4 4x4 edges (default),
 5 and 6 a smaller sharp centre, 7 2x2 in the centre too, 8 4x4 everywhere. It
 is read live, and shown before Apply while VR Settings is open. Draws with
-alpha to coverage or logic operations stay at full quality.
+alpha to coverage or logic operations stay at full quality. It works with Lower
+detail at edges off as well: then only see-through draws take a rate.
 
 Nothing covers the whole view as a picture any more, at any effects quality:
 low life's blood, Arcane Decay's low mana blue, the guard strain shadow and the
@@ -2462,7 +2463,7 @@ take work out of them; none changes what is drawn in VR:
   DisabledAddons=Generic Depth` in the installed ReShade.ini). It watched every
   draw call for a depth buffer the VR picture does not read. Updates keep the
   player's ReShade.ini; `[render] reshade_depth=1` turns it back on.
-- With Lower detail at edges off, the foveation draw, bind, target and viewport
+- With Lower detail at edges off and Effects quality on Full, the foveation draw, bind, target and viewport
   callbacks return after one load (`steamvr/foveation_switch.h`). The log then
   says `Frame foveation: off; draws not counted` instead of counting draws.
   Switched on while playing, a command list is followed from its next reset.

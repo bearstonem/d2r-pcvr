@@ -597,7 +597,7 @@ inline bool RowEnabled(const Values& values,Key key){
     if(key==LandingCircles)return values[GroundAim]>.5f;   // only while the mod places ground skills
     if(key==FogDistance)return values[Fog]>.5f;   // only while the added fog is on
     if(key==CeilingTorches)return values[Ceiling]>.5f;   // the game's lights are gathered only under the dungeon ceiling
-    return (key!=FoveationStrength&&key!=SeeThroughDetail)||values[Foveation]>.5f;
+    return key!=FoveationStrength||values[Foveation]>.5f;   // Effects quality (SeeThroughDetail) works without it
 }
 // The character the panel is open for: rows for another class, or for a
 // weapon not in hand, are left out. An unknown class (-1: the title and

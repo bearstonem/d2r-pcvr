@@ -11304,6 +11304,8 @@ void BeginEye(int eye) {
     const float l=std::tan(f.angleLeft),r=std::tan(f.angleRight),d=std::tan(f.angleDown),u=std::tan(f.angleUp);
     if(eyeTracking.load()) {
         if(gazeValid)foveation::BeginEye(eye&1,gazeCenters[eye&1].x,gazeCenters[eye&1].y,true);
+        // No eye tracker at all: the solid world stays at full quality, Effects quality still works, from the lens center.
+        else if(!gazeSupported)foveation::BeginEye(eye&1,-l/(r-l),u/(u-d),false,false);
         else foveation::EndWorld();
     } else foveation::BeginEye(eye&1,-l/(r-l),u/(u-d));
 }
