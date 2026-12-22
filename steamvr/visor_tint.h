@@ -17,7 +17,9 @@
 // Value-only: nothing here touches D3D12 or OpenXR.
 namespace framevr::visortint {
 constexpr float RisePerSecond=6,FallPerSecond=1;   // a wound shows at once; healing fades as the blood does
-constexpr float MaxMana=.7f;
+// The blue: ManaGain times the warning's own intensity (owner 2026-12-22: "1.5x more intensive"), and past
+// ManaKnee easing toward ManaTop, so a higher Effect intensity still shows as more, and it is never solid.
+constexpr float ManaGain=1.5f,ManaKnee=.6f,ManaTop=.95f;
 
 // blood::Output's coverage (0, .35, .65 and 1 by band): how much blood runs.
 inline float Blood(float coverage) {
@@ -25,7 +27,9 @@ inline float Blood(float coverage) {
 }
 // arcane::Output's intensity (eased already) to the blue's.
 inline float Mana(float intensity) {
-    return std::isfinite(intensity)&&intensity>0?std::min(intensity,MaxMana):0.f;
+    if(!std::isfinite(intensity)||intensity<=0)return 0;
+    const float v=std::min(intensity,1.f)*ManaGain,room=ManaTop-ManaKnee;
+    return v<=ManaKnee?v:ManaKnee+room*(1-std::exp(-(v-ManaKnee)/room));
 }
 // smear: 1 as a hand wipes, then gone in SmearSeconds: finger streaks through what blood is left.
 constexpr float WipePerSecond=1/blood::WipeFadeSeconds,SmearSeconds=1.2f;

@@ -92,9 +92,16 @@ int main(){
      const int strokes=s.Scrub(1,8);s.Step(25);
      Check(strokes>=5&&s.out.coverage==0&&s.out.visible==0,"left-hand scrubbing clears a hurt visor");
      Check(!s.out.block[0]&&!s.out.block[1],"combat returns once the hand leaves the face");
-     s.Step(300);Check(s.out.visible==0,"without a new hit the visor stays clean");
+     s.Step(300);Check(s.out.visible==0,"the visor stays clean for some seconds without a new hit");
      s.in.health=9.8f;s.Step();Check(s.out.visible==0,"life jitter below a hit is not a hit");
      s.in.health=8;s.Step(60);Check(s.out.coverage==1&&s.out.visible==0xffffu,"the next hit splashes the band straight back");}
+    {Sim s;s.in.health=10;s.Step(60);s.Scrub(1,8);s.Step(int(4.5*90));
+     Check(s.out.coverage==0,"nothing back within five seconds of the last stroke");
+     s.Step(90*5);Check(s.out.coverage==1&&s.out.visible==0xffffu,"still hurt, the blood is back within ten");}
+    {Sim s;s.in.health=10;s.Step(60);s.Scrub(1,8);s.in.health=100;s.Step(900);
+     Check(s.out.coverage==0,"healed after a wipe, no blood comes back");}
+    {Sim s;s.in.health=10;s.Step(60);s.Scrub(1,8);s.in.fresh=false;s.Step(900);
+     Check(s.out.coverage==0,"life not known: none comes back");}
     {Sim s;s.in.health=10;s.Step(60);s.Scrub(1,1);const auto after=s.out;
      Check(after.coverage<1&&after.coverage>.7f,"one stroke wipes some, not all");
      s.Step(25);int gone=0;for(int i=0;i<blood::Placements;++i)gone+=s.out.opacity[i]==0;
@@ -205,7 +212,7 @@ int main(){
     Check(sums[2]>sums[1]&&sums[3]>sums[2]&&grew>500,"coverage grows with wounds, then with drips");
     {   // The rim of the view, drawn by shader (visor_tint.h)
         Check(visortint::Blood(0)==0&&visortint::Blood(.35f)>.3f&&visortint::Blood(1)>visortint::Blood(.65f)&&visortint::Blood(3)==1,"worse wounds, more blood");
-        Check(visortint::Mana(0)==0&&visortint::Mana(.3f)==.3f&&visortint::Mana(1)==visortint::MaxMana,"less mana, a stronger blue, never solid");
+        Check(visortint::Mana(0)==0&&std::fabs(visortint::Mana(.3f)-.45f)<1e-4f&&visortint::Mana(.65f)>visortint::Mana(.5f)+.03f&&visortint::Mana(1)>visortint::Mana(.8f)+.01f&&visortint::Mana(1)<visortint::ManaTop,"less mana or a higher setting, a stronger blue, never solid");
         visortint::Ease ease;ease.Step(0,1);
         Check(std::fabs(ease.Step(.5f,1.05)-.3f)<1e-3f&&ease.Step(.5f,1.2)==.5f,"a wound's red is there within a tenth of a second");
         Check(std::fabs(ease.Step(0,1.3)-.4f)<1e-3f&&ease.Step(0,60)==ease.value&&ease.value>.39f,"healing fades it; a hitch does not jump it");

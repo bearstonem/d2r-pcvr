@@ -26,6 +26,10 @@ constexpr float SplashRate=8;       // opacity per second as one splat lands
 constexpr float HealFadeSeconds=1,WipeFadeSeconds=.2f;
 constexpr float HitFraction=.005f;  // life lost between readings that counts as a new hit
 constexpr float WipePerStroke=.18f; // a full visor clears in six strokes
+// Wiping takes the blood, not the wound (owner 2026-12-22: "after 5-10 seconds the blood should be back or after
+// a hit"): still hurt this long after the last stroke, it runs again, at this much coverage a second.
+constexpr double ReturnSeconds=5.5;
+constexpr float ReturnRate=.35f;    // a full visor in about three seconds
 // Head-local face volume (OpenXR view: +X right, +Y up, -Z forward). Grip
 // poses sit in the palm, several centimetres in front of the visor shell.
 constexpr float FaceHalfWidth=.18f,FaceTop=.10f,FaceBottom=-.22f,FaceNear=.02f,FaceFar=-.32f;
@@ -167,6 +171,7 @@ class Engine {
     double last=0;
     float coverage=0,band=0,health=-1;      // band and health: last fresh reading
     bool rising=false;
+    double wipedAt=-1;                      // the last stroke, while what it took has not come back
     Scrub scrub[2];
     std::array<float,Placements> opacity{},fadeRate{};
     std::array<bool,Placements> on{};
@@ -202,13 +207,18 @@ public:
             coverage=continuous?std::min(band,coverage+float(dt)*RiseRate):band;
             if(coverage>=band)rising=false;
         }
+        if(wipedAt>=0) {
+            if(coverage>=band)wipedAt=-1;   // back, or healed
+            else if(continuous&&in.fresh&&in.vitalsKnown&&in.health>0&&in.time-wipedAt>=ReturnSeconds)
+                coverage=std::min(band,coverage+float(dt)*ReturnRate);
+        }
         const auto inverse=math::Conjugate(in.headRotation);
         for(int h=0;h<2;++h) {
             // Gesture off, or nothing to wipe: scrubbing neither wipes nor claims combat.
             const bool allowed=continuous&&in.wipe&&in.active&&in.tracked[h]&&!in.busy[h]&&coverage>0;
             const auto local=math::Rotate(inverse,in.hand[h]-in.head);
             if(scrub[h].Step(local,in.time,allowed)) {
-                coverage=std::max(0.f,coverage-WipePerStroke);rising=false;
+                coverage=std::max(0.f,coverage-WipePerStroke);rising=false;wipedAt=in.time;
                 out.stroke[h]=true;out.clean=out.clean||coverage<=0;fadeOut=1/WipeFadeSeconds;
             }
             out.block[h]=allowed&&scrub[h].Engaged(in.time);

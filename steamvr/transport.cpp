@@ -479,7 +479,6 @@ std::shared_ptr<const heartbeat::Pcm> heartSource=std::make_shared<heartbeat::Pc
 std::wstring heartFile=L"?";   // never a real path: the first configure loads the built-in beat
 const char* heartSourceName="built-in recording"; // for the first "started" line (under heartMutex)
 heartbeat::Level heartLevel;double heartAt=0;
-heartbeat::Hush heartHush;float heartHealth=-1;   // wiped visor; last fresh life, for hits
 // Do frames with a beat take longer than the rest (owner 2026-12-22: "like the heartbeat or the
 // vibrations may have something to do with that")? One line every ten seconds while it beats.
 struct HeartCost {
@@ -6995,15 +6994,9 @@ void Input() {
         const auto& vitals=interactionInput.snapshot;
         const bool lifeKnown=vitals.vitalsKnown&&interaction::Fresh(vitals,interactionInput.session,interactionInput.at);
         const float life=lifeKnown?heartbeat::LifeLevel(vitals.health,vitals.maxHealth,int(hudSettings.values[settings::HeartbeatStart])):0.f;
-        // Tied to the blood: a scrub that clears the visor fades it out; the next hit
-        // (the blood visor's own hit size) brings it back at its step.
-        const bool hit=lifeKnown&&heartHealth>=0&&heartHealth-vitals.health>=blood::HitFraction*vitals.maxHealth;
-        if(lifeKnown)heartHealth=vitals.health;
-        const bool wasHushed=heartHush.On();
-        const float target=heartHush.Step(life,bloodOutput.clean,hit);
-        if(heartHush.On()!=wasHushed)Say(heartHush.On()?"Frame low-life heartbeat: visor wiped, fading":"Frame low-life heartbeat: struck again, resuming");
+        // Life alone drives it: wiping the visor takes the blood, not the wound (owner 2026-12-22).
         // Its own level: winds down slower than a heal, quieter and slower beat by beat.
-        const float level=heartLevel.Step(target,heartAt>0?interactionInput.time-heartAt:0,heart.fadeSeconds);
+        const float level=heartLevel.Step(life,heartAt>0?interactionInput.time-heartAt:0,heart.fadeSeconds);
         heartAt=interactionInput.time;
         if(level>0&&heart.volume>0&&source) {
             if(heartStream.Remaining()<uint64_t(std::max(1,source->rate)*8/100)) {
@@ -7024,14 +7017,14 @@ void Input() {
         } else if(heartPlaying&&!heartStream.Remaining()){heartPlaying=false;Say("Frame low-life heartbeat: stopped");}
         const double heartSound=Milliseconds()-heartStart;
         // The same heart, felt (haptic_heartbeat.h; VR Settings > Interface > Warnings > Felt heartbeat): a
-        // lub-dub in both controllers at the audible beat's level and tempo, so the same life starts both and a wiped
-        // visor quiets both. Its own level, since the sound can be Off (start 0: the default start) or silent (volume
+        // lub-dub in both controllers at the audible beat's level and tempo, so the same life starts
+        // both. Its own level, since the sound can be Off (start 0: the default start) or silent (volume
         // 0). Not in a menu, the settings or a panel, not dead, not with life unknown: it stops at once.
         {
             const int start=int(hudSettings.values[settings::HeartbeatStart]);
             const bool alive=lifeKnown&&vitals.health>0&&vitals.maxHealth>0;
             const float felt=alive?heartbeat::LifeLevel(vitals.health,vitals.maxHealth,start>0?start:int(haptics::HeartDefaultStart)):0.f;
-            const float feltLevel=hapticHeartLevel.Step(heartHush.On()?0.f:felt,hapticHeartAt>0?interactionInput.time-hapticHeartAt:0,heart.fadeSeconds);
+            const float feltLevel=hapticHeartLevel.Step(felt,hapticHeartAt>0?interactionInput.time-hapticHeartAt:0,heart.fadeSeconds);
             hapticHeartAt=interactionInput.time;
             const bool allowed=hudSettings.values[settings::HapticHeartbeat]>.5f&&alive&&!panelMode&&!spatialMode&&!settingsModel.open&&
                 !bodyCalibration.Active()&&inWorld&&inWorld();
@@ -7064,7 +7057,7 @@ void Input() {
                     was?"beating":"started",vitals.maxHealth>0?100*vitals.health/vitals.maxHealth:-1.f,feltLevel,bpm,
                     haptics::HeartLub(feltLevel).amplitude,haptics::HeartLub(feltLevel).milliseconds,haptics::HeartDub(feltLevel).amplitude,haptics::HeartDub(feltLevel).milliseconds);
                 else snprintf(line,sizeof line,"Frame haptics heartbeat: stopped (%s)",
-                    hudSettings.values[settings::HapticHeartbeat]<=.5f?"Off":!lifeKnown?"life unknown":!alive?"dead":feltLevel<=0?"life recovered or visor wiped":"menu");
+                    hudSettings.values[settings::HapticHeartbeat]<=.5f?"Off":!lifeKnown?"life unknown":!alive?"dead":feltLevel<=0?"life recovered":"menu");
                 Say(line);heartToldAt=GetTickCount64()+5000;
             }
         }
@@ -13130,7 +13123,7 @@ void Shutdown(bool preserveResolution) {
     identifyArt=0;identifyTried=0;identifyAtlasPending=identifyImageReady=identifyShown=false;
     noticeWatch={};noticeCards.Clear();noticeCard={};noticePaintRequest=noticeRequestedSequence=noticePaintedSequence=0;noticeAtlasPending=noticeImageReady=false;
     rubStream.Stop();weaponblood::rubSound.store(false);
-    heartStream.Stop();heartPlaying=false;heartLevel.Reset();heartAt=0;heartHush.Reset();heartHealth=-1;
+    heartStream.Stop();heartPlaying=false;heartLevel.Reset();heartAt=0;
     guardStrain.Reset();strainOutput={};strainShadow={};
     if(staticChain&&pDestroySwapchain)pDestroySwapchain(staticChain);staticChain=pointerChain=leatherChain=XR_NULL_HANDLE;staticMaster.Reset();stashArtReady=stashShown=false;stashInput.Reset();stashPad=0;statsIconReady=statsShown=statsLit=false;grabHintReady=grabHintSigns=false;
     if(aimSpace&&pDestroySpace)pDestroySpace(aimSpace);aimSpace=XR_NULL_HANDLE;

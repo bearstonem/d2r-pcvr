@@ -105,7 +105,7 @@ float2 Runs(float2 at,float columns,float seed) {
     const float there=saturate((.30+.75*amount.x-Hash(k+13.7))*12);   // fewer runs with less blood, none popping out
     if(there<=0)return 0;
     const float a=Hash(k),b=Hash(k+37.3),c=Hash(k+71.9);
-    const float turn=frac(visor.z*(24+floor(b*40))/256+c);   // a cycle of 4 to 11 seconds, whole at the clock's wrap
+    const float turn=frac(visor.z*(8+floor(b*14))/256+c);   // a cycle of 12 to 32 seconds, whole at the clock's wrap
     const float above=at.y-(1.25-(.7+1.5*c)*(1-(1-turn)*(1-turn)));
     const float side=frac(at.x*columns)-.5-(b-.5)*.36-.07*sin(at.y*9+k*5);
     const float w=(.11+.13*a)*lerp(.45,1,exp(-max(above,0)*columns*.7));   // thin behind, a drop at the head
@@ -137,7 +137,7 @@ float4 TintPS(Pixel p):SV_Target {
     }
     [branch] if(amount.x>0&&r>.20) {
         // The pool round the rim, its edge ragged and creeping down; thinner below while the blue is there.
-        const float rag=Noise(float2(at.x*7,at.y*3+visor.z*.12))*.65+Noise(float2(at.x*17,at.y*8+visor.z*.2))*.35;
+        const float rag=Noise(float2(at.x*7,at.y*3+visor.z*.04))*.65+Noise(float2(at.x*17,at.y*8+visor.z*.067))*.35;
         const float reach=r+.30*(rag-.5)+.10*saturate(at.y)-.32*amount.z*saturate(-at.y*1.5);
         const float from=lerp(1.00,.54,amount.x);
         const float pool=.9*smoothstep(from,from+.34,reach);
