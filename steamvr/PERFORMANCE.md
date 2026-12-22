@@ -19,6 +19,15 @@ own, whatever the solid world's rate (`SeeThroughRings`, foveation_math.h):
 is read live, and shown before Apply while VR Settings is open. Draws with
 alpha to coverage or logic operations stay at full quality.
 
+Below Medium (5 to 8) the blood on the visor and Arcane Decay's mana tint are
+drawn as plain red and blue tints instead (`settings::VisorPictures`): one
+triangle an eye over its own picture, no texture and no headset layer
+(`visor_tint.h`, `TurnWarp::Tint`). As pictures each is one head-locked quad
+over the whole view. The owner measured almost half the speed lost with either
+one showing, with frame generation on and Max speed (2026-12-22); where the
+time goes, and what the tints cost, is not measured yet. Log: `Frame effects
+quality: low life and mana as plain tints`, then `Frame visor tint: ... drawn`.
+
 Log: `see-through at the edge rate N` at the end of the `Frame foveation
 coverage` line, and `blended` in the same line falling by as much. To look for
 in the headset: blocky rain, smoke, fire or world labels toward the edges.

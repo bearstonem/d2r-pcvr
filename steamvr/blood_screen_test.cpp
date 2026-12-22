@@ -1,4 +1,5 @@
 #include "blood_screen.h"
+#include "visor_tint.h"
 #include <cstdio>
 #include <cstdlib>
 using namespace framevr;
@@ -202,5 +203,16 @@ int main(){
         sums[1]+=alpha(some,x,y);sums[2]+=alpha(all,x,y);sums[3]+=alpha(dripped,x,y);grew+=alpha(dripped,x,y)>alpha(all,x,y);
     }
     Check(sums[2]>sums[1]&&sums[3]>sums[2]&&grew>500,"coverage grows with wounds, then with drips");
+    {   // The plain tints for Effects quality below Medium (visor_tint.h)
+        Check(visortint::Blood(0)==0&&visortint::Blood(.35f)>.3f&&visortint::Blood(1)>visortint::Blood(.65f)&&visortint::Blood(1)<=.7f+1e-4f,"worse wounds, a stronger red");
+        Check(visortint::Mana(0)==0&&visortint::Mana(.3f)==.3f&&visortint::Mana(1)==visortint::MaxMana,"less mana, a stronger blue, never solid");
+        visortint::Ease ease;ease.Step(0,1);
+        Check(std::fabs(ease.Step(.5f,1.05)-.3f)<1e-3f&&ease.Step(.5f,1.2)==.5f,"a wound's red is there within a tenth of a second");
+        Check(std::fabs(ease.Step(0,1.3)-.4f)<1e-3f&&ease.Step(0,60)==ease.value&&ease.value>.39f,"healing fades it; a hitch does not jump it");
+        const math::Fov left{-.9f,.7f,-.8f,.85f},right{-.7f,.9f,-.8f,.85f};visortint::Constants a{},b{};
+        Check(!visortint::Make(0,0,left,left,right,a),"nothing low, no pass");
+        Check(visortint::Make(.5f,0,left,left,right,a)&&visortint::Make(.5f,0,right,left,right,b)&&a[8]==b[8]&&a[9]==b[9]&&a[4]==-b[5]&&a[2]==0,"the same angles in both eyes; one alone goes all round");
+        Check(visortint::Make(.5f,.5f,left,left,right,a)&&a[2]==1,"both low: red above, blue below");
+    }
     std::puts("Blood visor: headset sizing, bands, heal fades, scrub at any time, re-splash on hits, max-life changes, wipe toggle, exclusions, sessions, hitches, drips and compositor passed");
 }

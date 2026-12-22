@@ -576,6 +576,10 @@ int main(int argc,char** argv){
         v[Seated]=1;Check(!RowShown(Waist,v,{}),"seated: no standing belt drop");
         v[Foveation]=0;Check(!RowShown(FoveationStrength,v,{}),"no foveation strength while it is Off");
         Check(RowShown(SeeThroughDetail,v,{})&&!RowEnabled(v,SeeThroughDetail),"the effects quality grays, on its own page");
+        v[SeeThroughDetail]=8;Check(VisorPictures(v),"no foveation: low life and mana stay pictures");
+        v[Foveation]=1;Check(!VisorPictures(v),"Max speed draws them as plain tints");
+        v[SeeThroughDetail]=5;Check(!VisorPictures(v),"so does everything below Medium");
+        v[SeeThroughDetail]=4;Check(VisorPictures(v)&&VisorPictures(Defaults()),"Medium, the default, keeps the pictures");
         v[BloodVisor]=0;Check(!RowShown(BloodWipe,v,{}),"no face wipe without blood");
     }
     Check(std::string(HelpTitle(HelpMonoAudio))=="Windows Mono audio"&&std::string(HelpText(HelpMonoAudio)).find("Accessibility > Audio")!=std::string::npos,

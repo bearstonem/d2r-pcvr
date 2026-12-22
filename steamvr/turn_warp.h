@@ -1,5 +1,6 @@
 #pragma once
 #include "frame_math.h"
+#include "visor_tint.h"
 #include "weapon_surface.h"
 #include <array>
 #include <cmath>
@@ -184,6 +185,7 @@ class TurnWarp {
     Microsoft::WRL::ComPtr<ID3D12PipelineState> rimPipeline;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> lookRoot;   // Look
     Microsoft::WRL::ComPtr<ID3D12PipelineState> lookPipeline;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> tintPipeline;   // Tint, with root
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> rimTargets;
     std::array<Microsoft::WRL::ComPtr<ID3D12Resource>,2> rims;
     bool rimsOn=true;
@@ -243,5 +245,9 @@ public:
     bool LookReady() const {return lookPipeline!=nullptr;}
     bool Look(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12Resource* picture,ID3D12Resource* target,
               const std::array<float,LookConstants>& look,int at);
+    // Low life's red and low mana's blue round the view (visor_tint.h), blended
+    // over target (RENDER_TARGET; the eye format, or typeless). Reads nothing.
+    bool TintReady() const {return tintPipeline!=nullptr;}
+    bool Tint(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12Resource* target,const visortint::Constants&);
 };
 }

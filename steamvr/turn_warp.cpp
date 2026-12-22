@@ -78,6 +78,24 @@ float4 Layer(Pixel p):SV_Target {
     return float4(l.rgb,saturate(l.a));
 }
 )";
+// Low life and low mana as tints round the view (Tint, visor_tint.h), clear in
+// the middle as the pictures they stand in for. Blended as dest * a + rgb.
+constexpr char TintShader[]=R"(
+cbuffer VisorTint : register(b0) {
+    float4 amount;   // x: the red's opacity, y: the blue's, z: 1 with both: red above, blue below; w: 1 for a linear target
+    float4 span;     // this eye's view tangents: left, right, up, down
+    float4 visor;    // xy: the visor's half extent, as tangents
+};
+struct Pixel {float4 position:SV_Position;float2 uv:TEXCOORD0;};
+float3 Encoded(float3 c){return amount.w>0?pow(c,2.2):c;}
+float4 TintPS(Pixel p):SV_Target {
+    const float2 at=float2(lerp(span.x,span.y,p.uv.x),lerp(span.z,span.w,p.uv.y))/visor.xy;
+    const float rim=smoothstep(.32,.95,sqrt(at.x*at.x*.85+at.y*at.y));
+    const float above=smoothstep(-.35,.35,at.y);
+    const float r=amount.x*rim*lerp(1,above,amount.z),b=amount.y*rim*lerp(1,1-above,amount.z);
+    return float4(Encoded(float3(.46,.02,.02))*r*(1-b)+Encoded(float3(.07,.25,.60))*b,(1-r)*(1-b));
+}
+)";
 // Rasterize the held mesh and reject obscured fragments. Both eyes use the same
 // weapon-local pattern, including when the player turns their wrist.
 constexpr char BloodShader[]=R"(
@@ -438,7 +456,7 @@ constexpr UINT GridDescriptors=8,SlotDescriptors=2*GridDescriptors+1,InterfaceDe
 // failed for the process; its pass is then unavailable as before.
 struct Compiled {
     bool compiler=false;
-    std::vector<uint8_t> vs,ps,layer,look,bloodVs,blood,depthVs,depthPs,nearVs,nearReduce,nearSpread,effectsReduce,holeVs,holePs,rimVs,rimPs;
+    std::vector<uint8_t> vs,ps,layer,look,tint,bloodVs,blood,depthVs,depthPs,nearVs,nearReduce,nearSpread,effectsReduce,holeVs,holePs,rimVs,rimPs;
     std::string errors,depthErrors,nearErrors,effectsErrors,holeErrors,rimErrors;   // the first failure's messages of each group
 };
 const Compiled& Shaders() {
@@ -459,6 +477,7 @@ const Compiled& Shaders() {
             build(Shader,sizeof(Shader)-1,"turn-warp","PS","ps_5_0",c.ps,&c.errors);
             build(Shader,sizeof(Shader)-1,"turn-warp","Layer","ps_5_0",c.layer,nullptr);
             build(LookShader,sizeof(LookShader)-1,"death-look","Look","ps_5_0",c.look,nullptr);
+            build(TintShader,sizeof(TintShader)-1,"visor-tint","TintPS","ps_5_0",c.tint,nullptr);
             build(BloodShader,sizeof(BloodShader)-1,"weapon-blood","WeaponVS","vs_5_0",c.bloodVs,nullptr);
             build(BloodShader,sizeof(BloodShader)-1,"weapon-blood","Blood","ps_5_0",c.blood,nullptr);
             build(DepthShader,sizeof(DepthShader)-1,"turn-depth","VS","vs_5_0",c.depthVs,&c.depthErrors);
@@ -528,6 +547,15 @@ bool TurnWarp::Initialize(ID3D12Device* device,DXGI_FORMAT targetFormat,void (*l
         if(!bloodPipeline&&log)log("Frame OpenXR: weapon stains unavailable");
     }
     if(!layerPipeline&&log)log("Frame OpenXR: by turns - laying the game's interface over each eye unavailable; it stays in the picture");
+    // So is the low life and mana tint: without it Effects quality below Medium shows neither.
+    if(!shaders.tint.empty()) {
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC tint=state;tint.PS=Code(shaders.tint);   // the eye's own format, as the turned eye's pass
+        auto& blend=tint.BlendState.RenderTarget[0];
+        blend.BlendEnable=TRUE;blend.SrcBlend=D3D12_BLEND_ONE;blend.DestBlend=D3D12_BLEND_SRC_ALPHA;blend.BlendOp=D3D12_BLEND_OP_ADD;
+        blend.SrcBlendAlpha=D3D12_BLEND_ZERO;blend.DestBlendAlpha=D3D12_BLEND_ONE;blend.BlendOpAlpha=D3D12_BLEND_OP_ADD;
+        blend.RenderTargetWriteMask=D3D12_COLOR_WRITE_ENABLE_RED|D3D12_COLOR_WRITE_ENABLE_GREEN|D3D12_COLOR_WRITE_ENABLE_BLUE;
+        if(FAILED(device->CreateGraphicsPipelineState(&tint,IID_PPV_ARGS(&tintPipeline))))tintPipeline.Reset();
+    }
     // The death screen's look is optional too: without it the death screen is as the game draws it.
     if(!shaders.look.empty()) {
         D3D12_DESCRIPTOR_RANGE lookRange{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,0,0,0};
@@ -990,6 +1018,24 @@ bool TurnWarp::Look(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D12R
 }
 // Called after waiting for this eye's copy fence. Buffers for the other
 // eye may still be in flight, so each eye owns its own immutable uploads.
+bool TurnWarp::Tint(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D12Resource* target,const visortint::Constants& tint) {
+    static_assert(visortint::ConstantCount<=TurnConstants);
+    if(!tintPipeline||!target)return false;
+    const auto t=target->GetDesc();
+    if(!RenderTargetCompatible(t.Format,format)||t.SampleDesc.Count!=1)return false;
+    D3D12_RENDER_TARGET_VIEW_DESC rtv{};rtv.Format=format;rtv.ViewDimension=D3D12_RTV_DIMENSION_TEXTURE2D;
+    const auto handle=targetHeap->GetCPUDescriptorHandleForHeapStart();
+    device->CreateRenderTargetView(target,&rtv,handle);
+    auto constants=tint;constants[3]=UnormView(format)!=format||format==DXGI_FORMAT_R16G16B16A16_FLOAT?1.f:0.f;
+    list->SetGraphicsRootSignature(root.Get());   // its texture table stays unset: the shader reads none
+    list->SetGraphicsRoot32BitConstants(1,UINT(constants.size()),constants.data(),0);
+    list->OMSetRenderTargets(1,&handle,FALSE,nullptr);
+    const D3D12_VIEWPORT viewport{0,0,float(t.Width),float(t.Height),0,1};const D3D12_RECT rect{0,0,LONG(t.Width),LONG(t.Height)};
+    list->RSSetViewports(1,&viewport);list->RSSetScissorRects(1,&rect);
+    list->SetPipelineState(tintPipeline.Get());
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);list->DrawInstanced(3,1,0,0);
+    return true;
+}
 unsigned TurnWarp::Blood(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D12Resource* depth,
                      DXGI_FORMAT depthFormat,ID3D12Resource* target,unsigned eye,
                      const std::vector<weaponblood::Draw>& draws) {

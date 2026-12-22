@@ -333,6 +333,10 @@ template<class Work> auto ForAtlas(Work work,int width,int height) {
 // background, one head-locked quad directly above the world.
 blood::Engine bloodScreen;
 blood::Output bloodOutput;
+// Effects quality below Medium: the blood and Arcane Decay as plain tints over
+// each eye's own picture (LayVisorTint, visor_tint.h), not as pictures.
+bool visorPictures=true;
+visortint::Ease bloodTint;
 struct BloodJob {uint32_t visible=0;std::array<float,blood::Placements> age{},opacity{};};
 struct BloodImage {std::vector<uint8_t> pixels;uint32_t visible=0;atlasdirty::Change change;};
 LatestWorker<BloodJob,BloodImage> bloodPainter(ForAtlas([](const BloodJob& job) {
@@ -6888,6 +6892,11 @@ void Input() {
             weaponblood::rubSound.store(false,std::memory_order_relaxed);
             rubStream.Stop();
         }
+        // Effects quality below Medium: plain tints in place of the pictures (settings::VisorPictures).
+        if(const bool pictures=settings::VisorPictures(hudSettings.values);pictures!=visorPictures) {
+            visorPictures=pictures;
+            Say(pictures?"Frame effects quality: low life and mana as pictures":"Frame effects quality: low life and mana as plain tints (below Medium)");
+        }
         in.enabled=hudSettings.values[settings::BloodVisor]>.5f;
         // The character-selection campfire also renders a world, but has no player.
         in.world=inWorld&&inWorld()&&gamestate::LocalPlayer()&&!campfirePointer.load();
@@ -6902,6 +6911,7 @@ void Input() {
             in.busy[h]=interactionOutput.Holding(h)||handInput.trigger[h]>.3f||(h==0&&motionOutput.bowDrawing);
         }
         bloodOutput=bloodScreen.Step(in);
+        bloodTint.Step(visortint::Blood(bloodOutput.coverage),in.time);
         for(int h=0;h<2;++h)if(bloodOutput.stroke[h]) {
             MotionPulse(h,haptics::Category::Interaction,bloodOutput.clean?.45f:.18f,bloodOutput.clean?45000000:20000000);
             char line[128];std::snprintf(line,sizeof line,"Frame blood visor: wipe hand=%d coverage=%.2f band=%.2f",h,bloodOutput.coverage,bloodOutput.band);Say(line);
@@ -6913,7 +6923,7 @@ void Input() {
         // or fade, otherwise at most 8 Hz for the slow drips.
         const auto now=GetTickCount64();
         const auto key=blood::PaintKey(bloodOutput.visible,bloodOutput.age,bloodOutput.opacity);
-        if(bloodOutput.visible&&key!=bloodPaintKey&&now>=bloodPaintAt&&(!bloodPaintRequest||key!=bloodRequestedKey)) {
+        if(visorPictures&&bloodOutput.visible&&key!=bloodPaintKey&&now>=bloodPaintAt&&(!bloodPaintRequest||key!=bloodRequestedKey)) {
             bloodPaintRequest=bloodPainter.Submit({bloodOutput.visible,bloodOutput.age,bloodOutput.opacity});bloodRequestedKey=key;
             bloodPaintAt=now+(bloodOutput.fading?40:125);
         }
@@ -6955,11 +6965,11 @@ void Input() {
 
         // Consume completed images before scheduling more work. Never replace an
         // in-flight request: that discarded every animated result.
-        if(in.session!=arcanePaintSession||!arcaneOutput.visible) {
+        if(in.session!=arcanePaintSession||!arcaneOutput.visible||!visorPictures) {
             arcanePainter.Discard();arcanePaintKey=~0ull;
             arcanePaintAt=0;arcanePaintSession=in.session;
         }
-        if(arcaneOutput.visible) {
+        if(arcaneOutput.visible&&visorPictures) {
             arcane::PaintImage painted;
             if(!arcaneAtlasPending&&atlasUploads.size()<3&&arcanePainter.Take(painted)) {
                 if(!painted.pixels.empty()&&UploadShared(panelatlas::ArcaneDecay,painted.pixels,&arcaneAtlasPending,&painted.change,&sharedSeen.arcane)) {
@@ -9498,6 +9508,22 @@ bool DeathPlateWanted();
 bool LayDeathPlate(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state);
 bool DeathLookWanted();
 bool LayDeathLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state);
+// Low life's red and low mana's blue round the view, straight into an eye's
+// swapchain image (RENDER_TARGET, and left so): Effects quality below Medium.
+void LayVisorTint(ID3D12GraphicsCommandList* list,ID3D12Resource* image,int eye) {
+    if(visorPictures||panelMode||deathMenuMode||!inWorld||!inWorld()||!gamestate::LocalPlayer()||campfirePointer.load())return;
+    const auto fov=[](const XrView& v){return math::Fov{v.fov.angleLeft,v.fov.angleRight,v.fov.angleDown,v.fov.angleUp};};
+    visortint::Constants tint{};
+    if(!visortint::Make(bloodTint.value,visortint::Mana(arcaneOutput.visible?arcaneOutput.intensity:0.f),fov(views[eye&1]),fov(views[0]),fov(views[1]),tint))return;
+    if(!turnWarpTried){turnWarpTried=true;turnWarp.Initialize(device.Get(),turnFormat,&Say);}
+    const bool laid=turnWarp.Tint(device.Get(),list,image,tint);
+    static int told=-1;
+    if(told!=int(laid)) {
+        told=int(laid);
+        Say(laid?"Frame visor tint: low life / low mana tint drawn into the eyes by shader (first frame)":
+                 "Frame visor tint: the low life / low mana tint could not be drawn (no pipeline for the eye image); neither shows below Medium");
+    }
+}
 bool TurnEye(int i) {
     auto& e=eyes[i];
     // All of a swapchain's images are alike: checked before one is acquired,
@@ -9610,6 +9636,7 @@ bool TurnEye(int i) {
        elements::Current(wipeDustScene,gamestate::LocalPlayer(),GetTickCount64()))
         elementalRenderer.Render(e.commands.Get(),image,unsigned(i),{V(now.pose.position),Q(now.pose.orientation)},
             {now.fov.angleLeft,now.fov.angleRight,now.fov.angleDown,now.fov.angleUp},wipeDustScene);
+    if(turned)LayVisorTint(e.commands.Get(),image,i);
     if(!Hr(e.commands->Close(),"close turn list")||!turned){failed=true;return false;}
     ID3D12CommandList* lists[]={e.commands.Get()};queue->ExecuteCommandLists(1,lists);
     if(!SignalCopy("signal turn fence")){failed=true;return false;}
@@ -10054,6 +10081,7 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
         elementalRenderer.Render(e.commands.Get(),dest,eye,{V(v.pose.position),Q(v.pose.orientation)},
             {v.fov.angleLeft,v.fov.angleRight,v.fov.angleDown,v.fov.angleUp},wipeDustScene);
     }
+    LayVisorTint(e.commands.Get(),dest,int(eye));
     if(gpu){
         e.commands->EndQuery(gpuProfile.heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,eye*5+4);
         e.commands->ResolveQueryData(gpuProfile.heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,eye*5,5,gpuProfile.readback.Get(),eye*5*sizeof(uint64_t));
@@ -12113,7 +12141,7 @@ void EndPair() {
     // Blood is inserted before the wheel; both fit only the single D slot,
     // so submitting both made the open wheel disappear at low health.
     XrCompositionLayerQuad bloodQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    if(inWorld&&inWorld()&&gamestate::LocalPlayer()&&!campfirePointer.load()&&bloodImageReady&&!deathMenuMode&&bloodShown&&bloodOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
+    if(inWorld&&inWorld()&&gamestate::LocalPlayer()&&!campfirePointer.load()&&visorPictures&&bloodImageReady&&!deathMenuMode&&bloodShown&&bloodOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
        !bodyCalibration.Active()&&headSpace&&count<contentLimit) {
         const auto extent=blood::VisorExtent(
             {views[0].fov.angleLeft,views[0].fov.angleRight,views[0].fov.angleDown,views[0].fov.angleUp},
@@ -12154,7 +12182,7 @@ void EndPair() {
     }
     // Arcane Decay: head-locked quad directly above the world scene and beneath HUD panels
     XrCompositionLayerQuad arcaneQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    if(arcaneImageReady&&arcanePaintKey&&arcanePaintKey!=~0ull&&arcaneOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
+    if(visorPictures&&arcaneImageReady&&arcanePaintKey&&arcanePaintKey!=~0ull&&arcaneOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
        !bodyCalibration.Active()&&headSpace&&count<contentLimit) {
         const auto extent=blood::VisorExtent(
             {views[0].fov.angleLeft,views[0].fov.angleRight,views[0].fov.angleDown,views[0].fov.angleUp},
@@ -12175,7 +12203,7 @@ void EndPair() {
                 Say(line);submittedReported=true;
             }
         }
-    } else if(arcaneOutput.visible) {
+    } else if(arcaneOutput.visible&&visorPictures) {
         static ULONGLONG failReportAt=0;const auto now=GetTickCount64();
         if(now>=failReportAt) {
             char line[240];
@@ -13277,7 +13305,7 @@ void Shutdown(bool preserveResolution) {
     compassChain=XR_NULL_HANDLE;wristHeading.Reset();compassLastAt=0;compassFrame=compassAtlasReady=false;   // staticChain, below
     gameplayChain=XR_NULL_HANDLE;
     {std::lock_guard lock(hitMutex);hitBoard.Clear();}
-    bloodScreen.Reset();bloodOutput={};bloodShown=0;bloodPaintKey=bloodRequestedKey=~0ull;bloodPaintRequest=0;bloodPaintAt=0;bloodAtlasPending=bloodImageReady=false;
+    bloodScreen.Reset();bloodOutput={};bloodTint={};bloodShown=0;bloodPaintKey=bloodRequestedKey=~0ull;bloodPaintRequest=0;bloodPaintAt=0;bloodAtlasPending=bloodImageReady=false;
     arcaneController.Reset();arcaneOutput={};arcanePaintKey=~0ull;arcanePaintSession=0;arcanePaintAt=0;arcaneAtlasPending=arcaneImageReady=false;
     glyphStroke={};glyphHand=-1;glyphCast={};glyphPaintKey=glyphShownStroke=0;glyphBeganAt=0;glyphEndedAt=-1;glyphPaintAt=0;glyphLook=glyphtrail::Look::Drawing;glyphPressRt=glyphTrailShown=false;glyphAtlasPending=glyphImageReady=false;
     glyphPress={};glyphRecordAt.store(0);corpseGestureAt.store(0);

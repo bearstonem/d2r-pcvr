@@ -434,10 +434,10 @@ inline constexpr Option SeeThroughOptions[]={
     {2,"High","The edges of the view a little softer."},
     {3,"Medium-high","Soft edges, blocky only at the outer rim."},
     {4,"Medium","Blocky toward the edges, fully sharp in the center."},
-    {5,"Medium-low","As Medium, with a smaller sharp center."},
-    {6,"Low","Only the very middle of the view stays sharp."},
-    {7,"Very low","Blocky, and a little soft even in the middle."},
-    {8,"Max speed","Big pixels everywhere, even right in front of you. The fastest."},
+    {5,"Medium-low","A smaller sharp center. Low health and mana become plain tints."},
+    {6,"Low","Only the very middle stays sharp. Low health and mana as plain tints."},
+    {7,"Very low","Soft even in the middle. Low health and mana as plain tints."},
+    {8,"Max speed","Big pixels everywhere, health and mana as plain tints. The fastest."},
 };
 // [render] frame_generation 0 / 1 / 2, frame_generation_preset, frame_generation_scale (frame_generation.h).
 inline constexpr Option FrameGenOptions[]={
@@ -877,12 +877,12 @@ inline constexpr Override Overrides[]={
      .help="Both controllers beat like a heart while the heartbeat sounds, faster and harder as life drops. Vibration > Low life and mana alerts sets its strength.",
      .beside=true,.besideLabel="Felt"},
     {.id="hud.blood_visor",.page=View::Warnings,.section="Low life",.kind=RowKind::Toggle,.label="Blood on visor",
-     .help="Blood splashes the edges of your view as life drops below 60%, 40% and 20%. Healing back up fades it."},
+     .help="Blood splashes the edges of your view as life drops below 60%, 40% and 20%. A plain red tint when Effects quality is below Medium."},
     {.id="hud.blood_wipe",.page=View::Warnings,.section="Low life",.kind=RowKind::Toggle,.label="Wipe blood by hand",
      .help="Wave a hand side to side in front of your face, trigger released, to wipe the blood away. It does not heal you."},
     // Warnings: Low mana
     {.id="hud.arcane_decay",.page=View::Warnings,.section="Low mana",.kind=RowKind::Toggle,.label="Arcane Decay",
-     .help="A subtle spectral vignette when mana is low, warning of magical depletion without obscuring your view."},
+     .help="A subtle blue tint around your view when mana is low. Plainer when Effects quality is below Medium."},
     {.id="hud.arcane_fade",.page=View::Warnings,.section="Low mana",.kind=RowKind::Toggle,.label="Fade animation",
      .help="Smoothly fade the arcane vignette in and out as mana changes.",
      .beside=true,.besideLabel="Fade"},
@@ -978,7 +978,7 @@ inline constexpr Override Overrides[]={
     // Graphics > Effects. Unknown recipients and enemy auras remain visible.
     // Shown in the world at once while the menu is open (foveation::PreviewSeeThrough). Performance has no room for an 8th row.
     {.id="render.foveation_see_through",.page=View::Effects,.section="Fire, spells and weather",.kind=RowKind::Choice,.label="Effects quality",
-     .help="How sharp flames, spells, smoke and rain look. Lower is faster: they turn blocky at the edges of your view first, then in the center.",
+     .help="How sharp flames, spells, smoke and rain look. Lower is faster. Below Medium, low health and mana show as plain red and blue tints.",
      FRAMEVR_OPTIONS(SeeThroughOptions)},
     {.id="render.ice_armor_visual",.page=View::Effects,.section="Armor",.label="Ice Armor",.help="Choose your armor visuals. Protection stays active in every mode.",FRAMEVR_OPTIONS(IceArmorOptions)},
     {.id="render.cyclone_armor_visual",.page=View::Effects,.section="Armor",.label="Cyclone Armor",.help="Show original wind, replace it with white mist around your forearms, or hide it. Damage absorption is unchanged.",FRAMEVR_OPTIONS(CycloneArmorOptions)},
