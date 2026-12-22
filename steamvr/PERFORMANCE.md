@@ -11,10 +11,13 @@ one costs in pixels. That rain is the cause is not proven.
 Fixed and eye-tracked foveation left every blended draw at full quality across
 the whole eye, so rain, smoke and fire paid the full price where the solid
 world was already at 2x2 or 4x4. Blended, depth-tested, single-sample draws now
-take a rate image of their own: `[render] foveation_see_through` 2 (2x2,
-default), 4 (up to 4x4, never coarser than the solid world) or 0 (full quality,
-as before). It is read live. The protected centre is the same. Draws with alpha
-to coverage or logic operations stay at full quality.
+take a rate image of their own: `[render] foveation_see_through`, VR Settings >
+Graphics > Performance, `FX` beside Render resolution. It is a ladder of its
+own, whatever the solid world's rate (`SeeThroughRings`, foveation_math.h):
+0 full quality, 1 and 2 2x2 edges, 3 2x2 then 4x4, 4 4x4 edges (default),
+5 and 6 a smaller sharp centre, 7 2x2 in the centre too, 8 4x4 everywhere. It
+is read live, and shown before Apply while VR Settings is open. Draws with
+alpha to coverage or logic operations stay at full quality.
 
 Log: `see-through at the edge rate N` at the end of the `Frame foveation
 coverage` line, and `blended` in the same line falling by as much. To look for

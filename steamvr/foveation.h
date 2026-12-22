@@ -7,8 +7,10 @@ namespace framevr::foveation {
 void Register(void (*log)(const char*));
 void Initialize(ID3D12Device*,ID3D12CommandQueue*,uint32_t width,uint32_t height);
 // peripheralRate is 2 (2x2) or 4 (4x4 where the device supports additional rates).
-// seeThroughRate is the same for blended draws (rain, smoke, fire); 0 keeps them at full quality.
-void Configure(bool enabled,float innerRadius,float gazeRadius=.35f,int peripheralRate=2,int seeThroughRate=2);
+// seeThroughLevel is the ladder of blended draws (rain, smoke, fire), foveation_math.h SeeThroughRings; 0 keeps them at full quality.
+void Configure(bool enabled,float innerRadius,float gazeRadius=.35f,int peripheralRate=2,int seeThroughLevel=4);
+// The level VR Settings shows while it is open, before Apply; -1: the configured one.
+void PreviewSeeThrough(int level);
 void BeginEye(int eye,float centerX,float centerY,bool gazeDriven=false);
 void EndWorld();
 void Suspend(reshade::api::command_list*);

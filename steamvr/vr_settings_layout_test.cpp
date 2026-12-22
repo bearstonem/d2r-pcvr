@@ -174,6 +174,7 @@ static const GoldenRow Golden[]={
     {"hud.hit_indicator",View::Warnings,2,content::RowKind::Toggle,"Hit direction glow",0,0},
     {"stereo.rendering",View::Performance,0,content::RowKind::Choice,"Eyes drawn per frame",2,0},
     {"render.vr_resolution",View::Performance,0,content::RowKind::Choice,"Render resolution",7,0},
+    {"render.foveation_see_through",View::Performance,0,content::RowKind::Slider,"Rain and smoke reduction",0,1},   // drawn inside Render resolution's row
     {"render.fixed_foveation",View::Performance,0,content::RowKind::Choice,"Lower detail at edges",3,0},
     {"render.foveation_strength",View::Performance,0,content::RowKind::Choice,"Edge detail reduction",4,0},
     {"render.rings",View::Performance,1,content::RowKind::Stepper,"Terrain distance",0,0},
@@ -310,7 +311,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==172,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam and weapon stains");
+        Check(tables.rowCount==173,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains and the rain and smoke reduction");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};
@@ -330,6 +331,7 @@ int main(int argc,char** argv){
         const auto besideOf=[&](Key k){for(size_t i=1;i<tables.rowCount;++i)if(tables.rows[i].key==k&&tables.rows[i].beside)return int(tables.rows[i-1].key);return -1;};
         Check(besideOf(LeatherMenu)==MenuDistance,"Hold menu beside Menu distance");
         Check(besideOf(FogDistance)==Fog,"Fog distance beside Distance fog");
+        Check(besideOf(SeeThroughDetail)==RenderResolution,"Rain and smoke reduction beside Render resolution (the Performance page is full)");
         Check(besideOf(CeilingTorches)==Ceiling,"Dungeon torchlight beside Dungeon ceilings");
         Check(besideOf(CompanionTactical)==CompanionAi,"Commands beside Smarter mercenary");
         Check(besideOf(LootPick)==LootLabelSize,"Loot pick beside Loot name size");

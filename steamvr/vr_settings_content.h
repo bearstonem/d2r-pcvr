@@ -890,6 +890,10 @@ inline constexpr Override Overrides[]={
     {.id="render.vr_resolution",.page=View::Performance,.section="Image",.kind=RowKind::Choice,.label="Render resolution",
      .help="The image size for each eye. Higher is sharper but costs graphics card time. DLSS is in the game's own Options.",
      FRAMEVR_OPTIONS(ResolutionOptions)},
+    // The right half of Render resolution's row: the page has no room for an 8th. Previewed live (foveation::PreviewSeeThrough).
+    {.id="render.foveation_see_through",.page=View::Performance,.section="Image",.kind=RowKind::Slider,.label="Rain and smoke reduction",
+     .help="Rain, smoke and fire, coarser toward the edges. 5 and 6 shrink the sharp center; 7 and 8 remove it. Higher is faster. You see it at once; Apply keeps it.",
+     FRAMEVR_NAMES(OffAtZero),.beside=true,.besideLabel="FX:"},
     {.id="render.fixed_foveation",.page=View::Performance,.section="Image",.kind=RowKind::Choice,.label="Lower detail at edges",
      .help="Draws the edges of the view, where you see least, in less detail to save graphics card time.",
      FRAMEVR_OPTIONS(FoveationOptions)},

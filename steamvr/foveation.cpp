@@ -29,8 +29,9 @@ std::atomic<bool> additionalRates{false};
 // Off: draws and binds return after one load (foveation_switch.h).
 TrackingSwitch following;
 std::atomic<uint8_t> requestedRate{Rate2x2};
-// The edge rate of see-through draws (rain, smoke, fire, glows); 0 keeps them at full quality.
-std::atomic<uint8_t> requestedBlendRate{Rate2x2};
+// The ladder of see-through draws (rain, smoke, fire, glows; SeeThroughRings), and the
+// one VR Settings previews while it is open (-1: none).
+std::atomic<int> requestedSeeThrough{DefaultSeeThroughLevel},previewSeeThrough{-1};
 std::atomic<float> inner{.55f},centerX{.5f},centerY{.5f};
 std::atomic<float> gazeInner{.35f};
 std::atomic<int> eye{0};
@@ -48,18 +49,30 @@ uint32_t tile=0;
 // Blending alone does not: such a draw takes the see-through rate instead.
 enum : uint8_t {RejectUnknown=1,RejectPixel=2,RejectDepth=4,RejectBlend=8,RejectSamples=16,RejectCoverage=32};
 uint8_t PeripheralRate(){return requestedRate.load()==Rate4x4&&additionalRates.load()?Rate4x4:Rate2x2;}
-// Never coarser than the solid world beside it.
-uint8_t BlendRate(){const auto rate=requestedBlendRate.load();return rate==Rate4x4?PeripheralRate():rate;}
+int SeeThroughLevel(){const int preview=previewSeeThrough.load(std::memory_order_relaxed);return preview>=0?preview:requestedSeeThrough.load(std::memory_order_relaxed);}
+// The rate image a draw takes now: the solid world's, or a see-through draw's own.
+RateRings Rings(bool seeThrough){
+    const bool gaze=gazeDriven.load();
+    const float radius=gaze?gazeInner.load():inner.load(),margin=gaze?GazeQuantizationMargin:0.f;
+    if(seeThrough)return SeeThroughRings(SeeThroughLevel(),radius,margin,additionalRates.load());
+    return {radius+margin,radius+margin,PeripheralRate()};
+}
 const char* RateName(uint8_t rate){return rate==Rate4x4?"4x4":"2x2";}
-void SayBlendRate(){
-    const auto rate=BlendRate();char line[140];
-    std::snprintf(line,sizeof line,"Frame foveation: see-through draws (rain, smoke, fire) %s%s",rate?RateName(rate):"at full quality",rate?" toward the edges":"");Say(line);
+void SaySeeThrough(){
+    const int level=SeeThroughLevel();char line[180];
+    if(level<=0)std::snprintf(line,sizeof line,"Frame foveation: see-through draws (rain, smoke, fire) level 0, full quality");
+    else{
+        const auto rings=SeeThroughRings(level,inner.load(),0,additionalRates.load());
+        std::snprintf(line,sizeof line,"Frame foveation: see-through draws (rain, smoke, fire) level %d%s: sharp to %.2f, 2x2 to %.2f, %s beyond",
+            level,previewSeeThrough.load()>=0?" (VR Settings open)":"",std::max(0.f,rings.full),std::max(0.f,rings.half),RateName(rings.coarse));
+    }
+    Say(line);
 }
 struct Pipeline {uint8_t reject=RejectUnknown;};
 NativeMutex pipelineLock;
 std::unordered_map<uint64_t,Pipeline> pipelines;
 struct Mask {
-    uint32_t w=0,h=0;int eye=0;float vx=0,vy=0,vw=0,vh=0,cx=0,cy=0,radius=0;uint8_t rate=0;
+    uint32_t w=0,h=0;int eye=0;float vx=0,vy=0,vw=0,vh=0,cx=0,cy=0;RateRings rings;
     ComPtr<ID3D12Resource> texture,upload;
     ComPtr<ID3D12CommandAllocator> allocator;
     ComPtr<ID3D12GraphicsCommandList> commands;
@@ -69,7 +82,7 @@ NativeMutex maskLock;
 // no waits, rewrites or allocation occur for an already cached viewport.
 std::vector<Mask> masks;
 struct GazeBank {
-    uint32_t w=0,h=0;float vx=0,vy=0,vw=0,vh=0,radius=0;uint8_t rate=0;
+    uint32_t w=0,h=0;float vx=0,vy=0,vw=0,vh=0;RateRings rings;
     std::array<ComPtr<ID3D12Resource>,GazeMaskCount> textures;
     ComPtr<ID3D12Resource> upload;
     ComPtr<ID3D12CommandAllocator> allocator;
@@ -113,14 +126,14 @@ bool Hr(HRESULT hr,const char* what) {
     gpucrash::NoteModError(what,long(hr));   // for the GPU crash report's verdict
     ready=false;return false;
 }
-ID3D12Resource* GetGazeMask(const State& state,uint8_t rate) {
-    const auto& vp=state.vp;const float radius=gazeInner.load()+GazeQuantizationMargin;
+ID3D12Resource* GetGazeMask(const State& state,const RateRings& rings) {
+    const auto& vp=state.vp;
     const int index=GazeCell(centerX.load(),centerY.load());
-    for(auto& b:gazeBanks)if(b.w==state.w&&b.h==state.h&&b.vx==vp.x&&b.vy==vp.y&&b.vw==vp.width&&b.vh==vp.height&&b.radius==radius&&b.rate==rate)return b.textures[index].Get();
+    for(auto& b:gazeBanks)if(b.w==state.w&&b.h==state.h&&b.vx==vp.x&&b.vy==vp.y&&b.vw==vp.width&&b.vh==vp.height&&b.rings==rings)return b.textures[index].Get();
     // Bound resource lifetime without unsafe eviction of GPU-referenced images.
-    if(gazeBanks.size()>=8){static bool warned=false;if(!warned){Say("Frame foveation: gaze viewport cache full; new viewports use full quality until restart");warned=true;}return nullptr;}
+    if(gazeBanks.size()>=16){static bool warned=false;if(!warned){Say("Frame foveation: gaze viewport cache full; new viewports use full quality until restart");warned=true;}return nullptr;}
     const auto started=GetTickCount64();
-    GazeBank b;b.w=state.w;b.h=state.h;b.vx=vp.x;b.vy=vp.y;b.vw=vp.width;b.vh=vp.height;b.radius=radius;b.rate=rate;
+    GazeBank b;b.w=state.w;b.h=state.h;b.vx=vp.x;b.vy=vp.y;b.vw=vp.width;b.vh=vp.height;b.rings=rings;
     D3D12_RESOURCE_DESC d{};d.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;d.Width=(b.w+tile-1)/tile;d.Height=(b.h+tile-1)/tile;
     d.DepthOrArraySize=d.MipLevels=d.SampleDesc.Count=1;d.Format=DXGI_FORMAT_R8_UINT;
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};UINT64 bytes=0;
@@ -143,8 +156,8 @@ ID3D12Resource* GetGazeMask(const State& state,uint8_t rate) {
         b.textures[i]->SetName(L"d2rvr gaze shading rate image");
         auto part=fp;part.Offset+=stride*i;
         for(uint32_t y=0;y<d.Height;++y)for(uint32_t x=0;x<d.Width;++x)
-            data[part.Offset+y*part.Footprint.RowPitch+x]=FixedRate(x,y,tile,vp.x,vp.y,vp.width,vp.height,
-                GazeGridCoordinate(i%GazeGrid),GazeGridCoordinate(i/GazeGrid),radius,rate);
+            data[part.Offset+y*part.Footprint.RowPitch+x]=RingRate(x,y,tile,vp.x,vp.y,vp.width,vp.height,
+                GazeGridCoordinate(i%GazeGrid),GazeGridCoordinate(i/GazeGrid),rings);
         D3D12_TEXTURE_COPY_LOCATION src{},dst{};src.pResource=b.upload.Get();src.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;src.PlacedFootprint=part;
         dst.pResource=b.textures[i].Get();dst.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;b.commands->CopyTextureRegion(&dst,0,0,0,&src,nullptr);
         D3D12_RESOURCE_BARRIER barrier{};barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -153,16 +166,16 @@ ID3D12Resource* GetGazeMask(const State& state,uint8_t rate) {
     b.upload->Unmap(0,nullptr);
     if(!Hr(b.commands->Close(),"close gaze bank list"))return nullptr;
     ID3D12CommandList* lists[]={b.commands.Get()};nativeQueue->ExecuteCommandLists(1,lists);
-    char line[260];std::snprintf(line,sizeof line,"Frame foveation: gaze bank %dx%d ready for %ux%u viewport %.0fx%.0f, protected radius %.2f plus grid margin %.3f, %s periphery; setup %llu ms (one-time)",
-        GazeGrid,GazeGrid,b.w,b.h,vp.width,vp.height,gazeInner.load(),GazeQuantizationMargin,RateName(rate),static_cast<unsigned long long>(GetTickCount64()-started));Say(line);
+    char line[260];std::snprintf(line,sizeof line,"Frame foveation: gaze bank %dx%d ready for %ux%u viewport %.0fx%.0f, protected radius %.2f with grid margin %.3f, 2x2 to %.2f, %s periphery; setup %llu ms (one-time)",
+        GazeGrid,GazeGrid,b.w,b.h,vp.width,vp.height,rings.full,GazeQuantizationMargin,rings.half,RateName(rings.coarse),static_cast<unsigned long long>(GetTickCount64()-started));Say(line);
     gazeBanks.push_back(std::move(b));return gazeBanks.back().textures[index].Get();
 }
-ID3D12Resource* GetMask(const State& state,uint8_t rate) {
-    if(gazeDriven.load())return GetGazeMask(state,rate);
-    const auto& vp=state.vp;const float radius=inner.load(),cx=centerX.load(),cy=centerY.load();const int e=eye.load();
-    for(auto& m:masks)if(m.w==state.w&&m.h==state.h&&m.eye==e&&m.vx==vp.x&&m.vy==vp.y&&m.vw==vp.width&&m.vh==vp.height&&m.cx==cx&&m.cy==cy&&m.radius==radius&&m.rate==rate)return m.texture.Get();
-    if(masks.size()>=32){Say("Frame foveation: viewport cache limit reached; using full quality until restart");ready=false;return nullptr;}
-    Mask m;m.w=state.w;m.h=state.h;m.eye=e;m.vx=vp.x;m.vy=vp.y;m.vw=vp.width;m.vh=vp.height;m.cx=cx;m.cy=cy;m.radius=radius;m.rate=rate;
+ID3D12Resource* GetMask(const State& state,const RateRings& rings) {
+    if(gazeDriven.load())return GetGazeMask(state,rings);
+    const auto& vp=state.vp;const float cx=centerX.load(),cy=centerY.load();const int e=eye.load();
+    for(auto& m:masks)if(m.w==state.w&&m.h==state.h&&m.eye==e&&m.vx==vp.x&&m.vy==vp.y&&m.vw==vp.width&&m.vh==vp.height&&m.cx==cx&&m.cy==cy&&m.rings==rings)return m.texture.Get();
+    if(masks.size()>=128){Say("Frame foveation: viewport cache limit reached; using full quality until restart");ready=false;return nullptr;}
+    Mask m;m.w=state.w;m.h=state.h;m.eye=e;m.vx=vp.x;m.vy=vp.y;m.vw=vp.width;m.vh=vp.height;m.cx=cx;m.cy=cy;m.rings=rings;
     D3D12_RESOURCE_DESC d{};d.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;d.Width=(m.w+tile-1)/tile;d.Height=(m.h+tile-1)/tile;
     d.DepthOrArraySize=d.MipLevels=d.SampleDesc.Count=1;d.Format=DXGI_FORMAT_R8_UINT;
     D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;
@@ -177,7 +190,7 @@ ID3D12Resource* GetMask(const State& state,uint8_t rate) {
     if(!Hr(m.upload->Map(0,&range,reinterpret_cast<void**>(&data)),"map rate upload"))return nullptr;
     std::memset(data,0,size_t(bytes));uint32_t coarse=0;
     for(uint32_t y=0;y<d.Height;++y)for(uint32_t x=0;x<d.Width;++x){
-        const auto value=FixedRate(x,y,tile,vp.x,vp.y,vp.width,vp.height,cx,cy,radius,rate);
+        const auto value=RingRate(x,y,tile,vp.x,vp.y,vp.width,vp.height,cx,cy,rings);
         data[fp.Offset+y*fp.Footprint.RowPitch+x]=value;coarse+=value!=0;
     }
     m.upload->Unmap(0,nullptr);
@@ -190,14 +203,13 @@ ID3D12Resource* GetMask(const State& state,uint8_t rate) {
     barrier.Transition={m.texture.Get(),D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,D3D12_RESOURCE_STATE_COPY_DEST,vrs::sourceState};m.commands->ResourceBarrier(1,&barrier);
     if(!Hr(m.commands->Close(),"close rate list"))return nullptr;
     ID3D12CommandList* lists[]={m.commands.Get()};nativeQueue->ExecuteCommandLists(1,lists);
-    char line[230];std::snprintf(line,sizeof line,"Frame foveation: eye %d mask %llux%u for %ux%u viewport %.0fx%.0f, center %.3f,%.3f, inner %.2f; %u peripheral %s tiles",e,(unsigned long long)d.Width,d.Height,m.w,m.h,vp.width,vp.height,cx,cy,radius,coarse,RateName(rate));Say(line);
+    char line[230];std::snprintf(line,sizeof line,"Frame foveation: eye %d mask %llux%u for %ux%u viewport %.0fx%.0f, center %.3f,%.3f, inner %.2f, 2x2 to %.2f; %u peripheral %s tiles",e,(unsigned long long)d.Width,d.Height,m.w,m.h,vp.width,vp.height,cx,cy,rings.full,rings.half,coarse,RateName(rings.coarse));Say(line);
     masks.push_back(std::move(m));return masks.back().texture.Get();
 }
 void Apply(command_list* cl,State& s) {
     const bool blended=s.reject==RejectBlend;
-    const uint8_t rate=blended?BlendRate():PeripheralRate();
     s.dirty=false;s.appliedEpoch=maskEpoch.load(std::memory_order_relaxed);
-    const bool want=ready.load(std::memory_order_relaxed)&&enabled.load(std::memory_order_relaxed)&&worldDrawing.load(std::memory_order_relaxed)&&(!s.reject||blended)&&rate&&s.targets&&
+    const bool want=ready.load(std::memory_order_relaxed)&&enabled.load(std::memory_order_relaxed)&&worldDrawing.load(std::memory_order_relaxed)&&(!s.reject||(blended&&SeeThroughLevel()>0))&&s.targets&&
         s.vp.width>=screenW*.45f&&s.vp.height>=screenH*.45f&&s.vp.x>=0&&s.vp.y>=0&&s.vp.x+s.vp.width<=s.w+1&&s.vp.y+s.vp.height<=s.h+1&&
         std::abs(s.vp.width/s.vp.height-float(screenW)/screenH)<.04f;
     if(!want&&!s.applied){s.hasMask=false;return;}
@@ -217,7 +229,7 @@ void Apply(command_list* cl,State& s) {
             // closes admission under the same lock before draining the queue.
             std::lock_guard lock(maskLock);
             if(ready&&worldDrawing&&current==maskEpoch.load()){
-                cached=GetMask(s,rate);
+                cached=GetMask(s,Rings(blended));
                 epoch=current;
             }else{
                 cached.Reset();
@@ -371,7 +383,7 @@ void Register(void (*log)(const char*)) {
     reshade::register_event<reshade::addon_event::destroy_command_list>(&Destroy);
     reshade::register_event<reshade::addon_event::reshade_begin_effects>(&Effects);
 }
-void Configure(bool on,float radius,float gazeRadius,int peripheral,int seeThrough){
+void Configure(bool on,float radius,float gazeRadius,int peripheral,int seeThroughLevel){
     const bool changed=enabled.exchange(on)!=on;
     following.Set(on);
     if(changed)Say(on?"Frame foveation: on; command lists follow from their next reset":"Frame foveation: off; draw and bind callbacks return early after the lists in flight");
@@ -380,14 +392,20 @@ void Configure(bool on,float radius,float gazeRadius,int peripheral,int seeThrou
     const bool gazeChanged=gazeInner.exchange(gazeValue)!=gazeValue;
     const uint8_t rate=peripheral>=4?Rate4x4:Rate2x2;
     const bool rateChanged=requestedRate.exchange(rate)!=rate;
-    const uint8_t blend=seeThrough>=4?Rate4x4:seeThrough>=2?Rate2x2:0;
-    const bool blendChanged=requestedBlendRate.exchange(blend)!=blend;
-    if(inner.exchange(value)!=value||changed||gazeChanged||rateChanged||blendChanged)++maskEpoch;
-    if((blendChanged||rateChanged)&&ready.load())SayBlendRate();
+    const int level=std::clamp(seeThroughLevel,0,MaxSeeThroughLevel);
+    const bool levelChanged=requestedSeeThrough.exchange(level)!=level;
+    if(inner.exchange(value)!=value||changed||gazeChanged||rateChanged||levelChanged)++maskEpoch;
+    if(levelChanged&&ready.load())SaySeeThrough();
     if(rateChanged&&ready.load()){
         char line[120];std::snprintf(line,sizeof line,"Frame foveation: periphery %s requested%s",RateName(rate),
             rate==Rate4x4&&!additionalRates.load()?" (unsupported, using 2x2)":"");Say(line);
     }
+}
+void PreviewSeeThrough(int level){
+    level=std::clamp(level,-1,MaxSeeThroughLevel);
+    const int before=SeeThroughLevel();
+    if(previewSeeThrough.exchange(level)==level||SeeThroughLevel()==before)return;
+    ++maskEpoch;if(ready.load())SaySeeThrough();
 }
 void Initialize(ID3D12Device* dev,ID3D12CommandQueue* q,uint32_t w,uint32_t h){
     std::lock_guard lock(maskLock);
@@ -396,7 +414,7 @@ void Initialize(ID3D12Device* dev,ID3D12CommandQueue* q,uint32_t w,uint32_t h){
     additionalRates=supported&&f.additionalRates;
     tile=f.tile;++maskEpoch;ready=supported;char line[200];std::snprintf(line,sizeof line,"Frame foveation: fixed VRS %s; tier %u tile %u; 1x1 center / %s periphery for opaque depth-tested world passes",
         ready?"available":"unavailable",f.tier,tile,RateName(PeripheralRate()));Say(line);
-    if(ready)SayBlendRate();
+    if(ready)SaySeeThrough();
     Say("Frame foveation: cached command-list state, deferred rate binding, batched draw statistics");
 }
 void BeginEye(int e,float cx,float cy,bool tracked){following.EyePass();eye=e;centerX=cx;centerY=cy;gazeDriven=tracked;++maskEpoch;worldDrawing=true;}

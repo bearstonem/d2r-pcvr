@@ -2,6 +2,7 @@
 #include "vr_settings_pointer.h"
 #include "../vr/shield_pose.h"
 #include "reshade_addons.h"
+#include "foveation_math.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -189,6 +190,14 @@ int main(int argc,char** argv){
         strength.Click(Step(Foveation));strength.Click(Step(FoveationStrength,-1));
         Check(strength.Get()[FoveationStrength]==2,"strength edits resume when foveation is selected again");
         Check(Normalize(FoveationStrength,1.5f)==1&&Normalize(FoveationStrength,7)==1&&Normalize(FoveationStrength,-1)==1,"malformed strength shows Medium");
+        // Rain and smoke reduction: the ladder and the rate images it asks for.
+        Check(Defaults()[SeeThroughDetail]==framevr::DefaultSeeThroughLevel&&Definitions[SeeThroughDetail].max==framevr::MaxSeeThroughLevel&&
+              Normalize(SeeThroughDetail,9)==4&&Normalize(SeeThroughDetail,2.5f)==4&&Normalize(SeeThroughDetail,0)==0,"rain and smoke: 0 - 8, 4 by default");
+        const auto rateAt=[](int level,uint32_t x,bool additional=true){return framevr::RingRate(x,64,16,0,0,2048,2048,.5f,.5f,framevr::SeeThroughRings(level,.55f,0,additional));};
+        Check(rateAt(4,64)==0&&rateAt(4,0)==framevr::Rate4x4&&rateAt(2,0)==framevr::Rate2x2,"4: a sharp center and 4x4 edges; 2: 2x2 edges");
+        Check(rateAt(4,96)==0&&rateAt(5,96)==framevr::Rate4x4&&rateAt(5,64)==0,"5: a smaller sharp center");
+        Check(rateAt(7,64)==framevr::Rate2x2&&rateAt(7,0)==framevr::Rate4x4&&rateAt(8,64)==framevr::Rate4x4,"7: 2x2 in the center; 8: 4x4 everywhere");
+        Check(rateAt(8,64,false)==framevr::Rate2x2&&rateAt(8,200)==0,"no 4x4 on the card: 2x2; outside the viewport: full");
     }
     {
         Model stereo;stereo.Open(s);
@@ -566,6 +575,7 @@ int main(int argc,char** argv){
         v[SmoothTurn]=1;Check(!RowShown(Snap,v,{})&&RowShown(TurnSpeed,v,{}),"smooth turning: its speed");
         v[Seated]=1;Check(!RowShown(Waist,v,{}),"seated: no standing belt drop");
         v[Foveation]=0;Check(!RowShown(FoveationStrength,v,{}),"no foveation strength while it is Off");
+        Check(!RowShown(SeeThroughDetail,v,{})&&!RowEnabled(v,SeeThroughDetail),"nor the rain and smoke reduction");
         v[BloodVisor]=0;Check(!RowShown(BloodWipe,v,{}),"no face wipe without blood");
     }
     Check(std::string(HelpTitle(HelpMonoAudio))=="Windows Mono audio"&&std::string(HelpText(HelpMonoAudio)).find("Accessibility > Audio")!=std::string::npos,

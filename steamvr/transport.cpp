@@ -4657,7 +4657,7 @@ void OpenSettings() {
 // Every close (B too) keeps the page for the next open; only a new game starts it over (Input).
 // how: names the close in the log only ("B"); it changes nothing.
 void CloseSettings(const char* how=nullptr) {
-    settingsModel.Close();settingsOpen=false;settingsImageReady=false;ResetSettingsInput();
+    settingsModel.Close();settingsOpen=false;settingsImageReady=false;ResetSettingsInput();foveation::PreviewSeeThrough(-1);
     char line[128];const auto tab=settings::content::PageOf(settingsModel.view).name;
     if(how)std::snprintf(line,sizeof line,"Frame VR settings: panel closed (%s) on %s; held input consumed",how,tab);
     else std::snprintf(line,sizeof line,"Frame VR settings: panel closed on %s; held input consumed",tab);
@@ -5171,6 +5171,8 @@ void SettingsPointer(bool grip) {
         context.eyeTracker=gazeReady&&gazeSpace;   // Aim with your eyes shows only with one
         settingsModel.SetContext(context);settings::layout::SettleView(settingsModel);
     }
+    // Rain and smoke reduction shows in the world behind the panel before Apply.
+    foveation::PreviewSeeThrough(settingsModel.ready?int(settingsModel.Get()[settings::SeeThroughDetail]):-1);
     const auto previousView=settingsModel.view;
     const auto previousGroup=settings::layout::OpenGroup(settingsModel);
     float canvasX=-1,canvasY=-1;
@@ -13260,7 +13262,7 @@ void Shutdown(bool preserveResolution) {
     if(mapEye.chain&&pDestroySwapchain)pDestroySwapchain(mapEye.chain);mapEye={};mapSupported=false;mapBlit={};gamestate::MenuMap(false);hud::MenuMapCapture(false);
     CancelChatTyping();chatModel.Close();chatShown=chatConsumes=chatAtlasPending=chatImageReady=chatNativeCaptured=false;chatPaintKey.clear();
     wristchatnative::Want(false,0);wristchatnative::Tick();hud::ChatFrame(false);
-    settingsModel.Close();settingsOpen=false;settingsInputGate.Suspend();settingsPainted={};settingsAtlasPending=settingsImageReady=false;
+    settingsModel.Close();foveation::PreviewSeeThrough(-1);settingsOpen=false;settingsInputGate.Suspend();settingsPainted={};settingsAtlasPending=settingsImageReady=false;
     settingsPaintRequest=0;settingsRequested={};
     bodyCalibration.Cancel();tCross.Reset();tCrossScan=false;tCrossAnswered=tCrossHostile=false;calibrationRelease={};calibrationPrompted=floorSpace=false;calibrationSession=0;calibrationPaintKey=calibrationRequestedKey=-1;
     if(sharedChain&&pDestroySwapchain)pDestroySwapchain(sharedChain);sharedChain=XR_NULL_HANDLE;

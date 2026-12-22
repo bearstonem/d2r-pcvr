@@ -1411,7 +1411,8 @@ void LoadSettings() {
         framevr::FoveationPreset preset{IniF(L"render",L"foveation_inner",0.55f),IniF(L"render",L"gaze_foveation_inner",0.35f),2};
         if(strength>=0)preset=framevr::FoveationStrengthPreset(strength==std::floor(strength)?int(strength):-1);
         framevr::foveation::Configure(IniB(L"render",L"fixed_foveation",true),preset.fixedRadius,preset.gazeRadius,preset.peripheralRate,
-                                      int(std::lround(IniF(L"render",L"foveation_see_through",2))));
+                                      int(framevr::settings::Normalize(framevr::settings::SeeThroughDetail,
+                                          IniF(L"render",L"foveation_see_through",framevr::DefaultSeeThroughLevel))));
     }
     d2rcam::SetStereoLabels(IniB(L"hud",L"stereo_labels",true));
     // Monster names (VR Settings > Interface > Labels): [hud] monster_names, else the older
