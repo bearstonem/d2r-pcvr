@@ -2,7 +2,14 @@
 
 ## See-through draws at the edges, December 22
 
-**Not yet built or measured.** On the tester's PC, Lut Gholein took about
+**Played on the tester's PC** (RTX 2070 SUPER, 2048x2048 an eye, Virtual Desktop at
+72 Hz), real frames a second over 10 seconds: Sewers 24-30, Lut Gholein 20-27,
+Rogue Encampment 21-25, Blood Moor 18-23. Before, the tester saw 11-15; that is not
+from a log of the same spots. Drawing both eyes in Lut Gholein took 18.6 ms on Full
+and 13.8 ms on Max speed. At another spot there, and in Stony Field, the level alone
+did not change the frame rate.
+
+What led here: on the tester's PC, Lut Gholein took about
 45 ms of GPU time for both eyes in one session (rain seen there) and about
 30 ms in a later one, at matching spots with the same settings. The number of
 see-through draws did not follow the difference, so the suspicion is what each
@@ -26,9 +33,8 @@ hit direction glows are one triangle an eye over its own picture (`visor_tint.h`
 while none shows. As pictures the first three were each a head-locked quad over
 the whole view; the owner measured almost half the speed lost with the blood or
 the mana one showing, with frame generation on and Max speed (2026-12-22). Where
-that time went is not measured. Log: `Frame visor tint: ... drawn`.
-`Frame heartbeat cost` says every ten seconds of low life whether the frames with
-a beat (its sound queued, its vibration sent) took longer than the others.
+that time went is not measured. The shader's blood costs about 0.3 ms an eye
+(GPU timer). Log: `Frame visor tint: ... drawn`.
 
 Log: `see-through at the edge rate N` at the end of the `Frame foveation
 coverage` line, and `blended` in the same line falling by as much. To look for
