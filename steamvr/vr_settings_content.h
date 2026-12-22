@@ -312,7 +312,7 @@ inline constexpr ContentSection SectionTable[]={
     {View::Performance,"Image"},{View::Performance,"Draw distance"},
     {View::Frames,"Frame generation"},
     {View::Environment,"Sky and dungeons"},{View::Environment,"Glow and equipment"},
-    {View::Effects,"Rain, smoke and fire"},{View::Effects,"Armor"},{View::Effects,"Auras and shouts"},
+    {View::Effects,"Fire, spells and weather"},{View::Effects,"Armor"},{View::Effects,"Auras and shouts"},
     {View::Diagnostics,"Graphics card"},
 };
 
@@ -429,15 +429,15 @@ inline constexpr Option FoveationStrengthOptions[]={
 };
 // [render] foveation_see_through (foveation_math.h SeeThroughRings).
 inline constexpr Option SeeThroughOptions[]={
-    {0,"Off","Full detail everywhere. The slowest."},
-    {1,"Minimal","A little less detail at the outer rim of the view only."},
-    {2,"Light","A little less detail toward the edges."},
-    {3,"Medium","Less detail toward the edges, the least at the outer rim."},
-    {4,"Balanced","Much less detail toward the edges. The center stays sharp."},
-    {5,"Strong","As Balanced, with a smaller sharp center."},
-    {6,"Very strong","Only the very middle of the view stays sharp."},
-    {7,"Extreme","Nothing stays fully sharp: a softer middle, blocky edges."},
-    {8,"Maximum","Blocky everywhere, even in front of you. The fastest."},
+    {0,"Full","Every flame, spell and raindrop fully sharp. The slowest."},
+    {1,"Very high","Only the outer rim of the view a little softer."},
+    {2,"High","The edges of the view a little softer."},
+    {3,"Medium-high","Soft edges, blocky only at the outer rim."},
+    {4,"Medium","Blocky toward the edges, fully sharp in the center."},
+    {5,"Medium-low","As Medium, with a smaller sharp center."},
+    {6,"Low","Only the very middle of the view stays sharp."},
+    {7,"Very low","Blocky, and a little soft even in the middle."},
+    {8,"Max speed","Big pixels everywhere, even right in front of you. The fastest."},
 };
 // [render] frame_generation 0 / 1 / 2, frame_generation_preset, frame_generation_scale (frame_generation.h).
 inline constexpr Option FrameGenOptions[]={
@@ -977,8 +977,8 @@ inline constexpr Override Overrides[]={
      .help="Monster stains wash off by hand, in rain or beside wells. Durability below 75% shows scratches, below 45% chips and below 20% cracks. Repair to clear wear."},
     // Graphics > Effects. Unknown recipients and enemy auras remain visible.
     // Shown in the world at once while the menu is open (foveation::PreviewSeeThrough). Performance has no room for an 8th row.
-    {.id="render.foveation_see_through",.page=View::Effects,.section="Rain, smoke and fire",.kind=RowKind::Choice,.label="Overlay optimization",
-     .help="Draws rain, smoke, fire and glows in less detail to run faster. The world behind this menu shows it at once; Apply keeps it.",
+    {.id="render.foveation_see_through",.page=View::Effects,.section="Fire, spells and weather",.kind=RowKind::Choice,.label="Effects quality",
+     .help="How sharp flames, spells, smoke and rain look. Lower is faster: they turn blocky at the edges of your view first, then in the center.",
      FRAMEVR_OPTIONS(SeeThroughOptions)},
     {.id="render.ice_armor_visual",.page=View::Effects,.section="Armor",.label="Ice Armor",.help="Choose your armor visuals. Protection stays active in every mode.",FRAMEVR_OPTIONS(IceArmorOptions)},
     {.id="render.cyclone_armor_visual",.page=View::Effects,.section="Armor",.label="Cyclone Armor",.help="Show original wind, replace it with white mist around your forearms, or hide it. Damage absorption is unchanged.",FRAMEVR_OPTIONS(CycloneArmorOptions)},

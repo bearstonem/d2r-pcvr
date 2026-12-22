@@ -194,7 +194,7 @@ static const GoldenRow Golden[]={
     {"torch.spell_hands_pct",View::Environment,1,content::RowKind::Slider,"Spell hand light",0,1},   // a Sorceress's (2026-11-06)
     {"light.radius_boost_pct",View::Environment,1,content::RowKind::Slider,"Light Radius boost",0,0},   // #440
     {"hud.weapon_blood",View::Environment,1,content::RowKind::Toggle,"Weapon stains and wear",0,0},
-    {"render.foveation_see_through",View::Effects,0,content::RowKind::Choice,"Overlay optimization",9,0},
+    {"render.foveation_see_through",View::Effects,0,content::RowKind::Choice,"Effects quality",9,0},
     {"render.ice_armor_visual",View::Effects,1,content::RowKind::Choice,"Ice Armor",3,0},
     {"render.cyclone_armor_visual",View::Effects,1,content::RowKind::Choice,"Cyclone Armor",3,0},
     {"render.psychic_ward_mode",View::Effects,1,content::RowKind::Choice,"Psychic Ward",3,0},
@@ -311,7 +311,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==173,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains and the overlay optimization");
+        Check(tables.rowCount==173,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains and the effects quality");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};
