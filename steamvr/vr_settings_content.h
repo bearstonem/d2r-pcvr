@@ -439,6 +439,7 @@ inline constexpr Option SeeThroughOptions[]={
     {7,"Very low","Soft even in the middle."},
     {8,"Max speed","Big pixels everywhere. The fastest."},
 };
+inline constexpr ValueName EffectsProximityNames[]={{0,"None"},{1,"Medium"},{2,"High"}};   // [render] effects_proximity
 // [render] frame_generation 0 / 1 / 2, frame_generation_preset, frame_generation_scale (frame_generation.h).
 inline constexpr Option FrameGenOptions[]={
     {0,"Off","No generated frames: the headset shows the frames the game draws."},
@@ -980,6 +981,10 @@ inline constexpr Override Overrides[]={
     {.id="render.foveation_see_through",.page=View::Effects,.section="Fire, spells and weather",.kind=RowKind::Choice,.label="Effects quality",
      .help="How sharp flames, spells, smoke and rain look. Lower is faster.",
      FRAMEVR_OPTIONS(SeeThroughOptions)},
+    // Its right half (the Effects page is full). "Near:" is the longest word that leaves Effects quality's label its room.
+    {.id="render.effects_proximity",.page=View::Effects,.section="Fire, spells and weather",.kind=RowKind::Stepper,.label="Proximity optimization",
+     .help="While flames, spells or smoke are close, all effects lose detail to save frames. None: quality first. High: performance first.",
+     FRAMEVR_NAMES(EffectsProximityNames),.beside=true,.besideLabel="Near:"},
     {.id="render.ice_armor_visual",.page=View::Effects,.section="Armor",.label="Ice Armor",.help="Choose your armor visuals. Protection stays active in every mode.",FRAMEVR_OPTIONS(IceArmorOptions)},
     {.id="render.cyclone_armor_visual",.page=View::Effects,.section="Armor",.label="Cyclone Armor",.help="Show original wind, replace it with white mist around your forearms, or hide it. Damage absorption is unchanged.",FRAMEVR_OPTIONS(CycloneArmorOptions)},
     {.id="render.psychic_ward_mode",.page=View::Effects,.section="Armor",.label="Psychic Ward",.help="Show the original ward, replace it with purple mist around both hands, or hide it. Protection is unchanged. Other units keep their effects.",FRAMEVR_OPTIONS(PsychicWardOptions)},

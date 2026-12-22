@@ -110,6 +110,7 @@ namespace hud { void SetWorkspaceBand(float top, float bottom); void SetBoardCle
 #include "monster_bars.h"
 #ifdef D2RVR_NATIVE_OPENXR
 #include "foveation.h"
+#include "near_effects.h"
 #include "foveation_math.h"
 #include "logging.h"
 #include "thread_stats.h"
@@ -1413,7 +1414,9 @@ void LoadSettings() {
         if(strength>=0)preset=framevr::FoveationStrengthPreset(strength==std::floor(strength)?int(strength):-1);
         framevr::foveation::Configure(IniB(L"render",L"fixed_foveation",true),preset.fixedRadius,preset.gazeRadius,preset.peripheralRate,
                                       int(framevr::settings::Normalize(framevr::settings::SeeThroughDetail,
-                                          IniF(L"render",L"foveation_see_through",framevr::DefaultSeeThroughLevel))));
+                                          IniF(L"render",L"foveation_see_through",framevr::DefaultSeeThroughLevel))),
+                                      int(framevr::settings::Normalize(framevr::settings::EffectsProximity,
+                                          IniF(L"render",L"effects_proximity",0))));
     }
     d2rcam::SetStereoLabels(IniB(L"hud",L"stereo_labels",true));
     // Monster names (VR Settings > Interface > Labels): [hud] monster_names, else the older
@@ -3650,6 +3653,9 @@ bool VrViewInner(const d2rcam::WorldView& in, float out[16]) {
             right = {-ahead.z,0,ahead.x};
         }
         up = {center[1],center[5],center[9]};
+        // Proximity optimization: both eyes of a pair take the band of the first.
+        if (!RightOfPair() && framevr::foveation::ProximityWanted())
+            framevr::foveation::SetProximity(neareffects::Update({eye.x,eye.y,eye.z},{fwd.x,fwd.y,fwd.z},GetTickCount64()));
     }
 #endif
     const float hangA[3] = {hang.x, hang.y, hang.z};
