@@ -1211,6 +1211,7 @@ void LoadSettings() {
     #ifdef D2RVR_NATIVE_OPENXR
     framevr::profile::Request(GetPrivateProfileIntW(L"debug",L"profile_capture",0,g_iniPath));
     billboards::ConfigurePortalCenters(IniB(L"debug",L"portal_centers",true));
+    aurafilter::CensusWanted().store(IniB(L"debug",L"effect_census",false));   // which particle effects are alive, every 10 s
     billboards::ConfigureBoneArmorHeight(IniF(L"render",L"bone_armor_height",-1));   // missing: default, just above the floor
     framevr::profile::ConfigureGpu(IniB(L"debug",L"profile_gpu",true));
     framevr::profile::ConfigureHooks(IniB(L"debug",L"profile_hooks",true));
@@ -1409,7 +1410,8 @@ void LoadSettings() {
         const float strength=IniF(L"render",L"foveation_strength",-1);
         framevr::FoveationPreset preset{IniF(L"render",L"foveation_inner",0.55f),IniF(L"render",L"gaze_foveation_inner",0.35f),2};
         if(strength>=0)preset=framevr::FoveationStrengthPreset(strength==std::floor(strength)?int(strength):-1);
-        framevr::foveation::Configure(IniB(L"render",L"fixed_foveation",true),preset.fixedRadius,preset.gazeRadius,preset.peripheralRate);
+        framevr::foveation::Configure(IniB(L"render",L"fixed_foveation",true),preset.fixedRadius,preset.gazeRadius,preset.peripheralRate,
+                                      int(std::lround(IniF(L"render",L"foveation_see_through",2))));
     }
     d2rcam::SetStereoLabels(IniB(L"hud",L"stereo_labels",true));
     // Monster names (VR Settings > Interface > Labels): [hud] monster_names, else the older
@@ -12723,9 +12725,9 @@ void OnReshadePresent(reshade::api::effect_runtime* rt) {
         uint64_t worldDraws=0;for(const auto n:f.world)worldDraws+=n;
         if(worldDraws)
             LogF("Frame foveation coverage: full-size colour+depth draws during eyes: covered %u | full quality: blended %u, "
-                 "no depth test %u, no pixel shader %u, unknown pipeline %u, multisample %u, target mismatch %u, eligible but unmasked %u",
+                 "no depth test %u, no pixel shader %u, unknown pipeline %u, multisample %u, target mismatch %u, eligible but unmasked %u | see-through at the edge rate %u",
                  f.world[fv::Covered],f.world[fv::Blended],f.world[fv::NoDepthTest],f.world[fv::NoPixelShader],
-                 f.world[fv::UnknownPipeline],f.world[fv::Multisample],f.world[fv::TargetMismatch],f.world[fv::ViewportOther]);
+                 f.world[fv::UnknownPipeline],f.world[fv::Multisample],f.world[fv::TargetMismatch],f.world[fv::ViewportOther],f.world[fv::CoveredBlended]);
 #endif
         if (!pairtime::g_drawThread.load()) pairtime::g_drawThread.store(GetCurrentThreadId());
 #ifdef D2RVR_NATIVE_OPENXR

@@ -1,5 +1,30 @@
 # VR performance investigations
 
+## See-through draws at the edges, December 22
+
+**Not yet built or measured.** On the tester's PC, Lut Gholein took about
+45 ms of GPU time for both eyes in one session (rain seen there) and about
+30 ms in a later one, at matching spots with the same settings. The number of
+see-through draws did not follow the difference, so the suspicion is what each
+one costs in pixels. That rain is the cause is not proven.
+
+Fixed and eye-tracked foveation left every blended draw at full quality across
+the whole eye, so rain, smoke and fire paid the full price where the solid
+world was already at 2x2 or 4x4. Blended, depth-tested, single-sample draws now
+take a rate image of their own: `[render] foveation_see_through` 2 (2x2,
+default), 4 (up to 4x4, never coarser than the solid world) or 0 (full quality,
+as before). It is read live. The protected centre is the same. Draws with alpha
+to coverage or logic operations stay at full quality.
+
+Log: `see-through at the edge rate N` at the end of the `Frame foveation
+coverage` line, and `blended` in the same line falling by as much. To look for
+in the headset: blocky rain, smoke, fire or world labels toward the edges.
+
+`[debug] effect_census=1` writes the particle effects alive every ten seconds
+(`Frame effects: N x <asset>`), to find which effect rain is. It only reads,
+on the game thread, and is off by default. Effects the game draws without an
+effect component are not in it.
+
 ## Between the eye passes, and the mod's own hooks, December 3
 
 The in-plugin draw sampler only looks inside an eye pass. To see the rest, an
