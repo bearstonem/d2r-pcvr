@@ -509,6 +509,11 @@ std::wstring heartFile=L"?";   // never a real path: the first configure loads t
 const char* heartSourceName="built-in recording"; // for the first "started" line (under heartMutex)
 heartbeat::Level heartLevel;double heartAt=0;
 heartbeat::Hush heartHush;float heartHealth=-1;   // wiped visor; last fresh life, for hits
+// Do frames with a beat take longer than the rest (owner 2026-12-22: "like the heartbeat or the
+// vibrations may have something to do with that")? One line every ten seconds while it beats.
+struct HeartCost {
+    double last=0,sum[2]{},worst[2]{},soundWorst=0,pulseWorst=0;int frames[2]{};bool beat=false;ULONGLONG reportAt=0;
+} heartCost;   // [1]: a beat was queued or felt in the frame
 void Say(const char* msg);   // logging, defined below
 class HeartStream {
     using OpenFn=MMRESULT(WINAPI*)(LPHWAVEOUT,UINT,LPCWAVEFORMATEX,DWORD_PTR,DWORD_PTR,DWORD);
@@ -1450,6 +1455,7 @@ TurnWarp turnWarp;
 // (RTX 5090 / Ryzen 9 5950X, 2026-10-20).
 struct TurnWarmJob {ComPtr<ID3D12Device> device;DXGI_FORMAT format=DXGI_FORMAT_UNKNOWN;};
 LatestWorker<TurnWarmJob,bool> turnCompiler([](const TurnWarmJob& job){TurnWarp warm;return warm.Initialize(job.device.Get(),job.format,nullptr);});
+uint64_t turnWarmId=0;
 // By turns: each eye's scene depth as drawn, beside its kept image (KeepDepth).
 bool keepDepth=false;
 struct KeptDepth {ComPtr<ID3D12Resource> texture;DXGI_FORMAT format=DXGI_FORMAT_UNKNOWN;float scale[2]{1,1};bool ok=false;};
@@ -3280,7 +3286,7 @@ bool Initialize(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
     char b[160];std::snprintf(b,sizeof b,"Frame OpenXR: D3D12 session ready, eyes %ux%u format %d (game format %d)",width,height,int(eyeFormat),int(format));Say(b);
     // Only for a session that started: a failed one is shut down at once, and
     // that would wait here for the warm-up.
-    if(turnCompiler.Start())turnCompiler.Submit({device,turnFormat});   // else the first turned eye builds it all
+    if(turnCompiler.Start())turnWarmId=turnCompiler.Submit({device,turnFormat});   // else the first turned eye builds it all
     return true;
 }
 // Each hand's vibration as the runtime has it, logged when the controllers' profiles change: the
@@ -6897,6 +6903,10 @@ void Input() {
             visorPictures=pictures;
             Say(pictures?"Frame effects quality: low life and mana as pictures":"Frame effects quality: low life and mana as plain tints (below Medium)");
         }
+        // The tints' pipelines as soon as they are warm, not in the frame life first falls low (2026-12-22).
+        if(bool warm=false;!turnWarpTried&&turnCompiler.Take(turnWarmId,warm)&&warm) {
+            turnWarpTried=true;turnWarp.Initialize(device.Get(),turnFormat,&Say);
+        }
         in.enabled=hudSettings.values[settings::BloodVisor]>.5f;
         // The character-selection campfire also renders a world, but has no player.
         in.world=inWorld&&inWorld()&&gamestate::LocalPlayer()&&!campfirePointer.load();
@@ -7109,6 +7119,10 @@ void Input() {
     }
     {
         WeaponRubAudio();
+        const double heartStart=Milliseconds();
+        const double heartCycle=heartCost.last>0?heartStart-heartCost.last:0;
+        const bool afterBeat=std::exchange(heartCost.beat,false);
+        heartCost.last=heartStart;
         heartStream.Reap();breakStream.Reap();   // breakStream: the guard-break bone snap
         if(questSmashSound.exchange(false))PlayGuardBreak();   // a quest object smashed by hand: its crack
         heartbeat::Tuning heart;std::shared_ptr<const heartbeat::Pcm> source;const char* sourceName=nullptr;
@@ -7130,7 +7144,9 @@ void Input() {
             if(heartStream.Remaining()<uint64_t(std::max(1,source->rate)*8/100)) {
                 heart.volume*=combat::GameVolume();
                 auto beat=heartbeat::Beat(*source,level,heart);
-                if(!beat.empty()&&heartStream.Queue(source->rate,source->channels,std::move(beat))&&!heartPlaying) {
+                const bool queued=!beat.empty()&&heartStream.Queue(source->rate,source->channels,std::move(beat));
+                heartCost.beat|=queued;
+                if(queued&&!heartPlaying) {
                     heartPlaying=true;
                     static bool namedSource=false;   // the first start says which beat is playing
                     char line[120];
@@ -7141,6 +7157,7 @@ void Input() {
                 }
             }
         } else if(heartPlaying&&!heartStream.Remaining()){heartPlaying=false;Say("Frame low-life heartbeat: stopped");}
+        const double heartSound=Milliseconds()-heartStart;
         // The same heart, felt (haptic_heartbeat.h; VR Settings > Interface > Warnings > Felt heartbeat): a
         // lub-dub in both controllers at the audible beat's level and tempo, so the same life starts both and a wiped
         // visor quiets both. Its own level, since the sound can be Off (start 0: the default start) or silent (volume
@@ -7157,8 +7174,24 @@ void Input() {
             const bool was=hapticHeart.Beating();
             const float bpm=heartbeat::Bpm(feltLevel,heart);
             const auto pulse=hapticHeart.Step(interactionInput.time,feltLevel,bpm,allowed);
+            const double pulseStart=Milliseconds();
+            heartCost.beat|=pulse.beat!=0;
             if(pulse.beat)for(int h=0;h<2;++h)
                 MotionPulse(h,haptics::Category::Alert,pulse.sample.amplitude,XrDuration(pulse.sample.milliseconds)*1000000,pulse.sample.frequency);
+            const double heartPulse=Milliseconds()-pulseStart;
+            if(heartPlaying||hapticHeart.Beating()) {
+                auto& cost=heartCost;
+                if(heartCycle>0&&heartCycle<1000){++cost.frames[afterBeat];cost.sum[afterBeat]+=heartCycle;cost.worst[afterBeat]=std::max(cost.worst[afterBeat],heartCycle);}
+                cost.soundWorst=std::max(cost.soundWorst,heartSound);cost.pulseWorst=std::max(cost.pulseWorst,heartPulse);
+                if(!cost.reportAt)cost.reportAt=GetTickCount64()+10000;
+                if(GetTickCount64()>=cost.reportAt) {
+                    char line[320];
+                    snprintf(line,sizeof line,"Frame heartbeat cost: frames with a beat %d, avg %.1f ms, longest %.1f; without %d, avg %.1f ms, longest %.1f; on the frame's thread at most: sound %.2f ms, vibration %.2f ms",
+                        cost.frames[1],cost.sum[1]/std::max(1,cost.frames[1]),cost.worst[1],cost.frames[0],cost.sum[0]/std::max(1,cost.frames[0]),cost.worst[0],cost.soundWorst,cost.pulseWorst);
+                    Say(line);
+                    const double last=cost.last;const bool beat=cost.beat;cost={};cost.last=last;cost.beat=beat;
+                }
+            } else {const double last=heartCost.last;heartCost={};heartCost.last=last;}
             static ULONGLONG heartToldAt=0;
             if(hapticHeart.Beating()!=was||(pulse.beat==1&&GetTickCount64()>=heartToldAt)) {
                 char line[200];
@@ -9508,13 +9541,13 @@ bool DeathPlateWanted();
 bool LayDeathPlate(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state);
 bool DeathLookWanted();
 bool LayDeathLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state);
-// Low life's red and low mana's blue round the view, straight into an eye's
+// Low life's blood and low mana's blue round the view, straight into an eye's
 // swapchain image (RENDER_TARGET, and left so): Effects quality below Medium.
 void LayVisorTint(ID3D12GraphicsCommandList* list,ID3D12Resource* image,int eye) {
     if(visorPictures||panelMode||deathMenuMode||!inWorld||!inWorld()||!gamestate::LocalPlayer()||campfirePointer.load())return;
     const auto fov=[](const XrView& v){return math::Fov{v.fov.angleLeft,v.fov.angleRight,v.fov.angleDown,v.fov.angleUp};};
     visortint::Constants tint{};
-    if(!visortint::Make(bloodTint.value,visortint::Mana(arcaneOutput.visible?arcaneOutput.intensity:0.f),fov(views[eye&1]),fov(views[0]),fov(views[1]),tint))return;
+    if(!visortint::Make(bloodTint.value,visortint::Mana(arcaneOutput.visible?arcaneOutput.intensity:0.f),fov(views[eye&1]),fov(views[0]),fov(views[1]),interactionInput.time,tint))return;
     if(!turnWarpTried){turnWarpTried=true;turnWarp.Initialize(device.Get(),turnFormat,&Say);}
     const bool laid=turnWarp.Tint(device.Get(),list,image,tint);
     static int told=-1;

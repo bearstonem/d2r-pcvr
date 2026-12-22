@@ -78,22 +78,56 @@ float4 Layer(Pixel p):SV_Target {
     return float4(l.rgb,saturate(l.a));
 }
 )";
-// Low life and low mana as tints round the view (Tint, visor_tint.h), clear in
-// the middle as the pictures they stand in for. Blended as dest * a + rgb.
+// Low life as blood running down from the rim and low mana as a blue rim (Tint,
+// visor_tint.h), clear in the middle as the pictures they stand in for. All
+// computed: no texture. Blended as dest * a + rgb. The blood lies over the blue.
 constexpr char TintShader[]=R"(
 cbuffer VisorTint : register(b0) {
-    float4 amount;   // x: the red's opacity, y: the blue's, z: 1 with both: red above, blue below; w: 1 for a linear target
+    float4 amount;   // x: how much blood, 0..1; y: the blue's opacity; z: 1 with both; w: 1 for a linear target
     float4 span;     // this eye's view tangents: left, right, up, down
-    float4 visor;    // xy: the visor's half extent, as tangents
+    float4 visor;    // xy: the visor's half extent, as tangents; z: seconds
 };
 struct Pixel {float4 position:SV_Position;float2 uv:TEXCOORD0;};
-float3 Encoded(float3 c){return amount.w>0?pow(c,2.2):c;}
+float3 Encoded(float3 c){return amount.w>0?pow(abs(c),2.2):c;}
+float Hash(float n){return frac(sin(n*127.1+11.7)*43758.5453);}
+float Noise(float2 p) {
+    const float2 cell=floor(p),part=p-cell,f=part*part*(3-2*part);
+    const float k=cell.x+cell.y*57;
+    return lerp(lerp(Hash(k),Hash(k+1),f.x),lerp(Hash(k+57),Hash(k+58),f.x),f.y);
+}
+// One set of runs, each in its own column: x its thickness here, y its shine.
+// A run starts above the view, slows as it goes down and dries at its end.
+float2 Runs(float2 at,float columns,float seed) {
+    const float k=floor(at.x*columns)+seed;
+    if(Hash(k+13.7)>.30+.70*amount.x)return 0;
+    const float a=Hash(k),b=Hash(k+37.3),c=Hash(k+71.9);
+    const float turn=frac(visor.z*(24+floor(b*40))/256+c);   // a cycle of 4 to 11 seconds, whole at the clock's wrap
+    const float above=at.y-(1.25-(.7+1.5*c)*(1-(1-turn)*(1-turn)));
+    const float side=frac(at.x*columns)-.5-(b-.5)*.36-.07*sin(at.y*9+k*5);
+    const float w=(.11+.13*a)*lerp(.45,1,exp(-max(above,0)*columns*.7));   // thin behind, a drop at the head
+    const float thick=smoothstep(0,.45,1-length(float2(side,min(above,0)*columns))/w)*(1-smoothstep(.8,1,turn));
+    const float gleam=(side/w+.35)*4;
+    return float2(thick,thick*exp(-gleam*gleam-max(above,0)*columns*.5));
+}
 float4 TintPS(Pixel p):SV_Target {
     const float2 at=float2(lerp(span.x,span.y,p.uv.x),lerp(span.z,span.w,p.uv.y))/visor.xy;
-    const float rim=smoothstep(.32,.95,sqrt(at.x*at.x*.85+at.y*at.y));
-    const float above=smoothstep(-.35,.35,at.y);
-    const float r=amount.x*rim*lerp(1,above,amount.z),b=amount.y*rim*lerp(1,1-above,amount.z);
-    return float4(Encoded(float3(.46,.02,.02))*r*(1-b)+Encoded(float3(.07,.25,.60))*b,(1-r)*(1-b));
+    const float r=sqrt(at.x*at.x*.85+at.y*at.y);
+    [branch] if(r<=.32)return float4(0,0,0,1);
+    const float blue=amount.y*smoothstep(.32,.95,r)*lerp(1,1-smoothstep(-.45,.15,at.y),amount.z);
+    float red=0;float3 blood=0;
+    [branch] if(amount.x>0) {
+        // The pool round the rim, its edge ragged and creeping down; thinner below while the blue is there.
+        const float rag=Noise(float2(at.x*7,at.y*3+visor.z*.12))*.65+Noise(float2(at.x*17,at.y*8+visor.z*.2))*.35;
+        const float reach=r+.30*(rag-.5)+.10*saturate(at.y)-.32*amount.z*saturate(-at.y*1.5);
+        const float from=lerp(1.04,.68,amount.x);
+        const float pool=.9*smoothstep(from,from+.30,reach);
+        const float open=smoothstep(lerp(.62,.44,amount.x),lerp(.80,.62,amount.x),r);   // the middle stays clear
+        const float2 runs=max(Runs(at,11,3),Runs(at,6.3,41))*open;
+        const float thick=1-(1-pool)*(1-runs.x);
+        red=thick*saturate(amount.x*4)*.93;
+        blood=lerp(float3(.66,.03,.02),float3(.40,.006,.006),thick)+runs.y*float3(.40,.18,.16);
+    }
+    return float4(Encoded(float3(.07,.25,.60))*blue*(1-red)+Encoded(blood)*red,(1-red)*(1-blue));
 }
 )";
 // Rasterize the held mesh and reject obscured fragments. Both eyes use the same
