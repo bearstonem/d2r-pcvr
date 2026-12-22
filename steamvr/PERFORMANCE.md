@@ -19,15 +19,14 @@ own, whatever the solid world's rate (`SeeThroughRings`, foveation_math.h):
 is read live, and shown before Apply while VR Settings is open. Draws with
 alpha to coverage or logic operations stay at full quality.
 
-Below Medium (5 to 8) the blood on the visor and Arcane Decay's mana tint are
-drawn by shader instead (`settings::VisorPictures`): blood running down from the
-rim, and a plain blue rim that keeps below while both are low; one
-triangle an eye over its own picture, no texture and no headset layer
-(`visor_tint.h`, `TurnWarp::Tint`). As pictures each is one head-locked quad
-over the whole view. The owner measured almost half the speed lost with either
-one showing, with frame generation on and Max speed (2026-12-22); where the
-time goes, and what the tints cost, is not measured yet. Log: `Frame effects
-quality: low life and mana as plain tints`, then `Frame visor tint: ... drawn`.
+Nothing covers the whole view as a picture any more, at any effects quality:
+low life's blood, Arcane Decay's low mana blue, the guard strain shadow and the
+hit direction glows are one triangle an eye over its own picture (`visor_tint.h`,
+`TurnWarp::Tint`), no texture, no upload, no headset layer, and nothing at all
+while none shows. As pictures the first three were each a head-locked quad over
+the whole view; the owner measured almost half the speed lost with the blood or
+the mana one showing, with frame generation on and Max speed (2026-12-22). Where
+that time went is not measured. Log: `Frame visor tint: ... drawn`.
 `Frame heartbeat cost` says every ten seconds of low life whether the frames with
 a beat (its sound queued, its vibration sent) took longer than the others.
 

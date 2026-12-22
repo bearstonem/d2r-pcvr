@@ -245,7 +245,7 @@ public:
     bool LookReady() const {return lookPipeline!=nullptr;}
     bool Look(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12Resource* picture,ID3D12Resource* target,
               const std::array<float,LookConstants>& look,int at);
-    // Low life's running blood and low mana's blue round the view (visor_tint.h), blended
+    // Low life's blood, low mana, guard strain and hits round the view (visor_tint.h), blended
     // over target (RENDER_TARGET; the eye format, or typeless). Reads nothing.
     bool TintReady() const {return tintPipeline!=nullptr;}
     bool Tint(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12Resource* target,const visortint::Constants&);

@@ -599,14 +599,6 @@ inline bool RowEnabled(const Values& values,Key key){
     if(key==CeilingTorches)return values[Ceiling]>.5f;   // the game's lights are gathered only under the dungeon ceiling
     return (key!=FoveationStrength&&key!=SeeThroughDetail)||values[Foveation]>.5f;
 }
-// Blood on visor and Arcane Decay's tint cover the whole view, one headset layer each, and cost a lot with frame
-// generation (owner 2026-12-22: "almost 50% performance downgrade"). So Effects quality below Medium draws both as
-// plain tints into the eyes' own pictures instead (visor_tint.h). With foveated rendering off Effects quality is
-// greyed and changes nothing.
-constexpr float LowestEffectsWithVisorPictures=4;   // Medium
-inline bool VisorPictures(const Values& values){
-    return values[Foveation]<.5f||values[SeeThroughDetail]<=LowestEffectsWithVisorPictures;
-}
 // The character the panel is open for: rows for another class, or for a
 // weapon not in hand, are left out. An unknown class (-1: the title and
 // character screens) shows every row. eyeTracker: the headset shares eye

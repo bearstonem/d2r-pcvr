@@ -203,16 +203,24 @@ int main(){
         sums[1]+=alpha(some,x,y);sums[2]+=alpha(all,x,y);sums[3]+=alpha(dripped,x,y);grew+=alpha(dripped,x,y)>alpha(all,x,y);
     }
     Check(sums[2]>sums[1]&&sums[3]>sums[2]&&grew>500,"coverage grows with wounds, then with drips");
-    {   // The plain tints for Effects quality below Medium (visor_tint.h)
+    {   // The rim of the view, drawn by shader (visor_tint.h)
         Check(visortint::Blood(0)==0&&visortint::Blood(.35f)>.3f&&visortint::Blood(1)>visortint::Blood(.65f)&&visortint::Blood(3)==1,"worse wounds, more blood");
         Check(visortint::Mana(0)==0&&visortint::Mana(.3f)==.3f&&visortint::Mana(1)==visortint::MaxMana,"less mana, a stronger blue, never solid");
         visortint::Ease ease;ease.Step(0,1);
         Check(std::fabs(ease.Step(.5f,1.05)-.3f)<1e-3f&&ease.Step(.5f,1.2)==.5f,"a wound's red is there within a tenth of a second");
         Check(std::fabs(ease.Step(0,1.3)-.4f)<1e-3f&&ease.Step(0,60)==ease.value&&ease.value>.39f,"healing fades it; a hitch does not jump it");
         const math::Fov left{-.9f,.7f,-.8f,.85f},right{-.7f,.9f,-.8f,.85f};visortint::Constants a{},b{};
-        Check(!visortint::Make(0,0,left,left,right,1,a),"nothing low, no pass");
-        Check(visortint::Make(.5f,0,left,left,right,1,a)&&visortint::Make(.5f,0,right,left,right,1,b)&&a[8]==b[8]&&a[9]==b[9]&&a[4]==-b[5]&&a[2]==0,"the same angles in both eyes; one alone goes all round");
-        Check(visortint::Make(.5f,.5f,left,left,right,1030,a)&&a[2]==1&&a[10]==6,"both low: the blue keeps below; the runs' clock wraps");
+        visortint::Rim rim;rim.time=1;
+        Check(!visortint::Make(rim,left,left,right,a),"nothing to show, no pass");
+        rim.blood=.5f;
+        Check(visortint::Make(rim,left,left,right,a)&&visortint::Make(rim,right,left,right,b)&&a[8]==b[8]&&a[9]==b[9]&&a[4]==-b[5]&&a[2]==0,"the same angles in both eyes; one alone goes all round");
+        rim.mana=.5f;rim.time=1030;
+        Check(visortint::Make(rim,left,left,right,a)&&a[2]==1&&a[10]==6,"both low: the blue keeps below; the runs' clock wraps");
+        rim={};rim.shadow={.6f,.5f,.45f,2.5f,0x102030};
+        Check(visortint::Make(rim,left,left,right,a)&&a[12]==.6f&&a[13]==.5f&&a[15]==2.5f&&std::fabs(a[17]-32/255.f)<1e-5f&&a[0]==0,"the guard strain shadow alone, in its colour");
+        rim={};rim.glows[1]={1.5707963f,.5f};
+        Check(visortint::Make(rim,left,left,right,a)&&a[22]==0&&std::fabs(a[24]-1)<1e-4f&&std::fabs(a[25])<1e-4f&&a[26]==.5f,"a hit from the right glows on the right");
+        rim.glows[1].bearing=std::nanf("");Check(!visortint::Make(rim,left,left,right,a),"no bearing, no glow");
     }
     std::puts("Blood visor: headset sizing, bands, heal fades, scrub at any time, re-splash on hits, max-life changes, wipe toggle, exclusions, sessions, hitches, drips and compositor passed");
 }

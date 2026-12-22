@@ -78,14 +78,17 @@ float4 Layer(Pixel p):SV_Target {
     return float4(l.rgb,saturate(l.a));
 }
 )";
-// Low life as blood running down from the rim and low mana as a blue rim (Tint,
-// visor_tint.h), clear in the middle as the pictures they stand in for. All
-// computed: no texture. Blended as dest * a + rgb. The blood lies over the blue.
+// What shows round the rim of the view (Tint, visor_tint.h): low mana's blue, the
+// guard strain shadow, low life's blood running down and the hit direction glows,
+// each over the ones before. All computed: no texture. Blended as dest * a + rgb.
 constexpr char TintShader[]=R"(
 cbuffer VisorTint : register(b0) {
     float4 amount;   // x: how much blood, 0..1; y: the blue's opacity; z: 1 with both; w: 1 for a linear target
     float4 span;     // this eye's view tangents: left, right, up, down
     float4 visor;    // xy: the visor's half extent, as tangents; z: seconds
+    float4 strain;   // the shadow (guard_strain.h): edge, opacity, softness, density
+    float4 strainColor;
+    float4 hits[2];  // the glows (hit_indicator.h): xy the way to the attacker, up is ahead; z its strength; w the ring's radius, as a tangent
 };
 struct Pixel {float4 position:SV_Position;float2 uv:TEXCOORD0;};
 float3 Encoded(float3 c){return amount.w>0?pow(abs(c),2.2):c;}
@@ -109,13 +112,29 @@ float2 Runs(float2 at,float columns,float seed) {
     const float gleam=(side/w+.35)*4;
     return float2(thick,thick*exp(-gleam*gleam-max(above,0)*columns*.5));
 }
+// One hit's glow: a soft arc of the ring round the middle, on the attacker's side.
+// The ring is lower than wide (.8), its curve a circle's, as the pictures had it.
+float HitGlow(float2 at,float4 hit) {
+    const float2 middle=float2(0,-.2*hit.w*hit.y)-.012*hit.xy,from=at-middle;
+    const float off=length(from)-hit.w,soft=off<0?.041:.022;
+    const float angle=atan2(from.x*hit.y-from.y*hit.x,max(dot(from,hit.xy),1e-4));
+    return .8*exp(-off*off/(2*soft*soft)-angle*angle/.08);
+}
 float4 TintPS(Pixel p):SV_Target {
-    const float2 at=float2(lerp(span.x,span.y,p.uv.x),lerp(span.z,span.w,p.uv.y))/visor.xy;
+    const float2 way=float2(lerp(span.x,span.y,p.uv.x),lerp(span.z,span.w,p.uv.y)),at=way/visor.xy;
     const float r=sqrt(at.x*at.x*.85+at.y*at.y);
-    [branch] if(r<=.32)return float4(0,0,0,1);
-    const float blue=amount.y*smoothstep(.32,.95,r)*lerp(1,1-smoothstep(-.45,.15,at.y),amount.z);
-    float red=0;float3 blood=0;
-    [branch] if(amount.x>0) {
+    float3 color=0;float rest=1;   // what is laid so far, and how much of the picture is left under it
+    [branch] if(amount.y>0&&r>.32) {
+        const float blue=amount.y*smoothstep(.32,.95,r)*lerp(1,1-smoothstep(-.45,.15,at.y),amount.z);
+        color=Encoded(float3(.07,.25,.60))*blue;rest=1-blue;
+    }
+    [branch] if(strain.y>0) {
+        const float start=strain.x+.125-.6436*strain.z;
+        const float a=smoothstep(start,start+strain.z,r);
+        const float dark=strain.y*(1-pow(saturate(1-a*a),strain.w));
+        color=color*(1-dark)+Encoded(strainColor.rgb)*dark;rest*=1-dark;
+    }
+    [branch] if(amount.x>0&&r>.32) {
         // The pool round the rim, its edge ragged and creeping down; thinner below while the blue is there.
         const float rag=Noise(float2(at.x*7,at.y*3+visor.z*.12))*.65+Noise(float2(at.x*17,at.y*8+visor.z*.2))*.35;
         const float reach=r+.30*(rag-.5)+.10*saturate(at.y)-.32*amount.z*saturate(-at.y*1.5);
@@ -124,10 +143,17 @@ float4 TintPS(Pixel p):SV_Target {
         const float open=smoothstep(lerp(.62,.44,amount.x),lerp(.80,.62,amount.x),r);   // the middle stays clear
         const float2 runs=max(Runs(at,11,3),Runs(at,6.3,41))*open;
         const float thick=1-(1-pool)*(1-runs.x);
-        red=thick*saturate(amount.x*4)*.93;
-        blood=lerp(float3(.66,.03,.02),float3(.40,.006,.006),thick)+runs.y*float3(.40,.18,.16);
+        const float red=thick*saturate(amount.x*4)*.93;
+        const float3 blood=lerp(float3(.66,.03,.02),float3(.40,.006,.006),thick)+runs.y*float3(.40,.18,.16);
+        color=color*(1-red)+Encoded(blood)*red;rest*=1-red;
     }
-    return float4(Encoded(float3(.07,.25,.60))*blue*(1-red)+Encoded(blood)*red,(1-red)*(1-blue));
+    [unroll] for(int i=0;i<2;++i) {
+        [branch] if(hits[i].z>0) {
+            const float glow=HitGlow(way,hits[i]),show=glow*hits[i].z;
+            color=color*(1-show)+Encoded(lerp(float3(.47,0,0),float3(.80,.07,.04),saturate(glow/.8)))*show;rest*=1-show;
+        }
+    }
+    return float4(color,rest);
 }
 )";
 // Rasterize the held mesh and reject obscured fragments. Both eyes use the same
@@ -581,7 +607,7 @@ bool TurnWarp::Initialize(ID3D12Device* device,DXGI_FORMAT targetFormat,void (*l
         if(!bloodPipeline&&log)log("Frame OpenXR: weapon stains unavailable");
     }
     if(!layerPipeline&&log)log("Frame OpenXR: by turns - laying the game's interface over each eye unavailable; it stays in the picture");
-    // So is the low life and mana tint: without it Effects quality below Medium shows neither.
+    // So is the rim (visor_tint.h): without it low life, low mana, guard strain and hits show nothing.
     if(!shaders.tint.empty()) {
         D3D12_GRAPHICS_PIPELINE_STATE_DESC tint=state;tint.PS=Code(shaders.tint);   // the eye's own format, as the turned eye's pass
         auto& blend=tint.BlendState.RenderTarget[0];
