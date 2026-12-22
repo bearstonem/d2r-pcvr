@@ -209,6 +209,13 @@ int main(){
         visortint::Ease ease;ease.Step(0,1);
         Check(std::fabs(ease.Step(.5f,1.05)-.3f)<1e-3f&&ease.Step(.5f,1.2)==.5f,"a wound's red is there within a tenth of a second");
         Check(std::fabs(ease.Step(0,1.3)-.4f)<1e-3f&&ease.Step(0,60)==ease.value&&ease.value>.39f,"healing fades it; a hitch does not jump it");
+        {
+            visortint::Ease wiped;wiped.Step(0,1);wiped.Step(1,1.4);
+            Check(std::fabs(wiped.Step(.82f,1.41,true)-.95f)<1e-3f&&wiped.smear==1,"a wipe takes the blood with the hand");
+            wiped.Step(.82f,1.5);Check(wiped.value==.82f&&wiped.smear>0&&wiped.smear<1,"one stroke wipes some; its streaks fade");
+            for(int i=0;i<20;++i)wiped.Step(.82f,1.6+i*.1);
+            Check(wiped.value==.82f&&wiped.smear==0,"what was not wiped stays");
+        }
         const math::Fov left{-.9f,.7f,-.8f,.85f},right{-.7f,.9f,-.8f,.85f};visortint::Constants a{},b{};
         visortint::Rim rim;rim.time=1;
         Check(!visortint::Make(rim,left,left,right,a),"nothing to show, no pass");

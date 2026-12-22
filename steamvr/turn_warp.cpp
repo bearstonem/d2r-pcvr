@@ -85,7 +85,7 @@ constexpr char TintShader[]=R"(
 cbuffer VisorTint : register(b0) {
     float4 amount;   // x: how much blood, 0..1; y: the blue's opacity; z: 1 with both; w: 1 for a linear target
     float4 span;     // this eye's view tangents: left, right, up, down
-    float4 visor;    // xy: the visor's half extent, as tangents; z: seconds
+    float4 visor;    // xy: the visor's half extent, as tangents; z: seconds; w: 1 as a hand wipes the blood, then fading
     float4 strain;   // the shadow (guard_strain.h): edge, opacity, softness, density
     float4 strainColor;
     float4 hits[2];  // the glows (hit_indicator.h): xy the way to the attacker, up is ahead; z its strength; w the ring's radius, as a tangent
@@ -102,13 +102,14 @@ float Noise(float2 p) {
 // A run starts above the view, slows as it goes down and dries at its end.
 float2 Runs(float2 at,float columns,float seed) {
     const float k=floor(at.x*columns)+seed;
-    if(Hash(k+13.7)>.30+.70*amount.x)return 0;
+    const float there=saturate((.30+.75*amount.x-Hash(k+13.7))*12);   // fewer runs with less blood, none popping out
+    if(there<=0)return 0;
     const float a=Hash(k),b=Hash(k+37.3),c=Hash(k+71.9);
     const float turn=frac(visor.z*(24+floor(b*40))/256+c);   // a cycle of 4 to 11 seconds, whole at the clock's wrap
     const float above=at.y-(1.25-(.7+1.5*c)*(1-(1-turn)*(1-turn)));
     const float side=frac(at.x*columns)-.5-(b-.5)*.36-.07*sin(at.y*9+k*5);
     const float w=(.11+.13*a)*lerp(.45,1,exp(-max(above,0)*columns*.7));   // thin behind, a drop at the head
-    const float thick=smoothstep(0,.45,1-length(float2(side,min(above,0)*columns))/w)*(1-smoothstep(.8,1,turn));
+    const float thick=smoothstep(0,.45,1-length(float2(side,min(above,0)*columns))/w)*(1-smoothstep(.8,1,turn))*there;
     const float gleam=(side/w+.35)*4;
     return float2(thick,thick*exp(-gleam*gleam-max(above,0)*columns*.5));
 }
@@ -134,16 +135,18 @@ float4 TintPS(Pixel p):SV_Target {
         const float dark=strain.y*(1-pow(saturate(1-a*a),strain.w));
         color=color*(1-dark)+Encoded(strainColor.rgb)*dark;rest*=1-dark;
     }
-    [branch] if(amount.x>0&&r>.32) {
+    [branch] if(amount.x>0&&r>.20) {
         // The pool round the rim, its edge ragged and creeping down; thinner below while the blue is there.
         const float rag=Noise(float2(at.x*7,at.y*3+visor.z*.12))*.65+Noise(float2(at.x*17,at.y*8+visor.z*.2))*.35;
         const float reach=r+.30*(rag-.5)+.10*saturate(at.y)-.32*amount.z*saturate(-at.y*1.5);
-        const float from=lerp(1.04,.68,amount.x);
-        const float pool=.9*smoothstep(from,from+.30,reach);
-        const float open=smoothstep(lerp(.62,.44,amount.x),lerp(.80,.62,amount.x),r);   // the middle stays clear
+        const float from=lerp(1.00,.54,amount.x);
+        const float pool=.9*smoothstep(from,from+.34,reach);
+        const float open=smoothstep(lerp(.48,.22,amount.x),lerp(.68,.44,amount.x),r);   // the very middle stays clear
         const float2 runs=max(Runs(at,11,3),Runs(at,6.3,41))*open;
         const float thick=1-(1-pool)*(1-runs.x);
-        const float red=thick*saturate(amount.x*4)*.93;
+        // Wiping: streaks side to side, as fingers leave them, closing again as the rest runs.
+        const float streak=smoothstep(.30,.60,Noise(float2(at.x*1.3+7,at.y*13+at.x*2)));
+        const float red=thick*saturate(amount.x*4)*.93*(1-.9*visor.w*streak);
         const float3 blood=lerp(float3(.66,.03,.02),float3(.40,.006,.006),thick)+runs.y*float3(.40,.18,.16);
         color=color*(1-red)+Encoded(blood)*red;rest*=1-red;
     }

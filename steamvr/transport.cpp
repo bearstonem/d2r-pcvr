@@ -6872,7 +6872,7 @@ void Input() {
             in.busy[h]=interactionOutput.Holding(h)||handInput.trigger[h]>.3f||(h==0&&motionOutput.bowDrawing);
         }
         bloodOutput=bloodScreen.Step(in);
-        bloodTint.Step(visortint::Blood(bloodOutput.coverage),in.time);
+        bloodTint.Step(visortint::Blood(bloodOutput.coverage),in.time,bloodOutput.stroke[0]||bloodOutput.stroke[1]);
         for(int h=0;h<2;++h)if(bloodOutput.stroke[h]) {
             MotionPulse(h,haptics::Category::Interaction,bloodOutput.clean?.45f:.18f,bloodOutput.clean?45000000:20000000);
             char line[128];std::snprintf(line,sizeof line,"Frame blood visor: wipe hand=%d coverage=%.2f band=%.2f",h,bloodOutput.coverage,bloodOutput.band);Say(line);
@@ -9411,7 +9411,7 @@ bool LayDeathLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye
 void LayVisorTint(ID3D12GraphicsCommandList* list,ID3D12Resource* image,int eye) {
     if(panelMode||deathMenuMode||!inWorld||!inWorld()||!gamestate::LocalPlayer()||campfirePointer.load())return;
     visortint::Rim rim;
-    rim.time=interactionInput.time;rim.blood=bloodTint.value;
+    rim.time=interactionInput.time;rim.blood=bloodTint.value;rim.smear=bloodTint.smear;
     rim.mana=visortint::Mana(arcaneOutput.visible?arcaneOutput.intensity:0.f);
     rim.shadow=strainShadow;
     // Hits: the way is turned into the head's heading every frame, so a glow follows a turn and goes

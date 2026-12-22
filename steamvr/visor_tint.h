@@ -27,12 +27,16 @@ inline float Blood(float coverage) {
 inline float Mana(float intensity) {
     return std::isfinite(intensity)&&intensity>0?std::min(intensity,MaxMana):0.f;
 }
+// smear: 1 as a hand wipes, then gone in SmearSeconds: finger streaks through what blood is left.
+constexpr float WipePerSecond=1/blood::WipeFadeSeconds,SmearSeconds=1.2f;
 struct Ease {
-    float value=0;double last=0;
-    float Step(float target,double now) {
+    float value=0,smear=0;double last=0;
+    float Step(float target,double now,bool wiped=false) {
         const double gap=now-last;last=now;
         const float dt=gap>0&&gap<=.5?float(gap):0.f;
-        value=target>value?std::min(target,value+dt*RisePerSecond):std::max(target,value-dt*FallPerSecond);
+        smear=wiped?1.f:std::max(0.f,smear-dt/SmearSeconds);
+        const float fall=smear>0?WipePerSecond:FallPerSecond;   // wiped blood goes with the hand, healed blood fades
+        value=target>value?std::min(target,value+dt*RisePerSecond):std::max(target,value-dt*fall);
         return value;
     }
 };
@@ -41,7 +45,7 @@ struct Shadow {float edge=1,alpha=0,feather=strain::Feather,density=1;uint32_t c
 // A hit's glow (hit_indicator.h): the attacker's bearing from the head, and its strength 0..1.
 struct Glow {float bearing=0,strength=0;};
 struct Rim {
-    float blood=0,mana=0;
+    float blood=0,smear=0,mana=0;
     Shadow shadow;
     std::array<Glow,hitdir::Slots> glows{};
     double time=0;
@@ -66,7 +70,7 @@ inline bool Make(const Rim& rim,math::Fov eye,math::Fov left,math::Fov right,Con
     if(!(extent.width>0&&extent.height>0&&r>l&&u>d))return false;
     // Both at once: the blue keeps to the lower half, the blood runs over it.
     const float both=std::clamp(std::min(red,blue)*8,0.f,1.f);
-    out={red,blue,both,0, l,r,u,d, extent.width/(2*blood::VisorDistance),extent.height/(2*blood::VisorDistance),Clock(rim.time),0,
+    out={red,blue,both,0, l,r,u,d, extent.width/(2*blood::VisorDistance),extent.height/(2*blood::VisorDistance),Clock(rim.time),red>0&&std::isfinite(rim.smear)?std::clamp(rim.smear,0.f,1.f):0.f,
          shadow.edge,dark,std::clamp(shadow.feather,.02f,1.f),std::max(shadow.density,1.f),
          float(shadow.color>>16&255)/255.f,float(shadow.color>>8&255)/255.f,float(shadow.color&255)/255.f,0};
     if(!(dark>0)){out[12]=1;out[14]=out[15]=1;}
