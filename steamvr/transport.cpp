@@ -85,6 +85,7 @@
 #include "guard_strain.h"
 #include "guard_strain_paint.h"
 #include "heartbeat.h"
+#include "visor_wipe_sound.h"
 #include "campfire_audio.h"
 #include "wrist_compass.h"
 #include "panel_atlas.h"
@@ -544,7 +545,7 @@ public:
 bool heartPlaying=false;
 // Guard break: a bone snap on its own stream, so neither the heartbeat nor the
 // riposte (PlaySound) cuts it off. Frame thread only; source under breakMutex.
-HeartStream breakStream,rubStream;
+HeartStream breakStream,rubStream,wipeStream;
 void WeaponRubAudio(){
     rubStream.Reap();
     if(!weaponblood::rubSound.exchange(false,std::memory_order_relaxed)||rubStream.Remaining())return;
@@ -560,6 +561,16 @@ void WeaponRubAudio(){
         pcm[i]=int16_t(2900.f*(fast-slow)*4.f*t*(1.f-t));
     }
     rubStream.Queue(24000,1,std::move(pcm));
+}
+// A hand wiping the blood off the visor (visor_wipe_sound.h), once a stroke, at the game's own volume.
+void PlayVisorWipe(bool clean) {
+    static uint32_t stroke=0;
+    wipeStream.Reap();
+    // Strokes faster than the sound: skipped, not queued up behind the hand. The one that clears it is always heard.
+    if(!clean&&wipeStream.Remaining()>uint64_t(visorwipe::Rate/12))return;
+    const float gain=combat::GameVolume();
+    if(!(gain>0))return;
+    if(!wipeStream.Queue(visorwipe::Rate,1,visorwipe::Stroke(++stroke,clean,gain)))Say("Frame blood visor: the wipe sound did not play");
 }
 std::mutex breakMutex;std::shared_ptr<const heartbeat::Pcm> breakSource;float breakVolume=1;
 std::wstring breakFile=L"?";   // never a real path: the first configure loads the built-in snap
@@ -938,6 +949,7 @@ uint64_t interactionPaintKey=~0ull;
 uint64_t interactionRequestedKey=~0ull,interactionPaintRequest=0;
 interaction::PaintContext interactionPaintContext{},interactionRequestedContext{};
 bool interactionPaintValid=false;
+interaction::WheelImage wheelImage;
 LatestWorker<interaction::PaintJob,interaction::PaintedAtlas> interactionPainter([differ=std::make_shared<atlasdirty::Differ>()](const interaction::PaintJob& job) {
     const auto start=hookmetrics::Nanos();
     auto pixels=interaction::Paint(job.snapshot,job.output,job.selection,job.labels);
@@ -6569,8 +6581,8 @@ void Input() {
         else playerCarry.Reset();
         interactionInput.carry=playerCarry.known?playerCarry.velocity:math::Vec{};
     }
-    if(!interactionPaintValid||interactionPaintContext!=interaction::Context(interactionInput.snapshot,interactionOutput,
-        interaction::Fresh(interactionInput.snapshot,interactionInput.session,interactionInput.at),controllerLabels))interactionInput.hover=-1;
+    if(!interactionPaintValid||!interaction::SameChoices(interactionPaintContext,interaction::Context(interactionInput.snapshot,interactionOutput,
+        interaction::Fresh(interactionInput.snapshot,interactionInput.session,interactionInput.at),controllerLabels)))interactionInput.hover=-1;
     interactionInput.spellGrips=spellGripsArmed.load();   // both grips cast spells: a grip grabs only alone
     for(int i=0;i<2;++i){interactionInput.tracked[i]=motionInput.tracked[i];interactionInput.grip[i]=motionInput.grip[i];
         interactionInput.hand[i]={motionInput.hand[i].p,motionInput.hand[i].q};
@@ -6866,6 +6878,7 @@ void Input() {
             in.busy[h]=interactionOutput.Holding(h)||handInput.trigger[h]>.3f||(h==0&&motionOutput.bowDrawing);
         }
         bloodOutput=bloodScreen.Step(in);
+        if(bloodOutput.stroke[0]||bloodOutput.stroke[1])PlayVisorWipe(bloodOutput.clean);
         bloodTint.Step(visortint::Blood(bloodOutput.coverage),in.time,bloodOutput.stroke[0]||bloodOutput.stroke[1]);
         for(int h=0;h<2;++h)if(bloodOutput.stroke[h]) {
             MotionPulse(h,haptics::Category::Interaction,bloodOutput.clean?.45f:.18f,bloodOutput.clean?45000000:20000000);
@@ -6978,7 +6991,7 @@ void Input() {
     }
     {
         WeaponRubAudio();
-        heartStream.Reap();breakStream.Reap();   // breakStream: the guard-break bone snap
+        heartStream.Reap();wipeStream.Reap();breakStream.Reap();   // breakStream: the guard-break bone snap
         if(questSmashSound.exchange(false))PlayGuardBreak();   // a quest object smashed by hand: its crack
         heartbeat::Tuning heart;std::shared_ptr<const heartbeat::Pcm> source;const char* sourceName=nullptr;
         {std::lock_guard lock(heartMutex);heart=heartTuning;source=heartSource;sourceName=heartSourceName;}
@@ -11535,9 +11548,9 @@ void EndPair() {
         layers[count++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);
     };
     const bool interactionVisible=layer&&!panelMode&&interactionInput.active&&sharedChain;
-    if(interactionVisible&&interactionOutput.wheel&&interactionPaintValid&&interactionPaintContext==interaction::Context(
-        interactionInput.snapshot,interactionOutput,interaction::Fresh(interactionInput.snapshot,interactionInput.session,interactionInput.at),controllerLabels))
-        {
+    const bool wheelShown=wheelImage.Step(interactionOutput.wheel,interactionPaintValid,interactionPaintContext,interaction::Context(
+        interactionInput.snapshot,interactionOutput,interaction::Fresh(interactionInput.snapshot,interactionInput.session,interactionInput.at),controllerLabels));
+    if(interactionVisible&&wheelShown) {
         if(chatShown&&chatModel.tab){
             constexpr int top=680;const float frac=float(768-top)/768.f;auto footer=MotionPose(palettePose);
             footer.p=footer.p+math::Rotate(footer.q,{0,-paletteHeight*(1-frac)*.5f,0});
@@ -11549,7 +11562,7 @@ void EndPair() {
     const float previousAllySpace=wristAllySpace;
     wristAllySpace=0;
     wristMapShown=menuMapShown=false;
-    if(palette.subImage.swapchain&&mapEye.copied&&interaction::MenuMapWanted(interactionInput,interactionOutput,GetTickCount64())) {
+    if(palette.subImage.swapchain&&interactionPaintContext.map==interactionOutput.map&&mapEye.copied&&interaction::MenuMapWanted(interactionInput,interactionOutput,GetTickCount64())) {
         const auto bounds=interaction::MapContent;
         auto pose=MotionPose(palettePose);
         pose.p=pose.p+math::Rotate(pose.q,{((bounds.left+bounds.right)*.5f-.5f)*paletteWidth,
@@ -13095,7 +13108,7 @@ void Shutdown(bool preserveResolution) {
     bowLaserHue=-1;bowLaserAtlasPending=bowLaserImageReady=false;
     identifyArt=0;identifyTried=0;identifyAtlasPending=identifyImageReady=identifyShown=false;
     noticeWatch={};noticeCards.Clear();noticeCard={};noticePaintRequest=noticeRequestedSequence=noticePaintedSequence=0;noticeAtlasPending=noticeImageReady=false;
-    rubStream.Stop();weaponblood::rubSound.store(false);
+    rubStream.Stop();wipeStream.Stop();weaponblood::rubSound.store(false);
     heartStream.Stop();heartPlaying=false;heartLevel.Reset();heartAt=0;
     guardStrain.Reset();strainOutput={};strainShadow={};
     if(staticChain&&pDestroySwapchain)pDestroySwapchain(staticChain);staticChain=pointerChain=leatherChain=XR_NULL_HANDLE;staticMaster.Reset();stashArtReady=stashShown=false;stashInput.Reset();stashPad=0;statsIconReady=statsShown=statsLit=false;grabHintReady=grabHintSigns=false;

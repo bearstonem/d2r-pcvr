@@ -1,5 +1,6 @@
 #include "blood_screen.h"
 #include "visor_tint.h"
+#include "visor_wipe_sound.h"
 #include <cstdio>
 #include <cstdlib>
 using namespace framevr;
@@ -235,6 +236,17 @@ int main(){
         rim={};rim.glows[1]={1.5707963f,.5f};
         Check(visortint::Make(rim,left,left,right,a)&&a[22]==0&&std::fabs(a[24]-1)<1e-4f&&std::fabs(a[25])<1e-4f&&a[26]==.5f,"a hit from the right glows on the right");
         rim.glows[1].bearing=std::nanf("");Check(!visortint::Make(rim,left,left,right,a),"no bearing, no glow");
+    }
+    {   // the wipe's sound, made in code: silent ends (no click), within its peak, scaled by the game's volume
+        const auto peak=[](const std::vector<int16_t>& pcm){int p=0;for(const auto s:pcm)p=std::max(p,std::abs(int(s)));return p;};
+        for(uint32_t n=0;n<20;++n)for(const bool clean:{false,true}) {
+            const auto full=visorwipe::Stroke(n,clean,1),half=visorwipe::Stroke(n,clean,.5f);
+            Check(full.size()==size_t(visorwipe::Rate*(clean?visorwipe::CleanSeconds:visorwipe::StrokeSeconds)),"a stroke's length");
+            Check(std::abs(peak(full)-int(visorwipe::Peak*32767))<=1&&std::abs(peak(half)*2-peak(full))<=2,"its loudness follows the volume");
+            Check(std::abs(int(full.front()))<200&&std::abs(int(full.back()))<200,"starts and ends silent");
+        }
+        Check(visorwipe::Stroke(1,false,1)!=visorwipe::Stroke(2,false,1),"no two strokes alike");
+        Check(visorwipe::Stroke(1,true,0).empty(),"muted game, no sound");
     }
     std::puts("Blood visor: headset sizing, bands, heal fades, scrub at any time, re-splash on hits, max-life changes, wipe toggle, exclusions, sessions, hitches, drips and compositor passed");
 }

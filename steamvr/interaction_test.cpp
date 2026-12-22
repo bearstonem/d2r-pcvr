@@ -166,6 +166,29 @@ int main(){
         Check(gait.out.request.action==Action::None&&gait.out.feedback==0&&!gait.out.block,"idle: no request, no buzz, motion input free");
         auto c=Context(s.in.snapshot,s.out,true);s.in.snapshot.quick.items[0].quantity--;
         Check(c!=Context(s.in.snapshot,s.out,true),"count changes invalidate paint and old click eligibility");
+        Check(!SameChoices(c,Context(s.in.snapshot,s.out,true)),"count changes hold clicks until painted");
+    }
+    {   // the open wheel stays up while a newer picture is painted; it opens only on its own
+        Sim s;s.in.wheel=true;s.in.wheelHand=0;s.Step();
+        const auto painted=Context(s.in.snapshot,s.out,true);
+        auto beside=painted;beside.location={};beside.companions={};beside.effects={};beside.cue.slot=painted.cue.slot+1;
+        Check(beside!=painted&&SameChoices(painted,beside),"the hands' notes repaint the atlas and move no cell");
+        auto turned=painted;turned.map=!turned.map;Check(!SameChoices(painted,turned),"another page holds clicks");
+        WheelImage image;
+        Check(!image.Step(true,true,painted,turned),"does not open on another page's picture");
+        Check(image.Step(true,true,painted,beside)&&image.Step(true,true,painted,turned),"open, it stays up through a page turn");
+        Check(!image.Step(false,true,painted,turned)&&!image.Step(true,true,painted,turned),"closing forgets it");
+        Check(image.Step(true,true,painted,painted)&&!image.Step(true,false,painted,painted),"a lost picture is not shown");
+        image.Step(true,true,painted,painted);auto other=turned;other.hand=1;
+        Check(!image.Step(true,true,painted,other),"the other hand's wheel waits for its own");
+        image.Step(true,true,painted,painted);other=turned;++other.session;
+        Check(!image.Step(true,true,painted,other),"another game's wheel waits for its own");
+        // One slow frame (200 ms) leaves the wheel open; a real pause closes it.
+        s.in.time+=.18;Check(s.Step().wheel,"a slow frame keeps the wheel");
+        s.in.time+=.3;Check(!s.Step().wheel,"a pause closes it");
+    }
+    {
+        Sim s;quick(s);
         Check(WheelCell(.1f,.1f,-1,MenuPage::Spells,1)==QuickUseCell,"quick slot shares hit and paint bounds");
         // The RUN / WALK box's corner (now VR Settings > Comfort > Moving > Movement speed) holds the GLYPHS box (glyph casting).
         Check(WheelCell(.85f,.14f,-1,MenuPage::Spells,1)==GlyphsCell,"no RUN / WALK box or movement slider on the wheel; the GLYPHS box in its corner");
