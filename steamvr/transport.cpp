@@ -479,11 +479,6 @@ std::shared_ptr<const heartbeat::Pcm> heartSource=std::make_shared<heartbeat::Pc
 std::wstring heartFile=L"?";   // never a real path: the first configure loads the built-in beat
 const char* heartSourceName="built-in recording"; // for the first "started" line (under heartMutex)
 heartbeat::Level heartLevel;double heartAt=0;
-// Do frames with a beat take longer than the rest (owner 2026-12-22: "like the heartbeat or the
-// vibrations may have something to do with that")? One line every ten seconds while it beats.
-struct HeartCost {
-    double last=0,sum[2]{},worst[2]{},soundWorst=0,pulseWorst=0;int frames[2]{};bool beat=false;ULONGLONG reportAt=0;
-} heartCost;   // [1]: a beat was queued or felt in the frame
 void Say(const char* msg);   // logging, defined below
 class HeartStream {
     using OpenFn=MMRESULT(WINAPI*)(LPHWAVEOUT,UINT,LPCWAVEFORMATEX,DWORD_PTR,DWORD_PTR,DWORD);
@@ -6983,10 +6978,6 @@ void Input() {
     }
     {
         WeaponRubAudio();
-        const double heartStart=Milliseconds();
-        const double heartCycle=heartCost.last>0?heartStart-heartCost.last:0;
-        const bool afterBeat=std::exchange(heartCost.beat,false);
-        heartCost.last=heartStart;
         heartStream.Reap();breakStream.Reap();   // breakStream: the guard-break bone snap
         if(questSmashSound.exchange(false))PlayGuardBreak();   // a quest object smashed by hand: its crack
         heartbeat::Tuning heart;std::shared_ptr<const heartbeat::Pcm> source;const char* sourceName=nullptr;
@@ -7003,7 +6994,6 @@ void Input() {
                 heart.volume*=combat::GameVolume();
                 auto beat=heartbeat::Beat(*source,level,heart);
                 const bool queued=!beat.empty()&&heartStream.Queue(source->rate,source->channels,std::move(beat));
-                heartCost.beat|=queued;
                 if(queued&&!heartPlaying) {
                     heartPlaying=true;
                     static bool namedSource=false;   // the first start says which beat is playing
@@ -7015,7 +7005,6 @@ void Input() {
                 }
             }
         } else if(heartPlaying&&!heartStream.Remaining()){heartPlaying=false;Say("Frame low-life heartbeat: stopped");}
-        const double heartSound=Milliseconds()-heartStart;
         // The same heart, felt (haptic_heartbeat.h; VR Settings > Interface > Warnings > Felt heartbeat): a
         // lub-dub in both controllers at the audible beat's level and tempo, so the same life starts
         // both. Its own level, since the sound can be Off (start 0: the default start) or silent (volume
@@ -7032,24 +7021,8 @@ void Input() {
             const bool was=hapticHeart.Beating();
             const float bpm=heartbeat::Bpm(feltLevel,heart);
             const auto pulse=hapticHeart.Step(interactionInput.time,feltLevel,bpm,allowed);
-            const double pulseStart=Milliseconds();
-            heartCost.beat|=pulse.beat!=0;
             if(pulse.beat)for(int h=0;h<2;++h)
                 MotionPulse(h,haptics::Category::Alert,pulse.sample.amplitude,XrDuration(pulse.sample.milliseconds)*1000000,pulse.sample.frequency);
-            const double heartPulse=Milliseconds()-pulseStart;
-            if(heartPlaying||hapticHeart.Beating()) {
-                auto& cost=heartCost;
-                if(heartCycle>0&&heartCycle<1000){++cost.frames[afterBeat];cost.sum[afterBeat]+=heartCycle;cost.worst[afterBeat]=std::max(cost.worst[afterBeat],heartCycle);}
-                cost.soundWorst=std::max(cost.soundWorst,heartSound);cost.pulseWorst=std::max(cost.pulseWorst,heartPulse);
-                if(!cost.reportAt)cost.reportAt=GetTickCount64()+10000;
-                if(GetTickCount64()>=cost.reportAt) {
-                    char line[320];
-                    snprintf(line,sizeof line,"Frame heartbeat cost: frames with a beat %d, avg %.1f ms, longest %.1f; without %d, avg %.1f ms, longest %.1f; on the frame's thread at most: sound %.2f ms, vibration %.2f ms",
-                        cost.frames[1],cost.sum[1]/std::max(1,cost.frames[1]),cost.worst[1],cost.frames[0],cost.sum[0]/std::max(1,cost.frames[0]),cost.worst[0],cost.soundWorst,cost.pulseWorst);
-                    Say(line);
-                    const double last=cost.last;const bool beat=cost.beat;cost={};cost.last=last;cost.beat=beat;
-                }
-            } else {const double last=heartCost.last;heartCost={};heartCost.last=last;}
             static ULONGLONG heartToldAt=0;
             if(hapticHeart.Beating()!=was||(pulse.beat==1&&GetTickCount64()>=heartToldAt)) {
                 char line[200];

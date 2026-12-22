@@ -1215,6 +1215,7 @@ void LoadSettings() {
     billboards::ConfigureBoneArmorHeight(IniF(L"render",L"bone_armor_height",-1));   // missing: default, just above the floor
     framevr::profile::ConfigureGpu(IniB(L"debug",L"profile_gpu",true));
     framevr::profile::ConfigureHooks(IniB(L"debug",L"profile_hooks",true));
+    framevr::profile::ConfigureSlow(IniB(L"debug",L"profile_slow",false));   // a capture by itself when the game turns slow
     framevr::ConfigureDeferredWait(IniB(L"render",L"defer_gpu_wait",false));
     framevr::ConfigureSlowFrameLog(IniB(L"debug",L"log_slow_frames",false));   // VR Settings > Graphics > Diagnostics
     // What the next start reads (as gpucrash::Enable reads it below), for Diagnostics' "logging after a restart".

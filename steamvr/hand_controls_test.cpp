@@ -51,6 +51,10 @@ int main(){
     {
         Sim s;s.in.click[1]=true;s.Step();s.in.click[1]=false;s.Step();s.in.layout++;s.Step();assert(s.out.wheel==1&&s.out.slot==-1);
     }
+    {   // At 8 fps every step is a slow one: the wheel still opens, and stays.
+        Sim s;const auto slow=[&]{s.in.time+=.105;s.Step();};
+        s.in.click[1]=true;slow();assert(s.out.wheel==1);s.in.click[1]=false;for(int i=0;i<4;++i)slow();assert(s.out.wheel==1);
+    }
     // The same five wedge centers map to the same logical hand buttons.
     for(int h=0;h<2;++h)for(int b=0;b<5;++b){
         const float angle=b*2*interaction::Pi/5;
