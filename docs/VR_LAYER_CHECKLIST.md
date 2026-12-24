@@ -25,7 +25,7 @@ Read this table from top to bottom. These are conditional producers, so the rows
 | 3 | Right and left skill cues, sewer hint, notice, arrow guides, nock, bow path and endpoint | The bow path comes after the bow guides. |
 | 4 | Campfire pointer, leather and native menu surfaces, caption, menu controls and HUD, keyboard, VR Settings, collection, glyph and pointer | Check the active mode. For example, the caption uses a second crop of the native UI. |
 | 5 | Blood visor, guard strain, Arcane Decay | Each needs remaining capacity. These are inserted below the HUD after admission. The visor can lose to earlier requests even though it draws near the world. |
-| 6 | Detached map, chat group, grab hint | The map is moved back to its visual anchor. Chat checks the required group size. The hint uses up to six quads and sheds border strips first. |
+| 6 | Detached map, chat group, game message panel, grab hint | The map is moved back to its visual anchor. Chat checks the required group size. The message panel is one C picture (512 × 340), asked for last of its class: with the vitals and the compass up it goes to a free D or the spare map place, and is left out while those are taken. The hint uses up to six quads and sheds border strips first. |
 | 7 | Up to two directional hit glows | After cinematic filtering, before overhead allies. Earlier requests can exhaust capacity. |
 | 8 | Up to eight overhead ally bars | Pointed ally first, then in-view allies, then out-of-view allies, with distance breaking ties. Only the first two drawn are candidates for detail. Wrist overlap can force compact strips earlier. |
 

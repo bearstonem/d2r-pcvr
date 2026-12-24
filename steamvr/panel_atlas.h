@@ -9,6 +9,7 @@
 #include "guard_strain.h"
 #include "hit_indicator.h"
 #include "identify_cursor.h"
+#include "message_panel.h"
 #include "notice_card.h"
 #include "stash_buttons.h"
 #include "stash_tab_highlight.h"
@@ -117,6 +118,8 @@ constexpr Region Notice{Strain.x+Strain.w+Gap,Blood.y,notice::Width,notice::Heig
 constexpr Region BowLaser{Notice.x+Notice.w+Gap,Blood.y,bowlaser::AtlasWidth,bowlaser::AtlasHeight};
 constexpr Region ArcaneDecay{Strain.x,Strain.y+Strain.h+Gap,arcane::Size,arcane::Size};
 constexpr Region Chat{0,Blood.y+Blood.h+Gap,768,512};
+// Beside the chat: the game's message lines (message_panel.h), drawn there on the GPU as they change.
+constexpr Region Messages{Chat.x+Chat.w+Gap,Chat.y,messagepanel::Width,messagepanel::Height};
 // The Collection panel (collection_draw.h): its own 1280 x 1024 canvas in the
 // shared atlas, under the strain light's column so no region the frame already
 // uses moves. The stash's own page, opened from the stash panel.

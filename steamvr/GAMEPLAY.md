@@ -384,6 +384,28 @@ still apply outside active headset gameplay. Labels and tooltips outside the
 toolbar strip remain visible. Verify both eyes and the game's different UI
 safe-area sizes when testing this fix in a headset.
 
+The game's message lines (chat, terror zone changes, "Diablo Invades
+Sanctuary" and whatever else it prints in that list) are not drawn at the
+left edge of your eyes. They show on a small dark panel with a bronze rim,
+below the middle of your view and to the left, which stays with your head,
+fades in and out and is only as big as its lines. A line stays as long as
+the game keeps it, and the newest at least 8 seconds. The panel is hidden
+under menus, VR Settings and the wrist chat. Its place and times are the
+constants at the top of `message_panel.h`.
+**VR Settings > Interface > Menus > Message panel** (`[hud]
+message_panel`, On by default) turns it off; the lines then show where the
+game draws them. **Configure**, beside that switch, opens a card that chooses
+what the panel shows, for every character: **Chat** (`message_chat`, On: what
+players write, whispers too), **Game info** (`message_game_info`, On: terror
+zones, Diablo's invasion, players coming and going and every line nothing else
+claims) and **Hero quotes** (`message_quotes`, Off: what your character says
+of places, quests and dead bosses). Your character's short refusals ("I can't",
+"Not in town", "Not enough mana") are spoken but never shown. A change counts
+for new lines. `message_lines.h` tells the kinds apart: refusals and quotes by
+the game's string keys, so in every game language, bare or behind the speaker
+the game names ("Sorceress says: Not in town."), and chat by its form (a
+name, a colon, the words; the game's whisper and shout forms).
+
 Quest updates and level-ups no longer hang in front of your eyes. In the
 headset the game's notification box ("Quest has been updated", "You've
 leveled up") is hidden, and its message appears on a small card in the room

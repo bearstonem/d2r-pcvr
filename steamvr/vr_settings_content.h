@@ -248,7 +248,7 @@ inline constexpr ContentPage PageTable[]={
     {View::Hands,"Hands",Group::Controls,Icon::Controls,"Your hands and controllers: which hand does what, and whose button names.",true},
     {View::Vibration,"Vibration",Group::Controls,Icon::Haptics,"Controller vibration. Feel it uses the strength shown here, before you apply.",true},
     {View::Wrist,"Wrist",Group::Interface,Icon::Wrist,"What your left hand shows when you look at it.",true},
-    {View::Menus,"Menus",Group::Interface,Icon::Interface,"How game menus open, and how soon item details show.",true},
+    {View::Menus,"Menus",Group::Interface,Icon::Interface,"How game menus open, how soon item details show, and the game's messages.",true},
     {View::Labels,"Labels",Group::Interface,Icon::Notes,"Names and health bars in the world.",true},
     {View::LootBeams,"Loot beams",Group::Interface,Icon::LootBeam,"Choose which drops get a beam. Apply saves filters for this character.",true},
     {View::Outlines,"Outlines",Group::Interface,Icon::Targets,"Outline the monster you aim at. Turn it on to pick colors.",true},
@@ -304,7 +304,7 @@ inline constexpr ContentSection SectionTable[]={
     {View::Hands,"Hands and buttons"},
     {View::Vibration,"Strength"},
     {View::Wrist,"Life and mana"},{View::Wrist,"Map"},{View::Wrist,"Allies"},
-    {View::Menus,"Game menus"},{View::Menus,"Controller menus"},
+    {View::Menus,"Game menus"},{View::Menus,"Controller menus"},{View::Menus,"Game messages"},
     {View::Labels,"Names and bars"},{View::Labels,"Ally health"},
     {View::LootBeams,"Loot beams"},
     {View::Outlines,"Monster outline"},
@@ -744,6 +744,16 @@ inline constexpr Override Overrides[]={
      .help="Changes the diameter of the map at your feet. Wrist and HUD maps keep their own size. Apply to save.",.format={.unit="%"}},
     {.id="interactions.ground_map_distance_cm",.page=View::Menus,.section="Controller menus",.kind=RowKind::Slider,.label="Ground map distance",
      .help="How far ahead the centre of the floor map sits. Lower brings it closer without resizing it.",.format={.unit="cm"}},
+    // Menus: Game messages
+    // One switch, and a Configure button opening a card of the kinds of messages (the inFilter rows after it).
+    {.id="hud.message_panel",.page=View::Menus,.section="Game messages",.kind=RowKind::Toggle,.label="Message panel",
+     .help="On: the game's messages show on a small panel low in your view; Configure picks which. Off: they show at the top left, where the game draws them."},
+    {.id="hud.message_chat",.page=View::Menus,.section="Game messages",.kind=RowKind::Toggle,.label="Chat",
+     .help="What players write, whispers too. The wrist chat has it either way.",.inFilter=true},
+    {.id="hud.message_game_info",.page=View::Menus,.section="Game messages",.kind=RowKind::Toggle,.label="Game info",
+     .help="Terror zones, Diablo's invasion, players joining and other game news.",.inFilter=true},
+    {.id="hud.message_quotes",.page=View::Menus,.section="Game messages",.kind=RowKind::Toggle,.label="Hero quotes",
+     .help="What your hero says of places and dead bosses. Off: you only hear it.",.inFilter=true},
     // Labels: Names and bars
     {.id="hud.labels_size",.page=View::Labels,.section="Names and bars",.kind=RowKind::Slider,.label="Loot name size",
      .help="Size of item names on the ground; 45% is the game's size. Hold the right stick down to show every nearby name.",
@@ -1580,7 +1590,7 @@ constexpr bool OrderOk(){
     // a Filter row has 1 to 8 of them (its card); neither is beside nor instead.
     for(size_t i=0;i<std::size(Overrides);++i){
         const auto& r=Overrides[i];
-        if(r.inFilter&&(!i||(r.kind!=RowKind::Toggle&&r.kind!=RowKind::Choice)||r.beside||r.instead||(Overrides[i-1].kind!=RowKind::Filter&&!SameText(Overrides[i-1].id,"loot.beams_popular")&&!Overrides[i-1].inFilter)||
+        if(r.inFilter&&(!i||(r.kind!=RowKind::Toggle&&r.kind!=RowKind::Choice)||r.beside||r.instead||(Overrides[i-1].kind!=RowKind::Filter&&!SameText(Overrides[i-1].id,"loot.beams_popular")&&!SameText(Overrides[i-1].id,"hud.message_panel")&&!Overrides[i-1].inFilter)||
                         Overrides[i-1].page!=r.page||!SameText(Overrides[i-1].section,r.section)))return false;
         if(r.kind==RowKind::Filter){
             if(r.beside||r.inFilter||r.instead)return false;

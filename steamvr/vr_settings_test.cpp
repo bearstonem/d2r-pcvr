@@ -991,10 +991,33 @@ int main(int argc,char** argv){
         Check(std::wstring(Definitions[DeathDrain].key)==L"death_drain_pct"&&std::wstring(Definitions[DeathSpotlight].key)==L"death_spotlight_pct",
               "Gray world and Killer spotlight: their ini keys");
     }
+    {   // Message panel (message_panel.h): On by default, [hud] message_panel, explained, saved alone, on Interface > Menus
+        const auto* row=content::RowOf(GameMessagePanel);
+        Check(Defaults()[GameMessagePanel]==1&&std::wstring(Definitions[GameMessagePanel].section)==L"hud"&&
+              std::wstring(Definitions[GameMessagePanel].key)==L"message_panel"&&Definitions[GameMessagePanel].min==0&&Definitions[GameMessagePanel].max==1&&
+              HelpText(GameMessagePanel)[0]!=0&&GameMessagePanel<ChangeMask::Bits&&row&&row->page==View::Menus&&row->kind==content::RowKind::Toggle,
+              "Message panel: On by default, [hud] message_panel Off / On, explained, its own change bit, on Interface > Menus");
+        Snapshot ready;ready.ready=true;ready.values=Defaults();Model m;m.Open(ready);
+        layout::Press(m,{Kind::Set,GameMessagePanel,0,0},0);
+        const auto saved=m.Click({Kind::Apply});
+        Check(saved.values[GameMessagePanel]==0&&saved.changed==(ChangeMask{1}<<GameMessagePanel),"the switch turns it Off, and Apply saves only it");
+        // What it shows (message_lines.h): chat and game information On, the character's quotes Off
+        struct Shown {Key key;const wchar_t* ini;float value;};
+        for(const auto& s:{Shown{MessageChat,L"message_chat",1},Shown{MessageGameInfo,L"message_game_info",1},Shown{MessageQuotes,L"message_quotes",0}}) {
+            const auto* kind=content::RowOf(s.key);const auto& d=Definitions[s.key];
+            Check(Defaults()[s.key]==s.value&&std::wstring(d.section)==L"hud"&&std::wstring(d.key)==s.ini&&d.min==0&&d.max==1&&HelpText(s.key)[0]!=0&&
+                  s.key<ChangeMask::Bits&&kind&&kind->page==View::Menus&&kind->kind==content::RowKind::Toggle&&kind->section==row->section,
+                  (std::string(d.label)+": its default, its [hud] key, explained, with Message panel on Interface > Menus").c_str());
+            Model one;one.Open(ready);
+            layout::Press(one,{Kind::Set,s.key,0,1-s.value},0);
+            const auto applied=one.Click({Kind::Apply});
+            Check(applied.values[s.key]==1-s.value&&applied.changed==(ChangeMask{1}<<s.key),(std::string(d.label)+": the switch flips it, and Apply saves only it").c_str());
+        }
+    }
     {   // Left-handed (#307, hand_role.h): Off by default, experimental, a row of its own, saved alone
         Check(Defaults()[LeftHanded]==0&&std::wstring(Definitions[LeftHanded].section)==L"interactions"&&
               std::wstring(Definitions[LeftHanded].key)==L"left_handed"&&Definitions[LeftHanded].min==0&&Definitions[LeftHanded].max==1&&
-              HelpText(LeftHanded)[0]!=0&&LeftHanded<ChangeMask::Bits&&LeftHanded+1==HeldCollisions&&ControllerMenuSize<AllyHealthBars&&AllyHealthBars+1==DetachedMapPlacement&&GroundMapDistance+1==TeleportSkillAiming&&TeleportSkillAiming+1==LootBeamRuneMin&&LootBeamClassWarlock+1==LootBeamPopularNormal&&LootBeamPopularElite+1==GpuCrashReport&&AdvancedStats+1==HitIndicator&&HitIndicator+1==DeathCamera&&DeathCamera+1==DeathDrain&&DeathDrain+1==DeathSpotlight&&DeathSpotlight+1==WeaponBlood&&WeaponBlood+1==AllyBarStyle&&AllyBarStyle+1==AllyBarScope&&AllyBarScope+1==AllyWristScope&&AllyWristScope+1==WristPortraits&&WristPortraits==Count-1,
+              HelpText(LeftHanded)[0]!=0&&LeftHanded<ChangeMask::Bits&&LeftHanded+1==HeldCollisions&&ControllerMenuSize<AllyHealthBars&&AllyHealthBars+1==DetachedMapPlacement&&GroundMapDistance+1==TeleportSkillAiming&&TeleportSkillAiming+1==LootBeamRuneMin&&LootBeamClassWarlock+1==LootBeamPopularNormal&&LootBeamPopularElite+1==GpuCrashReport&&AdvancedStats+1==HitIndicator&&HitIndicator+1==DeathCamera&&DeathCamera+1==DeathDrain&&DeathDrain+1==DeathSpotlight&&DeathSpotlight+1==WeaponBlood&&WeaponBlood+1==AllyBarStyle&&AllyBarStyle+1==AllyBarScope&&AllyBarScope+1==AllyWristScope&&AllyWristScope+1==WristPortraits&&WristPortraits+1==GameMessagePanel&&GameMessagePanel+1==MessageChat&&MessageChat+1==MessageGameInfo&&MessageGameInfo+1==MessageQuotes&&MessageQuotes==Count-1,
               "Left-handed: Off by default, [interactions] left_handed Off / On, explained, its own change bit, appended after the haptics (Weapons collide after it)");
         const auto* row=content::RowOf(LeftHanded);
         Check(row&&!row->beside&&row->page==View::Hands&&row->kind==content::RowKind::Toggle&&std::strcmp(row->label,"Left-handed (experimental)")==0&&
