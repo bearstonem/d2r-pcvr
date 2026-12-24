@@ -248,7 +248,7 @@ inline constexpr ContentPage PageTable[]={
     {View::Hands,"Hands",Group::Controls,Icon::Controls,"Your hands and controllers: which hand does what, and whose button names.",true},
     {View::Vibration,"Vibration",Group::Controls,Icon::Haptics,"Controller vibration. Feel it uses the strength shown here, before you apply.",true},
     {View::Wrist,"Wrist",Group::Interface,Icon::Wrist,"What your left hand shows when you look at it.",true},
-    {View::Menus,"Menus",Group::Interface,Icon::Interface,"How game menus open, and how soon item details show.",true},
+    {View::Menus,"Menus",Group::Interface,Icon::Interface,"How game menus open, how soon item details show, and the game's messages.",true},
     {View::Labels,"Labels",Group::Interface,Icon::Notes,"Names and health bars in the world.",true},
     {View::LootBeams,"Loot beams",Group::Interface,Icon::LootBeam,"Choose which drops get a beam. Apply saves filters for this character.",true},
     {View::Outlines,"Outlines",Group::Interface,Icon::Targets,"Outline the monster you aim at. Turn it on to pick colors.",true},
@@ -304,7 +304,7 @@ inline constexpr ContentSection SectionTable[]={
     {View::Hands,"Hands and buttons"},
     {View::Vibration,"Strength"},
     {View::Wrist,"Life and mana"},{View::Wrist,"Map"},{View::Wrist,"Allies"},
-    {View::Menus,"Game menus"},{View::Menus,"Controller menus"},
+    {View::Menus,"Game menus"},{View::Menus,"Controller menus"},{View::Menus,"Game messages"},
     {View::Labels,"Names and bars"},{View::Labels,"Ally health"},
     {View::LootBeams,"Loot beams"},
     {View::Outlines,"Monster outline"},
@@ -744,6 +744,9 @@ inline constexpr Override Overrides[]={
      .help="Changes the diameter of the map at your feet. Wrist and HUD maps keep their own size. Apply to save.",.format={.unit="%"}},
     {.id="interactions.ground_map_distance_cm",.page=View::Menus,.section="Controller menus",.kind=RowKind::Slider,.label="Ground map distance",
      .help="How far ahead the centre of the floor map sits. Lower brings it closer without resizing it.",.format={.unit="cm"}},
+    // Menus: Game messages
+    {.id="hud.message_panel",.page=View::Menus,.section="Game messages",.kind=RowKind::Toggle,.label="Game message panel",
+     .help="Chat, terror zone changes and other game messages on a small panel low in your view. Off: they stay in the upper left, where the game draws them."},
     // Labels: Names and bars
     {.id="hud.labels_size",.page=View::Labels,.section="Names and bars",.kind=RowKind::Slider,.label="Loot name size",
      .help="Size of item names on the ground; 45% is the game's size. Hold the right stick down to show every nearby name.",

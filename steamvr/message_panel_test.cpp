@@ -40,5 +40,7 @@ int main() {
     assert(run(1000,7,false,message)==0&&!panel.Repaint(now));
     message=now;run(HoldMs*2,7,true,message);assert(panel.alpha==1);   // as long as the game shows it
     assert(run(100,8,false,message)==0);                 // another character: the old lines are not theirs
+    message=now;assert(run(1000,8,true,message)==1);
+    assert(run(10,0,true,message)==0);                   // switched off (or out of the game): gone at once
     std::puts("message panel: list found, out of the middle, fades, held, per character passed");
 }
