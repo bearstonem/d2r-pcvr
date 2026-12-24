@@ -760,6 +760,14 @@ inline constexpr Override Overrides[]={
     // Menus: Game messages
     {.id="hud.message_panel",.page=View::Menus,.section="Game messages",.kind=RowKind::Toggle,.label="Game message panel",
      .help="Chat, terror zone changes and other game messages on a small panel low in your view. Off: they stay in the upper left, where the game draws them."},
+    {.id="hud.message_chat",.page=View::Menus,.section="Game messages",.kind=RowKind::Toggle,.label="Chat messages",
+     .help="On: the message panel shows what players write, whispers too. Off: it leaves their lines out. Needs Game message panel On.",
+     .beside=true,.besideLabel="Chat"},   // the page's 8 rows hold these four in two
+    {.id="hud.message_game_info",.page=View::Menus,.section="Game messages",.kind=RowKind::Toggle,.label="Game information",
+     .help="On: the message panel shows terror zones, Diablo's invasion, players joining and other game news. Needs Game message panel On."},
+    {.id="hud.message_quotes",.page=View::Menus,.section="Game messages",.kind=RowKind::Toggle,.label="Character quotes",
+     .help="On: the message panel shows what your character says of places and dead bosses. Off: you only hear it. Needs Game message panel On.",
+     .beside=true,.besideLabel="Quotes"},
     // Labels: Names and bars
     {.id="hud.labels_size",.page=View::Labels,.section="Names and bars",.kind=RowKind::Slider,.label="Loot name size",
      .help="Size of item names on the ground; 45% is the game's size. Hold the right stick down to show every nearby name.",

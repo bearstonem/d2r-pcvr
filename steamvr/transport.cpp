@@ -159,6 +159,8 @@
 #include "message_panel.h"
 #include "message_panel_blit.h"
 #include "../vr/wrist_chat_native.h"
+#include "message_lines.h"
+#include "../vr/message_lines.h"
 #include "../vr/offline_difficulty.h"
 #include "native_panels.h"
 #include "cinema_screen.h"
@@ -9154,7 +9156,10 @@ bool Begin(bool pair=false) {
     spatialMode=spatial;journalMode=book;npcChoicesMode=npc;opaqueMenuMode=opaque;upperBandMenuMode=spatial&&gamestate::UpperBandMenuOpen();uiEye.copied=false;
     mapEye.copied=false;hud::MapFrame();hud::ChatFrame(chatSourceRequested||chatShown||wristchatnative::Ready(),chatModel.editing&&wristchatnative::Typing(),chatShown,chatModel.session);
     // In play the game's message lines go to their panel; a menu's board keeps them where the game draws them.
-    messagePanelOn=vrsettings::Read().values[settings::GameMessagePanel]>.5f;
+    const auto messageSettings=vrsettings::Read().values;
+    messagePanelOn=messageSettings[settings::GameMessagePanel]>.5f;
+    ::messagelines::Hide(messagelines::Hidden(messagePanelOn&&messageBlit.Ready()&&loaded,messageSettings[settings::MessageChat]>.5f,
+        messageSettings[settings::MessageGameInfo]>.5f,messageSettings[settings::MessageQuotes]>.5f));   // in menus too: the list may be shown on the panel after
     hud::MessageFrame(messagePanelOn&&messageBlit.Ready()&&loaded&&!cinema&&!spatialMode&&!panelMode);
     // The campfire draws no pair (no BeginEye): this frame begins at the present, after the menu
     // was drawn and copied - the copy is kept (-1), not dropped as a new pair's would be.
@@ -13367,7 +13372,7 @@ void Shutdown(bool preserveResolution) {
     if(mapEye.chain&&pDestroySwapchain)pDestroySwapchain(mapEye.chain);mapEye={};mapSupported=false;mapBlit={};gamestate::MenuMap(false);hud::MenuMapCapture(false);
     CancelChatTyping();chatModel.Close();chatShown=chatConsumes=chatAtlasPending=chatImageReady=chatNativeCaptured=false;chatPaintKey.clear();
     wristchatnative::Want(false,0);wristchatnative::Tick();hud::ChatFrame(false);
-    hud::MessageFrame(false);messagePanel={};messageBlit={};messageSource=nullptr;messageImageReady=false;
+    ::messagelines::Hide(0);hud::MessageFrame(false);messagePanel={};messageBlit={};messageSource=nullptr;messageImageReady=false;
     settingsModel.Close();foveation::PreviewSeeThrough(-1);settingsOpen=false;settingsInputGate.Suspend();settingsPainted={};settingsAtlasPending=settingsImageReady=false;
     settingsPaintRequest=0;settingsRequested={};
     bodyCalibration.Cancel();tCross.Reset();tCrossScan=false;tCrossAnswered=tCrossHostile=false;calibrationRelease={};calibrationPrompted=floorSpace=false;calibrationSession=0;calibrationPaintKey=calibrationRequestedKey=-1;

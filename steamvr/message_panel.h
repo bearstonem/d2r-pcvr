@@ -9,7 +9,7 @@
 // of its flat interface: in the headset that is far out in the left eye and past the right eye's edge.
 // hud.cpp sends that list's draws to a texture instead (wristchat::StockList finds it), and
 // message_panel_blit.cpp lays the newest picture on a dark, bronze-rimmed panel as tall and wide as the
-// lines are. Whatever the game prints in that list shows; the mod reads no text.
+// lines are. Which lines show: message_lines.h.
 // Value-only: nothing here touches D3D12 or OpenXR.
 namespace framevr::messagepanel {
 // The panel's picture (panelatlas::Messages). The list is 1200 x 770 of the game's units; inside the

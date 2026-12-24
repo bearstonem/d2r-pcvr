@@ -394,7 +394,18 @@ under menus, VR Settings and the wrist chat. Its place and times are the
 constants at the top of `message_panel.h`.
 **VR Settings > Interface > Menus > Game message panel** (`[hud]
 message_panel`, On by default) turns it off; the lines then show where the
-game draws them.
+game draws them. Beside and below it, three switches choose what the panel
+shows, for every character: **Chat** (`message_chat`, On: what players write,
+whispers too), **Game information** (`message_game_info`, On: terror zones,
+Diablo's invasion, players coming and going and every line nothing else
+claims) and **Quotes** (`message_quotes`, Off: what your character says of
+places, quests and dead bosses). Your character's short refusals ("I can't",
+"Not in town", "Not enough mana") are spoken but never shown. A change counts
+for new lines. `message_lines.h` tells the kinds apart: refusals and quotes by
+the game's string keys, so in every game language, and chat by its form (a
+name, a colon, the words; the game's whisper and shout forms). The log names
+each kind as it first comes (`Frame messages: chat, shown, like "a: "`),
+with the line's outline and never its words.
 
 Quest updates and level-ups no longer hang in front of your eyes. In the
 headset the game's notification box ("Quest has been updated", "You've

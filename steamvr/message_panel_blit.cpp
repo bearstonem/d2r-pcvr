@@ -13,21 +13,36 @@ Texture2D<float4> lines : register(t0);
 SamplerState soft : register(s0);
 cbuffer Options : register(b0) {float2 panelSize;float margin;float panelAlpha;float linearOut;};
 static const float Pad=12;   // the frame this far outside the lines
-struct Corner {float4 position:SV_Position;nointerpolation float4 frame:FRAME;};
-// Where the lines are, found once per vertex: the game stacks them from the bottom of its list up, so
-// one line makes a low, narrow panel and the rest of the picture stays clear.
+struct Corner {float4 position:SV_Position;nointerpolation float4 frame:FRAME;nointerpolation float4 cutAt:CUTAT;nointerpolation float4 cutBy:CUTBY;};
+// Where the letters are (not the black the game may lay behind them: a line left out has only that,
+// message_lines.h), found once per vertex: the game stacks them from the bottom of its list up, so
+// one line makes a low, narrow panel and the rest of the picture stays clear. A line left out between
+// two others leaves its row empty: the four lowest such gaps are cut out, the lines above moving down.
 Corner VS(uint id:SV_VertexID) {
     uint w,h;lines.GetDimensions(w,h);
     const int sx=max(1,int(w)/160),sy=max(1,int(h)/154);
     int2 low=int2(w,h),high=int2(-1,-1);
-    [loop]for(int y=0;y<int(h);y+=sy)[loop]for(int x=0;x<int(w);x+=sx) {
-        const float4 c=lines.Load(int3(x,y,0));
-        if(max(1-c.a,max(c.r,max(c.g,c.b)))>.08){low=min(low,int2(x,y));high=max(high,int2(x,y));}
+    const float row=h*50./770;   // a line's height in the game's list
+    float4 cutAt=0,cutBy=0;      // in the picture's pixels, the lowest first
+    [loop]for(int y=0;y<int(h);y+=sy) {
+        const int above=high.y;
+        [loop]for(int x=0;x<int(w);x+=sx) {
+            const float4 c=lines.Load(int3(x,y,0));
+            if(max(c.r,max(c.g,c.b))>.08){low=min(low,int2(x,y));high=max(high,int2(x,y));}
+        }
+        // Between two lines that follow each other less than a row is empty.
+        const float gap=y-above,cut=floor(gap/row)*row;
+        if(high.y==y&&above>=0&&cut>0) {
+            cutAt=float4(above+(gap-cut)*.5,cutAt.xyz);
+            cutBy=float4(cut,cutBy.xyz);
+        }
     }
+    low.y+=int(dot(cutBy,1));
     Corner o;
     o.position=float4(id==1?3:-1,id==2?-3:1,0,1);
     const float2 scale=(panelSize-2*margin)/float2(w,h);
     o.frame=high.x<low.x?float4(0,0,0,0):float4(margin+low*scale-Pad,margin+(high+1)*scale+Pad);
+    o.cutAt=cutAt;o.cutBy=cutBy;
     return o;
 }
 float3 ToLinear(float3 s) {return s<=.04045?s/12.92:pow((s+.055)/1.055,2.4);}
@@ -39,8 +54,10 @@ float4 PS(Corner i):SV_Target {
     const bool rim=edge<2||(q.x<7&&q.y<7),groove=!rim&&edge>=5&&edge<6;
     const float3 face=(rim?float3(116,88,44):groove?float3(64,49,29):float3(16,13,10))/255;
     const float cover=rim?.95:.80;
-    const float2 uv=(p-margin)/(panelSize-2*margin);
+    float2 uv=(p-margin)/(panelSize-2*margin);
     const bool inside=all(uv>=0)&&all(uv<=1)&&!rim;
+    uint w,h;lines.GetDimensions(w,h);
+    [unroll]for(int n=0;n<4;++n)if(uv.y*h<i.cutAt[n]+i.cutBy[n])uv.y-=i.cutBy[n]/h;
     const float4 text=inside?lines.SampleLevel(soft,uv,0):float4(0,0,0,1);
     // As the game lays its interface over what is behind it, in its own (sRGB) space.
     const float a=1-(1-cover)*saturate(text.a);
