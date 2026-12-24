@@ -183,9 +183,13 @@ int main(){
         Check(!image.Step(true,true,painted,other),"the other hand's wheel waits for its own");
         image.Step(true,true,painted,painted);other=turned;++other.session;
         Check(!image.Step(true,true,painted,other),"another game's wheel waits for its own");
-        // One slow frame (200 ms) leaves the wheel open; a real pause closes it.
-        s.in.time+=.18;Check(s.Step().wheel,"a slow frame keeps the wheel");
-        s.in.time+=.3;Check(!s.Step().wheel,"a pause closes it");
+        // Slow frames (320 ms, 3 fps) leave the wheel open; a real pause closes it.
+        for(int i=0;i<4;++i){s.in.time+=.3;Check(s.Step().wheel,"slow frames keep the wheel");}
+        s.in.time+=.8;Check(!s.Step().wheel,"a pause closes it");
+    }
+    {   // At 3 fps the wheel's SETTINGS box still answers.
+        Sim s;s.in.wheel=true;s.in.wheelHand=0;s.Step(3);
+        s.in.time+=.3;s.in.hover=10;s.in.trigger=1;Check(s.Step().settings,"a slow frame's click opens VR Settings");
     }
     {
         Sim s;quick(s);

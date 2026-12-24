@@ -26,8 +26,9 @@ template<class Assigned> FacePress QuiverFace(const HandInput& in,Assigned assig
     return {};
 }
 // A step longer than this is a pause, not a slow frame: it closes the wheel and drops the press. At .1 s, a
-// session at 10 fps (2026-12-22) could not open or keep the wheel, and so not reach VR Settings.
-constexpr double LongestStep=.25;
+// session at 10 fps (2026-12-22) could not open or keep the wheel, and so not reach VR Settings; nor at .25 s one at
+// 3 to 6 fps (2026-12-24, frames of up to 560 ms).
+constexpr double LongestStep=.75;
 class HandControls {
     bool clickWas[2]{},held[2][3]{},blocked[2][3]{{true,true,true},{true,true,true}};
     bool primed=false;

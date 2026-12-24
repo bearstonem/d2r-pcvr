@@ -709,7 +709,7 @@ inline bool MapWanted(const Input& in,const Output& out,uint64_t now) {
 }
 // Two frames further apart than this are a real pause: held items drop and the wheel closes. The same as the hand
 // controls' (hand_controls.h LongestStep): at .15 a single slow frame closed a wheel those kept open (2026-12-22).
-constexpr double LongestStep=.25;
+constexpr double LongestStep=.75;
 class Engine {
     bool developer=false;
     int devPage=0;
