@@ -12,6 +12,7 @@
 #include <mutex>
 #include "combat.h"
 #include "death_camera.h"
+#include "../steamvr/boss_kill.h"
 #include "../steamvr/client_hit_feedback.h"
 #include "../steamvr/shield_debug.h"
 #include "combat_rules.h"
