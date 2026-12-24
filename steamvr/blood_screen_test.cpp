@@ -75,18 +75,31 @@ struct Sim {
 int main(){
     CheckVisorExtent();
     {Sim s;s.Step(30);Check(s.out.coverage==0&&s.out.visible==0,"full life draws nothing");}
-    Check(blood::Target(70,100)==0&&blood::Target(55,100)==.35f&&blood::Target(30,100)==.65f&&blood::Target(10,100)==1,"three life bands");
+    const auto Close=[](float a,float b){return std::fabs(a-b)<1e-4f;};
+    Check(blood::Target(70,100)==0&&blood::Target(60,100)==0&&Close(blood::Target(50,100),.30f)&&Close(blood::Target(25,100),.65f)&&blood::Target(10,100)==1&&blood::Target(1,100)==1,"none from 60 %, full from 10 %");
+    for(int life=59;life>10;--life)Check(blood::Target(float(life-1),100)>blood::Target(float(life),100)+.005f,"every percent lost adds blood");
+    Check(blood::Danger(50,100)==0&&blood::Danger(35,100)==0&&Close(blood::Danger(20,100),.5f)&&blood::Danger(4,100)==1&&blood::Danger(0,100)<0,"danger closes in below 35 %");
     Check(blood::Target(0,100)<0&&blood::Target(NAN,100)<0&&blood::Target(50,0)<0,"dead or unknown life holds");
-    {Sim s;s.Step(5);s.in.health=55;s.Step();Check(s.out.coverage>0&&s.out.coverage<.35f,"a new wound spreads rather than snapping");
-     s.Step(60);Check(s.out.coverage==.35f&&s.out.visible==0x1fu&&!s.out.fading,"first threshold lands the five rim splats");
-     s.in.health=10;s.Step(60);Check(s.out.coverage==1&&s.out.visible==0xffffu,"lowest band shows every splat");
-     s.in.health=15;s.Step(30);Check(s.out.coverage==1&&!s.out.healed,"healing within a band changes nothing");
+    {Sim s;s.Step(5);s.in.health=55;s.Step();Check(s.out.coverage>0&&s.out.coverage<.2f,"a new wound spreads rather than snapping");
+     s.Step(60);Check(Close(s.out.coverage,.2f)&&s.out.visible==0x7u&&!s.out.fading,"55% life lands the first three splats");
+     s.in.health=10;s.Step(60);Check(s.out.coverage==1&&s.out.visible==0xffffu,"10% life shows every splat");
      s.in.health=100;s.Step();Check(s.out.healed&&s.out.coverage==0&&s.out.visible==0xffffu&&s.out.fading,"healing above every band starts a fade, not a snap");
      s.Step(44);Check(s.out.visible==0xffffu&&s.out.opacity[15]>.4f&&s.out.opacity[15]<.6f,"half a second in, the blood is half faded");
      s.Step(50);Check(s.out.visible==0&&!s.out.fading,"the heal fade finishes in about a second");}
     {Sim s;s.in.health=10;s.Step(60);s.in.health=45;s.Step(100);
-     Check(s.out.coverage==.35f&&s.out.visible==0x1fu,"a partial heal fades only the bands it crossed");
+     Check(Close(s.out.coverage,.37f)&&s.out.visible==0x1fu,"a partial heal fades only what it uncovers");
      Check(s.out.opacity[0]==1&&s.out.opacity[4]==1,"blood for the current band stays");}
+    {Sim s;s.in.health=20;s.Step(60);s.in.health=21;s.Step();
+     Check(!s.out.healed&&s.out.coverage<blood::Target(20,100),"a little life back takes a little blood, and is no healed step");
+     s.in.health=26;s.Step();Check(s.out.healed,"healing above a mark is");}
+    {Sim s;s.in.health=20;s.Step(60);Check(Close(s.out.danger,.5f),"close to death");
+     s.Scrub(1,8);Check(s.out.coverage==0&&Close(s.out.danger,.5f),"a wipe takes the blood, not the danger");
+     for(int i=0;i<90;++i){s.in.health-=.1f;s.Step();}
+     Check(s.out.coverage==0&&s.out.danger>.75f,"poison after a wipe: the visor stays clean, the danger grows");
+     s.in.maxHealth=20;s.Step(30);Check(s.out.danger>.75f,"less max life alone does not take it");
+     s.in.health=20;s.Step();Check(s.out.danger==0,"healing does");
+     s.in.health=2;s.Step();s.in.health=0;s.Step(30);Check(Close(s.out.danger,.8333f),"death holds it");
+     s.in.session=8;s.in.health=s.in.maxHealth;s.Step(2);Check(s.out.danger==0,"a new game starts without");}
     for(float yaw:{-2.f,0.f,1.f}){Sim s(yaw);s.in.health=10;s.Step(60);
         Check(s.Scrub(0,8)>=5&&s.out.coverage==0,"the right hand wipes at any head yaw, even while hurt");}
     {Sim s;s.in.health=10;s.Step(60);
@@ -108,7 +121,7 @@ int main(){
      s.Step(25);int gone=0;for(int i=0;i<blood::Placements;++i)gone+=s.out.opacity[i]==0;
      Check(gone>=2,"a wiped splat smears away within a quarter second");}
     {Sim s;s.in.health=55;s.Step(60);s.Scrub(1,8);s.Step(30);s.in.health=30;s.Step(60);
-     Check(s.out.coverage==.65f,"a worse band after wiping splashes again");}
+     Check(Close(s.out.coverage,.58f),"a worse wound after wiping splashes again");}
     {Sim s;s.in.health=10;s.Step(60);s.Scrub(1,8);s.Step(30);s.in.health=100;s.Step();
      Check(!s.out.healed&&s.out.coverage==0,"healing a wiped visor has nothing to fade");}
     {Sim s;s.in.health=10;s.Step(60);
@@ -148,15 +161,15 @@ int main(){
      Check(srgb[0]>=187&&srgb[0]<=189&&srgb[3]==128&&srgb[4]==200&&srgb[5]==80,"sRGB alpha multiplies decoded color without darkening edges");}
     {Sim s;s.in.health=10;s.Step(60);s.in.health=0;s.Step(30);Check(s.out.coverage==1,"death holds the blood");
      s.in.health=100;s.Step(120);Check(s.out.visible==0,"a full-life resurrection fades it");}
-    {Sim s;s.in.health=50;s.Step(60);Check(s.out.coverage==.35f,"setup: 50% life");
-     s.in.maxHealth=160;s.Step(60);Check(s.out.band==.65f&&s.out.coverage==.35f&&s.out.visible==0x1fu,"a max-life buff alone never splashes");
-     s.in.health=60;s.in.maxHealth=200;s.Step(30);Check(s.out.coverage==.35f,"a buff that adds less life than max never splashes");
-     s.in.health=55;s.Step(60);Check(s.out.coverage==.65f,"the next hit splashes the buffed band");}
-    {Sim s;s.in.health=30;s.Step(60);Check(s.out.coverage==.65f,"setup: 30% life");
-     s.in.maxHealth=60;s.Step(60);Check(s.out.band==.35f&&s.out.coverage==.65f&&!s.out.healed&&s.out.visible==0x3ffu,"a buff expiring alone never fades");
+    {Sim s;s.in.health=50;s.Step(60);Check(Close(s.out.coverage,.30f),"setup: 50% life");
+     s.in.maxHealth=160;s.Step(60);Check(Close(s.out.band,.5625f)&&Close(s.out.coverage,.30f)&&s.out.visible==0xfu,"a max-life buff alone never splashes");
+     s.in.health=60;s.in.maxHealth=200;s.Step(30);Check(Close(s.out.coverage,.30f),"a buff that adds less life than max never splashes");
+     s.in.health=55;s.Step(60);Check(Close(s.out.coverage,.615f),"the next hit splashes the buffed band");}
+    {Sim s;s.in.health=30;s.Step(60);Check(Close(s.out.coverage,.58f),"setup: 30% life");
+     s.in.maxHealth=60;s.Step(60);Check(Close(s.out.band,.30f)&&Close(s.out.coverage,.58f)&&!s.out.healed&&s.out.visible==0xffu,"a buff expiring alone never fades");
      s.in.health=50;s.Step();Check(s.out.healed,"the next heal fades everything above its band");s.Step(100);Check(s.out.visible==0,"healed clean");}
-    {Sim s;s.in.health=70;s.in.maxHealth=200;s.Step(60);Check(s.out.coverage==.65f,"setup: buffed 35%");
-     s.in.health=60;s.in.maxHealth=60;s.Step(100);Check(s.out.band==0&&s.out.coverage==.65f&&!s.out.healed,"losing max life and capped life never fades");}
+    {Sim s;s.in.health=70;s.in.maxHealth=200;s.Step(60);Check(Close(s.out.coverage,.51f),"setup: buffed 35%");
+     s.in.health=60;s.in.maxHealth=60;s.Step(100);Check(s.out.band==0&&Close(s.out.coverage,.51f)&&!s.out.healed,"losing max life and capped life never fades");}
     {Sim s;s.in.health=10;s.Step(60);s.in.wipe=false;
      bool blocked=false;const double start=s.in.time;
      for(int i=0;i<180;++i){s.in.hand[1]=s.Local({.07f*std::sin(float((s.in.time-start)*12.566f)),-.05f,-.15f});s.Step();blocked|=s.out.block[1]||s.out.stroke[1];}
@@ -231,6 +244,10 @@ int main(){
         Check(visortint::Make(rim,left,left,right,a)&&visortint::Make(rim,right,left,right,b)&&a[8]==b[8]&&a[9]==b[9]&&a[4]==-b[5]&&a[2]==0,"the same angles in both eyes; one alone goes all round");
         rim.mana=.5f;rim.time=1030;
         Check(visortint::Make(rim,left,left,right,a)&&a[2]==1&&a[10]==6,"both low: the blue keeps below; the runs' clock wraps");
+        rim={};rim.danger=1;
+        Check(visortint::Make(rim,left,left,right,a)&&a[19]==1&&a[0]==0&&a[2]==0,"near death shows on a wiped visor");
+        for(double t=0;t<4;t+=.01)Check(visortint::Danger(1,t)>=.899f&&visortint::Danger(1,t)<=1,"it swells, never flashes");
+        Check(visortint::Danger(0,1)==0&&visortint::Danger(NAN,1)==0&&std::fabs(visortint::Danger(1,visortint::ClockSeconds)-1)<1e-4f,"none is none; the swell runs on over the clock's wrap");
         rim={};rim.shadow={.6f,.5f,.45f,2.5f,0x102030};
         Check(visortint::Make(rim,left,left,right,a)&&a[12]==.6f&&a[13]==.5f&&a[15]==2.5f&&std::fabs(a[17]-32/255.f)<1e-5f&&a[0]==0,"the guard strain shadow alone, in its colour");
         rim={};rim.glows[1]={1.5707963f,.5f};
@@ -258,5 +275,5 @@ int main(){
         Check(std::abs(peak(visorwipe::Pick(all,0,false,.5f))*2-peak(all[0]))<=2,"a finished stroke follows the volume");
         Check(visorwipe::Pick(all,0,false,0).empty(),"muted game, no finished stroke");
     }
-    std::puts("Blood visor: headset sizing, bands, heal fades, scrub at any time, re-splash on hits, max-life changes, wipe toggle, exclusions, sessions, hitches, drips and compositor passed");
+    std::puts("Blood visor: headset sizing, blood and danger by life, heal fades, scrub at any time, re-splash on hits, max-life changes, wipe toggle, exclusions, sessions, hitches, drips and compositor passed");
 }

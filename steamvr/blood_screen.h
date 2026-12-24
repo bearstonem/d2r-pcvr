@@ -10,17 +10,18 @@
 // Blood on the visor. Value-only: the transport supplies the published life
 // snapshot and tracked poses; nothing here reads native memory or XR state.
 //
-// Life falling into a worse band splashes that band's blood. Healing back
-// above a band, from any source, fades that band's splats out. With the face
-// wipe gesture on, scrubbing a hand side to side in front of the face wipes
-// blood at any time; while still hurt the visor then stays clean until the
-// next hit splashes the band back.
+// Every loss of life below 60 % runs more blood (Marks), and healing, from any
+// source, fades what it uncovers. With the face wipe gesture on, scrubbing a
+// hand side to side in front of the face wipes blood at any time; while still
+// hurt the visor then stays clean until the next hit or ReturnSeconds. Danger,
+// the red closing in near death, is the wound itself: only healing takes it.
 // Splatter artwork is placed around the rim, worst wounds nearer the centre;
 // large blobs grow slow drips that run down and dry while the splat remains.
 namespace framevr::blood {
-struct Band {float below,coverage;};
-// Worst first. Life fraction below `below` leaves at least `coverage`.
-inline constexpr std::array<Band,3> Bands{{{.20f,1.f},{.40f,.65f},{.60f,.35f}}};
+struct Mark {float life,coverage;};
+// Worst first: the blood at this much life, a straight line between two marks. None from the last mark up.
+inline constexpr std::array<Mark,4> Marks{{{.10f,1.f},{.25f,.65f},{.50f,.30f},{.60f,.10f}}};
+constexpr float DangerFrom=.35f,DangerFull=.05f;    // life fractions between which Danger goes 0..1
 constexpr float RiseRate=4;         // coverage per second while a new wound spreads
 constexpr float SplashRate=8;       // opacity per second as one splat lands
 constexpr float HealFadeSeconds=1,WipeFadeSeconds=.2f;
@@ -43,8 +44,17 @@ constexpr double MaxStrokeSeconds=.75,EngagedSeconds=.6;
 inline float Target(float health,float maxHealth) {
     if(!std::isfinite(health)||!std::isfinite(maxHealth)||health<=0||maxHealth<=0)return -1;
     const float fraction=health/maxHealth;
-    for(const auto& band:Bands)if(fraction<band.below)return band.coverage;
-    return 0;
+    if(fraction>=Marks.back().life)return 0;
+    if(fraction<=Marks[0].life)return Marks[0].coverage;
+    size_t i=1;
+    while(fraction>Marks[i].life)++i;
+    const auto& worse=Marks[i-1];const auto& better=Marks[i];
+    return worse.coverage+(better.coverage-worse.coverage)*(fraction-worse.life)/(better.life-worse.life);
+}
+// How close to death: 0 from DangerFrom up, 1 from DangerFull down. Unknown or dead: -1 holds.
+inline float Danger(float health,float maxHealth) {
+    if(!std::isfinite(health)||!std::isfinite(maxHealth)||health<=0||maxHealth<=0)return -1;
+    return std::clamp((DangerFrom-health/maxHealth)/(DangerFrom-DangerFull),0.f,1.f);
 }
 inline bool InFace(math::Vec p) {
     return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z)&&
@@ -157,19 +167,21 @@ struct Input {
     bool tracked[2]{},busy[2]{}; // busy: bottle held, trigger squeezed, bow drawn
 };
 struct Output {
-    float coverage=0,band=0;
+    float coverage=0,band=0;                // the blood there is, and what this life calls for
+    float danger=0;                         // how close to death, 0..1; a wipe does not lower it
     uint32_t visible=0;                     // splats with any opacity
     std::array<float,Placements> opacity{}; // 0..1 per splat
     std::array<float,Placements> age{};     // seconds each visible splat has been on the visor
     bool fading=false;                      // a splat is landing or fading: repaint smoothly
     bool stroke[2]{},block[2]{};
     bool clean=false;                       // a scrub removed the last blood
-    bool healed=false;                      // life crossed back above a band this step
+    bool healed=false;                      // life came back above one of the Marks this step, and blood goes
 };
 class Engine {
     uint64_t session=0,epoch=0;
     double last=0;
     float coverage=0,band=0,health=-1;      // band and health: last fresh reading
+    float danger=0;
     bool rising=false;
     double wipedAt=-1;                      // the last stroke, while what it took has not come back
     Scrub scrub[2];
@@ -195,11 +207,18 @@ public:
                 // Only current life moves blood. A max-life change (Battle Orders,
                 // Oak Sage, +life gear, or one expiring) shifts the band without
                 // splashing or fading; the next hit or heal acts on the new band.
+                // Poison and other slow losses are no hit: they add blood as they go,
+                // but do not undo a wipe.
                 const bool fell=health<0||in.health<health,rose=health>=0&&in.health>health;
                 const bool hit=health>=0&&(health-in.health)>=HitFraction*in.maxHealth;
-                if((target>band&&fell)||(hit&&target>0))rising=true;
-                if(target<band&&rose&&coverage>target){coverage=target;out.healed=true;}
+                if((target>band&&fell&&wipedAt<0)||(hit&&target>0))rising=true;
+                if(target<band&&rose&&coverage>target) {
+                    coverage=target;
+                    for(const auto& mark:Marks)out.healed=out.healed||(band>=mark.coverage&&target<mark.coverage);
+                }
                 if(coverage>=target)rising=false;
+                const float deadly=Danger(in.health,in.maxHealth);
+                if(fell)danger=std::max(danger,deadly);else if(rose)danger=std::min(danger,deadly);
                 band=target;health=in.health;
             }
         }
@@ -234,7 +253,7 @@ public:
             out.visible|=1u<<i;out.opacity[i]=opacity[i];out.age[i]=float(in.time-shownAt[i]);
             out.fading=out.fading||opacity[i]<1;
         }
-        out.coverage=coverage;out.band=band;
+        out.coverage=coverage;out.band=band;out.danger=danger;
         return out;
     }
 };

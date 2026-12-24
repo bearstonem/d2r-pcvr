@@ -335,7 +335,7 @@ template<class Work> auto ForAtlas(Work work,int width,int height) {
 // Blood on the visor: how much, and the scrub that wipes it. Drawn by shader (LayVisorTint, visor_tint.h).
 blood::Engine bloodScreen;
 blood::Output bloodOutput;
-visortint::Ease bloodTint;
+visortint::Ease bloodTint,dangerTint;
 // Arcane Decay: subtle spectral peripheral warning when mana is low.
 arcane::Controller arcaneController;
 arcane::Output arcaneOutput;
@@ -6898,6 +6898,7 @@ void Input() {
         bloodOutput=bloodScreen.Step(in);
         if(bloodOutput.stroke[0]||bloodOutput.stroke[1])PlayVisorWipe(bloodOutput.clean);
         bloodTint.Step(visortint::Blood(bloodOutput.coverage),in.time,bloodOutput.stroke[0]||bloodOutput.stroke[1]);
+        dangerTint.Step(bloodOutput.danger,in.time);
         for(int h=0;h<2;++h)if(bloodOutput.stroke[h]) {
             MotionPulse(h,haptics::Category::Interaction,bloodOutput.clean?.45f:.18f,bloodOutput.clean?45000000:20000000);
             char line[128];std::snprintf(line,sizeof line,"Frame blood visor: wipe hand=%d coverage=%.2f band=%.2f",h,bloodOutput.coverage,bloodOutput.band);Say(line);
@@ -9415,7 +9416,7 @@ bool LayDeathLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye
 void LayVisorTint(ID3D12GraphicsCommandList* list,ID3D12Resource* image,int eye) {
     if(panelMode||deathMenuMode||!inWorld||!inWorld()||!gamestate::LocalPlayer()||campfirePointer.load())return;
     visortint::Rim rim;
-    rim.time=interactionInput.time;rim.blood=bloodTint.value;rim.smear=bloodTint.smear;
+    rim.time=interactionInput.time;rim.blood=bloodTint.value;rim.smear=bloodTint.smear;rim.danger=dangerTint.value;
     rim.mana=visortint::Mana(arcaneOutput.visible?arcaneOutput.intensity:0.f);
     rim.shadow=strainShadow;
     // Hits: the way is turned into the head's heading every frame, so a glow follows a turn and goes
@@ -13146,7 +13147,7 @@ void Shutdown(bool preserveResolution) {
     compassChain=XR_NULL_HANDLE;wristHeading.Reset();compassLastAt=0;compassFrame=compassAtlasReady=false;   // staticChain, below
     gameplayChain=XR_NULL_HANDLE;
     {std::lock_guard lock(hitMutex);hitBoard.Clear();}
-    bloodScreen.Reset();bloodOutput={};bloodTint={};
+    bloodScreen.Reset();bloodOutput={};bloodTint=dangerTint={};
     arcaneController.Reset();arcaneOutput={};
     glyphStroke={};glyphHand=-1;glyphCast={};glyphPaintKey=glyphShownStroke=0;glyphBeganAt=0;glyphEndedAt=-1;glyphPaintAt=0;glyphLook=glyphtrail::Look::Drawing;glyphPressRt=glyphTrailShown=false;glyphAtlasPending=glyphImageReady=false;
     glyphPress={};glyphRecordAt.store(0);corpseGestureAt.store(0);

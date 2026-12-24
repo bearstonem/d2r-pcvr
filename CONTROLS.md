@@ -396,15 +396,16 @@ game's own, read from your offline game's server; a game hosted by another playe
 none. Saved as `[interactions] skill_cooldowns`.
 
 **Interface > Warnings > Blood on visor** (default On) runs blood down the edges of the
-view as life drops below 60%, 40% and 20%, more at each step and closer to the centre.
-Healing back above a step, from any source, fades that step's blood out over
-about a second. Changing maximum life alone (Battle Orders, Oak Sage, +life gear)
+view and splatters it once life drops below 60%, and more with every bit you
+lose: more, longer and wider runs and more, bigger splats, the most from 10% down. Below
+35% a narrow red edge shows too, strongest at 5%, with a slow swell. Healing,
+from any source, fades what it uncovers over about a second. Changing maximum life alone (Battle Orders, Oak Sage, +life gear)
 neither adds blood nor fades it. With **Interface > Warnings > Wipe blood by hand** On (the default),
 scrubbing a hand side to side in front of the face wipes blood
 at any time: each stroke ticks the controller, sounds like a wet palm on glass and
 leaves finger streaks that close again in about a second. While you are still hurt,
 the blood starts coming back 5 to 6 seconds after the last stroke, or at once with the
-next hit; healing keeps it away. The centre of the view always stays clear. While a hand is scrubbing it
+next hit; healing keeps it away. Wiping does not take the red below 35%: only healing does. The centre of the view always stays clear. While a hand is scrubbing it
 does not attack; a held potion, squeezed trigger or bow draw never counts as
 wiping.
 

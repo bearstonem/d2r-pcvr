@@ -21,7 +21,7 @@ constexpr float RisePerSecond=6,FallPerSecond=1;   // a wound shows at once; hea
 // ManaKnee easing toward ManaTop, so a higher Effect intensity still shows as more, and it is never solid.
 constexpr float ManaGain=1.5f,ManaKnee=.6f,ManaTop=.95f;
 
-// blood::Output's coverage (0, .35, .65 and 1 by band): how much blood runs.
+// blood::Output's coverage (0..1 along blood::Marks): how much blood runs.
 inline float Blood(float coverage) {
     return std::isfinite(coverage)&&coverage>0?std::min(coverage,1.f):0.f;
 }
@@ -44,12 +44,19 @@ struct Ease {
         return value;
     }
 };
+// The red closing in near death (blood::Output's danger), with a slow swell: it eases back by a tenth and returns
+// every 1/SwellHz seconds, no flash. A whole number of 1/1024 Hz, so it runs on where Clock wraps.
+constexpr float SwellHz=.75f,SwellDepth=.10f;
+inline float Danger(float danger,double now) {
+    if(!std::isfinite(danger)||danger<=0||!std::isfinite(now))return 0;
+    return std::min(danger,1.f)*(1-SwellDepth*(.5f-.5f*float(std::cos(now*SwellHz*6.283185307179586))));
+}
 // The guard strain shadow (guard_strain.h Compose, per pixel).
 struct Shadow {float edge=1,alpha=0,feather=strain::Feather,density=1;uint32_t color=0;};
 // A hit's glow (hit_indicator.h): the attacker's bearing from the head, and its strength 0..1.
 struct Glow {float bearing=0,strength=0;};
 struct Rim {
-    float blood=0,smear=0,mana=0;
+    float blood=0,smear=0,mana=0,danger=0;
     Shadow shadow;
     std::array<Glow,hitdir::Slots> glows{};
     double time=0;
@@ -65,18 +72,18 @@ inline float Clock(double now){return std::isfinite(now)&&now>0?float(std::fmod(
 // False: nothing to draw this frame.
 inline bool Make(const Rim& rim,math::Fov eye,math::Fov left,math::Fov right,Constants& out) {
     const auto on=[](float v){return std::isfinite(v)&&v>.004f?std::min(v,1.f):0.f;};
-    const float red=on(rim.blood),blue=on(rim.mana);
+    const float red=on(rim.blood),blue=on(rim.mana),deadly=on(Danger(rim.danger,rim.time));
     const auto& shadow=rim.shadow;
     const float dark=std::isfinite(shadow.edge)&&std::isfinite(shadow.feather)&&std::isfinite(shadow.density)?on(shadow.alpha):0.f;
-    bool any=red>0||blue>0||dark>0;
+    bool any=red>0||blue>0||dark>0||deadly>0;
     const auto extent=blood::VisorExtent(left,right);
     const float l=std::tan(eye.left),r=std::tan(eye.right),u=std::tan(eye.up),d=std::tan(eye.down);
     if(!(extent.width>0&&extent.height>0&&r>l&&u>d))return false;
     // Both at once: the blue keeps to the lower half, the blood runs over it.
-    const float both=std::clamp(std::min(red,blue)*8,0.f,1.f);
+    const float both=std::clamp(std::min(std::max(red,deadly),blue)*8,0.f,1.f);
     out={red,blue,both,0, l,r,u,d, extent.width/(2*blood::VisorDistance),extent.height/(2*blood::VisorDistance),Clock(rim.time),red>0&&std::isfinite(rim.smear)?std::clamp(rim.smear,0.f,1.f):0.f,
          shadow.edge,dark,std::clamp(shadow.feather,.02f,1.f),std::max(shadow.density,1.f),
-         float(shadow.color>>16&255)/255.f,float(shadow.color>>8&255)/255.f,float(shadow.color&255)/255.f,0};
+         float(shadow.color>>16&255)/255.f,float(shadow.color>>8&255)/255.f,float(shadow.color&255)/255.f,deadly};
     if(!(dark>0)){out[12]=1;out[14]=out[15]=1;}
     for(size_t i=0;i<rim.glows.size();++i) {
         const auto& glow=rim.glows[i];
