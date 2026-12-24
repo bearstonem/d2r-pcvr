@@ -16,5 +16,7 @@ void WantHeld(const framevr::bottles::WallRequest&,uint64_t now);
 bool LatestHeld(framevr::bottles::Patch&);
 // Called only by native skill/command hooks on the game thread.
 framevr::gripaim::LandingResult ResolveTeleportOnGameThread(uint64_t session,float px,float py,int x,int y);
+// The same for a summon: the last free cell before the first wall on the way there.
+framevr::gripaim::LandingResult ResolveSummonOnGameThread(uint64_t session,float px,float py,int x,int y);
 void Report();                          // ten-second log line when used
 }

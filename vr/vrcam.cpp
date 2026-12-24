@@ -5509,12 +5509,37 @@ bool TeleportGripAim(int skill,float px,float py,framevr::spellaim::Cast& cast){
     if(!TeleportGripPoint(px,py,x,y))return false;
     // Native aim/command hooks execute on the game thread. Recheck here rather
     // than trusting a render-thread preview after a door/actor/player moved.
-    const auto landing=wallcells::ResolveTeleportOnGameThread(gamestate::LocalPlayer(),px,py,int(x),int(y));
+    const bool summon=framevr::aimrules::Summon(skill);
+    const auto landing=summon?wallcells::ResolveSummonOnGameThread(gamestate::LocalPlayer(),px,py,int(x),int(y)):
+        wallcells::ResolveTeleportOnGameThread(gamestate::LocalPlayer(),px,py,int(x),int(y));
+    if(summon&&landing.known&&!landing.found)return false;   // no free ground that way: the game's own spot
     if(landing.known){x=landing.x;y=landing.y;}
 
     const int mode=int(vrsettings::Read().values[framevr::settings::TeleportSkillAiming]);
     if(!framevr::gripaim::CastAt(skill,mode,true,x,y,cast))return false;
-    g_note.by="movement skill grip";g_note.distance=std::hypot(x-px,y-py);return true;
+    g_note.by=summon?"summon grip":"movement skill grip";g_note.distance=std::hypot(x-px,y-py);return true;
+}
+// A summon with no grip marker: where the casting hand points at the floor (the other hand, then the eyes, when it
+// does not point), whatever the Targeting options. Pointed level or up: SummonLevelCells ahead, as the Valkyrie's motion.
+// False (the game's own spot) when no free ground lies that way.
+constexpr float SummonLevelCells=14.f;
+bool SummonAim(int skill,int button,float playerX,float playerY,framevr::spellaim::Cast& cast) {
+    if(!framevr::aimrules::Summon(skill)||!g_spellAimReady.load()||!g_enabled.load()||gamestate::MenuOpen())return false;
+    float o[3],d[3],L[3],x=0,y=0,dx=0,dy=0;const char* how="free aim";
+    if(!aimtargets::FreeAimRay(button,false,o,d,false,&how))return false;
+    AcquireSRWLockShared(&g_lookLock);memcpy(L,g_lookAt,sizeof L);ReleaseSRWLockShared(&g_lookLock);
+    if(framevr::spellaim::GroundPoint({o[0],o[1],o[2]},{d[0],d[1],d[2]},L[1],.5f,playerX,playerY,x,y,framevr::aimreach::CornerCells)){dx=x-playerX;dy=y-playerY;}
+    else {
+        if(!framevr::spellaim::Horizontal({d[0],d[1],d[2]},dx,dy))return false;
+        dx*=SummonLevelCells;dy*=SummonLevelCells;
+    }
+    if(!framevr::aimreach::Clamp(dx,dy))return false;
+    x=playerX+dx;y=playerY+dy;
+    const auto landing=wallcells::ResolveSummonOnGameThread(gamestate::LocalPlayer(),playerX,playerY,int(x),int(y));
+    if(landing.known){if(!landing.found)return false;x=landing.x;y=landing.y;}
+    cast.x=x;cast.y=y;cast.directed=cast.contactPoint=true;
+    g_note.by=how;g_note.distance=std::hypot(x-playerX,y-playerY);
+    return true;
 }
 bool NativeSpellAim(float playerX,float playerY,framevr::spellaim::Cast& cast) {
     g_note={};whirlonvr::g_aimed={};
@@ -5532,8 +5557,13 @@ bool NativeSpellAim(float playerX,float playerY,framevr::spellaim::Cast& cast) {
     // Whirlwind on along the walk stick, Teleport on its shown landing or a thrown trap first; then the aim
     // rules only with this kind of cast's Aim option On; Off, as before them - except
     // Guided Arrow and Charge, handed the aimed monster whatever the option (aimrules::AlwaysHomes).
-    bool directed=WhirlSteerAim(c.skill,playerX,playerY,cast)||TeleportGripAim(c.skill,playerX,playerY,cast)||MotionAim(c.skill,playerX,playerY,cast)||TossAim(c.skill,playerX,playerY,cast);
-    if(!directed) {
+    // A summon's motion holds both grips and raises the arms: its own spot goes before the grip's pointer.
+    const bool summon=framevr::aimrules::Summon(c.skill);
+    bool directed=WhirlSteerAim(c.skill,playerX,playerY,cast)||(summon&&MotionAim(c.skill,playerX,playerY,cast))||
+        TeleportGripAim(c.skill,playerX,playerY,cast)||MotionAim(c.skill,playerX,playerY,cast)||TossAim(c.skill,playerX,playerY,cast)||
+        SummonAim(c.skill,c.button,playerX,playerY,cast);
+    if(!directed&&summon)g_note.by="the game's own spot";
+    else if(!directed) {
         if(aimtargets::RulesOn(c))directed=NativeSpellAimDecide(playerX,playerY,cast);
         else if(c.skill>=0&&framevr::aimrules::AlwaysHomes(c.skill)&&HandOffUnit(c)){g_note.by=c.skill==107?"unit (Charge always goes to the aimed monster)":"unit (Guided Arrow always homes)";cast.directed=false;}
         else directed=UpstreamSpellAim(playerX,playerY,cast);
@@ -5897,7 +5927,8 @@ float* HookAttackPoint(void* mgr, float* out, void* unit, uint64_t from, uint64_
 #endif
     // A skill the aim rules aim keeps their point (above), never 20 cells along
     // the hand: that pushed curses and corpse skills off their target. Others: upstream's.
-    if (selectedSpell && RulesAimCast()) return r;
+    // A summon with no free ground where it points keeps the game's own near spot.
+    if (selectedSpell && (RulesAimCast() || framevr::aimrules::Summon(framevr::NativeCastSkill()))) return r;
     if (!out || !AimByVector() || (!selectedSpell && w != 3 && w != 4 && !thrown && !StaffAim()) || !HandGridDir(&gx, &gy)) return r;
     float f[2]; memcpy(f, &from, sizeof f);
     // A crossbow or a staff aims finer held in both hands: the point farther out.

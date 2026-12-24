@@ -136,6 +136,19 @@ framevr::gripaim::LandingResult ResolveTeleportOnGameThread(uint64_t session,flo
         return reinterpret_cast<uint16_t(*)(uintptr_t,int,int,int,int)>(d2rsig::Addr(MaskRva))(target,cx,cy,2,1)==0;
     });
 }
+framevr::gripaim::LandingResult ResolveSummonOnGameThread(uint64_t session,float px,float py,int x,int y){
+    uintptr_t game=0,player=0;
+    if(!session||session!=gamestate::LocalPlayer()||!Verified()||!melee::LocalServer(game,player))return {};
+    const auto room=reinterpret_cast<uintptr_t(*)(uintptr_t)>(d2rsig::Addr(RoomRva))(player);
+    if(!room)return {};
+    return framevr::gripaim::Reachable(px,py,float(x),float(y),[&](int cx,int cy){
+        const auto target=reinterpret_cast<uintptr_t(*)(uintptr_t,int,int)>(d2rsig::Addr(RoomPointRva))(room,cx,cy);
+        if(!target)return 2;
+        const auto mask=reinterpret_cast<uint16_t(*)(uintptr_t,int,int,int,int)>(d2rsig::Addr(MaskRva));
+        if(mask(target,cx,cy,1,framevr::bottles::BarrierBits))return 2;
+        return mask(target,cx,cy,2,1)?1:0;
+    });
+}
 void Report() {
     const auto s=samples[0].exchange(0),h=samples[1].exchange(0),f=refused.exchange(0);
     const auto ticks=sampleTicks.exchange(0);
