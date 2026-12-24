@@ -1,6 +1,6 @@
 #include "message_panel.h"
 #include "layer_slots.h"
-#include "refusal_lines.h"
+#include "message_lines.h"
 #include "wrist_chat.h"
 #include <cassert>
 #include <cmath>
@@ -44,17 +44,34 @@ int main() {
     message=now;assert(run(1000,8,true,message)==1);
     assert(run(10,0,true,message)==0);                   // switched off (or out of the game): gone at once
 
-    {   // The character's refusals are left out, everything else stays
-        using refusals::Match;
-        refusals::Lines lines;
-        for(const char* t:{"I can't.","Not in town.","Nie w mie\xC5\x9B" "cie.","","Not in town."})lines.Add(t);
-        assert(lines.texts.size()==3);   // an empty one never matches an empty label, a repeat is one line
-        assert(lines.Find("Not in town.")==Match::Line&&lines.Find("\xC3\xBF" "c1I can't. ")==Match::Line);
-        assert(lines.Find("Nie w mie\xC5\x9B" "cie.")==Match::Line);
-        assert(lines.Find("")==Match::No&&lines.Find("Diablo Invades Sanctuary")==Match::No&&lines.Find("Not in town")==Match::No);
-        assert(lines.Find("Player: Not in town.")==Match::Ending);   // a player's own words
-        assert(lines.Find(std::string(refusals::Longest,'x')+"I can't.")==Match::No);
-        for(size_t i=0;i<refusals::Keys.size();++i)for(size_t j=0;j<i;++j)assert(std::string_view(refusals::Keys[i])!=refusals::Keys[j]);
+    {   // Which lines show: told apart in any language, by the game's own texts
+        using namespace messagelines;
+        assert(Hidden(false,false,false,false)==0);   // the panel off: the game's list is the game's
+        assert(Hidden(true,true,true,false)==(Bit(Kind::Refusal)|Bit(Kind::Quote)));   // as it comes
+        assert(Hidden(true,true,true,true)==Bit(Kind::Refusal));                       // a refusal never shows
+        assert(Hidden(true,false,false,true)==(Bit(Kind::Refusal)|Bit(Kind::Chat)|Bit(Kind::Game)));
+        Lines l;
+        for(const char* t:{"I can't.","Not in town.","Nie w mie\xC5\x9B" "cie.","","Not in town."})l.Refusal(t);
+        for(const char* t:{"Rest now, Blood Raven.","","This cave has been purged of evil."})l.Quote(t);
+        assert(l.refusals.size()==3&&l.quotes.size()==2);   // some languages leave a line empty
+        l.ChatForm("\xC3\xBF" "c0You whispered to \xC3\xBF" "c1%s\xC3\xBF" "c0: %s");l.ChatForm("From %s: %s");
+        l.ChatWord(" whispers: ");l.ChatWord(" murmure\xC2\xA0: ");l.GameForm("Online: %s");l.GameForm("%s");
+        assert(l.chat.size()==2&&l.chatWords.size()==2&&l.game.size()==1);
+        assert(l.Of("Not in town.")==Kind::Refusal&&l.Of("\xC3\xBF" "c1I can't. ")==Kind::Refusal&&l.Of("Nie w mie\xC5\x9B" "cie.")==Kind::Refusal);
+        assert(l.Of("Rest now,\nBlood Raven.")==Kind::Quote&&l.Of("Sorceress says: This cave has been purged of evil.")==Kind::Quote);
+        for(const char* t:{"Hero: Not in town.","[Game] Hero: hi","\xC3\xBF" "c4Hero\xC3\xBF" "c0: hi","<Hero>: hi","Hero#1234: hi","|Hplayer|hHero|h: hi",
+            "Hero whispers: hi","Hero murmure\xC2\xA0: hi","You whispered to Hero: hi","From Hero: hi","Zo\xC3\xAB : hi","\xE8\x8B\xB1\xE9\x9B\x84\xEF\xBC\x9A" "hi"})
+            assert(l.Of(t)==Kind::Chat);
+        for(const char* t:{"","Diablo has invaded Sanctuary!","Corrupted tremors strike Tristram!","Hero joined our world. Diablo's minions grow stronger.",
+            "Online: Tristram","You have joined channel: Trade","Not in town","Hero:","12: 30","A Herald is hunting you!"})
+            assert(l.Of(t)==Kind::Game);   // nothing claims it: game information
+        assert(l.Spoken("Hero: hi")==Kind::Game&&l.Spoken("Not in town.")==Kind::Refusal);
+        assert(Outline("Hero42: a secret",Kind::Chat)=="a0: "&&Outline("Terror, 3 zones!",Kind::Game)=="a, 0 a!");
+        std::unordered_set<std::string> keys;size_t count=0;
+        for(const char* key:RefusalKeys){keys.insert(key);++count;}
+        assert(count==100);
+        EachQuoteKey([&](const std::string& key){keys.insert(key);++count;});
+        assert(count==100+385&&keys.size()==count);
     }
-    std::puts("message panel: list found, out of the middle, fades, held, per character, refusals left out passed");
+    std::puts("message panel: list found, out of the middle, fades, held, per character, kinds of lines told apart passed");
 }
