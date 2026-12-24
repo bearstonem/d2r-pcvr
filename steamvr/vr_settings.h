@@ -374,7 +374,7 @@ inline constexpr std::array<Definition,Count> Definitions{{
     {"Overhead bars for","Choose allies above their heads",L"hud",L"ally_bar_scope",3,0,3,1},
     {"Wrist bars for","Choose allies beside the wrist map",L"hud",L"ally_wrist_scope",0,0,3,1},
     {"Wrist portraits","Group wrist bars by native portrait",L"hud",L"wrist_portraits",1,0,1,1},
-    // Graphics > Environment, in Weapon stains and wear's row (boss_kill.h): one switch for every kind of kill.
+    // Graphics > Environment, in the Additional effects row (boss_kill.h): one switch for every kind of kill.
     {"Kill effects","The world turns gray and a wave bends it when a boss, super unique, herald or unique dies",L"gameplay",L"boss_kill_moment",1,0,1,1},
 }};
 using Values=std::array<float,Count>;
