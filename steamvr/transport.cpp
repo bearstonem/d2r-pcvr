@@ -153,6 +153,8 @@
 #include "vr_keyboard.h"
 #include "wrist_chat.h"
 #include "wrist_chat_ui.h"
+#include "message_panel.h"
+#include "message_panel_blit.h"
 #include "../vr/wrist_chat_native.h"
 #include "../vr/offline_difficulty.h"
 #include "native_panels.h"
@@ -674,6 +676,10 @@ keyboard::Board chatBoard{};
 bool chatShown=false,chatKeyboard=false,chatConsumes=false,chatTrigger=false,chatGrip=false,chatCancelPending=false;
 bool chatAtlasPending=false,chatImageReady=false,chatNativeCaptured=false;
 int chatLit=-1;std::string chatPaintKey;wristchat::FirstHistory firstHistory;wristchat::Composer chatSubmit;bool chatSourceRequested=false;uint64_t chatPollAt=0,chatOpenUntil=0;
+// The game's message lines on their panel (message_panel.h). messageSource: the picture FlushShared frames this frame.
+messagepanel::Panel messagePanel;
+MessagePanelBlit messageBlit;
+ID3D12Resource* messageSource=nullptr;bool messageImageReady=false;
 bool chatAllowed=false;   // a multiplayer game this frame (ChatAllowed): the wheel's CHAT tab and the chat itself
 
 uint64_t settingsSession=0;
@@ -2617,6 +2623,7 @@ bool FlushShared() {
     auto* image=sharedImages[index].texture;
     for(const auto& upload:atlasUploads)
         if(upload.queued)RecordCopies(sharedCommands.Get(),sharedMaster.Get(),upload.staging.upload.Get(),upload.copies.data(),upload.count);
+    if(messageSource)messageBlit.Render(device.Get(),sharedCommands.Get(),messageSource,sharedMaster.Get(),panelatlas::Messages.x,panelatlas::Messages.y,messagePanel.alpha);
     D3D12_RESOURCE_BARRIER b[2]{};
     for(auto& x:b){x.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;x.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;}
     b[0].Transition.pResource=sharedMaster.Get();b[0].Transition.StateBefore=D3D12_RESOURCE_STATE_COPY_DEST;b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE;
@@ -3245,6 +3252,7 @@ bool Initialize(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
     if(!SetupStatic(eyeFormat))return false;
     atlasFormat=eyeFormat;atlasBgra.store(Bgra(eyeFormat));
     atlasSrgb.store(eyeFormat==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB||eyeFormat==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB);
+    messageBlit.Initialize(device.Get(),atlasFormat,atlasSrgb.load(),&Say);
     if(!MakeShared())Say("Frame panels: the shared atlas unavailable; VR Settings, the quest card, blood, the strain light, arcane decay, glyph trails and the bow laser stay hidden");
     potionModels.Initialize(device.Get(),queue.Get(),eyeFormat,width,height,&Say);
     turnFormat=eyeFormat;
@@ -9039,6 +9047,8 @@ bool Begin(bool pair=false) {
     uiworld::ShowWorldBehindMenu(leatherClosePair||death||leatherShown.load()||campfirePointer.load()||StashMenuWorld());
     spatialMode=spatial;journalMode=book;npcChoicesMode=npc;opaqueMenuMode=opaque;upperBandMenuMode=spatial&&gamestate::UpperBandMenuOpen();uiEye.copied=false;
     mapEye.copied=false;hud::MapFrame();hud::ChatFrame(chatSourceRequested||chatShown||wristchatnative::Ready(),chatModel.editing&&wristchatnative::Typing(),chatShown,chatModel.session);
+    // In play the game's message lines go to their panel; a menu's board keeps them where the game draws them.
+    hud::MessageFrame(messageBlit.Ready()&&loaded&&!cinema&&!spatialMode&&!panelMode);
     // The campfire draws no pair (no BeginEye): this frame begins at the present, after the menu
     // was drawn and copied - the copy is kept (-1), not dropped as a new pair's would be.
     hud::UiFrame(spatialMode||leatherClosePair,!journalMode,campfirePointer.load()?-1:0);
@@ -11512,9 +11522,19 @@ void EndPair() {
     }
     XrFrameEndInfo ei{XR_TYPE_FRAME_END_INFO};ei.displayTime=frameDisplayTime;ei.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
     std::array<const XrCompositionLayerBaseHeader*,32> layers{};uint32_t count=0;
+    // The game's message lines: framed anew while they change or fade, into the same copy as the pictures below.
+    {
+        const auto now=GetTickCount64();const auto lines=hud::Messages();
+        messagePanel.Step(messageBlit.Ready()?gamestate::LocalPlayer():0,lines.drawnAt,lines.changedAt,now);
+        if(lines.texture&&messagePanel.Repaint(now)&&MakeShared()) {
+            messageSource=reinterpret_cast<ID3D12Resource*>(lines.texture);messagePanel.Painted(now);
+            sharedLag.Mark({panelatlas::Messages.x,panelatlas::Messages.y,panelatlas::Messages.w,panelatlas::Messages.h});sharedDirty=true;
+        }
+    }
     // The shared panels' pictures uploaded this frame, all in one copy (panelatlas).
     if(sharedDirty) {
         const bool flushed=FlushShared();
+        if(messageSource){messageSource=nullptr;messageImageReady=flushed;if(!flushed)messagePanel.Lost();}
         for(auto* p:{&interactionAtlasPending,&companionAtlasPending,&allyAtlasPending})if(*p) {
             *p=false;
             if(!flushed){if(p==&interactionAtlasPending)interactionPaintValid=false;else if(p==&companionAtlasPending)companionPaintValid=false;else allyPaintValid=false;}
@@ -12090,6 +12110,16 @@ void EndPair() {
                 }
             }
         }
+    }
+    // The game's message lines, low and to the left, fixed to the head (message_panel.h). Asked for after
+    // the wrist, the vitals and the chat, so of their size class it only takes a place they leave; not under the chat, a menu or VR Settings.
+    XrCompositionLayerQuad messageQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    if(layer&&messageImageReady&&messagePanel.alpha>0&&sharedChain&&headSpace&&!chatShown&&!cinemaMode&&!panelMode&&!spatialMode&&!blackMenu&&
+       !settingsModel.open&&!collectionOpen&&!bodyCalibration.Active()&&count<contentLimit) {
+        const auto at=messagepanel::Place();
+        motionQuad(messageQuad,XrPose({at.position,at.orientation}),messagepanel::PanelWidth,messagepanel::PanelHeight,Rect(panelatlas::Messages),sharedChain);
+        messageQuad.space=headSpace;
+        messageQuad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;   // premultiplied (message_panel_blit.cpp)
     }
     // The grab hint (grab_hint.h): up to six premultiplied quads of the static image at the wrist map, only into the
     // content slots still free (short of six it drops the border's strips first), then moved together just above
@@ -13100,6 +13130,7 @@ void Shutdown(bool preserveResolution) {
     if(mapEye.chain&&pDestroySwapchain)pDestroySwapchain(mapEye.chain);mapEye={};mapSupported=false;mapBlit={};gamestate::MenuMap(false);hud::MenuMapCapture(false);
     CancelChatTyping();chatModel.Close();chatShown=chatConsumes=chatAtlasPending=chatImageReady=chatNativeCaptured=false;chatPaintKey.clear();
     wristchatnative::Want(false,0);wristchatnative::Tick();hud::ChatFrame(false);
+    hud::MessageFrame(false);messagePanel={};messageBlit={};messageSource=nullptr;messageImageReady=false;
     settingsModel.Close();foveation::PreviewSeeThrough(-1);settingsOpen=false;settingsInputGate.Suspend();settingsPainted={};settingsAtlasPending=settingsImageReady=false;
     settingsPaintRequest=0;settingsRequested={};
     bodyCalibration.Cancel();tCross.Reset();tCrossScan=false;tCrossAnswered=tCrossHostile=false;calibrationRelease={};calibrationPrompted=floorSpace=false;calibrationSession=0;calibrationPaintKey=calibrationRequestedKey=-1;
