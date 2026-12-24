@@ -791,6 +791,22 @@ int main(int argc,char** argv){
             L::LayoutInput off=in;off.calibration.anyTime=false;const auto noTip=L::Build(m,{},off);CheckLayout(noTip,"calibration, no T cross");
             Check(!FindRole(noTip,L::Role::CalibTip)&&FindRole(noTip,L::Role::CalibFigure),"T cross off or seated: the figure stays, the promise goes");
         }
+        {   // The skip plate: the button by its own name, what skipping keeps, and gone once there is nothing to skip.
+            using framevr::controllers::Layout;
+            const auto skip=[&](Layout c,bool stored,bool measured){
+                L::LayoutInput s=in;s.detected.hands={c,c};s.calibration.stored=stored;s.calibration.measured=measured;
+                const auto l=L::Build(m,{},s);CheckLayout(l,"calibration, skip plate");
+                const auto* e=FindRole(l,L::Role::CalibSkip);return e?e->text:std::string{};
+            };
+            Check(skip(Layout::Touch,true,false)=="Press Right B to skip and keep your calibration","skip: Touch, a calibration saved");
+            Check(skip(Layout::Touch,false,false)=="Press Right B to skip for now","skip: nothing saved yet, so nothing is kept");
+            Check(skip(Layout::Generic,true,false)=="Press Right B to skip and keep your calibration","skip: the controller not known yet");
+            Check(skip(Layout::Motion,true,false).empty(),"skip: a controller with no such button promises none");
+            Check(skip(Layout::Touch,true,true).empty(),"saving or saved: nothing to skip");
+            framevr::handtext::Scope left(true);
+            Check(skip(Layout::Touch,true,false)=="Press Left Y to skip and keep your calibration","left-handed, Touch: Left Y");
+            Check(skip(Layout::Index,true,false)=="Press Left B to skip and keep your calibration","left-handed, Index: Left B");
+        }
         static const char* const lines[]={"More natural shield wrists","Guard strain edge: Pale glow, Dark edge or Off","Grab a menu with right grip to move it","Performance settings in one place",
             "Menus and wrist maps fixed at high resolutions","Cleaner One by turns view","Smoother frames","Scenery distance now starts at 210"};
         L::LayoutInput notes;notes.notes={"D2R VR Unleashed / v0.3.24","A mod by monkeylashes","https://github.com/bearstonem/d2r-pcvr","beadlebytes; ChuckRibbits; Sergious.",lines,8};
