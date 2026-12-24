@@ -5,6 +5,7 @@
 #include "area_banner.h"
 #include "../steamvr/area_banner.h"
 #include "journal_ui.h"
+#include "refusal_lines.h"
 #include "sigscan.h"
 #include "memory.h"
 #include "logging.h"
@@ -61,6 +62,11 @@ void SetText(void* widget,const Text* text) {
     auto call=slot;
     for(int i=0;!call&&i<(1<<20);++i){YieldProcessor();call=slot;}
     if(!call)return;
+    if(text&&refusallines::Hidden(text->data,text->size)) { // "I can't." and the like, off the message panel
+        const Text nothing{"",0};
+        call(widget,&nothing);
+        return;
+    }
     if(uintptr_t(_ReturnAddress())!=subtitleReturnAddress||!hud::NativeToolbarHidden()){
         call(widget,text);return;
     }

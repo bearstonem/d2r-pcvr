@@ -1,5 +1,6 @@
 #include "message_panel.h"
 #include "layer_slots.h"
+#include "refusal_lines.h"
 #include "wrist_chat.h"
 #include <cassert>
 #include <cmath>
@@ -42,5 +43,18 @@ int main() {
     assert(run(100,8,false,message)==0);                 // another character: the old lines are not theirs
     message=now;assert(run(1000,8,true,message)==1);
     assert(run(10,0,true,message)==0);                   // switched off (or out of the game): gone at once
-    std::puts("message panel: list found, out of the middle, fades, held, per character passed");
+
+    {   // The character's refusals are left out, everything else stays
+        using refusals::Match;
+        refusals::Lines lines;
+        for(const char* t:{"I can't.","Not in town.","Nie w mie\xC5\x9B" "cie.","","Not in town."})lines.Add(t);
+        assert(lines.texts.size()==3);   // an empty one never matches an empty label, a repeat is one line
+        assert(lines.Find("Not in town.")==Match::Line&&lines.Find("\xC3\xBF" "c1I can't. ")==Match::Line);
+        assert(lines.Find("Nie w mie\xC5\x9B" "cie.")==Match::Line);
+        assert(lines.Find("")==Match::No&&lines.Find("Diablo Invades Sanctuary")==Match::No&&lines.Find("Not in town")==Match::No);
+        assert(lines.Find("Player: Not in town.")==Match::Ending);   // a player's own words
+        assert(lines.Find(std::string(refusals::Longest,'x')+"I can't.")==Match::No);
+        for(size_t i=0;i<refusals::Keys.size();++i)for(size_t j=0;j<i;++j)assert(std::string_view(refusals::Keys[i])!=refusals::Keys[j]);
+    }
+    std::puts("message panel: list found, out of the middle, fades, held, per character, refusals left out passed");
 }

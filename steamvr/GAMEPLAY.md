@@ -391,7 +391,10 @@ below the middle of your view and to the left, which stays with your head,
 fades in and out and is only as big as its lines. A line stays as long as
 the game keeps it, and the newest at least 8 seconds. The panel is hidden
 under menus, VR Settings and the wrist chat. Its place and times are the
-constants at the top of `message_panel.h`.
+constants at the top of `message_panel.h`. Your character's short refusals
+("I can't", "Not in town", "Not enough mana") are spoken but not shown;
+`refusal_lines.h` lists them by the game's string keys, so it works in every
+game language.
 **VR Settings > Interface > Menus > Game message panel** (`[hud]
 message_panel`, On by default) turns it off; the lines then show where the
 game draws them.

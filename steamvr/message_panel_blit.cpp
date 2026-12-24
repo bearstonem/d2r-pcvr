@@ -14,7 +14,8 @@ SamplerState soft : register(s0);
 cbuffer Options : register(b0) {float2 panelSize;float margin;float panelAlpha;float linearOut;};
 static const float Pad=12;   // the frame this far outside the lines
 struct Corner {float4 position:SV_Position;nointerpolation float4 frame:FRAME;};
-// Where the lines are, found once per vertex: the game stacks them from the bottom of its list up, so
+// Where the letters are (not the black the game may lay behind them: a line left out has only that,
+// refusal_lines.h), found once per vertex: the game stacks them from the bottom of its list up, so
 // one line makes a low, narrow panel and the rest of the picture stays clear.
 Corner VS(uint id:SV_VertexID) {
     uint w,h;lines.GetDimensions(w,h);
@@ -22,7 +23,7 @@ Corner VS(uint id:SV_VertexID) {
     int2 low=int2(w,h),high=int2(-1,-1);
     [loop]for(int y=0;y<int(h);y+=sy)[loop]for(int x=0;x<int(w);x+=sx) {
         const float4 c=lines.Load(int3(x,y,0));
-        if(max(1-c.a,max(c.r,max(c.g,c.b)))>.08){low=min(low,int2(x,y));high=max(high,int2(x,y));}
+        if(max(c.r,max(c.g,c.b))>.08){low=min(low,int2(x,y));high=max(high,int2(x,y));}
     }
     Corner o;
     o.position=float4(id==1?3:-1,id==2?-3:1,0,1);
