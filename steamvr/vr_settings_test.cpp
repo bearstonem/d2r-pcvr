@@ -1031,7 +1031,7 @@ int main(int argc,char** argv){
               Defaults()[KillEffects]==1&&KillEffects<ChangeMask::Bits&&HelpText(KillEffects)[0]!=0,"[gameplay] boss_kill_moment: On or Off, On by default, explained, its own change bit");
         const auto* row=content::RowOf(KillEffects);
         Check(row&&row->beside&&row->page==View::Environment&&row->kind==content::RowKind::Toggle&&std::strcmp(row->label,"Kill effects")==0&&row->classes==content::AllClasses,
-              "a switch in Weapon stains and wear's row on Environment, every class");
+              "a switch in the Additional effects row on Environment, every class");
         Check(Normalize(KillEffects,NAN)==1&&Normalize(KillEffects,7)==1&&Normalize(KillEffects,0)==0,"a malformed value reads On, the default");
         Model t;Snapshot ready;ready.ready=true;t.Open(ready);layout::Press(t,{Kind::Set,KillEffects,0,0},0);
         Check(t.Get()[KillEffects]==0&&t.Click({Kind::Apply}).changed==(ChangeMask{1}<<KillEffects),"the switch turns it Off, and Apply saves only it");

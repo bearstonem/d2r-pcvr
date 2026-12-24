@@ -378,7 +378,7 @@ inline constexpr std::array<Definition,Count> Definitions{{
     {"Effects quality","How sharp flames, spells, smoke and rain look: 0 full quality to 8 the fastest",L"render",L"foveation_see_through",4,0,8,1},
     // The game's message lines on a panel of their own (message_panel.h); Off: where the game draws them.
     {"Game message panel","Chat, terror zone changes and other game messages on a small panel",L"hud",L"message_panel",1,0,1,1},
-    // Graphics > Environment, in Weapon stains and wear's row (boss_kill.h): one switch for every kind of kill.
+    // Graphics > Environment, in the Additional effects row (boss_kill.h): one switch for every kind of kill.
     {"Kill effects","The world turns gray and a wave bends it when a boss, super unique, herald or unique dies",L"gameplay",L"boss_kill_moment",1,0,1,1},
     // What that panel shows (message_lines.h).
     {"Chat messages","What players write, on the message panel",L"hud",L"message_chat",1,0,1,1},

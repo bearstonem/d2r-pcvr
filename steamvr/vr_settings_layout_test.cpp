@@ -197,8 +197,8 @@ static const GoldenRow Golden[]={
     {"torch.flame",View::Environment,1,content::RowKind::Toggle,"Torch flame",0,0},
     {"torch.spell_hands_pct",View::Environment,1,content::RowKind::Slider,"Spell hand light",0,1},   // a Sorceress's (2026-11-06)
     {"light.radius_boost_pct",View::Environment,1,content::RowKind::Slider,"Light Radius boost",0,0},   // #440
-    {"hud.weapon_blood",View::Environment,1,content::RowKind::Toggle,"Weapon stains and wear",0,0},
-    {"gameplay.boss_kill_moment",View::Environment,1,content::RowKind::Toggle,"Kill effects",0,0},   // boss_kill.h, drawn inside Weapon stains and wear's row
+    {"hud.weapon_blood",View::Environment,1,content::RowKind::Toggle,"Weapon stains",0,0},
+    {"gameplay.boss_kill_moment",View::Environment,1,content::RowKind::Toggle,"Kill effects",0,0},   // boss_kill.h, drawn inside the Additional effects row
     {"render.foveation_see_through",View::Effects,0,content::RowKind::Choice,"Effects quality",9,0},
     {"render.ice_armor_visual",View::Effects,1,content::RowKind::Choice,"Ice Armor",3,0},
     {"render.cyclone_armor_visual",View::Effects,1,content::RowKind::Choice,"Cyclone Armor",3,0},
@@ -338,7 +338,18 @@ int main(int argc,char** argv){
         Check(besideOf(FogDistance)==Fog,"Fog distance beside Distance fog");
         Check(besideOf(SummonShoutVisual)==PlayerShoutVisual,"Friendly shout buffs beside Your shout buffs (the Effects page is full)");
         Check(besideOf(CeilingTorches)==Ceiling,"Dungeon torchlight beside Dungeon ceilings");
-        Check(besideOf(KillEffects)==WeaponBlood,"Kill effects beside Weapon stains and wear (the Environment page is full)");
+        Check(besideOf(KillEffects)==WeaponBlood,"Kill effects beside Weapon stains (the Environment page is full)");
+        {   // Their row: a common name and two named switches, each its own setting.
+            Model e;Snapshot open;open.ready=true;e.Open(open);L::Press(e,{Kind::Open,int(View::Environment),-1},0);
+            auto page=L::Build(e,{},{});
+            const auto* name=FindRole(page,L::Role::Label,WeaponBlood);
+            const auto* stains=FindRole(page,L::Role::Value,WeaponBlood);const auto* kills=FindRole(page,L::Role::Value,KillEffects);
+            Check(name&&name->text=="Additional effects"&&!FindRole(page,L::Role::Toggle,WeaponBlood),"the row is Additional effects, with no nameless switch");
+            Check(stains&&stains->text=="Weapon stains On"&&kills&&kills->text=="Kill effects On"&&stains->rect.x+stains->rect.w<kills->rect.x,"Weapon stains, then Kill effects");
+            if(stains)L::Press(e,stains->hit,0);
+            page=L::Build(e,{},{});stains=FindRole(page,L::Role::Value,WeaponBlood);
+            Check(e.Get()[WeaponBlood]==0&&e.Get()[KillEffects]==1&&stains&&stains->text=="Weapon stains Off","a press turns off the stains alone");
+        }
         Check(besideOf(CompanionTactical)==CompanionAi,"Commands beside Smarter mercenary");
         Check(L::FilterOf(GameMessagePanel).count==3&&L::FilterHead(MessageQuotes)&&L::FilterHead(MessageQuotes)->key==GameMessagePanel,"Message panel with its three kinds of messages");
         Check(L::CountRows(View::Menus,Defaults(),{})==7,"Menus holds 7 rows: the kinds of messages take none");

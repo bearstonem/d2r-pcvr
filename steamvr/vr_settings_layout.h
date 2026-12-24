@@ -845,13 +845,16 @@ struct Builder {
         const bool chips=UsesChips(r);
         if(r.kind==RowKind::Toggle||k==LootBeamClass){
             const bool on=v>.5f&&!locked;
-            left=right-ToggleW;
+            // Under a common name (rowLabel) it is a box like the one beside it: "Weapon stains On".
+            const int tw=r.rowLabel?BesideWidth(r):ToggleW;
+            left=right-tw;
             if(SwitchWithCard(k)){
                 const int width=std::max(MinTarget,int(std::ceil(W("Configure",draw::TextStyle::Value)))+48);
                 left-=width+PairGap;
                 control(Role::Button,{left,cy,width,ctlH},{Kind::Popover,k},uint16_t((live?Enabled:0)|(filterDirty?Changed:0)),"Configure");
             }
-            control(Role::Toggle,{right-ToggleW,cy,ToggleW,ctlH},{Kind::Set,k,0,on?0.f:1.f},uint16_t((live?Enabled:0)|(on?Selected:0)|(Same(v,d.defaultValue)?IsDefault:0)|(dirty?Changed:0)|(locked?Locked:0)),on?"On":"Off");
+            control(r.rowLabel?Role::Value:Role::Toggle,{right-tw,cy,tw,ctlH},{Kind::Set,k,0,on?0.f:1.f},uint16_t((live?Enabled:0)|(on?Selected:0)|(Same(v,d.defaultValue)?IsDefault:0)|(dirty?Changed:0)|(locked?Locked:0)),
+                r.rowLabel?BesideText(BesideWord(r,c),on?"On":"Off"):std::string(on?"On":"Off"));
         }else if(chips){
             const auto options=OptionsOf(r,v,c);
             std::vector<int> widths;for(const auto& o:options)widths.push_back(std::max(ChipMin,int(std::ceil(W(o.label,draw::TextStyle::Value)))+ChipPad));
@@ -934,7 +937,7 @@ struct Builder {
         if(std::isfinite(r.recommended)&&!Same(v,r.recommended)&&!locked){slab.flags|=Recommended;labelFlags|=Recommended;slab.sub="Recommended: "+ValueOf(r,r.recommended,c);}
         const int lx=ContentX+RowPad;
         const int labelW=std::max(0,left-16-lx);
-        std::string text=LabelOf(r,c);
+        std::string text=r.rowLabel?r.rowLabel:LabelOf(r,c);
         if(r.fallback)text=CutToFit(text,float(labelW-((labelFlags&Changed)?LabelEmberW:0)),draw::TextStyle::Label);   // upstream's words: only these may be cut
         auto& label=Add(Role::Label,{lx,y,labelW,pitch},{},k,labelFlags,std::move(text),std::move(sub));label.key=k;
         // Hit boxes: the full row height, meeting the neighbor control halfway across the gap.
