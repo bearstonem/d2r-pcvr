@@ -186,6 +186,8 @@ class TurnWarp {
     Microsoft::WRL::ComPtr<ID3D12RootSignature> lookRoot;   // Look
     Microsoft::WRL::ComPtr<ID3D12PipelineState> lookPipeline;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> tintPipeline;   // Tint, with root
+    Microsoft::WRL::ComPtr<ID3D12RootSignature> shockRoot;   // Shock
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> shockPipeline;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> rimTargets;
     std::array<Microsoft::WRL::ComPtr<ID3D12Resource>,2> rims;
     bool rimsOn=true;
@@ -249,5 +251,12 @@ public:
     // over target (RENDER_TARGET; the eye format, or typeless). Reads nothing.
     bool TintReady() const {return tintPipeline!=nullptr;}
     bool Tint(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12Resource* target,const visortint::Constants&);
+    // The kill moment's look and ripple (boss_kill.h) over target as Look is
+    // laid. shock: the shader's constants (ring, span, tint, look, echo; four
+    // floats each).
+    static constexpr UINT ShockConstants=20;
+    bool ShockReady() const {return shockPipeline!=nullptr;}
+    bool Shock(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12Resource* picture,ID3D12Resource* target,
+               const std::array<float,ShockConstants>& shock,int at);
 };
 }

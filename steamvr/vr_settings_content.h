@@ -979,6 +979,11 @@ inline constexpr Override Overrides[]={
      .format={.unit="%"}},
     {.id="hud.weapon_blood",.page=View::Environment,.section="Glow and equipment",.kind=RowKind::Toggle,.label="Weapon stains and wear",
      .help="Monster stains wash off by hand, in rain or beside wells. Durability below 75% shows scratches, below 45% chips and below 20% cracks. Repair to clear wear."},
+    // Kill effects (boss_kill.h; owner 2026-12-24), On by default. The page's 8 rows are taken: it is Weapon stains and
+    // wear's right half, the other look a fight leaves.
+    {.id="gameplay.boss_kill_moment",.page=View::Environment,.section="Glow and equipment",.kind=RowKind::Toggle,.label="Kill effects",
+     .help="A dim, richer colors and golden ripples as a boss, super unique, herald or unique falls. Bosses add heartbeats and a rumble.",
+     .beside=true,.besideLabel="Kill effects"},
     // Graphics > Effects. Unknown recipients and enemy auras remain visible.
     // Shown in the world at once while the menu is open (foveation::PreviewSeeThrough). Performance has no room for an 8th row.
     {.id="render.foveation_see_through",.page=View::Effects,.section="Fire, spells and weather",.kind=RowKind::Choice,.label="Effects quality",

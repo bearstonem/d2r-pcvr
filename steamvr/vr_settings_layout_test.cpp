@@ -195,6 +195,7 @@ static const GoldenRow Golden[]={
     {"torch.spell_hands_pct",View::Environment,1,content::RowKind::Slider,"Spell hand light",0,1},   // a Sorceress's (2026-11-06)
     {"light.radius_boost_pct",View::Environment,1,content::RowKind::Slider,"Light Radius boost",0,0},   // #440
     {"hud.weapon_blood",View::Environment,1,content::RowKind::Toggle,"Weapon stains and wear",0,0},
+    {"gameplay.boss_kill_moment",View::Environment,1,content::RowKind::Toggle,"Kill effects",0,0},   // boss_kill.h, drawn inside Weapon stains and wear's row
     {"render.foveation_see_through",View::Effects,0,content::RowKind::Choice,"Effects quality",9,0},
     {"render.ice_armor_visual",View::Effects,1,content::RowKind::Choice,"Ice Armor",3,0},
     {"render.cyclone_armor_visual",View::Effects,1,content::RowKind::Choice,"Cyclone Armor",3,0},
@@ -312,7 +313,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==174,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains, the effects quality and the game message panel");
+        Check(tables.rowCount==175,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains, the effects quality, the game message panel and the kill effects");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};
@@ -334,6 +335,7 @@ int main(int argc,char** argv){
         Check(besideOf(FogDistance)==Fog,"Fog distance beside Distance fog");
         Check(besideOf(SummonShoutVisual)==PlayerShoutVisual,"Friendly shout buffs beside Your shout buffs (the Effects page is full)");
         Check(besideOf(CeilingTorches)==Ceiling,"Dungeon torchlight beside Dungeon ceilings");
+        Check(besideOf(KillEffects)==WeaponBlood,"Kill effects beside Weapon stains and wear (the Environment page is full)");
         Check(besideOf(CompanionTactical)==CompanionAi,"Commands beside Smarter mercenary");
         Check(besideOf(LootPick)==LootLabelSize,"Loot pick beside Loot name size");
         Check(besideOf(BowBash)==WeaponHeft,"Bow bash beside Weapon heft (#443: the Combat page's 8th row holds both)");
