@@ -45,12 +45,14 @@ inline V Palm(V pLocal,V kLocal,float det,V palmLocal,V point,V along) {
 // palm's middle, 2026-12-24 log), another way in every stance, where every other class has it in the fist. He does not
 // hold it in VR either: it hovers in front of his fingers, always at the same place of the hand's own frame.
 //   wrist, knuckle (the middle finger's); along: pinky -> index knuckle; left: the left hand
-// FloatForward: from the wrist toward the knuckle, 1.5 being the middle of the stretched fingers; FloatOut: out from the
-// palm; both in lengths wrist -> knuckle (7 cm on his rig). Out by what his fingers and a weapon's grip take: in all of
-// his animations they curl at most 8.9 cm off the palm's plane (7.7 as he stands), a grip is up to 3 cm to its side
-// (a wand's 4.7), so at 13 cm neither touches the other. In front of the fingers the shaft also clears wrist and sleeve.
+// HoverOutCm: out from the palm, the one number for how far off the hand it hovers. HoverAheadCm: from the palm's
+// middle toward the fingertips (the knuckles are at 3.5). Cm on his rig, whose wrist -> knuckle is 7.
+// The middle, on each axis, of the way between two that were tried (2026-12-24): 2.4 out and 2.5 behind the palm's
+// middle (a fifth of the game's own distance, his sword in town), and 13 out and 7 ahead. That is the owner's choice: a
+// grip there can touch curled fingers, 10 out and 5 ahead would clear most.
 inline constexpr int WarlockClass=7;            // skeletons.h kHeroClasses
-inline constexpr float FloatForward=1.5f,FloatOut=1.86f;
+inline constexpr float HoverOutCm=7.7f,HoverAheadCm=2.2f;
+inline constexpr float HandCm=7.f,FloatForward=.5f+HoverAheadCm/HandCm,FloatOut=HoverOutCm/HandCm;   // in lengths wrist -> knuckle
 inline V FloatPoint(V wrist,V knuckle,V along,bool left) {
     using namespace held;
     const V point=Sub(knuckle,wrist),z=Norm(point),up=Norm(Sub(along,Scale(z,Dot(along,z))));

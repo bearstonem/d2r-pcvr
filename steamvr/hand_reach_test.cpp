@@ -216,9 +216,8 @@ static void WarlockWeapon() {
     const V right=reach::FloatPoint(wrist,knuckle,thumbUp,false),left=reach::FloatPoint(wrist,knuckle,thumbUp,true);
     const V r=held::Sub(right,wrist),l=held::Sub(left,wrist);
     Check(r.x>0&&l.x<0&&Near(r.x,-l.x)&&Near(r.y,-l.y)&&Near(r.z,l.z),"out of each hand's palm, the hands mirrored");
-    Check(Near(r.z,1.5f*hand),"in front of the fingers, past the knuckles");
-    const float out=held::Len(V{r.x,r.y,0})*24;
-    Check(out-8.9f-3.f>.5f&&out-7.7f-4.7f>.5f,"clear of the most curled fingers, and of a wand as he stands");
+    Check(Near((r.z/hand-.5f)*reach::HandCm,reach::HoverAheadCm,1e-3f),"as far ahead of the palm's middle as asked");
+    Check(Near(held::Len(V{r.x,r.y,0})/hand*reach::HandCm,reach::HoverOutCm,1e-3f),"as far out from the palm as asked");
 }
 
 int main() {
