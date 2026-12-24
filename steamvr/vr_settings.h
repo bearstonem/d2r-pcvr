@@ -379,7 +379,7 @@ inline constexpr std::array<Definition,Count> Definitions{{
     // The game's message lines on a panel of their own (message_panel.h); Off: where the game draws them.
     {"Game message panel","Chat, terror zone changes and other game messages on a small panel",L"hud",L"message_panel",1,0,1,1},
     // Graphics > Environment, in Weapon stains and wear's row (boss_kill.h): one switch for every kind of kill.
-    {"Kill effects","Dim, richer color and golden ripples when a boss, super unique, herald or unique dies",L"gameplay",L"boss_kill_moment",1,0,1,1},
+    {"Kill effects","The world turns gray and a wave bends it when a boss, super unique, herald or unique dies",L"gameplay",L"boss_kill_moment",1,0,1,1},
 }};
 using Values=std::array<float,Count>;
 // The setting holding the skill on glyph shape i (glyph_recognizer.h order): the right hand's (0), or the left's (1).

@@ -2275,10 +2275,12 @@ instead of a random one. Classic keeps the native roll.
 - **Kill effects** (**VR Settings > Graphics > Environment > Kill effects**, in the
   Weapon stains and wear row, On by default; `[gameplay] boss_kill_moment`): the killing blow on
   an act boss, an uber or a colossal ancient turns the game's sound down under two
-  heartbeats, rumbles both controllers once, dims the world a little round the body,
-  deepens its colors and sends two golden ripples of light out from it, for 1.5 s.
+  heartbeats, rumbles both controllers once, takes half the world's color and a little
+  of its light while the body keeps its own, brighter, and sends two waves out from it
+  that bend the view, for 1.5 s. A kill nearer than 6 m has its wave drawn as large as
+  from there, so it stays in view in melee.
   Super uniques, quest bosses (Radament, the Summoner, Izual, Blood Raven, Griswold,
-  Nihlathak) and terror zone heralds get the look and one ripple at 50 % for 0.9 s,
+  Nihlathak) and terror zone heralds get the look and one wave at 50 % for 0.9 s,
   uniques at 35 % for 0.7 s, both without sound or rumble. Champions and minions get
   nothing. The camera never moves and the game is never slowed. It plays in your own
   games (offline or hosted), for kills near you.

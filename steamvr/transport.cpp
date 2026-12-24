@@ -7114,7 +7114,7 @@ void Input() {
             if(const auto now=GetTickCount64();now>=blow&&now-blow<300) {
                 auto beats=source?bosskill::Beats(*source,(heart.volume>0?heart.volume:2.f)*combat::GameVolume()):std::vector<int16_t>{};
                 if(!beats.empty()&&!bossStream.Queue(source->rate,source->channels,std::move(beats)))Say("Frame boss kill: the heartbeats did not play");
-                // and one heavy rumble in both hands with the ripple (VR Settings' Alerts strength)
+                // and one heavy rumble in both hands with the wave (VR Settings' Alerts strength)
                 for(int h=0;h<2;++h)
                     MotionPulse(h,haptics::Category::Alert,bosskill::RumbleStrength,XrDuration(bosskill::RumbleMs)*1000000,bosskill::RumbleHz);
             }
@@ -9936,24 +9936,24 @@ bool LayDeathLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye
     if(drawn&&!told){told=true;Say("Frame death camera: the death screen's look drawn over each eye (first frame)");}
     return drawn;
 }
-// The kill moment's look and ripple (boss_kill.h), with the death screen's
+// The kill moment's look and wave (boss_kill.h), with the death screen's
 // TurnWarp and copies: the two never show together.
 bool BossLookWanted() {
     const auto until=bossLookUntil.load(std::memory_order_relaxed);
     return until&&!panelMode&&!deathMenuMode&&GetTickCount64()<until;
 }
 // target in `state` (and left so): an eye's picture, UNORM-compatible. world:
-// where that eye is; without it the picture is graded with no light or ripple.
+// where that eye is; without it the picture is graded with no wave and no body.
 bool LayBossLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,const EyeWorld& world,D3D12_RESOURCE_STATES state) {
     BossMoment m;{std::lock_guard lock(bossMutex);m=bossMoment;}
     const auto now=GetTickCount64();
     if(now<m.at)return false;
     const float elapsed=float(now-m.at)*.001f,strength=bosskill::LookAt(elapsed,m.tier);
-    const auto wave=bosskill::TierShockAt(elapsed,m.tier),echo=bosskill::EchoAt(elapsed,m.tier);
-    if(!(strength>0)&&!(wave.light+wave.bend>0))return false;
+    const auto wave=bosskill::WaveAt(elapsed,m.tier);
+    if(!(strength>0)&&!(wave.bend>0))return false;
     if(!PlateWarpReady()||!plateWarp.ShockReady()) {
         static bool failedTold=false;
-        if(!failedTold){failedTold=true;Say("Frame boss kill: no dim, color or ripple (its shader did not build); the sound still plays");}
+        if(!failedTold){failedTold=true;Say("Frame boss kill: no gray world or wave (its shader did not build); the sound still plays");}
         return false;
     }
     const auto& f=views[eye&1].fov;
@@ -9964,14 +9964,13 @@ bool LayBossLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,
     const bool placed=world.ok&&upm>=1&&upm<=12&&bosskill::EyeUv(world.at,world.turn,{f.angleLeft,f.angleRight,f.angleDown,f.angleUp},
                                                                 bosskill::PoolCentre(m.x,m.z,world.hero.y,upm),u,v,depth);
     std::array<float,TurnWarp::ShockConstants> q{};
-    q[4]=spanX;q[5]=spanY;
-    for(int c=0;c<3;++c)q[8+c]=bosskill::ShockTint[c];
-    q[11]=bosskill::Saturate*strength;q[12]=bosskill::Dim*strength;
+    q[0]=q[1]=-10;q[4]=spanX;q[5]=spanY;q[12]=q[13]=1000;   // no body in view: all of it is the world
+    q[8]=bosskill::Gray*strength;q[9]=bosskill::BodyColor*strength;q[10]=bosskill::Dim*strength;q[11]=bosskill::BodyLight*strength;
     if(placed) {
-        const float tangent=upm/depth;   // a metre at the body, as a view tangent
-        q[0]=u;q[1]=v;q[2]=wave.radiusM*tangent;q[3]=wave.widthM*tangent;q[6]=wave.light;q[7]=wave.bend;
-        q[13]=bosskill::Glow*strength;q[14]=bosskill::PoolM*bosskill::Style(m.tier).radius*tangent;
-        q[15]=echo.light;q[16]=echo.radiusM*tangent;q[17]=echo.widthM*tangent;
+        const float metre=bosskill::WaveTangent(depth,upm);
+        const auto oval=bosskill::BodyOval(m.tier,depth,upm);
+        q[0]=u;q[1]=v;q[12]=1/oval.x;q[13]=1/oval.y;
+        if(wave.bend>0){q[2]=wave.radiusM*metre;q[3]=wave.widthM*metre;q[6]=wave.bend*q[3];q[7]=wave.bend;}
     }
     const auto desc=target->GetDesc();
     auto& copy=deathLookCopy[eye&1];
@@ -9999,7 +9998,7 @@ bool LayBossLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,
         list->ResourceBarrier(1,&b[1]);
     }
     static bool told=false;
-    if(drawn&&!told){told=true;Say("Frame boss kill: a kill's look and ripple drawn over each eye (first frame)");}
+    if(drawn&&!told){told=true;Say("Frame boss kill: a kill's look and wave drawn over each eye (first frame)");}
     return drawn;
 }
 bool DeathPlateWanted() {
@@ -13052,7 +13051,7 @@ void BossKilled(uint32_t unitId,uint32_t classId,float gridX,float gridZ,bosskil
         bossMoment={gridX,gridZ,now,tier};
         bossLookUntil=now+ULONGLONG(bosskill::LengthS(tier)*1000);
     }
-    if(tier!=bosskill::Tier::Boss)return;   // the look and the ripple only
+    if(tier!=bosskill::Tier::Boss)return;   // the look and the wave only
     bossBeatsAt=now;
     try{std::thread(DuckGameSound,now).detach();}catch(...){Say("Frame boss kill: no thread to turn the game's sound down");}
     char line[160];std::snprintf(line,sizeof line,"Frame boss kill: monster %u (class %u) fell at cell (%.1f, %.1f); the moment plays",unitId,classId,gridX*.5f,gridZ*.5f);

@@ -326,7 +326,7 @@ add_executable(motions-paladin-test motions_paladin_test.cpp)   # Charge, Blesse
 add_executable(motions-druid-test motions_druid_test.cpp)   # Werewolf, Werebear
 add_executable(guard-strain-test guard_strain_test.cpp)
 add_executable(heartbeat-test heartbeat_test.cpp)
-add_executable(boss-kill-test boss_kill_test.cpp)   # The kill moment: who counts, the look, ripple and duck over time, the two beats, the body in an eye
+add_executable(boss-kill-test boss_kill_test.cpp)   # The kill moment: who counts, the look, wave and duck over time, the two beats, the body in an eye
 add_executable(haptic-impact-test haptic_impact_test.cpp)
 add_executable(haptic-heartbeat-test haptic_heartbeat_test.cpp)
 add_executable(run-speed-test run_speed_test.cpp)

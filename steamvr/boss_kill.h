@@ -2,11 +2,12 @@
 // The kill moment (VR Settings > Graphics > Environment > Kill effects, [gameplay]
 // boss_kill_moment, on by default).
 // On the killing blow against an act boss, an uber or a colossal ancient the
-// game's sound is turned down and two heartbeats play over it, the world dims
-// a little round the body and its colors deepen, and a ripple of golden light
-// runs out from it, with a second one on the second heartbeat. After a second
-// and a half everything is back as the loot falls. Super uniques, the quest
-// bosses, heralds and uniques get a weaker, shorter look without sound (Tier).
+// game's sound is turned down and two heartbeats play over it, the world loses
+// half its color and dims a little while the body keeps its own, a little
+// brighter, and a wave runs out from it that bends the picture, with a second
+// one on the second heartbeat. After a second and a half everything is back as
+// the loot falls. Super uniques, the quest bosses, heralds and uniques get a
+// weaker, shorter look without sound (Tier).
 // The camera never moves and the game is never slowed.
 //
 // Pure: which monsters count, and the moment's strengths over time.
@@ -28,7 +29,7 @@ constexpr float EndS=1.5f;       // snapped back by here: the loot is on the flo
 constexpr float Duck=.35f;       // the game's sound at the quietest (x its own level)
 constexpr float BeatLeadS=.1f;   // the first beat this long after the blow
 constexpr float BeatBpm=88;      // the two beats this far apart (60/88 s)
-constexpr float PoolM=2.6f,PoolUpM=1.2f;   // left out of the dim: a soft circle this wide round the body, its centre this high
+constexpr float PoolUpM=1.2f;    // the middle of the body, over its feet: the wave and the colored oval are centred here
 constexpr float NearWorld=160;             // a hosted game's kill farther from the hero than this (world units, 80 cells) is someone else's
 constexpr uint64_t AgainMs=10000;          // the same boss never twice within this
 
@@ -107,45 +108,57 @@ inline bool EyeUv(math::Vec eyeAt,math::Quat eyeTurn,math::Fov fov,math::Vec wor
     return std::isfinite(u)&&std::isfinite(v);
 }
 
-// The shockwave at the blow (TurnWarp::Shock): a ring of light spreading from
-// the body over ShockS, fast at first and slowing, fading as it goes,
-// the picture bent a little across its crest. Faint and quick: nothing in the
+// The wave at the blow (TurnWarp::Shock): a ring spreading from the body over
+// ShockS, fast at first and slowing, that bends the picture as a lens would
+// and shades it along its crest. It adds no color of its own, nothing in the
 // view moves for long, and the camera never does.
 constexpr float ShockS=.55f;                  // the whole wave
 constexpr float ShockFromM=.4f,ShockToM=7.f;  // its radius round the boss, first and last
-constexpr float ShockWidthM=.35f,ShockWidthToM=.9f;   // its half width, first and last
-constexpr float ShockLight=.6f;               // the ring's light at its brightest (added to the picture)
-constexpr float ShockBend=.012f;              // the bend at its crest at first (view tangent: about 0.7 degrees)
-constexpr float ShockTint[3]={1.f,.84f,.5f};   // gold, near white where it is brightest
+constexpr float ShockWidthM=.6f,ShockWidthToM=1.5f;   // its half width, first and last
+constexpr float ShockBend=.85f;               // the bend, x the half width; under 1 the picture never folds over itself
+// A kill nearer than this has its wave drawn as large as from here: at arm's
+// length the true ring is past the edge of the view within a frame or two.
+constexpr float DrawnFromM=6.f;
 constexpr float RumbleStrength=1.f;           // one heavy rumble in both hands at the blow
 constexpr int RumbleMs=220;
 constexpr float RumbleHz=50;                  // a low thud where the controller honours frequency
-struct Wave {float radiusM=0,widthM=0,light=0,bend=0;};
+struct Wave {float radiusM=0,widthM=0,bend=0;};   // bend 0: none
 inline Wave ShockAt(float seconds) {
     Wave w;
     if(!std::isfinite(seconds)||seconds<0||seconds>=ShockS)return w;
-    const float u=seconds/ShockS,out=1-(1-u)*(1-u)*(1-u),fade=(1-u)*(1-u);
+    const float u=seconds/ShockS,out=1-(1-u)*(1-u)*(1-u);
     w.radiusM=ShockFromM+(ShockToM-ShockFromM)*out;
     w.widthM=ShockWidthM+(ShockWidthToM-ShockWidthM)*out;
-    w.light=ShockLight*Smooth(seconds/.05f)*fade;   // a 50 ms rise: no flash
-    w.bend=ShockBend*fade;
+    w.bend=ShockBend*Smooth(seconds/.05f)*std::pow(1-u,1.2f);
     return w;
 }
+// A metre at the kill as a view tangent, for its wave. upm: world units a metre.
+inline float WaveTangent(float depth,float upm) {return upm/std::max(depth,DrawnFromM*upm);}
 
-struct Profile {float strength,duration,radius;};   // x the boss's dim, color, ripple light and bend; the look's length (s); x the ripple's reach
+// strength: x the boss's gray, dim and light; duration: the look's length (s);
+// radius: x the wave's reach; wave: x its bend, more than the strength or a
+// unique's would not be seen; halfWidthM, halfHeightM: the oval that keeps its color.
+struct Profile {float strength,duration,radius,wave,halfWidthM,halfHeightM;};
 inline Profile Style(Tier tier) {
     switch(tier) {
-    case Tier::Boss:        return {1.f,EndS,1.f};
-    case Tier::SuperUnique: return {.5f,.9f,.75f};
-    case Tier::Unique:      return {.35f,.7f,.6f};
-    default:                return {0.f,0.f,0.f};
+    case Tier::Boss:        return {1.f,EndS,1.f,1.f,1.5f,1.9f};
+    case Tier::SuperUnique: return {.5f,.9f,.75f,.8f,.8f,1.25f};
+    case Tier::Unique:      return {.35f,.7f,.6f,.72f,.8f,1.25f};
+    default:                return {0.f,0.f,0.f,0.f,0.f,0.f};
     }
 }
 inline bool Counts(Tier tier) {return Style(tier).strength>0;}
-// The look at a boss's full strength: the world this much darker away from the
-// body, its chroma x (1 + Saturate) (Owner 2026-12-14: black and white was too
-// much), and a little warm light on the body itself.
-constexpr float Dim=.24f,Saturate=.35f,Glow=.12f;
+// The oval round the body as view tangents (half its width and height), never
+// more than most of the view.
+struct Oval {float x=0,y=0;};
+inline Oval BodyOval(Tier tier,float depth,float upm) {
+    const auto style=Style(tier);const float metre=upm/std::max(depth,1e-3f);
+    return {std::min(style.halfWidthM*metre,.7f),std::min(style.halfHeightM*metre,1.05f)};
+}
+// The look at a boss's full strength (Owner 2026-12-24: the world half
+// desaturated, the boss alone highlighted): the world's color x (1 - Gray) and
+// its light x (1 - Dim), the body's color x (1 + BodyColor) and light x (1 + BodyLight).
+constexpr float Gray=.5f,Dim=.2f,BodyColor=.3f,BodyLight=.2f;
 // The look's strength `seconds` after the kill, 0 to the tier's own: up over
 // InS (a boss) or 0.15 s, held to three quarters of its length (a boss: to
 // HoldS), back to none by its end.
@@ -157,25 +170,21 @@ inline float LookAt(float seconds,Tier tier) {
     const float rise=Smooth(seconds/.15f),fall=seconds<=hold?1.f:1-Smooth((seconds-hold)/(style.duration-hold));
     return style.strength*std::min(rise,fall);
 }
-// The ripple for this kill: the boss's wave, its light and bend x the tier's
-// strength and its reach x the tier's radius. Always ShockS long.
-inline Wave TierShockAt(float seconds,Tier tier) {
+// The wave for this kill at `seconds`: its bend and reach x the tier's. A boss
+// gets a second, softer one on its second heartbeat, once the first is over, so
+// there is never more than one to draw.
+constexpr float EchoBend=.6f,EchoS=BeatLeadS+60.f/BeatBpm;
+static_assert(EchoS>=ShockS&&EchoS+ShockS<=EndS);
+inline Wave WaveAt(float seconds,Tier tier) {
     const auto style=Style(tier);
-    auto wave=ShockAt(seconds);
-    if(!(style.strength>0))return {};
+    if(!(style.wave>0)||!std::isfinite(seconds))return {};
+    const bool second=tier==Tier::Boss&&seconds>=EchoS;
+    auto wave=ShockAt(second?seconds-EchoS:seconds);
     wave.radiusM*=style.radius;wave.widthM*=style.radius;
-    wave.light*=style.strength;wave.bend*=style.strength;
+    wave.bend*=style.wave*(second?EchoBend:1.f);
     return wave;
 }
-// A boss's second ripple, on its second heartbeat, softer than the first.
-constexpr float EchoLight=.55f;
-inline Wave EchoAt(float seconds,Tier tier) {
-    if(tier!=Tier::Boss)return {};
-    auto wave=ShockAt(seconds-BeatLeadS-60.f/BeatBpm);
-    wave.light*=EchoLight;wave.bend=0;
-    return wave;
-}
-// The moment's length for this kill: the look's (the ripple ends inside it).
+// The moment's length for this kill: the look's (the wave ends inside it).
 inline float LengthS(Tier tier) {return std::max(Style(tier).duration,Counts(tier)?ShockS:0.f);}
 
 // One moment per boss: its death is seen once (mode Death), but a hosted
