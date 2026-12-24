@@ -41,6 +41,44 @@ inline V Palm(V pLocal,V kLocal,float det,V palmLocal,V point,V along) {
     return Add(Add(Scale(b1,Dot(palmLocal,a1)),Scale(b2,Dot(palmLocal,a2))),Scale(b3,Dot(palmLocal,a3)));
 }
 
+// The Warlock levitates his weapon: his animations keep its attach bone well off the hand (a dagger's 20 cm from the
+// palm's middle, 2026-12-24 log), another way in every stance, where every other class has it in the fist. He does not
+// hold it in VR either: it hovers in front of his fingers, always at the same place of the hand's own frame.
+//   wrist, knuckle (the middle finger's); along: pinky -> index knuckle; left: the left hand
+// HoverOutCm: out from the palm, the one number for how far off the hand it hovers. HoverAheadCm: from the palm's
+// middle toward the fingertips (the knuckles are at 3.5). Cm on his rig, whose wrist -> knuckle is 7.
+// The middle, on each axis, of the way between two that were tried (2026-12-24): 2.4 out and 2.5 behind the palm's
+// middle (a fifth of the game's own distance, his sword in town), and 13 out and 7 ahead. That is the owner's choice: a
+// grip there can touch curled fingers, 10 out and 5 ahead would clear most.
+inline constexpr int WarlockClass=7;            // skeletons.h kHeroClasses
+inline constexpr float HoverOutCm=7.7f,HoverAheadCm=2.2f;
+inline constexpr float HandCm=7.f,FloatForward=.5f+HoverAheadCm/HandCm,FloatOut=HoverOutCm/HandCm;   // in lengths wrist -> knuckle
+inline V FloatPoint(V wrist,V knuckle,V along,bool left) {
+    using namespace held;
+    const V point=Sub(knuckle,wrist),z=Norm(point),up=Norm(Sub(along,Scale(z,Dot(along,z))));
+    return Add(Add(wrist,Scale(point,FloatForward)),Scale(left?Cross(z,up):Cross(up,z),FloatOut*Len(point)));
+}
+// What keeps its turn (a bow, a shaft whose axis is not set) is held at this share of the game's distance instead.
+inline constexpr float WarlockWeaponShare=.2f;
+inline float WeaponShare(int heroClass) {return heroClass==WarlockClass?WarlockWeaponShare:1.f;}
+// The weapon's origin brought to `share` of its distance from the palm's middle, the same way out; its turn is the caller's.
+inline V NearPalm(V weapon,V palm,float share) {return held::Add(palm,held::Scale(held::Sub(weapon,palm),share));}
+// And it is turned as the other classes hold theirs. His animations hang it across or back along the hand, another way
+// in every stance; every other class's keep the attach bone's +Y (blade, shaft) up out of the fist on the thumb's side
+// and an axe's head (+Z) toward the knuckles (the class animations' neutral stances, 2026-12-24).
+//   m      the attach bone: its axes' lengths, its handedness and its origin are kept
+//   point  wrist -> middle knuckle; along: pinky -> index knuckle (held::Aim's directions)
+//   tipDown  the item's point is on the bone's -Y (every dagger's model): that end goes up instead
+inline void TurnInFist(float* m,V point,V along,bool tipDown) {
+    using namespace held;
+    V row[3];float len[3];
+    for(int i=0;i<3;++i){row[i]={m[i*4],m[i*4+1],m[i*4+2]};len[i]=Len(row[i]);}
+    const float hand=Dot(row[0],Cross(row[1],row[2]))<0?-1.f:1.f;
+    const V z=Norm(point),up=Norm(Sub(along,Scale(z,Dot(along,z)))),y=Scale(up,tipDown?-1.f:1.f),x=Scale(Cross(y,z),hand);
+    const V now[3]={x,y,z};
+    for(int i=0;i<3;++i){m[i*4]=now[i].x*len[i];m[i*4+1]=now[i].y*len[i];m[i*4+2]=now[i].z*len[i];}
+}
+
 // The arm drawn at most this many times its length; past it the hand is left short (and counted).
 inline constexpr float MostStretch=2.f;
 // How many times its length the arm is drawn so the wrist reaches `distance` from the shoulder: 1 in reach. The IK
