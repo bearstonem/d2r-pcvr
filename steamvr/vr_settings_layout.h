@@ -172,6 +172,7 @@ enum class Role : uint8_t {
     CalibNote,      // body calibration: the measured values / notes
     CalibFigure,    // body calibration: the T cross figure (the painter draws it)
     CalibTip,       // body calibration: you can do the T cross at any time
+    CalibSkip,      // body calibration: the plate naming the button that skips it
     // the popover (a named list too long for chips; docs/VR_SETTINGS_MENU.md), over everything else
     PopoverDim,     // the whole panel dimmed 40%; hit PopoverClose (an outside press closes, without a change, and goes no further)
     Popover,        // the floating card; hit Card (swallows presses between its options)
@@ -235,6 +236,7 @@ struct CalibrationView {
     float progress=0;          // the hold, 0-1
     bool anyTime=true;         // the T cross can open this (its switch on, not Seated play, a floor): say so
     bool measured=false;       // Saving / Saved: show the measurements
+    bool stored=false;         // a measurement is saved already: skipping keeps it, and the plate says so
     float eyeHeight=0,armSpan=0;   // meters
     bool operator==(const CalibrationView&)const=default;
 };
@@ -1562,6 +1564,15 @@ struct Builder {
         }
     }
     // ---- body calibration: replaces the panel ----
+    // The button that skips it: the main hand's upper face button (transport's Bool(secondary,0)), named as on
+    // the detected controller. Not known yet: "Right B" ("Left Y" left-handed). Empty: the controller has none.
+    std::string SkipButton()const{
+        auto labels=in.detected;labels.leftMain=handtext::Left();
+        const int side=labels.Physical(0);
+        if(labels.hands[side]==controllers::Layout::Motion)return {};
+        if(labels.hands[side]==controllers::Layout::Generic)return handtext::T("Right B");
+        return std::string(side?"Left ":"Right ")+labels.Button(0,2);
+    }
     void Calibration(){
         const auto& cv=in.calibration;
         Add(Role::PageTitle,{60,48,1160,65},{},NoHelp,0,"Calibrate your body");
@@ -1571,11 +1582,14 @@ struct Builder {
         Add(Role::CalibStep,{80,303,800,100},{},NoHelp,0,"3. Release both triggers, then squeeze and hold both for a moment.");
         Add(Role::CalibHint,{80,452,1120,160},{},NoHelp,0,HintText(cv.hint));
         auto& bar=Add(Role::CalibProgress,{110,622,1060,13});bar.fill=std::clamp(cv.progress,0.f,1.f);
-        if(cv.anyTime)Add(Role::CalibTip,{80,672,1120,50},{},NoHelp,0,"You can do the T cross at any time to calibrate: hold it for 2 seconds.");
-        if(cv.measured)Add(Role::CalibNote,{80,736,1120,50},{},NoHelp,0,Printf("Standing eye height: %.1f cm     Controller span: %.1f cm",double(cv.eyeHeight*100),double(cv.armSpan*100)));
-        else Add(Role::CalibNote,{80,736,1120,50},{},NoHelp,0,"Height sets world scale. Controller span fits your character's arms.");
-        Add(Role::CalibNote,{80,796,1120,50},{},NoHelp,0,handtext::T("Right B: skip / cancel. Reopen any time: VR Settings > Comfort > Body > Height and arm span."));
-        Add(Role::CalibNote,{80,856,1120,50},{},NoHelp,0,"Controls are blocked. The game world remains live.");
+        // Nothing left to skip once it is saving or saved.
+        if(const auto button=SkipButton();!button.empty()&&!cv.measured)
+            Add(Role::CalibSkip,{80,668,1120,72},{},NoHelp,0,"Press "+button+(cv.stored?" to skip and keep your calibration":" to skip for now"));
+        if(cv.anyTime)Add(Role::CalibTip,{80,750,1120,50},{},NoHelp,0,"You can do the T cross at any time to calibrate: hold it for 2 seconds.");
+        if(cv.measured)Add(Role::CalibNote,{80,804,1120,50},{},NoHelp,0,Printf("Standing eye height: %.1f cm     Controller span: %.1f cm",double(cv.eyeHeight*100),double(cv.armSpan*100)));
+        else Add(Role::CalibNote,{80,804,1120,50},{},NoHelp,0,"Height sets world scale. Controller span fits your character's arms.");
+        Add(Role::CalibNote,{80,858,1120,50},{},NoHelp,0,"Reopen any time: VR Settings > Comfort > Body > Height and arm span.");
+        Add(Role::CalibNote,{80,912,1120,50},{},NoHelp,0,"Controls are blocked. The game world remains live.");
     }
     void Flags(){
         Key pointed=Count;
