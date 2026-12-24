@@ -680,6 +680,7 @@ int chatLit=-1;std::string chatPaintKey;wristchat::FirstHistory firstHistory;wri
 messagepanel::Panel messagePanel;
 MessagePanelBlit messageBlit;
 ID3D12Resource* messageSource=nullptr;bool messageImageReady=false;
+bool messagePanelOn=true;   // VR Settings > Interface > Menus > Game message panel, read as a frame begins; Off: the game draws them
 bool chatAllowed=false;   // a multiplayer game this frame (ChatAllowed): the wheel's CHAT tab and the chat itself
 
 uint64_t settingsSession=0;
@@ -9049,7 +9050,8 @@ bool Begin(bool pair=false) {
     spatialMode=spatial;journalMode=book;npcChoicesMode=npc;opaqueMenuMode=opaque;upperBandMenuMode=spatial&&gamestate::UpperBandMenuOpen();uiEye.copied=false;
     mapEye.copied=false;hud::MapFrame();hud::ChatFrame(chatSourceRequested||chatShown||wristchatnative::Ready(),chatModel.editing&&wristchatnative::Typing(),chatShown,chatModel.session);
     // In play the game's message lines go to their panel; a menu's board keeps them where the game draws them.
-    hud::MessageFrame(messageBlit.Ready()&&loaded&&!cinema&&!spatialMode&&!panelMode);
+    messagePanelOn=vrsettings::Read().values[settings::GameMessagePanel]>.5f;
+    hud::MessageFrame(messagePanelOn&&messageBlit.Ready()&&loaded&&!cinema&&!spatialMode&&!panelMode);
     // The campfire draws no pair (no BeginEye): this frame begins at the present, after the menu
     // was drawn and copied - the copy is kept (-1), not dropped as a new pair's would be.
     hud::UiFrame(spatialMode||leatherClosePair,!journalMode,campfirePointer.load()?-1:0);
@@ -11526,7 +11528,7 @@ void EndPair() {
     // The game's message lines: framed anew while they change or fade, into the same copy as the pictures below.
     {
         const auto now=GetTickCount64();const auto lines=hud::Messages();
-        messagePanel.Step(messageBlit.Ready()?gamestate::LocalPlayer():0,lines.drawnAt,lines.changedAt,now);
+        messagePanel.Step(messagePanelOn&&messageBlit.Ready()?gamestate::LocalPlayer():0,lines.drawnAt,lines.changedAt,now);
         if(lines.texture&&messagePanel.Repaint(now)&&MakeShared()) {
             messageSource=reinterpret_cast<ID3D12Resource*>(lines.texture);messagePanel.Painted(now);
             sharedLag.Mark({panelatlas::Messages.x,panelatlas::Messages.y,panelatlas::Messages.w,panelatlas::Messages.h});sharedDirty=true;

@@ -116,6 +116,7 @@ static const GoldenRow Golden[]={
     {"interactions.detached_map_placement",View::Menus,1,content::RowKind::Choice,"Detached map",2,0},
     {"interactions.ground_map_size",View::Menus,1,content::RowKind::Slider,"Floor map width",0,0},
     {"interactions.ground_map_distance_cm",View::Menus,1,content::RowKind::Slider,"Ground map distance",0,0},
+    {"hud.message_panel",View::Menus,2,content::RowKind::Toggle,"Game message panel",0,0},
     {"hud.labels_size",View::Labels,0,content::RowKind::Slider,"Loot name size",0,0},
     {"interactions.loot_pick",View::Labels,0,content::RowKind::Toggle,"Loot pick",0,0},   // #257: Loot pick, Off / On
     {"hud.monster_names",View::Labels,0,content::RowKind::Choice,"Monster names",3,0},   // All / Bosses and elites / None (2026-11-11; the Weak monster bars toggle before)
@@ -311,7 +312,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==173,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains and the effects quality");
+        Check(tables.rowCount==174,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains, the effects quality and the game message panel");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};

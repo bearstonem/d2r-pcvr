@@ -392,6 +392,9 @@ fades in and out and is only as big as its lines. A line stays as long as
 the game keeps it, and the newest at least 8 seconds. The panel is hidden
 under menus, VR Settings and the wrist chat. Its place and times are the
 constants at the top of `message_panel.h`.
+**VR Settings > Interface > Menus > Game message panel** (`[hud]
+message_panel`, On by default) turns it off; the lines then show where the
+game draws them.
 
 Quest updates and level-ups no longer hang in front of your eyes. In the
 headset the game's notification box ("Quest has been updated", "You've
