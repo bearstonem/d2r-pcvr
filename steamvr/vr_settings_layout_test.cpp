@@ -1337,7 +1337,7 @@ int main(int argc,char** argv){
     // ---- left-handed play (hand_text.h, #307): every word the menu shows, mirrored, and still fitting ----
     // Each panel is built as written (right-handed) and as shown left-handed. Every element's words must be
     // the written ones through handtext::Mirror - so a text read past the mirror (a new literal, a table
-    // read directly) fails here - except on the two rows about the physical hands themselves. The
+    // read directly) fails here - except for physical hands and fixed screen positions. The
     // left-handed panels pass the same geometry checks: no label, chip, hint or card outgrows its place.
     {
         using framevr::handtext::Mirror;
@@ -1365,7 +1365,10 @@ int main(int argc,char** argv){
                 // the Guide's controls are the buttons of whichever controller is in that hand (GuideControl, below)
                 const bool buttons=a.role==L::Role::GuideLine||a.text.rfind("Game menus: ",0)==0;
                 if(!buttons)Check(b.text==(keep?a.text:Mirror(a.text,sticks)),where+": \""+a.text+"\" reads \""+b.text+"\" left-handed, expected \""+(keep?a.text:Mirror(a.text,sticks))+"\"");
-                Check(b.sub==(keep?a.sub:Mirror(a.sub,sticks)),where+": \""+a.sub+"\" reads \""+b.sub+"\" left-handed, expected \""+(keep?a.sub:Mirror(a.sub,sticks))+"\"");
+                // With the panel off, the game's messages stay in the same screen corner for both hands.
+                const bool fixedCorner=a.role==L::Role::Label&&a.key==GameMessagePanel&&a.sub=="Off: top left, as in the game";
+                const auto expectedSub=(keep||fixedCorner)?a.sub:Mirror(a.sub,sticks);
+                Check(b.sub==expectedSub,where+": \""+a.sub+"\" reads \""+b.sub+"\" left-handed, expected \""+expectedSub+"\"");
                 ++compared;
                 if(b.text!=a.text||b.sub!=a.sub){++changed;sides.push_back(b.text!=a.text?b.text:b.sub);}
             }
