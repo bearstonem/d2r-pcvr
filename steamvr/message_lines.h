@@ -12,7 +12,8 @@
 //   Quote    what the character says of a place, a quest or a dead boss (VR Settings, Off by default).
 //   Chat     a player's words: "Name: ...", and the game's own whisper and shout forms (On by default).
 //   Game     all the rest: terror zones, Diablo's invasion, players coming and going (On by default).
-// Refusals and quotes are looked up by the game's string keys, so in the language it runs in. A line
+// Refusals and quotes are looked up by the game's string keys, so in the language it runs in, bare or
+// behind the speaker the game sets before them ("Sorceress says: Not in town."). A line
 // nothing claims is Game. Value-only: vr/message_lines.cpp asks the game for the texts.
 namespace framevr::messagelines {
 enum class Kind {Game,Chat,Quote,Refusal};
@@ -82,6 +83,8 @@ template<class F>void EachQuoteKey(F&& each) {
     }
     for(const char* key:OddQuoteKeys)each(std::string(key));
 }
+// The form the game puts its own characters' words in: %s the speaker ("Sorceress"), then the words.
+inline constexpr const char* SpeakerFormKey="d2r:DialogSpeakerFormatString";
 // The forms the game puts a player's words in: %s the name, then the words.
 inline constexpr std::array ChatFormKeys{"d2r:strwhisperworked","d2r:strbnetchatFrom","d2r:strbnetchatSentto"};
 // Between the name and the words: " whispers: ", " shouts: ".
@@ -137,40 +140,45 @@ inline bool Speaks(std::string_view s) {
     return s.size()>1&&(s[0]==':'||(s.substr(0,3)=="\xEF\xBC\x9A"&&s.size()>3));
 }
 
-constexpr size_t LongestRefusal=160,LongestQuote=400;   // bytes; in any language at most 66 and 186
+constexpr size_t LongestRefusal=160,LongestQuote=400,LongestSpeaker=96;   // bytes; in any language at most 66 and 186
 struct Lines {
     struct Form {std::string before,between;};
     std::unordered_set<std::string> refusals,quotes;
-    std::vector<Form> chat;                 // around the name
+    std::vector<Form> speaker,chat;         // around the name
     std::vector<std::string> chatWords,game;
     // Some languages leave a line empty: it never matches anything.
     void Refusal(std::string_view text) {if(auto s=Plain(text);!s.empty()&&s.size()<=LongestRefusal)refusals.insert(std::move(s));}
     void Quote(std::string_view text) {if(auto s=Plain(text);!s.empty()&&s.size()<=LongestQuote)quotes.insert(std::move(s));}
-    void ChatForm(std::string_view text) {
+    void SpeakerForm(std::string_view text) {Around(text,speaker);}
+    void ChatForm(std::string_view text) {Around(text,chat);}
+    static void Around(std::string_view text,std::vector<Form>& forms) {
         const auto s=Plain(text);const auto name=s.find("%s"),words=name==s.npos?name:s.find("%s",name+2);
         if(words==s.npos||words-name<4)return;
         Form f{s.substr(0,name),s.substr(name+2,words-name-2)};
         while(!f.between.empty()&&f.between.back()==' ')f.between.pop_back();
-        if(!f.between.empty())chat.push_back(std::move(f));
+        if(!f.between.empty())forms.push_back(std::move(f));
     }
     void ChatWord(std::string_view text) {if(auto s=Plain(text);s.size()>2)chatWords.push_back(std::move(s));}
     void GameForm(std::string_view text) {
         auto s=Plain(text);if(const auto value=s.find('%');value!=s.npos)s.resize(value);
         if(s.size()>2)game.push_back(std::move(s));
     }
-    // The character's own lines: whole texts, so sure wherever they are.
-    Kind Spoken(std::string_view line) const {
-        if(line.empty()||line.size()>LongestQuote+64)return Kind::Game;
-        const auto s=Plain(line);
-        if(refusals.count(s))return Kind::Refusal;
-        if(quotes.count(s))return Kind::Quote;
-        return Kind::Game;
+    // The character's own words, whole; Game for any other text.
+    Kind Spoken(const std::string& words) const {
+        return refusals.count(words)?Kind::Refusal:quotes.count(words)?Kind::Quote:Kind::Game;
     }
     // A line of the message list.
     Kind Of(std::string_view line) const {
-        if(const auto spoken=Spoken(line);spoken!=Kind::Game)return spoken;
         const auto s=Plain(line);
-        // "Name says: <the quote>". Not so for refusals: "Name: Not in town." may be a player's answer.
+        if(const auto spoken=Spoken(s);spoken!=Kind::Game)return spoken;
+        for(const auto& f:speaker)if(s.starts_with(f.before)) {
+            auto at=s.find(f.between,f.before.size()+1);
+            if(at==s.npos||at-f.before.size()>LongestSpeaker)continue;
+            at+=f.between.size();
+            if(at<s.size()&&s[at]==' ')++at;
+            if(const auto spoken=Spoken(s.substr(at));spoken!=Kind::Game)return spoken;
+        }
+        // A quote behind any other name. Not so for refusals: "Name: Not in town." may be a player's answer.
         if(const auto behind=BehindColon(s);behind!=s.npos&&s.size()-behind>=20&&quotes.count(s.substr(behind)))return Kind::Quote;
         for(const auto& f:game)if(s.starts_with(f))return Kind::Game;
         for(const auto& f:chat)if(s.starts_with(f.before)) {

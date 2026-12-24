@@ -402,7 +402,8 @@ claims) and **Hero quotes** (`message_quotes`, Off: what your character says
 of places, quests and dead bosses). Your character's short refusals ("I can't",
 "Not in town", "Not enough mana") are spoken but never shown. A change counts
 for new lines. `message_lines.h` tells the kinds apart: refusals and quotes by
-the game's string keys, so in every game language, and chat by its form (a
+the game's string keys, so in every game language, bare or behind the speaker
+the game names ("Sorceress says: Not in town."), and chat by its form (a
 name, a colon, the words; the game's whisper and shout forms). The log names
 each kind as it first comes (`Frame messages: chat, shown, like "a: "`),
 with the line's outline and never its words.
