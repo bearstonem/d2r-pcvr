@@ -1018,11 +1018,11 @@ int main(int argc,char** argv){
             const auto* kind=content::RowOf(s.key);const auto& d=Definitions[s.key];
             Check(Defaults()[s.key]==s.value&&std::wstring(d.section)==L"hud"&&std::wstring(d.key)==s.ini&&d.min==0&&d.max==1&&HelpText(s.key)[0]!=0&&
                   s.key<ChangeMask::Bits&&kind&&kind->page==View::Menus&&kind->kind==content::RowKind::Toggle&&kind->section==row->section,
-                  std::string(d.label)+": its default, its [hud] key, explained, with Game message panel on Interface > Menus");
+                  (std::string(d.label)+": its default, its [hud] key, explained, with Game message panel on Interface > Menus").c_str());
             Model one;one.Open(ready);
-            layout::Press(one,{Kind::Set,s.key,int(1-s.value),0},0);
+            layout::Press(one,{Kind::Set,s.key,0,1-s.value},0);
             const auto applied=one.Click({Kind::Apply});
-            Check(applied.values[s.key]==1-s.value&&applied.changed==(ChangeMask{1}<<s.key),std::string(d.label)+": the switch flips it, and Apply saves only it");
+            Check(applied.values[s.key]==1-s.value&&applied.changed==(ChangeMask{1}<<s.key),(std::string(d.label)+": the switch flips it, and Apply saves only it").c_str());
         }
     }
     {   // Kill effects (boss_kill.h): one switch, On by default, also for a settings file from before it
