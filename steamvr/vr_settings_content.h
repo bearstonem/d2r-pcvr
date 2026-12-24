@@ -127,6 +127,7 @@ struct Override {
     bool beside=false;               // a toggle or a number drawn as the right half of the previous override's row (main's PairOf)
     bool instead=false;              // shows only when the previous override's row does not (RowShown: snap / smooth turn speed)
     const char* besideLabel=nullptr; // beside: the word before its value in the box ("Big:" -> "Big: 600"); nullptr: the label; "": the value alone
+    const char* rowLabel=nullptr;    // a toggle that shares its row with a beside one under this common name: it is then a box too, "<label> On"
     bool inFilter=false;             // a toggle that is one switch in the previous Filter row's card, no row of its own; its label is its word there (Loot beams: Unique, Set, Rare, Runes)
     View alsoOn=View::Count;         // the same live row drawn on this later page too, at its top with no section: one setting, one ini key, one Row(key)
 };
@@ -154,6 +155,7 @@ struct ContentRow {
     bool fallback=false;        // no override placed it: upstream's words on its owner page or More
     bool beside=false;          // a toggle or a number on the previous row's right half (Override::beside), no row of its own
     const char* besideLabel=nullptr;   // the word before its value there (Override::besideLabel)
+    const char* rowLabel=nullptr;      // the row's common name; the setting keeps its label (Override::rowLabel)
     bool inFilter=false;        // one switch in the previous Filter row's card, no row of its own (Override::inFilter)
     View alsoOn=View::Count;    // the second page that draws this row (Override::alsoOn)
 };
@@ -961,8 +963,14 @@ inline constexpr Override Overrides[]={
     {.id="light.radius_boost_pct",.page=View::Environment,.section="Glow and equipment",.kind=RowKind::Slider,.label="Light Radius boost",
      .help="How much +Light Radius items and skills widen your light in dungeons. 100% is about the game's own amount; more is easier to see in VR.",
      .format={.unit="%"}},
-    {.id="hud.weapon_blood",.page=View::Environment,.section="Glow and equipment",.kind=RowKind::Toggle,.label="Weapon stains and wear",
-     .help="Monster stains wash off by hand, in rain or beside wells. Durability below 75% shows scratches, below 45% chips and below 20% cracks. Repair to clear wear."},
+    {.id="hud.weapon_blood",.page=View::Environment,.section="Glow and equipment",.kind=RowKind::Toggle,.label="Weapon stains",
+     .help="Monster stains wash off by hand, in rain or beside wells. Durability below 75% shows scratches, below 45% chips and below 20% cracks. Repair to clear wear.",
+     .rowLabel="Additional effects"},   // one row, two named switches: Weapon stains and Kill effects (owner 2026-12-24)
+    // Kill effects (boss_kill.h; owner 2026-12-24), On by default. The page's 8 rows are taken: it is the right half of
+    // the Additional effects row.
+    {.id="gameplay.boss_kill_moment",.page=View::Environment,.section="Glow and equipment",.kind=RowKind::Toggle,.label="Kill effects",
+     .help="The world grays and a wave bends it as a boss, super unique, herald or unique falls. Bosses add heartbeats and a rumble.",
+     .beside=true,.besideLabel="Kill effects"},
     // Graphics > Effects. Unknown recipients and enemy auras remain visible.
     {.id="render.ice_armor_visual",.page=View::Effects,.section="Armor",.label="Ice Armor",.help="Choose your armor visuals. Protection stays active in every mode.",FRAMEVR_OPTIONS(IceArmorOptions)},
     {.id="render.cyclone_armor_visual",.page=View::Effects,.section="Armor",.label="Cyclone Armor",.help="Show original wind, replace it with white mist around your forearms, or hide it. Damage absorption is unchanged.",FRAMEVR_OPTIONS(CycloneArmorOptions)},
@@ -1259,6 +1267,7 @@ inline MenuData BuildMenu(const Override* overrides,size_t overrideCount,const P
         r.label=o.label?o.label:d.label;r.warn=o.warn;
         r.help=o.help?o.help:HelpText(k)[0]?HelpText(k):d.detail;   // no words of ours: upstream's long help, else its detail
         r.classes=o.classes;r.wraps=o.wraps;r.warnWhen=o.warnWhen;r.beside=o.beside&&(r.kind==RowKind::Toggle||r.kind==RowKind::Slider||r.kind==RowKind::Stepper);r.besideLabel=o.besideLabel;
+        r.rowLabel=r.kind==RowKind::Toggle?o.rowLabel:nullptr;
         r.inFilter=o.inFilter&&(r.kind==RowKind::Toggle||r.kind==RowKind::Choice);r.alsoOn=o.alsoOn;
         r.recommended=o.recommended==o.recommended&&o.recommended>=d.min&&o.recommended<=d.max?o.recommended:std::numeric_limits<float>::quiet_NaN();
         // Value words in range only.
@@ -1357,7 +1366,7 @@ inline MenuData MirroredMenu(const MenuData& written,bool sticks=true){
     for(auto& r:menu.rows){
         if(PhysicalSides(r.key))continue;
         r.label=M(r.label);r.help=M(r.help);r.warn=M(r.warn);
-        r.warnWhen.text=M(r.warnWhen.text);r.besideLabel=M(r.besideLabel);
+        r.warnWhen.text=M(r.warnWhen.text);r.besideLabel=M(r.besideLabel);r.rowLabel=M(r.rowLabel);
         if(r.options&&r.optionCount){
             auto& list=menu.optionLists.emplace_back(r.options,r.options+r.optionCount);
             for(auto& o:list){o.label=M(o.label);o.hint=M(o.hint);}
@@ -1523,6 +1532,7 @@ constexpr int SectionOf(View v,const char* title){
 constexpr bool TextsFit(){
     for(const auto& r:Overrides){
         if(r.label&&(!Length(r.label)||Length(r.label)>(SameText(r.id,"gameplay.spell_lock")?30u:26u)))return false;
+        if(r.rowLabel&&(!Length(r.rowLabel)||Length(r.rowLabel)>26))return false;
         if(r.help&&(!Length(r.help)||Length(r.help)>160))return false;
         if(r.warn&&Length(r.warn)>56)return false;
         if(r.warnWhen.text&&Length(r.warnWhen.text)>56)return false;

@@ -676,7 +676,7 @@ sets the page's rows back to their defaults, with **Undo reset** for 6 seconds.
 | Interface > Warnings | The low life and mana alert, heartbeat, blood on the visor and wiping it, and Arcane Decay's low mana warning with its fade, starting level and strength |
 | Graphics > Performance | Eyes drawn per frame (Both / One by turns, One by turns by default), render resolution (Headset size by default), lower detail at edges (Off / Fixed / Eye tracked) and its edge detail reduction, terrain and scenery distances with **Big objects** beside Scenery distance (600 by default). Under them, the readout: the actual VR source size, a Defer GPU wait button while frames wait for the GPU, warnings while the game's Vertical Sync is on or its anti-aliasing is not FXAA, each second's frame rate and where the frame's time goes, whether the CPU's part fits the headset's frame, and the game's own graphics options |
 | Graphics > Frames | Eyes drawn per frame on top, the same setting as on Performance; frame generation (experimental: Off / FidelityFX / NVIDIA, grayed on One by turns with a line saying why, with what OFXR Bridge is doing under its label), NVIDIA's flow quality and scale while NVIDIA is chosen, and the same readout, where Defer GPU wait has its button |
-| Graphics > Environment | Outdoor sky, distance fog with its **Fog distance** beside it while the fog is on (where it is complete, 100-1200 units, 600 by default), dungeon ceilings with **Torches** (Dungeon torchlight) beside them (the game's own torches and braziers lighting the dungeon around them; Off by default, as finding them scans the game's memory every 1.5 s), the experimental Sorceress spell glow on hands (Off by default) and the torch club's flame (On; its light stays when it is off), and **Echo** (Game's own / More / Strong, More by default): how loud the game's own echo of the place is. |
+| Graphics > Environment | Outdoor sky, distance fog with its **Fog distance** beside it while the fog is on (where it is complete, 100-1200 units, 600 by default), dungeon ceilings with **Torches** (Dungeon torchlight) beside them (the game's own torches and braziers lighting the dungeon around them; Off by default, as finding them scans the game's memory every 1.5 s), the experimental Sorceress spell glow on hands (Off by default) and the torch club's flame (On; its light stays when it is off), **Additional effects** with a switch each for **Weapon stains** (the wear too) and **Kill effects** (both On by default), and **Echo** (Game's own / More / Strong, More by default): how loud the game's own echo of the place is. |
 | Guide | Left/right controller reference for movement, menus, melee, bow, spells, potions and game menus, in the button names Controls > Hands > Button names chooses |
 | What's new | The last published release's notes, read-only; a long release pages them, 12 lines a page, with **Previous** and **Next** |
 | More | Shown (a band link with a count) only while a setting has no place in the menu yet, such as one added since the menu was last sorted: its own label and help, 8 rows a page. A setting like that whose ini section has an owner page (sky, fog, ceiling and torch: Environment; render and stereo: Performance; haptics: Vibration; hud: Menus; bow: Targeting; turn: Moving; calibration: Body) shows in that page's New section instead, while the page has room |
@@ -2258,6 +2258,18 @@ instead of a random one. Classic keeps the native roll.
   `guard_strain_softness` % of the visor radius (45) about a fixed midpoint, so it
   fades toward the centre with no visible inner rim. Pulses re-trigger without
   dropping, so rapid blocks hold a swell rather than flashing.
+- **Kill effects** (**VR Settings > Graphics > Environment > Additional effects >
+  Kill effects**, On by default; `[gameplay] boss_kill_moment`): the killing blow on
+  an act boss, an uber or a colossal ancient turns the game's sound down under two
+  heartbeats, rumbles both controllers once, takes half the world's color and a little
+  of its light while the body keeps its own, brighter, and sends two waves out from it
+  that bend the view, for 1.5 s. A kill nearer than 6 m has its wave drawn as large as
+  from there, so it stays in view in melee.
+  Super uniques, quest bosses (Radament, the Summoner, Izual, Blood Raven, Griswold,
+  Nihlathak) and terror zone heralds get the look and one wave at 50 % for 0.9 s,
+  uniques at 35 % for 0.7 s, both without sound or rumble. Champions and minions get
+  nothing. The camera never moves and the game is never slowed. It plays in your own
+  games (offline or hosted), for kills near you.
 - **Low-life heartbeat** (Classic and Unleashed; guard strain no longer drives it):
   **VR Settings > Interface > Warnings > Heartbeat starts at** (`low_life_heart_start`, 60 %; Off or
   10-90 % in 10 % steps) sets where it begins. Below that life the heartbeat steps up
