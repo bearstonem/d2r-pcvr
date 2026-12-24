@@ -13,7 +13,7 @@ int main() {
         ChatKeyboard(0),ChatKeyboard(1),ChatKeyboard(2),ChatKeyboard(3),ChatKeyboard(4),ChatKeyboard(5),Digits,DigitsLit,TabHighlight};
     constexpr int Statics=int(sizeof statics/sizeof statics[0]);
     static_assert(Statics==31+RespecPictures,"every static picture checked");   // #608's three and #639's three
-    const Region shared[]={Settings,Blood,Strain,Notice,BowLaser,ArcaneDecay,Glyph,Cursor,Chat,Allies,Interaction,Companions,Collection};
+    const Region shared[]={Settings,Blood,Strain,Notice,BowLaser,ArcaneDecay,Glyph,Cursor,Chat,Messages,Allies,Interaction,Companions,Collection};
     constexpr int Shared=int(sizeof shared/sizeof shared[0]);
     // The wrist's pictures as their painters make them (UploadShared refuses any other size without a word).
     static_assert(Interaction.w==1024&&Interaction.h==1024&&Companions.w==framevr::wriststatus::Width&&

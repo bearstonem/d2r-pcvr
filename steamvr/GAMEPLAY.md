@@ -384,6 +384,15 @@ still apply outside active headset gameplay. Labels and tooltips outside the
 toolbar strip remain visible. Verify both eyes and the game's different UI
 safe-area sizes when testing this fix in a headset.
 
+The game's message lines (chat, terror zone changes, "Diablo Invades
+Sanctuary" and whatever else it prints in that list) are not drawn at the
+left edge of your eyes. They show on a small dark panel with a bronze rim,
+below the middle of your view and to the left, which stays with your head,
+fades in and out and is only as big as its lines. A line stays as long as
+the game keeps it, and the newest at least 8 seconds. The panel is hidden
+under menus, VR Settings and the wrist chat. Its place and times are the
+constants at the top of `message_panel.h`.
+
 Quest updates and level-ups no longer hang in front of your eyes. In the
 headset the game's notification box ("Quest has been updated", "You've
 leveled up") is hidden, and its message appears on a small card in the room
