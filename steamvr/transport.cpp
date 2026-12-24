@@ -5093,11 +5093,14 @@ void CalibrationInput() {
         settingsOpen=false;settingsImageReady=false;settingsPainted={};ResetSettingsInput();
         Say("Frame body calibration: closed; held input consumed");return;
     }
-    const int key=int(bodyCalibration.hint)*100+int(bodyCalibration.progress*20);
+    // The skip button's name is in the picture: a controller detected late, or the hands exchanged, paints it again.
+    const int key=int(bodyCalibration.hint)*100+int(bodyCalibration.progress*20)+
+        10000*(int(controllerLabels.hands[controllerLabels.Physical(0)])*2+(controllerLabels.leftMain?1:0));
     const auto now=GetTickCount64();
     if(key!=calibrationPaintKey&&now>=settingsPaintAt&&!settingsPaintRequest&&settingsPaintGuard.CanRequest()){
         SettingsPaintJob job;job.model=settingsModel;job.input.calibration=settings::CalibrationOf(bodyCalibration);
-        {const auto config=vrsettings::Read().values;job.input.calibration.anyTime=calibration::TCrossAvailable(config,floorSpace);}
+        {const auto config=vrsettings::Read().values;job.input.calibration.anyTime=calibration::TCrossAvailable(config,floorSpace);
+         job.input.calibration.stored=calibration::Stored(config);job.input.detected=controllerLabels;}
         settingsPaintRequest=settingsPainter.Submit(std::move(job));calibrationRequestedKey=key;settingsPaintAt=now+100;
         if(!settingsPaintRequest&&settingsPaintGuard.Failed(true)){SettingsPaintFailed("background painter unavailable");return;}
     }
