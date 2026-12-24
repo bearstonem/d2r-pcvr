@@ -17,7 +17,6 @@
 // nothing claims is Game. Value-only: vr/message_lines.cpp asks the game for the texts.
 namespace framevr::messagelines {
 enum class Kind {Game,Chat,Quote,Refusal};
-inline constexpr const char* KindNames[]={"game information","chat","character quote","refusal"};
 constexpr unsigned Bit(Kind kind) {return 1u<<unsigned(kind);}
 // The kinds left out. Panel off: none, the list is the game's.
 constexpr unsigned Hidden(bool panel,bool chat,bool game,bool quotes) {
@@ -189,17 +188,4 @@ struct Lines {
         return Speaks(s)?Kind::Chat:Kind::Game;
     }
 };
-// A line's outline for the log, without its words: letters a, digits 0, the signs between them kept.
-// A chat line only up to its colon.
-inline std::string Outline(std::string_view line,Kind kind) {
-    std::string out;
-    if(kind==Kind::Chat){const auto at=BehindColon(line);if(at!=line.npos)line=line.substr(0,at);}
-    for(const unsigned char c:line) {
-        const char sign=c>=0x80||(c>='a'&&c<='z')||(c>='A'&&c<='Z')?'a':c>='0'&&c<='9'?'0':c<' '?'/':char(c);
-        if((sign=='a'||sign=='0')&&!out.empty()&&out.back()==sign)continue;
-        out+=sign;
-        if(out.size()>=48)break;
-    }
-    return out;
-}
 }

@@ -416,8 +416,6 @@ void CopyMessages(command_list* cl) {
    messageCopy={};messageFailed=true;Log("Frame messages: no texture for the panel; the message lines stay in the game's interface");return;
   }
   messageCopyW=w;messageCopyH=h;
-  char line[160];snprintf(line,sizeof line,"Frame messages: the game's list %d,%d - %d,%d on a %ux%u layer",
-   messageBox.left,messageBox.top,messageBox.right,messageBox.bottom,messageW,messageH);Log(line);
  }
  const subresource_box from{uint32_t(messageBox.left),uint32_t(messageBox.top),0,uint32_t(messageBox.right),uint32_t(messageBox.bottom),1};
  cl->barrier(messageTarget,resource_usage::render_target,resource_usage::copy_source);

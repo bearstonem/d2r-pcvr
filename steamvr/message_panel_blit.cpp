@@ -118,7 +118,6 @@ bool MessagePanelBlit::Initialize(ID3D12Device* device,DXGI_FORMAT format,bool s
         return fail("texture unavailable");
     device->CreateRenderTargetView(target.Get(),nullptr,targetHeap->GetCPUDescriptorHandleForHeapStart());
     linearOut=srgb;
-    if(log)log("Frame messages: the game's message lines go to their own panel");
     return true;
 }
 void MessagePanelBlit::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D12Resource* source,ID3D12Resource* master,int x,int y,float alpha) {
