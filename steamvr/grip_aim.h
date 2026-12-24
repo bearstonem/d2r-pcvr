@@ -28,12 +28,32 @@ template<class Safe> LandingResult Backtrack(float px,float py,float tx,float ty
     }
     return result;
 }
+// A summon stands in the open: walk out from the hero and keep the last free
+// cell before the first wall. cell: 0 free, 1 blocked ground, 2 a wall.
+template<class At> LandingResult Reachable(float px,float py,float tx,float ty,At cell){
+    LandingResult result{true,false,px,py};
+    const float dx=tx-px,dy=ty-py,length=std::hypot(dx,dy);
+    if(!std::isfinite(length)||length<1||length>100)return result;
+    const int steps=int(std::ceil(std::max(std::fabs(dx),std::fabs(dy))*2));
+    int lastX=int(px),lastY=int(py);
+    for(int i=1;i<=steps;++i){
+        const float t=float(i)/steps;
+        const int x=int(px+dx*t),y=int(py+dy*t);
+        if(x==lastX&&y==lastY)continue;
+        lastX=x;lastY=y;
+        if(x<1||y<1||x>65534||y>65534)break;
+        const int found=cell(x,y);
+        if(found==2)break;
+        if(found==0)result={true,true,float(x),float(y)};
+    }
+    return result;
+}
 // Native commands truncate to integer subtiles. Preview exactly that same cell.
 inline bool Cell(float& x,float& y){
     if(!std::isfinite(x+y)||x<1||y<1||x>65534||y>65534)return false;
     x=float(int(x));y=float(int(y));return true;
 }
-inline constexpr bool Supported(int skill){return skill==54||skill==132||skill==143||skill==151||skill==390;} // Teleport, Leap, Leap Attack, Whirlwind, Blade Warp
+inline constexpr bool Supported(int skill){return skill==54||skill==132||skill==143||skill==151||skill==390||aimrules::Summon(skill);} // Teleport, Leap, Leap Attack, Whirlwind, Blade Warp, summons
 // Main's continuous Whirlwind mode owns its destination, including at stick rest.
 inline constexpr bool OwnsAim(int skill,bool whirlwindOn){return Supported(skill)&&!(skill==151&&whirlwindOn);}
 inline bool CastAt(int skill,int mode,bool grip,float x,float y,spellaim::Cast& cast){
