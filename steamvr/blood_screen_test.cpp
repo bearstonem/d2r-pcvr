@@ -247,6 +247,16 @@ int main(){
         }
         Check(visorwipe::Stroke(1,false,1)!=visorwipe::Stroke(2,false,1),"no two strokes alike");
         Check(visorwipe::Stroke(1,true,0).empty(),"muted game, no sound");
+        // Built once, then only picked and turned down.
+        const auto all=visorwipe::Build();
+        for(uint32_t n=0;n<visorwipe::Variants;++n) {
+            Check(visorwipe::Pick(all,n,false,1)==visorwipe::Stroke(n+1,false,1),"a wipe plays its finished stroke");
+            Check(all[n]!=all[(n+1)%visorwipe::Variants],"one stroke is not like the next");
+        }
+        Check(visorwipe::Pick(all,visorwipe::Variants,false,1)==all[0],"the strokes take turns");
+        Check(visorwipe::Pick(all,3,true,1)==all[visorwipe::Variants],"the last wipe plays the clearing stroke");
+        Check(std::abs(peak(visorwipe::Pick(all,0,false,.5f))*2-peak(all[0]))<=2,"a finished stroke follows the volume");
+        Check(visorwipe::Pick(all,0,false,0).empty(),"muted game, no finished stroke");
     }
     std::puts("Blood visor: headset sizing, bands, heal fades, scrub at any time, re-splash on hits, max-life changes, wipe toggle, exclusions, sessions, hitches, drips and compositor passed");
 }

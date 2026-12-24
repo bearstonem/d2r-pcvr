@@ -545,7 +545,8 @@ public:
 bool heartPlaying=false;
 // Guard break: a bone snap on its own stream, so neither the heartbeat nor the
 // riposte (PlaySound) cuts it off. Frame thread only; source under breakMutex.
-HeartStream breakStream,rubStream,wipeStream;
+HeartStream breakStream,rubStream;
+std::array<HeartStream,2> wipeStreams;   // in turn, so a stroke starts over the last one's reverb and does not wait for it
 void WeaponRubAudio(){
     rubStream.Reap();
     if(!weaponblood::rubSound.exchange(false,std::memory_order_relaxed)||rubStream.Remaining())return;
@@ -562,15 +563,18 @@ void WeaponRubAudio(){
     }
     rubStream.Queue(24000,1,std::move(pcm));
 }
-// A hand wiping the blood off the visor (visor_wipe_sound.h), once a stroke, at the game's own volume.
+// A hand wiping the blood off the visor (visor_wipe_sound.h), once a stroke, at the game's own volume. The strokes are
+// built once, off the frame thread, as the settings load (ConfigureGuardBreakSound); here one is only copied and played.
+std::atomic<const visorwipe::Strokes*> wipeStrokes{nullptr};
 void PlayVisorWipe(bool clean) {
     static uint32_t stroke=0;
-    wipeStream.Reap();
-    // Strokes faster than the sound: skipped, not queued up behind the hand. The one that clears it is always heard.
-    if(!clean&&wipeStream.Remaining()>uint64_t(visorwipe::Rate/12))return;
-    const float gain=combat::GameVolume();
-    if(!(gain>0))return;
-    if(!wipeStream.Queue(visorwipe::Rate,1,visorwipe::Stroke(++stroke,clean,gain)))Say("Frame blood visor: the wipe sound did not play");
+    for(auto& s:wipeStreams)s.Reap();
+    auto& last=wipeStreams[stroke%2];auto& next=wipeStreams[(stroke+1)%2];
+    // Strokes faster than the rub itself (its reverb aside): skipped, not queued up behind the hand. The one that clears it is always heard.
+    if(!clean&&last.Remaining()>uint64_t(visorwipe::Rate*(1.f/12+visorwipe::TailSeconds)))return;
+    const float gain=combat::GameVolume();const auto* strokes=wipeStrokes.load(std::memory_order_acquire);
+    if(!(gain>0)||!strokes)return;
+    if(!next.Queue(visorwipe::Rate,1,visorwipe::Pick(*strokes,stroke++,clean,gain)))Say("Frame blood visor: the wipe sound did not play");
 }
 std::mutex breakMutex;std::shared_ptr<const heartbeat::Pcm> breakSource;float breakVolume=1;
 std::wstring breakFile=L"?";   // never a real path: the first configure loads the built-in snap
@@ -6991,7 +6995,7 @@ void Input() {
     }
     {
         WeaponRubAudio();
-        heartStream.Reap();wipeStream.Reap();breakStream.Reap();   // breakStream: the guard-break bone snap
+        heartStream.Reap();for(auto& s:wipeStreams)s.Reap();breakStream.Reap();   // breakStream: the guard-break bone snap
         if(questSmashSound.exchange(false))PlayGuardBreak();   // a quest object smashed by hand: its crack
         heartbeat::Tuning heart;std::shared_ptr<const heartbeat::Pcm> source;const char* sourceName=nullptr;
         {std::lock_guard lock(heartMutex);heart=heartTuning;source=heartSource;sourceName=heartSourceName;}
@@ -12776,6 +12780,8 @@ void ConfigureHeartbeat(float volume,float bpmMin,float bpmMax,float fadeSeconds
         embedded?"Frame low-life heartbeat: built-in recording":"Frame low-life heartbeat: recording missing; synthesized beat");
 }
 void ConfigureGuardBreakSound(float volume,const wchar_t* file) {
+    static const visorwipe::Strokes wipes=visorwipe::Build();   // the visor wipe's strokes, once, on this thread
+    wipeStrokes.store(&wipes,std::memory_order_release);
     const std::wstring path=file?file:L"";
     bool reload=false;
     {std::lock_guard lock(breakMutex);breakVolume=std::isfinite(volume)?std::clamp(volume,0.f,4.f):1.f;reload=path!=breakFile;if(reload)breakFile=path;}
@@ -13110,7 +13116,7 @@ void Shutdown(bool preserveResolution) {
     bowLaserHue=-1;bowLaserAtlasPending=bowLaserImageReady=false;
     identifyArt=0;identifyTried=0;identifyAtlasPending=identifyImageReady=identifyShown=false;
     noticeWatch={};noticeCards.Clear();noticeCard={};noticePaintRequest=noticeRequestedSequence=noticePaintedSequence=0;noticeAtlasPending=noticeImageReady=false;
-    rubStream.Stop();wipeStream.Stop();weaponblood::rubSound.store(false);
+    rubStream.Stop();for(auto& s:wipeStreams)s.Stop();weaponblood::rubSound.store(false);
     heartStream.Stop();heartPlaying=false;heartLevel.Reset();heartAt=0;
     guardStrain.Reset();strainOutput={};strainShadow={};
     if(staticChain&&pDestroySwapchain)pDestroySwapchain(staticChain);staticChain=pointerChain=leatherChain=XR_NULL_HANDLE;staticMaster.Reset();stashArtReady=stashShown=false;stashInput.Reset();stashPad=0;statsIconReady=statsShown=statsLit=false;grabHintReady=grabHintSigns=false;
