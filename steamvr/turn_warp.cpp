@@ -404,6 +404,45 @@ float4 Look(Pixel p):SV_Target {
     return float4(saturate(o),c.a);
 }
 )";
+// The kill moment (Shock, boss_kill.h), in one pass: the world a little dimmer
+// away from the body and its colors deeper, a ring of light spreading from the
+// body with the picture a little bent across it as through a wave of heat, and
+// a boss's second, softer ring. Alpha is left as it was.
+constexpr char ShockShader[]=R"(
+Texture2D<float4> picture : register(t0);
+SamplerState edge : register(s0);
+cbuffer Shock : register(b0) {
+    float4 ring;     // xy: its centre (uv), z: its radius, w: its half width (view tangents)
+    float4 span;     // xy: the eye's view tangents across and down; z: its light 0..1; w: the bend at its crest (view tangent)
+    float4 tint;     // rgb: the light's colour; w: the whole picture's extra saturation (0: as it is, .35: chroma x 1.35)
+    float4 look;     // x: how much darker away from the body, y: the light on it, z: the lit circle's radius (view tangent; 0: none in view), w: the second ring's light
+    float4 echo;     // x: the second ring's radius, y: its half width (view tangents)
+};
+struct Pixel {float4 position:SV_Position;float2 uv:TEXCOORD0;};
+float4 Shock(Pixel p):SV_Target {
+    const float2 d=(p.uv-ring.xy)*span.xy;
+    const float r=length(d);
+    const float x=(r-ring.z)/max(ring.w,1e-5);
+    const float band=exp(-x*x);
+    const float2 outward=r>1e-6?d/r:float2(0,0);
+    // Read from a little inside the crest on its leading edge, outside on its trailing one: a lens.
+    const float2 from=p.uv-outward*(span.w*band*x)/max(span.xy,1e-5);
+    const float4 own=picture.Load(int3(p.position.xy,0));
+    const float3 c=span.w*band>1e-5?picture.Sample(edge,from).rgb:own.rgb;   // unbent: the pixel itself, as sharp as it was
+    const float luma=dot(c,float3(.299,.587,.114));
+    float3 o=max(luma+(c-luma)*(1+tint.w),0);
+    const float lit=look.z>0?1-smoothstep(.35,1,r/look.z):0;
+    o*=1-look.x*(1-lit);
+    // Narrow hot edge with a trailing ember ring inside the moving lens.
+    const float wake=x+1.65;
+    const float ember=exp2(-4*wake*wake)*saturate(r/max(ring.w,1e-5));
+    o+=span.z*(tint.rgb*band+float3(.35,.29,.2)*exp2(-18*x*x)+float3(.65,.16,.025)*ember);
+    const float y=(r-echo.x)/max(echo.y,1e-5);
+    o+=look.w*(float3(.65,.18,.025)*exp2(-2*y*y)+float3(1,.78,.36)*exp2(-18*y*y));
+    o+=look.y*lit*tint.rgb;
+    return float4(saturate(o),own.a);
+}
+)";
 constexpr char EffectsShader[]=R"(
 Texture2D<float4> input : register(t0);
 SamplerState edge : register(s0);
@@ -430,7 +469,7 @@ constexpr float Ahead=1e-3f;   // the depth shader's: a grid point's depth-buffe
 // two targets, the two between), then a grid's table an eye for the strips
 // (Fill), then two an eye for the rims (this eye's depth, the drawn eye's).
 constexpr UINT GridDescriptors=8,SlotDescriptors=2*GridDescriptors+1,InterfaceDescriptors=2*SlotDescriptors,EffectsDescriptors=InterfaceDescriptors+4,
-               HoleDescriptors=EffectsDescriptors+8,RimDescriptors=HoleDescriptors+2*GridDescriptors,LookDescriptors=RimDescriptors+4,BloodDescriptors=LookDescriptors+4,HeapDescriptors=BloodDescriptors+2;
+               HoleDescriptors=EffectsDescriptors+8,RimDescriptors=HoleDescriptors+2*GridDescriptors,LookDescriptors=RimDescriptors+4,BloodDescriptors=LookDescriptors+4,ShockDescriptors=BloodDescriptors+2,HeapDescriptors=ShockDescriptors+4;
 // The shaders' bytecode, compiled once a process: the compiles were about 106
 // of the 112 ms Initialize took on the render thread at every new session
 // (RTX 5090 / Ryzen 9 5950X, 2026-10-20). Copied out of the compiler's blobs,
@@ -438,7 +477,7 @@ constexpr UINT GridDescriptors=8,SlotDescriptors=2*GridDescriptors+1,InterfaceDe
 // failed for the process; its pass is then unavailable as before.
 struct Compiled {
     bool compiler=false;
-    std::vector<uint8_t> vs,ps,layer,look,bloodVs,blood,depthVs,depthPs,nearVs,nearReduce,nearSpread,effectsReduce,holeVs,holePs,rimVs,rimPs;
+    std::vector<uint8_t> vs,ps,layer,look,shock,bloodVs,blood,depthVs,depthPs,nearVs,nearReduce,nearSpread,effectsReduce,holeVs,holePs,rimVs,rimPs;
     std::string errors,depthErrors,nearErrors,effectsErrors,holeErrors,rimErrors;   // the first failure's messages of each group
 };
 const Compiled& Shaders() {
@@ -459,6 +498,7 @@ const Compiled& Shaders() {
             build(Shader,sizeof(Shader)-1,"turn-warp","PS","ps_5_0",c.ps,&c.errors);
             build(Shader,sizeof(Shader)-1,"turn-warp","Layer","ps_5_0",c.layer,nullptr);
             build(LookShader,sizeof(LookShader)-1,"death-look","Look","ps_5_0",c.look,nullptr);
+            build(ShockShader,sizeof(ShockShader)-1,"boss-shock","Shock","ps_5_0",c.shock,nullptr);
             build(BloodShader,sizeof(BloodShader)-1,"weapon-blood","WeaponVS","vs_5_0",c.bloodVs,nullptr);
             build(BloodShader,sizeof(BloodShader)-1,"weapon-blood","Blood","ps_5_0",c.blood,nullptr);
             build(DepthShader,sizeof(DepthShader)-1,"turn-depth","VS","vs_5_0",c.depthVs,&c.depthErrors);
@@ -545,6 +585,25 @@ bool TurnWarp::Initialize(ID3D12Device* device,DXGI_FORMAT targetFormat,void (*l
             look.RTVFormats[0]=UnormView(targetFormat);
             if(FAILED(device->CreateGraphicsPipelineState(&look,IID_PPV_ARGS(&lookPipeline)))){lookPipeline.Reset();lookRoot.Reset();}
         } else lookRoot.Reset();
+    }
+    // The boss kill moment's look is optional too: without it a kill has its sound alone.
+    if(!shaders.shock.empty()) {
+        D3D12_DESCRIPTOR_RANGE shockRange{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,0,0,0};
+        D3D12_ROOT_PARAMETER shockParameters[2]{};
+        shockParameters[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+        shockParameters[0].DescriptorTable={1,&shockRange};shockParameters[0].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
+        shockParameters[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        shockParameters[1].Constants={0,0,ShockConstants};shockParameters[1].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
+        D3D12_ROOT_SIGNATURE_DESC shockDesc{};shockDesc.NumParameters=2;shockDesc.pParameters=shockParameters;
+        shockDesc.NumStaticSamplers=1;shockDesc.pStaticSamplers=&sampler;
+        ComPtr<ID3DBlob> shockSignature,shockErrors;
+        if(SUCCEEDED(serialize(&shockDesc,D3D_ROOT_SIGNATURE_VERSION_1,&shockSignature,&shockErrors))&&
+           SUCCEEDED(device->CreateRootSignature(0,shockSignature->GetBufferPointer(),shockSignature->GetBufferSize(),IID_PPV_ARGS(&shockRoot)))) {
+            D3D12_GRAPHICS_PIPELINE_STATE_DESC shock=state;shock.pRootSignature=shockRoot.Get();shock.PS=Code(shaders.shock);
+            shock.BlendState.RenderTarget[0].RenderTargetWriteMask=D3D12_COLOR_WRITE_ENABLE_RED|D3D12_COLOR_WRITE_ENABLE_GREEN|D3D12_COLOR_WRITE_ENABLE_BLUE;
+            shock.RTVFormats[0]=UnormView(targetFormat);
+            if(FAILED(device->CreateGraphicsPipelineState(&shock,IID_PPV_ARGS(&shockPipeline)))){shockPipeline.Reset();shockRoot.Reset();}
+        } else shockRoot.Reset();
     }
     D3D12_DESCRIPTOR_HEAP_DESC heap{};heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;heap.NumDescriptors=HeapDescriptors;heap.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     if(FAILED(device->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&sourceHeap))))return fail("no descriptor heap");
@@ -985,6 +1044,32 @@ bool TurnWarp::Look(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D12R
     const D3D12_VIEWPORT viewport{0,0,float(t.Width),float(t.Height),0,1};const D3D12_RECT rect{0,0,LONG(t.Width),LONG(t.Height)};
     list->RSSetViewports(1,&viewport);list->RSSetScissorRects(1,&rect);
     list->SetPipelineState(lookPipeline.Get());
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);list->DrawInstanced(3,1,0,0);
+    return true;
+}
+bool TurnWarp::Shock(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D12Resource* picture,ID3D12Resource* target,
+                    const std::array<float,ShockConstants>& shock,int at) {
+    if(!shockPipeline||!shockRoot||!picture||!target||at<0||at>3)return false;
+    const auto p=picture->GetDesc(),t=target->GetDesc();const auto view=UnormView(format);
+    if(!RenderTargetCompatible(p.Format,view)||!RenderTargetCompatible(t.Format,view)||p.Width!=t.Width||p.Height!=t.Height||
+       p.SampleDesc.Count!=1||t.SampleDesc.Count!=1)return false;
+    D3D12_SHADER_RESOURCE_VIEW_DESC srv{};srv.Format=view;srv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;
+    srv.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;srv.Texture2D.MipLevels=1;
+    const UINT step=device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    auto cpu=sourceHeap->GetCPUDescriptorHandleForHeapStart();auto gpu=sourceHeap->GetGPUDescriptorHandleForHeapStart();
+    cpu.ptr+=SIZE_T(step)*(ShockDescriptors+at);gpu.ptr+=UINT64(step)*(ShockDescriptors+at);
+    device->CreateShaderResourceView(picture,&srv,cpu);
+    D3D12_RENDER_TARGET_VIEW_DESC rtv{};rtv.Format=view;rtv.ViewDimension=D3D12_RTV_DIMENSION_TEXTURE2D;
+    const auto rtvHandle=targetHeap->GetCPUDescriptorHandleForHeapStart();
+    device->CreateRenderTargetView(target,&rtv,rtvHandle);
+    list->SetGraphicsRootSignature(shockRoot.Get());
+    ID3D12DescriptorHeap* heaps[]={sourceHeap.Get()};list->SetDescriptorHeaps(1,heaps);
+    list->SetGraphicsRootDescriptorTable(0,gpu);
+    list->SetGraphicsRoot32BitConstants(1,ShockConstants,shock.data(),0);
+    list->OMSetRenderTargets(1,&rtvHandle,FALSE,nullptr);
+    const D3D12_VIEWPORT viewport{0,0,float(t.Width),float(t.Height),0,1};const D3D12_RECT rect{0,0,LONG(t.Width),LONG(t.Height)};
+    list->RSSetViewports(1,&viewport);list->RSSetScissorRects(1,&rect);
+    list->SetPipelineState(shockPipeline.Get());
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);list->DrawInstanced(3,1,0,0);
     return true;
 }

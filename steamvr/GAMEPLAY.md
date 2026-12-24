@@ -2258,6 +2258,15 @@ instead of a random one. Classic keeps the native roll.
   `guard_strain_softness` % of the visor radius (45) about a fixed midpoint, so it
   fades toward the centre with no visible inner rim. Pulses re-trigger without
   dropping, so rapid blocks hold a swell rather than flashing.
+- **Kill moment** (`[gameplay] boss_kill_moment`, 1; ini only, 0 = off): the killing blow on
+  an act boss, an uber or a colossal ancient turns the game's sound down under two
+  heartbeats, rumbles both controllers once, dims the world a little round the body,
+  deepens its colors and sends two golden ripples of light out from it, for 1.5 s.
+  Super uniques, quest bosses (Radament, the Summoner, Izual, Blood Raven, Griswold,
+  Nihlathak) and terror zone heralds get the look and one ripple at 50 % for 0.9 s,
+  uniques at 35 % for 0.7 s, both without sound or rumble. Champions and minions get
+  nothing. The camera never moves and the game is never slowed. It plays in your own
+  games (offline or hosted), for kills near you.
 - **Low-life heartbeat** (Classic and Unleashed; guard strain no longer drives it):
   **VR Settings > Interface > Warnings > Heartbeat starts at** (`low_life_heart_start`, 60 %; Off or
   10-90 % in 10 % steps) sets where it begins. Below that life the heartbeat steps up

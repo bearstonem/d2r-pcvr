@@ -41,6 +41,7 @@
 #include "logging.h"
 #include "companion_ai.h"
 #include "../steamvr/transport.h"
+#include "../steamvr/boss_kill.h"
 #include "../steamvr/weapon_blood.h"
 #include "../steamvr/callback_ticket.h"
 #include "../steamvr/world_coordinates.h"
@@ -1461,6 +1462,26 @@ void Init(const D2RL::PluginContext* ctx) {
     meleedispatch::Init(ctx,&ApplyRemoteContact);
 }
 void QueueAttackParry(uint32_t monster);
+// The kill moment (boss_kill.h): a server monster going to Death (mode 0) from
+// a living mode, once: the killing blow, whoever struck it. Game thread.
+void NoteKill(uintptr_t unit) {
+    using framevr::strain::Rank;
+    using framevr::bosskill::Tier;
+    uint32_t header[4]{};uintptr_t back=0;Vec at{};
+    if(!Read(unit,header)||header[0]!=1||header[3]==0||header[3]==12||!Read(unit+0xd8,back)||back<=0x10000)return;
+    bool superUnique=false,heraldState=false;int heraldTier=0;
+    const auto rank=combat::MonsterRank(unit,&superUnique);
+    const bool herald=combat::HeraldMarks(unit,heraldState,heraldTier);
+    const auto tier=framevr::bosskill::TierOf(header[1],rank==Rank::PrimeEvil,rank==Rank::Unique,superUnique,herald);
+    if(!framevr::bosskill::Counts(tier)||!Position(unit,at))return;
+    uintptr_t game=0,player=0;Vec hero{};   // a hosted game's other players kill in other places
+    if(LocalServer(game,player)&&Position(player,hero)&&
+       std::hypot(at.x-hero.x,at.z-hero.z)>framevr::bosskill::NearWorld)return;
+    char line[160];std::snprintf(line,sizeof line,"Frame boss kill: class %u, tier %d, super unique %d, herald state %d, herald tier %d",
+        header[1],int(tier),superUnique?1:0,heraldState?1:0,heraldTier);
+    framevr::logging::Write(line);
+    framevr::BossKilled(header[2],header[1],at.x,at.z,tier);
+}
 int SetMode(uintptr_t unit,int mode) {
     if(remoteInstaller.load()&&!remoteInput)return originalSetMode(unit,mode);
     // The local hero's flinch (player modes GetHit 4, Block 9; Knockback 19 counted).
@@ -1479,6 +1500,7 @@ int SetMode(uintptr_t unit,int mode) {
             }
         }
     }
+    if(mode==0)NoteKill(unit);
     if(AttackMode(mode)&&parryReady.load(std::memory_order_relaxed)) {
         uint32_t header[3]{};uintptr_t back=0;
         if(Read(unit,header)&&header[0]==1&&Read(unit+0xd8,back)&&back>0x10000) { // a server monster starting an attack
