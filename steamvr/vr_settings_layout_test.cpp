@@ -548,6 +548,12 @@ int main(int argc,char** argv){
         Check(m.view==View::Guide&&m.lastPage==View::Combat,"the panel opens on the Controller guide");
         auto guide=L::Build(m,{},{});CheckLayout(guide,"guide");
         Check(CountRole(guide,L::Role::GuideLine)>=16,"the guide lists both hands");
+        const L::Element* walkLine=nullptr;const L::Element* cubeLine=nullptr;
+        for(const auto& e:guide.elements)if(e.role==L::Role::GuideLine){
+            if(e.sub=="Walk")walkLine=&e;
+            if(e.sub=="Pick up into a carried Cube")cubeLine=&e;
+        }
+        Check(walkLine&&cubeLine&&cubeLine->text=="Left Grip + Interact / Loot"&&cubeLine->rect.x==walkLine->rect.x,"Loot to Cube is listed under Left hand");
         Check(!FindRole(guide,L::Role::FooterResetPage)&&!FindRole(guide,L::Role::FooterApply)&&FindRole(guide,L::Role::FooterClose),"the guide's footer: Close only");
         L::Press(m,{Kind::Open,int(View::Shield),-1},0);Check(m.view==View::Shield&&m.lastPage==View::Shield,"a tab opens its page");
         L::Press(m,{Kind::Open,int(View::Guide),-1},0);L::Press(m,{Kind::Open,int(View::Guide),-1},0);
@@ -1489,6 +1495,8 @@ int main(int argc,char** argv){
             Check(under("Open or close the left wheel")==0&&under("Open or close the right wheel")==1&&under("Inventory, character and skills")==1,
                   "each hand's stick click stays with its hand: the left wheel under Left hand, the right wheel and the grip + click inventory under Right hand");
             Check(under("Interact, or your skills")==0&&under("Your right-hand skills")==1,"the buttons stay mirrored: interact on the left controller");
+            const L::Element* cubeLine=nullptr;for(const auto& e:guide.elements)if(e.role==L::Role::GuideLine&&e.sub=="Pick up into a carried Cube")cubeLine=&e;
+            Check(cubeLine&&cubeLine->text=="Right Grip + Interact / Loot"&&under("Pick up into a carried Cube")==0,"Loot to Cube names the right grip and is listed with Interact");
         }
         Check(!framevr::handtext::Left()&&&content::Menu()==&content::WrittenMenu(),"OFF: the menu as written, the same table");
         Check(changed>=60,"the left-handed sweep saw sided words change ("+std::to_string(changed)+" of "+std::to_string(compared)+" texts)");

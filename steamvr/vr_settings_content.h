@@ -218,7 +218,8 @@ struct ContentTool {
 // (hand 0 right / 1 left; 1 primary face, 2 secondary, 3 and 4 the same with Grip).
 // Left is the off hand's column, Right the main hand's. A stick's push (stick) stays on its controller with
 // Sticks stay right-handed (hand_role.h Sticks), so left-handed it is listed in the other hand's column then;
-// a stick's click is the hand's and stays in its column.
+// a stick's click is the hand's and stays in its column. Loot to Cube names its grip by side, so it is right
+// under either hand: it moves with them (stick), which keeps the longest column at ten lines.
 enum class GuideColumn : uint8_t { Left, Right, Panels };
 struct GuideLine {
     const char* control;
@@ -1113,6 +1114,7 @@ inline constexpr GuideLine GuideTable[]={
     {"Stick up","Run or walk",GuideColumn::Right,true},
     {"Hold stick down","Show all loot names",GuideColumn::Right,true},
     {"{R1} or {R2}","Interact, or your skills",GuideColumn::Right},
+    {"Left Grip + Interact / Loot","Pick up into a carried Cube",GuideColumn::Left,true},   // cube_pickup.h
     {"{R3} or {R4}","More right-hand skills",GuideColumn::Right},
     {"Main-hand grip at a shoulder","Swap weapon sets",GuideColumn::Right},
     {"Trigger with bow / javelin","Draw, release, throw",GuideColumn::Right},
