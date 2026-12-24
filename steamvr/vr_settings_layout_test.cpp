@@ -116,10 +116,10 @@ static const GoldenRow Golden[]={
     {"interactions.detached_map_placement",View::Menus,1,content::RowKind::Choice,"Detached map",2,0},
     {"interactions.ground_map_size",View::Menus,1,content::RowKind::Slider,"Floor map width",0,0},
     {"interactions.ground_map_distance_cm",View::Menus,1,content::RowKind::Slider,"Ground map distance",0,0},
-    {"hud.message_panel",View::Menus,2,content::RowKind::Toggle,"Game message panel",0,0},
-    {"hud.message_chat",View::Menus,2,content::RowKind::Toggle,"Chat messages",0,0},
-    {"hud.message_game_info",View::Menus,2,content::RowKind::Toggle,"Game information",0,0},
-    {"hud.message_quotes",View::Menus,2,content::RowKind::Toggle,"Character quotes",0,0},
+    {"hud.message_panel",View::Menus,2,content::RowKind::Toggle,"Message panel",0,0},
+    {"hud.message_chat",View::Menus,2,content::RowKind::Toggle,"Chat",0,0},
+    {"hud.message_game_info",View::Menus,2,content::RowKind::Toggle,"Game info",0,0},
+    {"hud.message_quotes",View::Menus,2,content::RowKind::Toggle,"Hero quotes",0,0},
     {"hud.labels_size",View::Labels,0,content::RowKind::Slider,"Loot name size",0,0},
     {"interactions.loot_pick",View::Labels,0,content::RowKind::Toggle,"Loot pick",0,0},   // #257: Loot pick, Off / On
     {"hud.monster_names",View::Labels,0,content::RowKind::Choice,"Monster names",3,0},   // All / Bosses and elites / None (2026-11-11; the Weak monster bars toggle before)
@@ -340,8 +340,8 @@ int main(int argc,char** argv){
         Check(besideOf(CeilingTorches)==Ceiling,"Dungeon torchlight beside Dungeon ceilings");
         Check(besideOf(KillEffects)==WeaponBlood,"Kill effects beside Weapon stains and wear (the Environment page is full)");
         Check(besideOf(CompanionTactical)==CompanionAi,"Commands beside Smarter mercenary");
-        Check(besideOf(MessageChat)==GameMessagePanel&&besideOf(MessageQuotes)==MessageGameInfo,"Chat beside Game message panel, Quotes beside Game information");
-        Check(L::CountRows(View::Menus,Defaults(),{})==8,"Menus holds 8 rows");
+        Check(L::FilterOf(GameMessagePanel).count==3&&L::FilterHead(MessageQuotes)&&L::FilterHead(MessageQuotes)->key==GameMessagePanel,"Message panel with its three kinds of messages");
+        Check(L::CountRows(View::Menus,Defaults(),{})==7,"Menus holds 7 rows: the kinds of messages take none");
         Check(besideOf(LootPick)==LootLabelSize,"Loot pick beside Loot name size");
         Check(besideOf(BowBash)==WeaponHeft,"Bow bash beside Weapon heft (#443: the Combat page's 8th row holds both)");
         Check(besideOf(HeldCollisions)==MeleeReach,"Weapons collide beside Melee reach (the Combat page is full)");
@@ -405,6 +405,32 @@ int main(int argc,char** argv){
         Check(filteredBody&&filteredBody->text.find("Crystal Sword")==std::string::npos&&filteredBody->text.find("Monarch")!=std::string::npos,"list excludes deselected normal bases and retains elite bases");
         L::Press(m,{Kind::Set,LootBeamPopularNormal,0,1},1450);
         L::Press(m,{Kind::PopoverClose},1500);Check(m.popoverKey<0&&m.Get()==before,"help closes with restored filters");
+    }
+    {   // Message panel: one row, On / Off and Configure; the card holds the three kinds of messages.
+        const Key P=GameMessagePanel;
+        Model m;m.Open(Ready());m.view=View::Menus;
+        const auto page=L::Build(m,{},{});CheckLayout(page,"menus: message panel row");
+        const auto* label=FindRole(page,L::Role::Label,P);
+        Check(label&&label->text=="Message panel"&&label->sub=="Chat, Game info","the row says which messages show");
+        const L::Element* configure=nullptr;for(const auto& e:page.elements)if(e.text=="Configure"&&e.hit==Hit{Kind::Popover,P})configure=&e;
+        const auto* power=FindRole(page,L::Role::Toggle,P);
+        Check(configure&&configure->Has(L::Enabled)&&power&&power->text=="On"&&power->rect.x>configure->rect.x,"a Configure button beside its switch");
+        Check(!FindRole(page,L::Role::Toggle,MessageChat)&&!FindRole(page,L::Role::Toggle,MessageGameInfo)&&!FindRole(page,L::Role::Value,MessageQuotes),"no kind has a switch on the page");
+        L::Press(m,{Kind::Popover,P},1000);Check(m.popoverKey==P,"Configure opens the card");
+        L::LayoutInput in;in.nowMs=1400;
+        const auto card=L::Build(m,{},in);CheckLayout(card,"message kinds open");
+        std::vector<const L::Element*> switches;for(const auto& e:card.elements)if(e.role==L::Role::PopoverSwitch)switches.push_back(&e);
+        Check(switches.size()==3&&switches[0]->key==MessageChat&&switches[0]->text=="On"&&switches[1]->key==MessageGameInfo&&switches[1]->text=="On"&&
+              switches[2]->key==MessageQuotes&&switches[2]->text=="Off","Chat and Game info On, Hero quotes Off");
+        L::Press(m,{Kind::Set,MessageQuotes,0,1},1400);
+        Check(m.popoverKey==P&&m.Get()[MessageQuotes]==1&&L::FilterSummary(P,m.Get())=="Chat, Game info, Hero quotes","a press flips one kind and the card stays open");
+        for(Key k:{MessageChat,MessageGameInfo,MessageQuotes})L::Press(m,{Kind::Set,k,0,0},1500);
+        Check(L::FilterSummary(P,m.Get())=="Nothing chosen","every kind Off: the row says so");
+        L::Press(m,{Kind::PopoverClose},1600);L::Press(m,{Kind::Set,P,0,0},1700);
+        const auto off=L::Build(m,{},{});CheckLayout(off,"message panel off");
+        const auto* offLabel=FindRole(off,L::Role::Label,P);
+        Check(offLabel&&offLabel->sub=="Off: top left, as in the game","Off: the row says where the messages go");
+        L::Press(m,{Kind::Undo,P},1800);Check(!m.Dirty(),"Undo takes the switch and its three kinds");
     }
     {
         Model m;m.Open(Ready());m.view=View::LootBeams;m.Set(LootBeamArmor,1);

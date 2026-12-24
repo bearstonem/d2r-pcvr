@@ -758,16 +758,15 @@ inline constexpr Override Overrides[]={
     {.id="interactions.ground_map_distance_cm",.page=View::Menus,.section="Controller menus",.kind=RowKind::Slider,.label="Ground map distance",
      .help="How far ahead the centre of the floor map sits. Lower brings it closer without resizing it.",.format={.unit="cm"}},
     // Menus: Game messages
-    {.id="hud.message_panel",.page=View::Menus,.section="Game messages",.kind=RowKind::Toggle,.label="Game message panel",
-     .help="Chat, terror zone changes and other game messages on a small panel low in your view. Off: they stay in the upper left, where the game draws them."},
-    {.id="hud.message_chat",.page=View::Menus,.section="Game messages",.kind=RowKind::Toggle,.label="Chat messages",
-     .help="On: the message panel shows what players write, whispers too. Off: it leaves their lines out. Needs Game message panel On.",
-     .beside=true,.besideLabel="Chat"},   // the page's 8 rows hold these four in two
-    {.id="hud.message_game_info",.page=View::Menus,.section="Game messages",.kind=RowKind::Toggle,.label="Game information",
-     .help="On: the message panel shows terror zones, Diablo's invasion, players joining and other game news. Needs Game message panel On."},
-    {.id="hud.message_quotes",.page=View::Menus,.section="Game messages",.kind=RowKind::Toggle,.label="Character quotes",
-     .help="On: the message panel shows what your character says of places and dead bosses. Off: you only hear it. Needs Game message panel On.",
-     .beside=true,.besideLabel="Quotes"},
+    // One switch, and a Configure button opening a card of the kinds of messages (the inFilter rows after it).
+    {.id="hud.message_panel",.page=View::Menus,.section="Game messages",.kind=RowKind::Toggle,.label="Message panel",
+     .help="On: the game's messages show on a small panel low in your view; Configure picks which. Off: they show at the top left, where the game draws them."},
+    {.id="hud.message_chat",.page=View::Menus,.section="Game messages",.kind=RowKind::Toggle,.label="Chat",
+     .help="What players write, whispers too. The wrist chat has it either way.",.inFilter=true},
+    {.id="hud.message_game_info",.page=View::Menus,.section="Game messages",.kind=RowKind::Toggle,.label="Game info",
+     .help="Terror zones, Diablo's invasion, players joining and other game news.",.inFilter=true},
+    {.id="hud.message_quotes",.page=View::Menus,.section="Game messages",.kind=RowKind::Toggle,.label="Hero quotes",
+     .help="What your hero says of places and dead bosses. Off: you only hear it.",.inFilter=true},
     // Labels: Names and bars
     {.id="hud.labels_size",.page=View::Labels,.section="Names and bars",.kind=RowKind::Slider,.label="Loot name size",
      .help="Size of item names on the ground; 45% is the game's size. Hold the right stick down to show every nearby name.",
@@ -1614,7 +1613,7 @@ constexpr bool OrderOk(){
     // a Filter row has 1 to 8 of them (its card); neither is beside nor instead.
     for(size_t i=0;i<std::size(Overrides);++i){
         const auto& r=Overrides[i];
-        if(r.inFilter&&(!i||(r.kind!=RowKind::Toggle&&r.kind!=RowKind::Choice)||r.beside||r.instead||(Overrides[i-1].kind!=RowKind::Filter&&!SameText(Overrides[i-1].id,"loot.beams_popular")&&!Overrides[i-1].inFilter)||
+        if(r.inFilter&&(!i||(r.kind!=RowKind::Toggle&&r.kind!=RowKind::Choice)||r.beside||r.instead||(Overrides[i-1].kind!=RowKind::Filter&&!SameText(Overrides[i-1].id,"loot.beams_popular")&&!SameText(Overrides[i-1].id,"hud.message_panel")&&!Overrides[i-1].inFilter)||
                         Overrides[i-1].page!=r.page||!SameText(Overrides[i-1].section,r.section)))return false;
         if(r.kind==RowKind::Filter){
             if(r.beside||r.inFilter||r.instead)return false;
