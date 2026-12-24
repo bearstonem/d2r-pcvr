@@ -114,6 +114,7 @@ struct Input {
     bool attacking = false;     // a skill button is down: no grip is taken from the animation then
     float weaponAdj[6] = {};
     bool leftShield=false;
+    bool leftNoWeapon=false;    // the off hand holds something that is no weapon (a Warlock's grimoire): left where the game has it
     // Left-handed play (steamvr/hand_role.h, #307), mode 2 and a mirrored weapon kind only: the item on
     // R_weapon_attach (the main weapon) is held by the LEFT hand, the item on L_weapon_attach (a second
     // weapon) and the shield by the RIGHT arm. The arms themselves stay on their own controllers.

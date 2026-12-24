@@ -843,7 +843,8 @@ struct Grip {
     int type = -1;
     bool ok = false;
     uint32_t generation=0;
-    Mat attach[2];       // R/L_weapon_attach relative to its wrist
+    Mat attach[2];       // R/L_weapon_attach relative to its wrist, as held (a Warlock's nearer: reach::WeaponShare)
+    Mat game[2];         // the same as the game's animation had it
     Mat inStaff[2];      // each wrist relative to the staff (the attach bone that holds it)
     // Each palm's middle (wrist to middle knuckle, halfway) in the staff's
     // frame: the shaft runs through both fists, so through these two points.
@@ -853,6 +854,7 @@ struct Grip {
     // -1 when they did not tell.
     int hand = -1;
     float scale[2] = {};
+    bool tipDown = false;   // the main weapon's point is on its bone's -Y: a Warlock's dagger (reach::TurnInFist)
 };
 SRWLOCK g_gripLock = SRWLOCK_INIT;
 Grip g_grip;
@@ -2364,19 +2366,46 @@ void PoseBody(Posed& posed, const Hero& h, const Input& given, float legHold) {
     }
 #endif
     if ((grip.type != in.weaponType || !grip.ok) && !in.attacking && h.weapon[0] >= 0 && h.weapon[1] >= 0 && h.hand[0] >= 0 && h.hand[1] >= 0) {
+        // The palms' middles, and each attach bone where it is held: the Warlock's weapon floats off his hand and
+        // is brought nearer and turned as the other classes hold theirs (hand_reach.h). Not a crossbow in the
+        // controller's frame, which is placed in the palm below, nor a shield or a grimoire on the left arm; a bow is
+        // brought nearer but keeps its turn. Hits, trails and blood read the bone as drawn.
+        V3 pw[2];
         for (int side = 0; side < 2; ++side) {
-            grip.attach[side] = Mul(oldW[h.weapon[side]], InvAffine(oldW[h.hand[side]]));
+            pw[side] = Pos(oldW[h.hand[side]]);
+            if (h.mid[side] >= 0) pw[side] = Scale(Add(pw[side], Pos(oldW[h.mid[side]])), 0.5f);
+        }
+        const float share = h.form || in.gunStock ? 1.0f : reach::WeaponShare(h.cls);
+        const int kind = in.weaponType & 0xFF;   // (the bits above are how and with what it is held)
+        // (a staff's or a haft's line through both fists is read from the game's grip where no axis is set for it, or
+        // where both hands always hold it: that one keeps its turn)
+        const bool shaftKnown = !in.staff || (in.staffFreeLeft && in.shaftAxis != 0);
+        const bool turn = share != 1.0f && shaftKnown && kind != D2RVR_TYPE_BOW && kind != D2RVR_TYPE_CROSSBOW && h.mid[0] >= 0 && h.ind[0] >= 0 && h.pnk[0] >= 0;
+        grip.tipDown = turn && kind == D2RVR_TYPE_DAGGER;
+        auto heldAt = [&](int bone, int hand) {
+            Mat m = oldW[h.weapon[bone]];
+            if (share == 1.0f || (bone == 1 && hand == 1 && (in.leftShield || in.leftNoWeapon))) return m;
+            const V3 p = Pos(m);
+            const auto moved = reach::NearPalm({p.x, p.y, p.z}, {pw[hand].x, pw[hand].y, pw[hand].z}, share);
+            m.m[12] = moved.x; m.m[13] = moved.y; m.m[14] = moved.z;
+            if (turn && hand == 0) {
+                const V3 point = Sub(Pos(oldW[h.mid[0]]), Pos(oldW[h.hand[0]])), along = Sub(Pos(oldW[h.ind[0]]), Pos(oldW[h.pnk[0]]));
+                reach::TurnInFist(m.m, {point.x, point.y, point.z}, {along.x, along.y, along.z}, grip.tipDown);
+            }
+            return m;
+        };
+        for (int side = 0; side < 2; ++side) {
+            grip.game[side] = Mul(oldW[h.weapon[side]], InvAffine(oldW[h.hand[side]]));
+            grip.attach[side] = Mul(heldAt(side, side), InvAffine(oldW[h.hand[side]]));
             grip.scale[side] = Len({grip.attach[side].m[0], grip.attach[side].m[1], grip.attach[side].m[2]});
         }
         grip.hand = grip.scale[0] > 0.7f && grip.scale[1] < 0.3f ? 0 : grip.scale[1] > 0.7f && grip.scale[0] < 0.3f ? 1 : -1;
-        const int sb = h.weapon[in.staffHandAuto && grip.hand >= 0 ? grip.hand : in.staffHand == 0 ? 0 : 1];
-        V3 pw[2];
+        const int staffBone = in.staffHandAuto && grip.hand >= 0 ? grip.hand : in.staffHand == 0 ? 0 : 1;
+        // held by the right hand alone (freeStaff, below) whichever wrist it hangs on, else by that wrist's
+        const Mat staffHeld = heldAt(staffBone, in.staffFreeLeft ? 0 : staffBone);
         for (int side = 0; side < 2; ++side) {
-            grip.inStaff[side] = Mul(oldW[h.hand[side]], InvAffine(oldW[sb]));
-            V3 p = Pos(oldW[h.hand[side]]);
-            if (h.mid[side] >= 0) p = Scale(Add(p, Pos(oldW[h.mid[side]])), 0.5f);
-            pw[side] = p;
-            p = Through(InvAffine(oldW[sb]), p);
+            grip.inStaff[side] = Mul(oldW[h.hand[side]], InvAffine(staffHeld));
+            const V3 p = Through(InvAffine(staffHeld), pw[side]);
             grip.palm[side][0] = p.x; grip.palm[side][1] = p.y; grip.palm[side][2] = p.z;
         }
         grip.type = in.weaponType;
@@ -2962,10 +2991,12 @@ void PoseBody(Posed& posed, const Hero& h, const Input& given, float legHold) {
             }
         }
     }
-    // An attach bone as its mirror image has it (turnedAxis): for directions read off its axes.
+    // An attach bone as its mirror image has it (turnedAxis), its +Y toward the item's point: for directions read off its axes.
     auto Held = [&](int side) {
         Mat m = newW[h.weapon[side]];
         if (const int t = turnedAxis[side]; t >= 0) for (int k = 0; k < 3; ++k) m.m[t * 4 + k] = -m.m[t * 4 + k];
+        // What reads it takes +Y as the way to the point: a Warlock's dagger has it on -Y.
+        if (side == 0 && in.mode == 2 && in.holdGrip && grip.ok && grip.tipDown) for (int k = 4; k < 7; ++k) m.m[k] = -m.m[k];
         return m;
     };
 
@@ -3272,8 +3303,8 @@ void PoseBody(Posed& posed, const Hero& h, const Input& given, float legHold) {
             const float headY = in.haveEye ? in.eyeModel[1] : Pos(oldW[h.head]).y;
             const float cm = 100.0f / (framevr::body::UnitsPerMetre(h.eyeY>0?h.eyeY:headY, in.userHeadM, in.scale));
             const Mat now = Mul(oldW[h.weapon[hs]], InvAffine(oldW[h.hand[hs]]));
-            const V3 a = Norm(V3{now.m[4], now.m[5], now.m[6]}), b = Norm(V3{grip.attach[hs].m[4], grip.attach[hs].m[5], grip.attach[hs].m[6]});
-            g_weaponCalm.store(Len(Sub(Pos(now), Pos(grip.attach[hs]))) * cm < 2.0f && Dot(a, b) > 0.9976f);   // cos 4 deg
+            const V3 a = Norm(V3{now.m[4], now.m[5], now.m[6]}), b = Norm(V3{grip.game[hs].m[4], grip.game[hs].m[5], grip.game[hs].m[6]});
+            g_weaponCalm.store(Len(Sub(Pos(now), Pos(grip.game[hs]))) * cm < 2.0f && Dot(a, b) > 0.9976f);   // cos 4 deg
         }
     }
     if (in.bothAttach && grip.ok && h.bindOk && h.hand[0] >= 0 && h.hand[1] >= 0 && h.weapon[0] >= 0 && h.weapon[1] >= 0) {
@@ -3281,8 +3312,8 @@ void PoseBody(Posed& posed, const Hero& h, const Input& given, float legHold) {
         const float cm = 100.0f / (framevr::body::UnitsPerMetre(h.eyeY>0?h.eyeY:headY, in.userHeadM, in.scale));   // model units -> cm
         for (int side = 0; side < 2; ++side) {
             const Mat now = Mul(oldW[h.weapon[side]], InvAffine(oldW[h.hand[side]]));
-            const V3 d = Sub(Pos(now), Pos(grip.attach[side]));
-            const V3 a = Norm(V3{now.m[4], now.m[5], now.m[6]}), b = Norm(V3{grip.attach[side].m[4], grip.attach[side].m[5], grip.attach[side].m[6]});
+            const V3 d = Sub(Pos(now), Pos(grip.game[side]));
+            const V3 a = Norm(V3{now.m[4], now.m[5], now.m[6]}), b = Norm(V3{grip.game[side].m[4], grip.game[side].m[5], grip.game[side].m[6]});
             g_diag[side * 2].store(Len(d) * cm);
             g_diag[side * 2 + 1].store(acosf(std::clamp(Dot(a, b), -1.0f, 1.0f)) * 57.2958f);
         }
