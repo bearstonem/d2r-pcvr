@@ -301,8 +301,7 @@ void ConfigureHeartbeat(float volume,float bpmMin,float bpmMax,float fadeSeconds
 // (x its length). Bad values: the defaults.
 void ConfigureBoneGraft(bool on,float size,float out,float spread,float along,float width);
 void ConfigureFrozenArmorGraft(bool on);
-// [gameplay] boss_kill_moment (1, ini only): the kill moment (boss_kill.h). Any thread.
-void ConfigureBossKill(bool on);
+// The kill moment (boss_kill.h; VR Settings > Graphics > Environment > Kill effects).
 // The game thread's mode setter saw a boss, super unique, herald or unique
 // (bosskill::TierOf) start to die: its unit id, MonStats row and server grid
 // place (world units). Starts the moment once per monster.

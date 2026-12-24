@@ -963,6 +963,11 @@ inline constexpr Override Overrides[]={
      .format={.unit="%"}},
     {.id="hud.weapon_blood",.page=View::Environment,.section="Glow and equipment",.kind=RowKind::Toggle,.label="Weapon stains and wear",
      .help="Monster stains wash off by hand, in rain or beside wells. Durability below 75% shows scratches, below 45% chips and below 20% cracks. Repair to clear wear."},
+    // Kill effects (boss_kill.h; owner 2026-12-24), On by default. The page's 8 rows are taken: it is Weapon stains and
+    // wear's right half, the other look a fight leaves.
+    {.id="gameplay.boss_kill_moment",.page=View::Environment,.section="Glow and equipment",.kind=RowKind::Toggle,.label="Kill effects",
+     .help="A dim, richer colors and golden ripples as a boss, super unique, herald or unique falls. Bosses add heartbeats and a rumble.",
+     .beside=true,.besideLabel="Kill effects"},
     // Graphics > Effects. Unknown recipients and enemy auras remain visible.
     {.id="render.ice_armor_visual",.page=View::Effects,.section="Armor",.label="Ice Armor",.help="Choose your armor visuals. Protection stays active in every mode.",FRAMEVR_OPTIONS(IceArmorOptions)},
     {.id="render.cyclone_armor_visual",.page=View::Effects,.section="Armor",.label="Cyclone Armor",.help="Show original wind, replace it with white mist around your forearms, or hide it. Damage absorption is unchanged.",FRAMEVR_OPTIONS(CycloneArmorOptions)},

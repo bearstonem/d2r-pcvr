@@ -1,5 +1,6 @@
 #pragma once
-// The kill moment ([gameplay] boss_kill_moment, on by default; ini only).
+// The kill moment (VR Settings > Graphics > Environment > Kill effects, [gameplay]
+// boss_kill_moment, on by default).
 // On the killing blow against an act boss, an uber or a colossal ancient the
 // game's sound is turned down and two heartbeats play over it, the world dims
 // a little round the body and its colors deepen, and a ripple of golden light

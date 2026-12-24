@@ -607,7 +607,7 @@ void PlayGuardBreak() {
 // The kill moment (boss_kill.h), seen at the game's mode setter (vr/melee.cpp,
 // BossKilled). The frame thread plays a boss's two beats and the eye passes
 // draw the look. With no kill playing each of them reads one atomic.
-std::atomic<bool> bossKillOn{true};   // [gameplay] boss_kill_moment
+std::atomic<bool> bossKillOn{true};   // VR Settings > Graphics > Environment > Kill effects ([gameplay] boss_kill_moment)
 std::mutex bossMutex;
 struct BossMoment {float x=0,z=0;ULONGLONG at=0;bosskill::Tier tier=bosskill::Tier::Champion;};
 BossMoment bossMoment;bosskill::Moments bossMoments;   // under bossMutex
@@ -6945,6 +6945,8 @@ void Input() {
     {
         blood::Input in;
         in.time=interactionInput.time;in.session=interactionInput.session;in.epoch=interactionInput.epoch;
+        const bool killsOn=hudSettings.values[settings::KillEffects]>.5f;
+        if(bossKillOn.exchange(killsOn,std::memory_order_relaxed)!=killsOn)Say(killsOn?"Frame boss kill: on":"Frame boss kill: off (Kill effects)");
         const bool stainsOn=hudSettings.values[settings::WeaponBlood]>.5f;
         if(weaponblood::enabled.exchange(stainsOn,std::memory_order_relaxed)&&!stainsOn){
             wipeDust.Reset();wipeDustScene={};
@@ -13105,9 +13107,6 @@ void ConfigureHeartbeat(float volume,float bpmMin,float bpmMax,float fadeSeconds
         !path.empty()?(embedded?"Frame low-life heartbeat: ini WAV missing or not 16-bit PCM; built-in recording":
                                 "Frame low-life heartbeat: ini WAV missing or not 16-bit PCM; synthesized beat"):
         embedded?"Frame low-life heartbeat: built-in recording":"Frame low-life heartbeat: recording missing; synthesized beat");
-}
-void ConfigureBossKill(bool on) {
-    if(bossKillOn.exchange(on)!=on)Say(on?"Frame boss kill: on":"Frame boss kill: off ([gameplay] boss_kill_moment=0)");
 }
 void BossKilled(uint32_t unitId,uint32_t classId,float gridX,float gridZ,bosskill::Tier tier) {
     if(!bosskill::Counts(tier)||!bossKillOn.load()||!std::isfinite(gridX)||!std::isfinite(gridZ))return;
