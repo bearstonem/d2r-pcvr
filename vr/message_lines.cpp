@@ -1,11 +1,8 @@
 #include <windows.h>
 #include <atomic>
-#include <cstdio>
 #include <cstring>
-#include <mutex>
 #include <string>
 #include <string_view>
-#include <vector>
 #include <D2RLPlugin/api.h>
 #include "message_lines.h"
 #include "../steamvr/message_lines.h"
@@ -39,26 +36,12 @@ bool MessageList(const void* list) {
     }
     return false;
 }
-// Each new outline once, a few a session: which kinds came, never what they said.
-void Tell(Kind kind,bool out,std::string_view text) {
-    static std::mutex mutex;static std::vector<std::string> told;
-    const std::string line="Frame messages: "+std::string(framevr::messagelines::KindNames[int(kind)])+(out?", left out":", shown")+
-        ", like \""+framevr::messagelines::Outline(text,kind)+"\"";
-    std::lock_guard lock(mutex);
-    if(told.size()>=24)return;
-    for(const auto& t:told)if(t==line)return;
-    told.push_back(line);
-    framevr::logging::Write(line.c_str());
-}
 bool LeaveOut(const void* list,std::string_view line) {
     const unsigned out=hidden.load(std::memory_order_relaxed);
     if(!out||line.empty()||line.size()>4096||!MessageList(list))return false;
     const auto* known=lines.load(std::memory_order_acquire);
     if(!known)return false;
-    const auto kind=known->Of(line);
-    const bool leave=(out&Bit(kind))!=0;
-    Tell(kind,leave,line);
-    return leave;
+    return (out&Bit(known->Of(line)))!=0;
 }
 
 // The game writes a chat list's line here, into its own string, each time it measures or fills a row: the
@@ -84,11 +67,10 @@ void Install() {
     constexpr uint8_t stamp[]={0x8b,0x93,0x18,0x02,0,0,0xff,0xca,0x83,0xfa,0x03};   // the entry's time, before the words
     constexpr uint8_t measure[]={0x49,0x8b,0xcd,0xe8,0xef,0x04,0,0};                // a row's height: list, string, entry
     constexpr uint8_t fill[]={0x48,0x8d,0x55,0,0x4d,0x8b,0xc7,0x4d,0x89,0xae,0x60,0x05,0,0,0x48,0x8b,0xce,0xe8,0xca,0xed,0xff,0xff};
-    if(d2rsig::Check(0x84d2c6,stamp,sizeof stamp)&&d2rsig::Check(0x84cd99,measure,sizeof measure)&&
+    const bool hooked=d2rsig::Check(0x84d2c6,stamp,sizeof stamp)&&d2rsig::Check(0x84cd99,measure,sizeof measure)&&
        d2rsig::Check(0x84e4b0,fill,sizeof fill)&&
-       d2rsig::Hook(FormatRva,entry,sizeof entry,reinterpret_cast<void*>(&Format),reinterpret_cast<void**>(&original)))
-        framevr::logging::Write("Frame messages: the kinds are told apart in the game's list");
-    else if(tries==30)framevr::logging::Write("Frame messages: this game build's list is not known; every line shows");
+       d2rsig::Hook(FormatRva,entry,sizeof entry,reinterpret_cast<void*>(&Format),reinterpret_cast<void**>(&original));
+    if(!hooked&&tries==30)framevr::logging::Write("Frame messages: this game build's list is not known; every line shows");
 }
 }
 void Hide(unsigned kinds){hidden.store(kinds,std::memory_order_relaxed);}
@@ -116,8 +98,6 @@ void Refresh(const D2RL::PluginContext* context,const D2RL::LocalizationService*
     for(const char* key:ml::ChatWordKeys)read->ChatWord(ask(key));
     for(const char* key:ml::GameFormKeys)read->GameForm(ask(key));
     lines.store(read,std::memory_order_release);
-    char line[192];std::snprintf(line,sizeof line,"Frame messages: known in the game's language: %u refusals, %u character quotes, %u speaker forms, %u chat forms",
-        unsigned(read->refusals.size()),unsigned(read->quotes.size()),unsigned(read->speaker.size()),unsigned(read->chat.size()+read->chatWords.size()));
-    framevr::logging::Write(line);
+    if(read->speaker.empty())framevr::logging::Write("Frame messages: the game's speaker form is not known; spoken lines may show");
 }
 }

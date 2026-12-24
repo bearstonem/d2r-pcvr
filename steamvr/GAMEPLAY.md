@@ -404,9 +404,7 @@ of places, quests and dead bosses). Your character's short refusals ("I can't",
 for new lines. `message_lines.h` tells the kinds apart: refusals and quotes by
 the game's string keys, so in every game language, bare or behind the speaker
 the game names ("Sorceress says: Not in town."), and chat by its form (a
-name, a colon, the words; the game's whisper and shout forms). The log names
-each kind as it first comes (`Frame messages: chat, shown, like "a: "`),
-with the line's outline and never its words.
+name, a colon, the words; the game's whisper and shout forms).
 
 Quest updates and level-ups no longer hang in front of your eyes. In the
 headset the game's notification box ("Quest has been updated", "You've

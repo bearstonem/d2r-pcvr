@@ -76,7 +76,6 @@ int main() {
         Lines english=l;english.SpeakerForm("%s says: %s");
         assert(english.Of("Sorceress says: Rest now, Blood Raven.")==Kind::Quote&&english.Of("Hero: Not in town.")==Kind::Chat&&
                english.Of("Sorceress says: Not in town. Really.")==Kind::Game);
-        assert(Outline("Hero42: a secret",Kind::Chat)=="a0: "&&Outline("Terror, 3 zones!",Kind::Game)=="a, 0 a!");
         std::unordered_set<std::string> keys;size_t count=0;
         for(const char* key:RefusalKeys){keys.insert(key);++count;}
         assert(count==100);
