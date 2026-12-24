@@ -42,10 +42,21 @@ inline V Palm(V pLocal,V kLocal,float det,V palmLocal,V point,V along) {
 }
 
 // The Warlock levitates his weapon: his animations keep its attach bone well off the hand (a dagger's 20 cm from the
-// palm's middle, 2026-12-24 log), where every other class has it in the fist. Taken whole into VR it swung too far
-// from the hand to fight with. It is held at this share of the game's distance: still a little off the palm, so he
-// does not quite hold it, and always by the same amount (the grip is taken once per weapon).
+// palm's middle, 2026-12-24 log), another way in every stance, where every other class has it in the fist. He does not
+// hold it in VR either: it hovers in front of his fingers, always at the same place of the hand's own frame.
+//   wrist, knuckle (the middle finger's); along: pinky -> index knuckle; left: the left hand
+// FloatForward: from the wrist toward the knuckle, 1.5 being the middle of the stretched fingers; FloatOut: out from the
+// palm; both in lengths wrist -> knuckle (7 cm on his rig). Out by what his fingers and a weapon's grip take: in all of
+// his animations they curl at most 8.9 cm off the palm's plane (7.7 as he stands), a grip is up to 3 cm to its side
+// (a wand's 4.7), so at 13 cm neither touches the other. In front of the fingers the shaft also clears wrist and sleeve.
 inline constexpr int WarlockClass=7;            // skeletons.h kHeroClasses
+inline constexpr float FloatForward=1.5f,FloatOut=1.86f;
+inline V FloatPoint(V wrist,V knuckle,V along,bool left) {
+    using namespace held;
+    const V point=Sub(knuckle,wrist),z=Norm(point),up=Norm(Sub(along,Scale(z,Dot(along,z))));
+    return Add(Add(wrist,Scale(point,FloatForward)),Scale(left?Cross(z,up):Cross(up,z),FloatOut*Len(point)));
+}
+// What keeps its turn (a bow, a shaft whose axis is not set) is held at this share of the game's distance instead.
 inline constexpr float WarlockWeaponShare=.2f;
 inline float WeaponShare(int heroClass) {return heroClass==WarlockClass?WarlockWeaponShare:1.f;}
 // The weapon's origin brought to `share` of its distance from the palm's middle, the same way out; its turn is the caller's.
