@@ -1711,10 +1711,19 @@ bool CinemaCurved(){return cinemaMode&&cinemaCurved.load()&&cylinderExtension&&!
 // The game loads an area: it presents its loading picture outside its draw of the world, with no pair open.
 // That picture goes to the flat panel, as on a character's first load, and the panel stays through the first
 // pairs that draw nothing yet, LoadingHoldMs at most.
-constexpr ULONGLONG LoadingHoldMs=500;
+// The game's first presents of a load can still hold an eye's picture of the area left. So a load's first frames
+// (LoadingKeepMs and LoadingKeepFrames, both) take nothing from the game: the world stays as last sent, where it was.
+constexpr ULONGLONG LoadingHoldMs=500,LoadingKeepMs=200;
+constexpr uint32_t LoadingKeepFrames=4;
 bool loadingFrame=false;                                    // this frame is a loading picture (Capture)
 ULONGLONG loadingPanelAt=0;                                 // when the panel last got one; 0: the world was drawn since
-ULONGLONG loadingSince=0;uint32_t loadingShown=0,loadingEmpty=0;   // this load's frames, told once at its end
+ULONGLONG loadingSince=0;uint32_t loadingKept=0,loadingShown=0,loadingEmpty=0;   // this load's frames, told once at its end
+// The world as last sent, both eyes: its images stay the eyes' last released ones until the next copy.
+std::array<XrCompositionLayerProjectionView,2> worldViews{};
+bool worldSent=false;                                       // the last frame sent was the world, or the world kept in a load
+ULONGLONG worldShownSince=0;                                // the world drawn in every frame since; 0: not in the last one
+constexpr ULONGLONG WorldShownMs=500;
+bool WorldShown(){return worldShownSince&&GetTickCount64()-worldShownSince>=WorldShownMs;}
 bool panelMode=false,pointerVisible=false,pointerHit=false,mouseDown=false,triggerWasDown=false,cancelWasDown=false;
 // A loading picture is drawn and sent as the flat menu panel is: nothing of the world or the hands over it.
 struct LoadingPanel {
@@ -6173,10 +6182,11 @@ void Input() {
     // Every character load opens Calibrate body (owner, 2026-11-10), not only the first with nothing stored.
     // Back at the menus there is no hero: the next one in a world is a load. An act change keeps its hero, so
     // it asks nothing. Seated play with a measurement stored is left alone: the prompt asks you to stand.
+    // The hero is there before the loading screen is gone: the prompt waits until the world is shown (WorldShown).
     if(calibrationPrompted&&!bodyCalibration.Active()&&!(inWorld&&inWorld())&&!gamestate::LocalPlayer())calibrationPrompted=false;
     if(!calibrationPrompted&&!settingsModel.open&&!panelMode&&!spatialMode&&inWorld&&inWorld()&&gamestate::LocalPlayer()){
         const auto config=vrsettings::Read();
-        if(config.ready&&config.result!=settings::Result::Saving){
+        if(config.ready&&config.result!=settings::Result::Saving&&WorldShown()){
             calibrationPrompted=true;
             const bool stored=calibration::Stored(config.values),seated=config.values[settings::Seated]>.5f;
             if(!stored||!seated){OpenBodyCalibration();Say(stored?"Frame body calibration: character loaded, prompt opened (Right B keeps the stored measurement)":"Frame body calibration: character loaded with nothing stored, prompt opened");}
@@ -11095,6 +11105,8 @@ void Capture(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
     if(!Begin()||(waitOwed&&!SettleFrame())||!render||!valid) {if(!stereo||!pairDrawing)EndPair();return;}
     loadingFrame=loading;
     const LoadingPanel loadingPanel(loading);
+    const bool keepWorld=loading&&worldSent&&
+        (!loadingSince||loadingKept<LoadingKeepFrames||GetTickCount64()-loadingSince<LoadingKeepMs);
     const uint32_t eye=stereo?((afr->eye^afr->swap)&1u):0u;
     mirrorMono=stereo&&vrsettings::Read().values[settings::DesktopOneEye]>.5f;
     // The map and menu surfaces are copied once a frame: from the left eye's
@@ -11119,7 +11131,7 @@ void Capture(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
             Say(line);std::fill_n(campfireSame,2,0u);std::fill_n(campfireOther,2,0u);std::fill_n(campfireStale,2,0u);
         }
     }
-    if((!uiCopied&&!campfirePointer.load())||!Copy(src,eyes[eye],rq)){
+    if((!uiCopied&&!campfirePointer.load())||(!keepWorld&&!Copy(src,eyes[eye],rq))){
         if(campfirePointer.load()){
             static ULONGLONG told=0;if(GetTickCount64()-told>2000){told=GetTickCount64();Say("Frame OpenXR: campfire - an eye's copy refused this frame; retried on the next");}
             EndPair();return;
@@ -11128,7 +11140,7 @@ void Capture(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
         failed=true;EndPair();ClearInput();return;
     }
     if(!stereo) {
-        PlaceMainMenu();
+        if(!keepWorld)PlaceMainMenu();
         EndPair();
     } else if(!pairDrawing&&eyes[0].copied&&eyes[1].copied) {
         EndPair();
@@ -11527,7 +11539,10 @@ void EndPair() {
     const bool flatMenu=panelMode&&!loading;   // Capture has it on for a loading picture
     const bool loadingHeld=pair&&!flatMenu&&!cinemaMode&&loadingPanelAt&&GetTickCount64()-loadingPanelAt<LoadingHoldMs&&
         menuPlaced&&render&&valid&&!failed&&!eyes[0].copied&&!eyes[1].copied;
-    const LoadingPanel loadingPanel(loading||loadingHeld);
+    // A load's first frames, and those first pairs when no loading picture came before them: the world as last sent.
+    const bool worldKept=!flatMenu&&!cinemaMode&&worldSent&&render&&valid&&!failed&&!eyes[0].copied&&!eyes[1].copied&&
+        (loading||(pair&&loadingPanelAt&&GetTickCount64()-loadingPanelAt<LoadingHoldMs));
+    const LoadingPanel loadingPanel(loading||loadingHeld||worldKept);
     d2rcam::TraceStereoLabels(-1);
     if(capturePair){Say(captureEyes==3?"Frame capture: both eye screenshots requested":"Frame capture: incomplete pair; do not use for stereo comparison");capturePair=false;}
     // By turns: the eye not drawn, turned to this frame's head.
@@ -11585,6 +11600,13 @@ void EndPair() {
         }
         projection.space=space;projection.viewCount=2;projection.views=pv.data();layer=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection);menuPlaced=false;
     } else lastEyes={};
+    const bool worldDrawn=layer&&inWorld&&inWorld()&&!campfirePointer.load();
+    if(worldDrawn)worldViews=pv;
+    else if(worldKept) {
+        projection.space=space;projection.viewCount=2;projection.views=worldViews.data();layer=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection);
+    }
+    worldSent=worldDrawn||worldKept;
+    if(!worldDrawn)worldShownSince=0;else if(!worldShownSince)worldShownSince=GetTickCount64();
     // A pair with only its left eye is never the panel, though a load's panel may still be placed.
     if(!layer&&render&&valid&&menuPlaced&&(loadingHeld||(eyes[0].copied&&(!pair||flatMenu)))) {
         const auto flat=FlatPanel();   // the menu's whole frame, or the cinema screen's movie band
@@ -11603,12 +11625,12 @@ void EndPair() {
         if(layer)loadingPanelAt=GetTickCount64();
     }
     if(loadingSince) {
-        const bool world=layer==reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection);
+        const bool world=!worldKept&&layer==reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection);
         if(world||flatMenu) {   // the world is back, or the menus after a game is left
-            char line[200];std::snprintf(line,sizeof line,"Frame loading: %llu ms, %u frames with the loading picture on the flat panel, %u with nothing to show",
-                static_cast<unsigned long long>(GetTickCount64()-loadingSince),loadingShown,loadingEmpty);
-            Say(line);loadingSince=loadingPanelAt=0;loadingShown=loadingEmpty=0;
-        } else ++(layer?loadingShown:loadingEmpty);
+            char line[240];std::snprintf(line,sizeof line,"Frame loading: %llu ms, %u frames with the last area kept, %u with the loading picture on the flat panel, %u with nothing to show",
+                static_cast<unsigned long long>(GetTickCount64()-loadingSince),loadingKept,loadingShown,loadingEmpty);
+            Say(line);loadingSince=loadingPanelAt=0;loadingKept=loadingShown=loadingEmpty=0;
+        } else ++(worldKept?loadingKept:layer?loadingShown:loadingEmpty);
     }
     XrFrameEndInfo ei{XR_TYPE_FRAME_END_INFO};ei.displayTime=frameDisplayTime;ei.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
     std::array<const XrCompositionLayerBaseHeader*,32> layers{};uint32_t count=0;
@@ -13358,7 +13380,7 @@ void Shutdown(bool preserveResolution) {
     running=frame=valid=render=haveOrigin=menuPlaced=panelMode=false;state=XR_SESSION_STATE_UNKNOWN;gameWindow=nullptr;
     waitOwed=lateWaitOn=false;lateWait.Reset();frameDisplayTime=0;lastEndAtMs=0;   // a new session's periods and times are its own
     worldWasLoaded=worldCalibrationPending=worldRecenter=false;
-    loadingFrame=false;loadingPanelAt=loadingSince=0;loadingShown=loadingEmpty=0;
+    loadingFrame=worldSent=false;loadingPanelAt=loadingSince=worldShownSince=0;loadingKept=loadingShown=loadingEmpty=0;
     if(fenceEvent)CloseHandle(fenceEvent);fenceEvent=nullptr;
     fence.Reset();queue.Reset();device.Reset();fenceValue=0;unsignalledCopy=false;
     gpuProfile={};
