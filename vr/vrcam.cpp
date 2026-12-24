@@ -10604,6 +10604,9 @@ void PushArms() {
     in.leftShield=on&&gamestate::LeftShield();
 #endif
     in.weaponSide = (int)gamestate::WeaponHand();
+    // (a bow sits on the left wrist, its quiver in either slot)
+    in.leftNoWeapon = (gamestate::HandsHeld() & 2u) && !(gamestate::TwoHanded() & D2RVR_LEFT_WEAPON) &&
+                      in.weaponType != D2RVR_TYPE_BOW && in.weaponType != D2RVR_TYPE_CROSSBOW;
     // The grip is taken again for any change of what the two hands hold, not only of the kind: a barbarian's
     // axe and shield, then the shield for a dagger - still "Axe", the dagger hung where the shield's stance had
     // the left attach bone, out of the left hand (2026-10-06). Kept in the bits above the kind's own key.
