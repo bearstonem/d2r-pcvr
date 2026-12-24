@@ -33,8 +33,8 @@ int main() {
         Check(LookAt(EndS,B)==0&&LookAt(5,B)==0,"gone as the loot falls");
         Check(LookAt(NAN,B)==0&&!Active(NAN)&&!Active(EndS)&&Active(0)&&Active(1),"active only in the moment");
         Check(EndS<=1.6f,"short: never slows a run");
-        Check(Saturate>0&&Saturate<=.5f,"a little more color, never garish");
-        Check(Dim>0&&Dim<=.3f&&Glow<=.2f,"a gentle dim, never dark");
+        Check(Gray==.5f&&BodyColor>0&&BodyColor<=.5f,"the world half gray, never black and white; the body a little richer");
+        Check(Dim>0&&Dim<=.3f&&BodyLight>0&&BodyLight<=.3f,"a gentle dim, never dark, and a gentle light on the body");
         float was=0;for(float t=0;t<=HoldS;t+=.01f){Check(LookAt(t,B)>=was-1e-6f,"never dips while it rises");was=LookAt(t,B);}
     }
     {   // Tiers: bosses 100 %, super uniques 50 %, uniques 35 %, champions nothing.
@@ -43,10 +43,10 @@ int main() {
         float peak[4]{};
         for(int k=0;k<4;++k)for(float t=0;t<2;t+=.01f)peak[k]=std::max(peak[k],LookAt(t,Tier(k)));
         Check(peak[0]==0&&Near(peak[1],.35f,1e-3f)&&Near(peak[2],.5f,1e-3f)&&Near(peak[3],1,1e-3f),"the look scales with the tier");
-        Check(TierShockAt(.1f,Tier::Champion).light==0&&TierShockAt(.1f,Tier::Unique).light<TierShockAt(.1f,Tier::SuperUnique).light&&
-              TierShockAt(.1f,Tier::SuperUnique).light<TierShockAt(.1f,Tier::Boss).light,"the ripple too");
-        Check(Near(TierShockAt(.1f,Tier::Boss).light,ShockAt(.1f).light)&&Near(TierShockAt(.1f,Tier::Boss).radiusM,ShockAt(.1f).radiusM),"a boss's ripple is the full one");
-        Check(TierShockAt(.2f,Tier::Unique).radiusM<ShockAt(.2f).radiusM,"a smaller ripple for a unique");
+        Check(WaveAt(.1f,Tier::Champion).bend==0&&WaveAt(.1f,Tier::Unique).bend<WaveAt(.1f,Tier::SuperUnique).bend&&
+              WaveAt(.1f,Tier::SuperUnique).bend<WaveAt(.1f,Tier::Boss).bend,"the wave too");
+        Check(Near(WaveAt(.1f,Tier::Boss).bend,ShockAt(.1f).bend)&&Near(WaveAt(.1f,Tier::Boss).radiusM,ShockAt(.1f).radiusM),"a boss's wave is the full one");
+        Check(WaveAt(.2f,Tier::Unique).radiusM<ShockAt(.2f).radiusM,"a smaller wave for a unique");
         Check(LookAt(Style(Tier::Unique).duration,Tier::Unique)==0&&LengthS(Tier::Unique)<LengthS(Tier::Boss)&&LengthS(Tier::Champion)==0,"shorter for lesser kills");
     }
     {   // The game's sound: down fast, back by EndS, never louder than its own.
@@ -82,23 +82,30 @@ int main() {
         const auto h=PoolCentre(100,200,10,4);
         Check(Near(h.x,100+10*coordinates::GroundShear)&&Near(h.y,10+PoolUpM*4),"on raised ground: sheared as the renderer does");
     }
-    {   // The shockwave: spreads out from the boss, fades, and is over well inside the moment.
-        Check(ShockAt(-.01f).light==0&&ShockAt(ShockS).light==0&&ShockAt(NAN).light==0,"only after the blow, briefly");
+    {   // The wave: spreads out from the boss, fades, and is over well inside the moment.
+        Check(ShockAt(-.01f).bend==0&&ShockAt(ShockS).bend==0&&ShockAt(NAN).bend==0&&WaveAt(NAN,Tier::Boss).bend==0,"only after the blow, briefly");
         Check(ShockS<EndS*.5f,"over well before the moment ends");
         float was=-1;
         for(float t=0;t<ShockS;t+=.01f){const auto w=ShockAt(t);Check(w.radiusM>was,"always spreading outward");was=w.radiusM;
-            Check(w.light<=ShockLight&&w.bend<=ShockBend&&w.widthM>=ShockWidthM&&w.widthM<=ShockWidthToM,"within its limits");}
+            Check(w.bend<=ShockBend&&w.widthM>=ShockWidthM&&w.widthM<=ShockWidthToM,"within its limits");}
         Check(Near(ShockAt(0).radiusM,ShockFromM)&&ShockAt(ShockS*.99f).radiusM>ShockToM*.95f,"from the body out to its reach");
-        Check(ShockAt(0).light==0&&ShockAt(.05f).light>ShockAt(.4f).light,"no flash at the start, then fading");
-        Check(ShockAt(.1f).bend>ShockAt(.4f).bend&&ShockBend<=.02f,"the bend is faint and fades");
+        Check(ShockAt(0).bend==0&&ShockAt(.05f).bend>ShockAt(.4f).bend,"no jolt at the start, then fading");
+        Check(ShockBend<1,"the picture never folds over itself");
         Check(RumbleMs>0&&RumbleMs<=300&&RumbleStrength<=1,"one short heavy rumble");
     }
-    {   // A boss's second ripple: on the second beat, softer, over before the moment ends.
-        const float beat=BeatLeadS+60.f/BeatBpm;
-        Check(EchoAt(beat-.01f,Tier::Boss).light==0&&EchoAt(beat+.05f,Tier::Boss).light>0,"starts on the second beat");
-        Check(EchoAt(beat+.05f,Tier::Boss).light<ShockAt(.05f).light&&EchoAt(beat+.05f,Tier::Boss).bend==0,"softer, and bends nothing");
-        Check(beat+ShockS<EndS,"over inside the moment");
-        Check(EchoAt(beat+.05f,Tier::SuperUnique).light==0,"bosses only");
+    {   // How large it is drawn: a melee kill as from DrawnFromM, a farther one at its true size.
+        const float upm=4;
+        Check(Near(WaveTangent(1.5f*upm,upm),1/DrawnFromM)&&Near(WaveTangent(0,upm),1/DrawnFromM),"up close: as from DrawnFromM");
+        Check(Near(WaveTangent(12*upm,upm),1/12.f),"farther: its true size");
+        Check(ShockToM*Style(Tier::SuperUnique).radius*WaveTangent(1.5f*upm,upm)<1,"a melee kill's wave stays in view");
+        const auto close=BodyOval(Tier::Boss,.1f,upm),away=BodyOval(Tier::Unique,10*upm,upm);
+        Check(close.x<=.7f&&close.y<=1.05f&&away.x>0&&Near(away.x,.08f)&&Near(away.y,.125f),"the colored oval: the body's size, never the whole view");
+    }
+    {   // A boss's second wave: on the second beat, softer, over before the moment ends.
+        Check(WaveAt(EchoS-.01f,Tier::Boss).bend==0&&WaveAt(EchoS+.05f,Tier::Boss).bend>0,"starts on the second beat");
+        Check(WaveAt(EchoS+.05f,Tier::Boss).bend<WaveAt(.05f,Tier::Boss).bend,"softer");
+        Check(EchoS+ShockS<EndS,"over inside the moment");
+        Check(WaveAt(EchoS+.05f,Tier::SuperUnique).bend==0,"bosses only");
     }
     {   // One moment per boss.
         Moments m;

@@ -404,42 +404,40 @@ float4 Look(Pixel p):SV_Target {
     return float4(saturate(o),c.a);
 }
 )";
-// The kill moment (Shock, boss_kill.h), in one pass: the world a little dimmer
-// away from the body and its colors deeper, a ring of light spreading from the
-// body with the picture a little bent across it as through a wave of heat, and
-// a boss's second, softer ring. Alpha is left as it was.
+// The kill moment (Shock, boss_kill.h), in one pass: the world grayer and a
+// little dimmer, the oval round the body in its own colors and brighter, and a
+// wave spreading from it that bends the picture. Alpha is left as it was.
+// Cheap on purpose: one read a pixel, a second only on the wave itself.
 constexpr char ShockShader[]=R"(
 Texture2D<float4> picture : register(t0);
 SamplerState edge : register(s0);
 cbuffer Shock : register(b0) {
-    float4 ring;     // xy: its centre (uv), z: its radius, w: its half width (view tangents)
-    float4 span;     // xy: the eye's view tangents across and down; z: its light 0..1; w: the bend at its crest (view tangent)
-    float4 tint;     // rgb: the light's colour; w: the whole picture's extra saturation (0: as it is, .35: chroma x 1.35)
-    float4 look;     // x: how much darker away from the body, y: the light on it, z: the lit circle's radius (view tangent; 0: none in view), w: the second ring's light
-    float4 echo;     // x: the second ring's radius, y: its half width (view tangents)
+    float4 ring;     // xy: the body's middle (uv), z: the wave's radius, w: its half width (view tangents)
+    float4 span;     // xy: the eye's view tangents across and down; z: the bend (view tangent), w: its shading (0: no wave)
+    float4 look;     // x: color taken from the world, y: added to the body, z: light taken from the world, w: added to the body
+    float4 body;     // xy: 1 / the oval's half width and height (view tangents)
 };
 struct Pixel {float4 position:SV_Position;float2 uv:TEXCOORD0;};
 float4 Shock(Pixel p):SV_Target {
     const float2 d=(p.uv-ring.xy)*span.xy;
-    const float r=length(d);
-    const float x=(r-ring.z)/max(ring.w,1e-5);
-    const float band=exp(-x*x);
-    const float2 outward=r>1e-6?d/r:float2(0,0);
-    // Read from a little inside the crest on its leading edge, outside on its trailing one: a lens.
-    const float2 from=p.uv-outward*(span.w*band*x)/max(span.xy,1e-5);
     const float4 own=picture.Load(int3(p.position.xy,0));
-    const float3 c=span.w*band>1e-5?picture.Sample(edge,from).rgb:own.rgb;   // unbent: the pixel itself, as sharp as it was
+    float3 c=own.rgb;
+    float shade=1;
+    [branch] if(span.w>0) {
+        const float r=length(d);
+        const float x=(r-ring.z)/ring.w;
+        [branch] if(abs(x)<1) {
+            float crest=1-x*x;
+            crest*=crest;
+            const float2 from=p.uv-d*(span.z*x*crest/max(r,1e-6))/span.xy;
+            c=picture.SampleLevel(edge,from,0).rgb;
+            shade=1+span.w*crest*(.55-1.5*x);   // lit on the inner slope, darker on the outer
+        }
+    }
+    const float2 e=d*body.xy;
+    const float lit=1-smoothstep(.35,1,dot(e,e));
     const float luma=dot(c,float3(.299,.587,.114));
-    float3 o=max(luma+(c-luma)*(1+tint.w),0);
-    const float lit=look.z>0?1-smoothstep(.35,1,r/look.z):0;
-    o*=1-look.x*(1-lit);
-    // Narrow hot edge with a trailing ember ring inside the moving lens.
-    const float wake=x+1.65;
-    const float ember=exp2(-4*wake*wake)*saturate(r/max(ring.w,1e-5));
-    o+=span.z*(tint.rgb*band+float3(.35,.29,.2)*exp2(-18*x*x)+float3(.65,.16,.025)*ember);
-    const float y=(r-echo.x)/max(echo.y,1e-5);
-    o+=look.w*(float3(.65,.18,.025)*exp2(-2*y*y)+float3(1,.78,.36)*exp2(-18*y*y));
-    o+=look.y*lit*tint.rgb;
+    const float3 o=max(luma+(c-luma)*(1-look.x+(look.x+look.y)*lit),0)*(shade*(1-look.z+(look.z+look.w)*lit));
     return float4(saturate(o),own.a);
 }
 )";
@@ -586,7 +584,7 @@ bool TurnWarp::Initialize(ID3D12Device* device,DXGI_FORMAT targetFormat,void (*l
             if(FAILED(device->CreateGraphicsPipelineState(&look,IID_PPV_ARGS(&lookPipeline)))){lookPipeline.Reset();lookRoot.Reset();}
         } else lookRoot.Reset();
     }
-    // The boss kill moment's look is optional too: without it a kill has its sound alone.
+    // The kill moment's look is optional too: without it a boss's kill has its sound alone.
     if(!shaders.shock.empty()) {
         D3D12_DESCRIPTOR_RANGE shockRange{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,0,0,0};
         D3D12_ROOT_PARAMETER shockParameters[2]{};
