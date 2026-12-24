@@ -10,6 +10,7 @@ int main() {
     Check(Of(66,false)==Use::Curse&&Of(87,false)==Use::Curse&&Of(91,false)==Use::Curse,"Necromancer curses centre on the target");
     Check(Of(107,false)==Use::Attack&&Of(143,false)==Use::Attack&&Of(275,false)==Use::Attack&&Of(151,false)==Use::Attack,"Charge, Leap Attack, Dragon Flight, Whirlwind attack the target");
     Check(Of(54,false)==Use::Spot&&Of(132,false)==Use::Spot&&Of(70,false)==Use::Spot,"Teleport, Leap and Raise Skeleton go to the pointed spot");
+    Check(Summon(75)&&Summon(373)&&Summon(227)&&!Summon(90)&&!Summon(70)&&!Summon(62)&&Of(90,false)==Use::Native,"summons go where you point; Iron Golem keeps its item, corpse and ground skills their own rules");
     Check(Of(74,false)==Use::CorpseAtTarget,"Corpse Explosion goes to the target");
     Check(Of(26,true)==Use::Native&&Of(149,false)==Use::Native,"Strafe and self skills are the game's");
     Check(Placed(Use::Curse)&&Placed(Use::Spot)&&!Placed(Use::Heading)&&!Placed(Use::Native),"curses and spots are placed, bolts are not");
