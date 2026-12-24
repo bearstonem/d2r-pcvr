@@ -396,9 +396,9 @@ game's own, read from your offline game's server; a game hosted by another playe
 none. Saved as `[interactions] skill_cooldowns`.
 
 **Interface > Warnings > Blood on visor** (default On) runs blood down the edges of the
-view once life drops below 60%, and more with every bit you lose: a few short runs at
-50%, a rim of blood and long runs at 25%, and the most from 10% down. Below 35%
-the edges also turn red and close in, furthest at 5%, with a slow swell. Healing,
+view and splatters it once life drops below 60%, and more with every bit you
+lose: more, longer and wider runs and more, bigger splats, the most from 10% down. Below
+35% a narrow red edge shows too, strongest at 5%, with a slow swell. Healing,
 from any source, fades what it uncovers over about a second. Changing maximum life alone (Battle Orders, Oak Sage, +life gear)
 neither adds blood nor fades it. With **Interface > Warnings > Wipe blood by hand** On (the default),
 scrubbing a hand side to side in front of the face wipes blood

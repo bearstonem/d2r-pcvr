@@ -35,9 +35,12 @@ while none shows. As pictures the first three were each a head-locked quad over
 the whole view; the owner measured almost half the speed lost with the blood or
 the mana one showing, with frame generation on and Max speed (2026-12-22). Where
 that time went is not measured. The shader's blood cost about 0.3 ms an eye
-(GPU timer) before it grew with every bit of life lost. That change adds no pass: the
-red near death is two smoothsteps and no noise, only below 35% life, and the finger
-streaks' noise is now worked out only while a wipe shows. Log: `Frame visor tint: ... drawn`.
+(GPU timer) before it grew with every bit of life lost and had splatter. Both are in the
+same pass. A pixel looks at one square of each grid of splats and one column of each set
+of runs, and leaves early where there is none. The pool's noise is worked out only near
+the rim, the finger streaks' only while a wipe shows, and the third set of runs and the
+large splats only once badly hurt. A splat's ragged edge is worked out only on and close to it. Counted in the shader's hashes a pixel, at most: 20 before;
+now 14 inside and 22 at the rim, and 21 and 29 once badly hurt. Log: `Frame visor tint: ... drawn`.
 
 Log: `see-through at the edge rate N` at the end of the `Frame foveation
 coverage` line, and `blended` in the same line falling by as much. To look for

@@ -100,19 +100,51 @@ float Noise(float2 p) {
 }
 // One set of runs, each in its own column: x its thickness here, y its shine.
 // A run starts above the view, slows as it goes down and dries at its end.
-// More blood: more runs, longer (from the top quarter to the whole view) and wider.
-float2 Runs(float2 at,float columns,float seed) {
+// share: how many of the columns run. More blood: longer and wider too.
+float2 Runs(float2 at,float columns,float seed,float share) {
     const float k=floor(at.x*columns)+seed;
-    const float there=saturate((.05+amount.x-Hash(k+13.7))*12);   // fewer runs with less blood, none popping out
+    const float there=saturate((share-Hash(k+13.7))*12);   // none popping out
     if(there<=0)return 0;
     const float a=Hash(k),b=Hash(k+37.3),c=Hash(k+71.9);
-    const float turn=frac(visor.z*(8+floor(b*14))/256+c);   // a cycle of 12 to 32 seconds, whole at the clock's wrap
-    const float above=at.y-(1.25-(.7+1.5*c)*lerp(.35,1.1,amount.x)*(1-(1-turn)*(1-turn)));
-    const float side=frac(at.x*columns)-.5-(b-.5)*.36-.07*sin(at.y*9+k*5);
-    const float w=(.11+.13*a)*lerp(.7,1.1,amount.x)*lerp(.45,1,exp(-max(above,0)*columns*.7));   // thin behind, a drop at the head
+    const float turn=frac(visor.z*(14+floor(b*20))/256+c);   // a cycle of 7 to 18 seconds, whole at the clock's wrap
+    const float above=at.y-(1.25-(.7+1.5*c)*lerp(1,1.35,amount.x)*(1-(1-turn)*(1-turn)));
+    const float side=frac(at.x*columns)-.5-(b-.5)*.24-.07*sin(at.y*9+k*5);
+    const float w=(.11+.13*a)*lerp(1,1.3,amount.x)*lerp(.45,1,exp(-max(above,0)*columns*.7));   // thin behind, a drop at the head
     const float thick=smoothstep(0,.45,1-length(float2(side,min(above,0)*columns))/w)*(1-smoothstep(.8,1,turn))*there;
     const float gleam=(side/w+.35)*4;
     return float2(thick,thick*exp(-gleam*gleam-max(above,0)*columns*.5));
+}
+// Splatter on the visor, at most one splat in each square of a grid, so a pixel looks at its own square only: how
+// thick it is here. A ragged blot, drawn out one way, with specks thrown on past it; it lands, stays and dries away.
+// share: how many squares have one. More blood: bigger too. Never in the middle of the view.
+float Splats(float2 at,float squares,float seed,float share) {
+    const float row=floor(at.y*squares);
+    const float2 spot=float2(at.x*squares+frac(row*.618),at.y*squares),cell=float2(floor(spot.x),row);   // rows out of line, no grid to see
+    const float k=cell.x+cell.y*57+seed;
+    const float there=saturate((share-Hash(k))*8);
+    if(there<=0)return 0;
+    const float b=Hash(k+31.7),c=Hash(k+63.1);
+    float2 way;sincos(b*43.98,way.y,way.x);   // the way it was thrown, with the room that takes left ahead of it
+    const float2 middle=.5-.20*way+.10*(float2(frac(b*7.3),frac(c*5.9))-.5);
+    const float2 place=float2(cell.x+middle.x-frac(row*.618),cell.y+middle.y)/squares;
+    const float inner=lerp(.50,.34,amount.x);
+    const float turn=frac(visor.z*(8+floor(b*12))/256+c);   // 13 to 32 seconds, whole at the clock's wrap
+    const float size=(.110+.105*c*c)*lerp(.80,1.15,amount.x)*there*smoothstep(0,.006,turn)*smoothstep(inner,inner+.12,sqrt(place.x*place.x*.85+place.y*place.y));
+    const float2 off=(spot-cell-middle)/max(size,1e-3);   // in blots
+    if(dot(off,off)>9)return 0;
+    const float2 q=float2(dot(off,way),dot(off,float2(-way.y,way.x)));   // x: ahead
+    const float around=atan2(q.y,q.x+1e-4),far=length(float2(q.x*(q.x>0?.72:1.1),q.y));
+    const float spike=pow(abs(sin(around*3.5+c*40)),8)*.55*saturate(sin(around*2+b*60)+.25)*frac(c*17.3);   // a few fingers, on some sides
+    const float edge=.70+.13*sin(around*2+b*50)+.10*sin(around*3+c*70)+.05*sin(around*7+b*90)+.03*sin(around*13+c*30)+spike;
+    float thick=(1-smoothstep(edge-.10,edge,far))*lerp(.80,1,smoothstep(.2,.9,far/edge));   // thinner inside, darker where it dries
+    [unroll] for(int i=0;i<6;++i) {   // the specks, smaller the farther
+        const float2 h=frac(float2(b,c)*(11.3+7.7*i));
+        const float reach=1.25+1.45*h.x;
+        const float2 speck=(q-float2(reach,(h.y-.5)*reach*.9))*float2(.75,1);
+        const float across=.10+.13*frac(h.y*9.1)*(3-reach);
+        thick=max(thick,1-smoothstep(across-.06,across,length(speck)));
+    }
+    return thick*(1-smoothstep(.85,1,turn));
 }
 // One hit's glow: a soft arc of the ring round the middle, on the attacker's side.
 // The ring is lower than wide (.8), its curve a circle's, as the pictures had it.
@@ -136,27 +168,37 @@ float4 TintPS(Pixel p):SV_Target {
         const float dark=strain.y*(1-pow(saturate(1-a*a),strain.w));
         color=color*(1-dark)+Encoded(strainColor.rgb)*dark;rest*=1-dark;
     }
-    // Near death: red closing in from the rim, under the blood and brighter than it, so it reads over a dark
-    // scene and stays when the blood is wiped. The middle is left clear, and the blue its lower half.
-    [branch] if(strainColor.w>0&&r>.40) {
-        const float danger=strainColor.w,from=lerp(.85,.40,danger);
-        const float haze=lerp(.45,.80,danger)*saturate(danger*5)*smoothstep(from,from+.55,r)*lerp(1,smoothstep(-.45,.15,at.y),amount.z*.75);
+    // Near death: a red edge under the blood, which stays when the blood is wiped. The blue keeps its lower half.
+    [branch] if(strainColor.w>0&&r>.66) {
+        const float danger=strainColor.w,from=lerp(.90,.66,danger);
+        const float haze=lerp(.40,.70,danger)*saturate(danger*5)*smoothstep(from,from+.45,r)*lerp(1,smoothstep(-.45,.15,at.y),amount.z*.75);
         color=color*(1-haze)+Encoded(float3(.58,.02,.015))*haze;rest*=1-haze;
     }
-    [branch] if(amount.x>0&&r>lerp(.50,.22,amount.x)-.10*amount.z) {
-        // The pool round the rim, its edge ragged and creeping down; thinner below while the blue is there.
-        const float rag=Noise(float2(at.x*7,at.y*3+visor.z*.04))*.65+Noise(float2(at.x*17,at.y*8+visor.z*.067))*.35;
-        const float reach=r+.30*(rag-.5)+.10*saturate(at.y)-.32*amount.z*saturate(-at.y*1.5);
-        const float from=lerp(1.05,.42,amount.x);
-        const float pool=.9*smoothstep(from,from+.34,reach);
-        const float open=smoothstep(lerp(.62,.26,amount.x),lerp(.85,.50,amount.x),r);   // the very middle stays clear
-        const float2 runs=max(Runs(at,11,3),Runs(at,6.3,41))*open;
-        const float thick=1-(1-pool)*(1-runs.x);
+    [branch] if(amount.x>0&&r>lerp(.40,.22,amount.x)) {
+        // The pool, a narrow one round the rim, its edge ragged and creeping down; thinner below while the blue is there.
+        const float from=lerp(1.05,.78,amount.x);
+        float pool=0;
+        [branch] if(r>from-.26) {   // no farther in can it reach
+            const float rag=Noise(float2(at.x*7,at.y*3+visor.z*.04))*.65+Noise(float2(at.x*17,at.y*8+visor.z*.067))*.35;
+            const float reach=r+.30*(rag-.5)+.10*saturate(at.y)-.32*amount.z*saturate(-at.y*1.5);
+            pool=.9*smoothstep(from,from+.34,reach);
+        }
+        const float open=smoothstep(lerp(.40,.22,amount.x),lerp(.60,.44,amount.x),r);   // the very middle stays clear
+        const float share=.56+.55*amount.x;
+        const float spots=.32+.66*amount.x,worse=amount.x-.45;
+        float2 runs=max(Runs(at,11,3,share),Runs(at,6.3,41,share));
+        float splats=max(Splats(at,3.7,211,spots),Splats(at,7.3,977,spots));
+        [branch] if(worse>0) {   // badly hurt: a third set of thin runs, and large splats
+            runs=max(runs,Runs(at,17,83,worse*1.6));
+            splats=max(splats,Splats(at,2.2,1531,worse*1.6));
+        }
+        runs*=open;
+        const float thick=1-(1-pool)*(1-runs.x)*(1-splats);
         // Wiping: streaks side to side, as fingers leave them, closing again as the rest runs.
         float streak=0;
         [branch] if(visor.w>0)streak=smoothstep(.30,.60,Noise(float2(at.x*1.3+7,at.y*13+at.x*2)));
-        const float red=thick*saturate(amount.x*4)*lerp(.80,.96,amount.x)*(1-.9*visor.w*streak);
-        const float3 blood=lerp(float3(.66,.03,.02),float3(.40,.006,.006),thick)+runs.y*float3(.40,.18,.16);
+        const float red=thick*saturate(amount.x*10)*.94*(1-.9*visor.w*streak);
+        const float3 blood=lerp(float3(.52,.02,.015),float3(.32,.006,.006),thick)+runs.y*float3(.07,.01,.01);   // dark, barely wet
         color=color*(1-red)+Encoded(blood)*red;rest*=1-red;
     }
     [unroll] for(int i=0;i<2;++i) {
