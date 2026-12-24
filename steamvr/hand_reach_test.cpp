@@ -210,6 +210,15 @@ static void WarlockWeapon() {
         Check(Near(held::Len(row(0)),.5f)&&Near(held::Len(row(1)),2)&&Near(held::Len(row(2)),3)&&NearV(row(3),{7,8,9}),"its size and origin kept");
         Check(Near(held::Dot(row(0),held::Cross(row(1),row(2))),before,1e-3f),"its handedness kept");
     }
+    // Hovering off the fingers: a right hand pointing ahead (+z) with its thumb up has its palm to the hero's left (+x).
+    const float hand=.292f;   // wrist -> knuckle on his rig, model units (24 cm)
+    const V wrist{1,2,3},knuckle{1,2,3+hand},thumbUp{.01f,.2f,.03f};
+    const V right=reach::FloatPoint(wrist,knuckle,thumbUp,false),left=reach::FloatPoint(wrist,knuckle,thumbUp,true);
+    const V r=held::Sub(right,wrist),l=held::Sub(left,wrist);
+    Check(r.x>0&&l.x<0&&Near(r.x,-l.x)&&Near(r.y,-l.y)&&Near(r.z,l.z),"out of each hand's palm, the hands mirrored");
+    Check(Near(r.z,1.5f*hand),"in front of the fingers, past the knuckles");
+    const float out=held::Len(V{r.x,r.y,0})*24;
+    Check(out-8.9f-3.f>.5f&&out-7.7f-4.7f>.5f,"clear of the most curled fingers, and of a wand as he stands");
 }
 
 int main() {
