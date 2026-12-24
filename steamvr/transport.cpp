@@ -693,7 +693,7 @@ int chatLit=-1;std::string chatPaintKey;wristchat::FirstHistory firstHistory;wri
 messagepanel::Panel messagePanel;
 MessagePanelBlit messageBlit;
 ID3D12Resource* messageSource=nullptr;bool messageImageReady=false;
-bool messagePanelOn=true;   // VR Settings > Interface > Menus > Game message panel, read as a frame begins; Off: the game draws them
+bool messagePanelOn=true;   // VR Settings > Interface > Menus > Message panel, read as a frame begins; Off: the game draws them
 bool chatAllowed=false;   // a multiplayer game this frame (ChatAllowed): the wheel's CHAT tab and the chat itself
 
 uint64_t settingsSession=0;

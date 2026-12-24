@@ -991,12 +991,12 @@ int main(int argc,char** argv){
         Check(std::wstring(Definitions[DeathDrain].key)==L"death_drain_pct"&&std::wstring(Definitions[DeathSpotlight].key)==L"death_spotlight_pct",
               "Gray world and Killer spotlight: their ini keys");
     }
-    {   // Game message panel (message_panel.h): On by default, [hud] message_panel, explained, saved alone, on Interface > Menus
+    {   // Message panel (message_panel.h): On by default, [hud] message_panel, explained, saved alone, on Interface > Menus
         const auto* row=content::RowOf(GameMessagePanel);
         Check(Defaults()[GameMessagePanel]==1&&std::wstring(Definitions[GameMessagePanel].section)==L"hud"&&
               std::wstring(Definitions[GameMessagePanel].key)==L"message_panel"&&Definitions[GameMessagePanel].min==0&&Definitions[GameMessagePanel].max==1&&
               HelpText(GameMessagePanel)[0]!=0&&GameMessagePanel<ChangeMask::Bits&&row&&row->page==View::Menus&&row->kind==content::RowKind::Toggle,
-              "Game message panel: On by default, [hud] message_panel Off / On, explained, its own change bit, on Interface > Menus");
+              "Message panel: On by default, [hud] message_panel Off / On, explained, its own change bit, on Interface > Menus");
         Snapshot ready;ready.ready=true;ready.values=Defaults();Model m;m.Open(ready);
         layout::Press(m,{Kind::Set,GameMessagePanel,0,0},0);
         const auto saved=m.Click({Kind::Apply});
@@ -1007,7 +1007,7 @@ int main(int argc,char** argv){
             const auto* kind=content::RowOf(s.key);const auto& d=Definitions[s.key];
             Check(Defaults()[s.key]==s.value&&std::wstring(d.section)==L"hud"&&std::wstring(d.key)==s.ini&&d.min==0&&d.max==1&&HelpText(s.key)[0]!=0&&
                   s.key<ChangeMask::Bits&&kind&&kind->page==View::Menus&&kind->kind==content::RowKind::Toggle&&kind->section==row->section,
-                  (std::string(d.label)+": its default, its [hud] key, explained, with Game message panel on Interface > Menus").c_str());
+                  (std::string(d.label)+": its default, its [hud] key, explained, with Message panel on Interface > Menus").c_str());
             Model one;one.Open(ready);
             layout::Press(one,{Kind::Set,s.key,0,1-s.value},0);
             const auto applied=one.Click({Kind::Apply});

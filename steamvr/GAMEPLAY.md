@@ -392,14 +392,14 @@ fades in and out and is only as big as its lines. A line stays as long as
 the game keeps it, and the newest at least 8 seconds. The panel is hidden
 under menus, VR Settings and the wrist chat. Its place and times are the
 constants at the top of `message_panel.h`.
-**VR Settings > Interface > Menus > Game message panel** (`[hud]
+**VR Settings > Interface > Menus > Message panel** (`[hud]
 message_panel`, On by default) turns it off; the lines then show where the
-game draws them. Beside and below it, three switches choose what the panel
-shows, for every character: **Chat** (`message_chat`, On: what players write,
-whispers too), **Game information** (`message_game_info`, On: terror zones,
-Diablo's invasion, players coming and going and every line nothing else
-claims) and **Quotes** (`message_quotes`, Off: what your character says of
-places, quests and dead bosses). Your character's short refusals ("I can't",
+game draws them. **Configure**, beside that switch, opens a card that chooses
+what the panel shows, for every character: **Chat** (`message_chat`, On: what
+players write, whispers too), **Game info** (`message_game_info`, On: terror
+zones, Diablo's invasion, players coming and going and every line nothing else
+claims) and **Hero quotes** (`message_quotes`, Off: what your character says
+of places, quests and dead bosses). Your character's short refusals ("I can't",
 "Not in town", "Not enough mana") are spoken but never shown. A change counts
 for new lines. `message_lines.h` tells the kinds apart: refusals and quotes by
 the game's string keys, so in every game language, and chat by its form (a
