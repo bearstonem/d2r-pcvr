@@ -6,8 +6,6 @@ namespace D2RL {struct PluginContext;struct LocalizationService;}
 namespace messagelines {
 // The kinds left out from now on (framevr::messagelines::Hidden); 0: the game's list is the game's.
 void Hide(unsigned kinds);
-// UI thread: the texts in the game's language, asked for again when that changes.
+// UI thread: the hook on the game's list, then the texts in the game's language, asked for again when that changes.
 void Refresh(const D2RL::PluginContext* context,const D2RL::LocalizationService* strings);
-// A label's new text (area_banner.cpp's hook on the game's setter): true, leave it empty.
-bool LeaveOut(const void* widget,const char* text,size_t size);
 }

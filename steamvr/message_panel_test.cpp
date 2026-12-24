@@ -65,7 +65,17 @@ int main() {
         for(const char* t:{"","Diablo has invaded Sanctuary!","Corrupted tremors strike Tristram!","Hero joined our world. Diablo's minions grow stronger.",
             "Online: Tristram","You have joined channel: Trade","Not in town","Hero:","12: 30","A Herald is hunting you!"})
             assert(l.Of(t)==Kind::Game);   // nothing claims it: game information
-        assert(l.Spoken("Hero: hi")==Kind::Game&&l.Spoken("Not in town.")==Kind::Refusal);
+        // As the game sends them: the speaker first, in the language's own form.
+        assert(l.Of("Sorceress says: Not in town.")!=Kind::Refusal);
+        for(const auto& [form,said]:{std::pair{"%s says: %s","Sorceress says: Not in town."},std::pair{"%s dit\xC2\xA0: %s","\xC3\xBF" "c0Sorci\xC3\xA8re dit\xC2\xA0: Not in town."},
+            std::pair{"%s: %s","Czarodziejka: Not in town."},std::pair{"%s\xE8\xAF\xB4: %s","\xE6\xB3\x95\xE5\xB8\x88\xE8\xAF\xB4: Not in town."}}) {
+            Lines in=l;in.SpeakerForm(form);
+            assert(in.speaker.size()==1&&in.Of(said)==Kind::Refusal&&in.Of("Not in town.")==Kind::Refusal);
+            assert(in.Of("Hero: hi")==Kind::Chat&&in.Of("Diablo has invaded Sanctuary!")==Kind::Game);
+        }
+        Lines english=l;english.SpeakerForm("%s says: %s");
+        assert(english.Of("Sorceress says: Rest now, Blood Raven.")==Kind::Quote&&english.Of("Hero: Not in town.")==Kind::Chat&&
+               english.Of("Sorceress says: Not in town. Really.")==Kind::Game);
         assert(Outline("Hero42: a secret",Kind::Chat)=="a0: "&&Outline("Terror, 3 zones!",Kind::Game)=="a, 0 a!");
         std::unordered_set<std::string> keys;size_t count=0;
         for(const char* key:RefusalKeys){keys.insert(key);++count;}
