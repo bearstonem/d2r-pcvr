@@ -1179,6 +1179,8 @@ bool motionHeadTracked=false;
 // The head pose agrees with the frame before's: after a stall one can be hundreds of metres off, and what is
 // placed once from it (the menu scene's camera, the calibration prompt) stays there.
 bool headSettled=false,headSeen=false;math::Vec headSeenAt{};
+// The menu scene's board as last placed: the way the head faced then (room space). The scene is turned to match it.
+bool campfireBoardPlaced=false;float campfireBoardHeading=0;
 bool gazeExtension=false,gazeSupported=false,gazeReady=false,gazeValid=false;
 XrAction gazeAction=XR_NULL_HANDLE;
 XrSpace gazeSpace=XR_NULL_HANDLE;
@@ -9199,11 +9201,13 @@ bool Begin(bool pair=false) {
         const int distancePreset=int(vrsettings::Read().values[settings::MenuDistance]);
         static int previousDistance=-1;
         if(distancePreset!=previousDistance){workspacePlaced=menuPlaced=false;previousDistance=distancePreset;menuOffset={};npcMenuPull=1;}
-        if(spatialMode&&!journalMode&&!leatherMode&&panels::CanAnchor(workspacePlaced,render,state==XR_SESSION_STATE_FOCUSED,motionHeadTracked)) {
+        if(spatialMode&&!journalMode&&!leatherMode&&panels::CanAnchor(workspacePlaced,render,state==XR_SESSION_STATE_FOCUSED,campfirePointer.load()?headSettled:motionHeadTracked)) {
+            campfireBoardPlaced=false;
             uiBase=panels::AtEyeLevel(V(head.position),Q(head.orientation),panels::MenuDistance(distancePreset));
             if(campfirePointer.load()) {   // the campfire: low before you, between you and the heroes, tilted up to the eyes
                 const float distance=campfireMenuDistance.load(),drop=campfireMenuDrop.load();
                 uiBase=panels::AtEyeLevel(V(head.position),Q(head.orientation),distance);
+                campfireBoardHeading=math::Heading(Q(head.orientation));campfireBoardPlaced=true;
                 uiBase.position.y-=drop;
                 uiBase.orientation=math::Multiply(uiBase.orientation,panels::Pitch(-std::atan2(drop,distance)));
                 menuOffset={};
@@ -13057,6 +13061,11 @@ bool BowPreviewPose(bowflight::Shot& pose,bool& visible) {
     pose=bowPreviewPose;visible=bowPreviewVisible;return true;
 }
 bool HeadSettled() {std::lock_guard lock(mutex);return valid&&headSettled;}
+bool CampfireBoardHeading(float& heading) {
+    std::lock_guard lock(mutex);
+    if(!spatialMode||!workspacePlaced||!campfireBoardPlaced||!campfirePointer.load())return false;
+    heading=campfireBoardHeading;return true;
+}
 bool ViewHeadHeading(float& heading) {
     std::lock_guard lock(mutex);
     if(!Active())return false;
