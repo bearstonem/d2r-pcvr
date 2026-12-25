@@ -392,6 +392,8 @@ bool Active();
 bool VrGameplay(uint64_t now);
 bool SpatialMenu();
 bool HeadSettled();   // this frame's head pose can be trusted to place things by
+// The way the head faced as the campfire's or main menu's board was placed (room space, radians); false: no board up.
+bool CampfireBoardHeading(float& heading);
 // Horizontal heading of the same frozen head pose used by native View, radians.
 bool ViewHeadHeading(float& heading);
 // mapNorth is the unmodified native camera's horizontal heading (map-up).

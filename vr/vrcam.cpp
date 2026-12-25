@@ -3478,6 +3478,11 @@ bool CampfireView(const d2rcam::WorldView& in, float out[16]) {
             g_campfireArrived.store(true);   // no head yet: next frame
         }
     }
+    // The main menu's scene follows its board: the board is placed anew when the headset session is rebuilt (the
+    // game's resize at start-up) or a menu surface changes, and a scene still faced the old way left the hero off to
+    // one side of it.
+    float boardHeading = 0.0f;
+    if (front && g_campfireShown.load() && framevr::CampfireBoardHeading(boardHeading)) facing = boardHeading;
     const float recenter = facing;
     float center[16];
     if (!framevr::View(center, ground, eyeH, UserEyeHeightM(), mapNorth, recenter, -1, mapNorth, eyeH, true)) return false;
