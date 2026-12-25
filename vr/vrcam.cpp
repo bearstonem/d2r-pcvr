@@ -3460,7 +3460,7 @@ bool CampfireView(const d2rcam::WorldView& in, float out[16]) {
     // origin at the head, so you stand where the game's camera stood.
     static float facing = 0.0f;
     framevr::OpenCampfireFrame();   // both eyes at one frame's poses: no eye built from the frame before's
-    if (g_campfireArrived.exchange(false)) {
+    if (framevr::HeadSettled() && g_campfireArrived.exchange(false)) {   // a bad head pose: a later frame
         float level[16];
         if (framevr::View(level, ground, eyeH, UserEyeHeightM(), mapNorth, 0.0f, -1, mapNorth, eyeH, true, !g_frontend3d.load())) {
             const float heading = atan2f(level[2], level[10]);   // the head's forward (-z) on the ground
@@ -3474,6 +3474,11 @@ bool CampfireView(const d2rcam::WorldView& in, float out[16]) {
             g_campfireArrived.store(true);   // no head yet: next frame
         }
     }
+    // The main menu's scene follows its board: the board is placed anew when the headset session is rebuilt (the
+    // game's resize at start-up) or a menu surface changes, and a scene still faced the old way left the hero off to
+    // one side of it.
+    float boardHeading = 0.0f;
+    if (front && g_campfireShown.load() && framevr::CampfireBoardHeading(boardHeading)) facing = boardHeading;
     const float recenter = facing;
     float center[16];
     if (!framevr::View(center, ground, eyeH, UserEyeHeightM(), mapNorth, recenter, -1, mapNorth, eyeH, true)) return false;
