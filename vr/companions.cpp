@@ -49,7 +49,7 @@ void LogEffects() {
         framevr::logging::Write(line);
     }
 }
-// [render] effects_proximity (near_effects.h): where the effects around the head are. Nothing is read while it is None.
+// [render] effects_proximity (near_effects.h): where the effects around the head are. Nothing is read while it is Off.
 void SampleNearEffects() {
     if(!framevr::foveation::ProximityWanted())return;
     const auto now=GetTickCount64();neareffects::Vec eye,forward;

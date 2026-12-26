@@ -28,16 +28,16 @@ alpha to coverage or logic operations stay at full quality. It works with Lower
 detail at edges off as well: then only see-through draws take a rate.
 
 **Proximity optimization** (`[render] effects_proximity`, the same row's "Near:"
-half; None by default). The idea: a flame right in
+half; Off by default). The idea: a flame right in
 front of you covers much of the view, so it shades the most pixels, and the
 default level keeps the centre sharp exactly there. While an effect is near and
-in view, every see-through draw takes at least a coarser level: Medium 6 within
-4 m and 7 within 2 m, High 7 and 8. The game batches effects into shared draws,
+in view, every see-through draw takes at least a coarser level: Light 5 within
+4 m and 6 within 2 m, Medium 6 and 7, Heavy 7 and 8. The game batches effects into shared draws,
 so the distance of a single draw is not known and all of them change together.
 The places come from the effect components (`vr/near_effects.h`), read on the
 game thread every 200 ms and compared with the head each frame. Effects within
 arm's reach across the ground (worn or held) do not count. A band ends 25%
-farther out than it starts and after 0.4 s, so it does not flicker. On None
+farther out than it starts and after 0.4 s, so it does not flicker. On Off
 nothing is read.
 
 Nothing covers the whole view as a picture any more, at any effects quality:

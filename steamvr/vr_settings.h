@@ -376,8 +376,8 @@ inline constexpr std::array<Definition,Count> Definitions{{
     {"Wrist portraits","Group wrist bars by native portrait",L"hud",L"wrist_portraits",1,0,1,1},
     // foveation_math.h SeeThroughRings: 0 full quality, 4 4x4 edges, 8 4x4 everywhere. Shown at once while the menu is open.
     {"Effects quality","How sharp flames, spells, smoke and rain look: 0 full quality to 8 the fastest",L"render",L"foveation_see_through",4,0,8,1},
-    // foveation_math.h ProximitySeeThroughLevel: 0 None, 1 Medium, 2 High. Shown at once too.
-    {"Proximity optimization","Lowers effects further while one is close to you: 0 None, 1 Medium, 2 High",L"render",L"effects_proximity",0,0,2,1},
+    // foveation_math.h ProximitySeeThroughLevel: 0 Off, 1 Light, 2 Medium, 3 Heavy. Shown at once too.
+    {"Proximity optimization","Lowers effects further while one is close to you: 0 Off, 1 Light, 2 Medium, 3 Heavy",L"render",L"effects_proximity",0,0,3,1},
 }};
 using Values=std::array<float,Count>;
 // The setting holding the skill on glyph shape i (glyph_recognizer.h order): the right hand's (0), or the left's (1).
