@@ -27,8 +27,8 @@ is read live, and shown before Apply while VR Settings is open. Draws with
 alpha to coverage or logic operations stay at full quality. It works with Lower
 detail at edges off as well: then only see-through draws take a rate.
 
-**Proximity optimization** (`[render] effects_proximity`, the same row's "Far:"
-half; Off by default). Effects far away take 2x2 pixels at least from a first
+**Optimization** (`[render] effects_proximity`, the row under Effects quality;
+Light by default). Effects far away take 2x2 pixels at least from a first
 distance and 4x4 from a second: Light 8 and 16 m, Medium 5 and 10 m, Heavy 3
 and 6 m (`FarEffects`, foveation_math.h). Closer ones keep Effects quality, and
 nothing is ever left out. The game batches effects into shared draws, so the

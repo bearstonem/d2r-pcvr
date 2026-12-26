@@ -385,7 +385,7 @@ inline constexpr std::array<Definition,Count> Definitions{{
     {"Game information","Terror zones, Diablo's invasion and other game news, on the message panel",L"hud",L"message_game_info",1,0,1,1},
     {"Character quotes","What your character says of places and dead bosses, on the message panel",L"hud",L"message_quotes",0,0,1,1},
     // foveation_math.h FarEffects: 0 Off, 1 Light, 2 Medium, 3 Heavy. Shown at once too.
-    {"Proximity optimization","Lowers effects far away, close ones stay as they are: 0 Off, 1 Light, 2 Medium, 3 Heavy",L"render",L"effects_proximity",0,0,3,1},
+    {"Optimization","Lowers effect quality based on distance, close effects stay sharp: 0 Off, 1 Light, 2 Medium, 3 Heavy",L"render",L"effects_proximity",1,0,3,1},
 }};
 using Values=std::array<float,Count>;
 // The setting holding the skill on glyph shape i (glyph_recognizer.h order): the right hand's (0), or the left's (1).

@@ -7,7 +7,7 @@ and damage absorption remain active when their visuals are hidden.
 
 - Ice Armor: Off / Original / Icicles.
 - Cyclone Armor: Off / Original / White mist.
-- Bone Armor: Off / Bones.
+- Bone Armor: Off / On (forearm bones), the right half of Ice Armor's row.
 - Psychic Ward: Off / Original / Purple mist; defaults Original.
 - Assassin charges: Off / Default / Orbs; defaults Default.
 - Your auras: Off / On; defaults On.
