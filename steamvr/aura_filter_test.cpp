@@ -1,4 +1,5 @@
 #include "../vr/aura_filter.h"
+#include "../vr/near_effects.h"
 #include <map>
 #include <cstring>
 #include <cassert>
@@ -106,5 +107,25 @@ int main(){
     assert(assassincharges::Asset("data/hd/vfx/particles/overlays/assassin/cobrastrike_1/vfx_assassin_cobrastrike_1.particles"));
     Configure(true,true);m.reads=0;assert(!Hidden(read,base,9,1100,emitters[0],definitions[0])&&m.reads==0);
     assert(Build(read,base,9,1000,entity(2),tr+208,nullptr,0).entries.empty());
+    {   // near_effects.h: the same components, with where each effect is
+        namespace ne=neareffects;const ne::Vec eye{0,7,0},ahead{1,0,0};float distance=0;
+        assert(ne::Collect(read,base,eye).empty());   // no transform: no place
+        const ne::Vec at[]={{10,0,0},{500,0,0},{2,0,0},{-8,0,0}};   // near, far, held, behind
+        for(unsigned i=0;i<4;++i){
+            float matrix[16]={1,0,0,0, 0,1,0,0, 0,0,1,0, at[i].x,at[i].y,at[i].z,1};
+            const uint64_t transform=0xa0000+i*0x100ull;m.Put(transform,matrix);m.Put(emitters[i]+72,transform);
+        }
+        const auto before=m.bytes;const auto places=ne::Collect(read,base,eye);
+        assert(places.size()==3&&m.bytes==before);   // the far one left out, nothing written
+        const auto* nearest=ne::Nearest(places,eye,ahead,distance);
+        assert(nearest&&nearest->definition==definitions[0]&&std::fabs(distance-10)<1e-4f);
+        nearest=ne::Nearest(places,eye,{-1,0,0},distance);
+        assert(nearest&&nearest->definition==definitions[3]&&std::fabs(distance-8)<1e-4f);   // looking the other way
+        assert(!ne::Nearest(places,eye,{0,0,1},distance)&&!std::isfinite(distance));   // both to the side
+        ne::Band band;
+        assert(band.Step(30,1000)==0&&band.Step(20,1000)==1&&band.Step(10,1000)==2);   // nearer counts at once
+        assert(band.Step(12,5000)==2&&band.Step(20,5100)==2&&band.Step(20,5400)==1);   // farther: past the margin, then the hold
+        assert(band.Step(25,6000)==1&&band.Step(distance,6100)==1&&band.Step(distance,6400)==0);
+    }
     std::puts("Aura filter: fresh exact recipients, independent switches, enemy and curse preservation, session/expiry/reuse/ownership rejection, no writes passed");
 }

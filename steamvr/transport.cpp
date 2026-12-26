@@ -5255,8 +5255,9 @@ void SettingsPointer(bool grip) {
         context.eyeTracker=gazeReady&&gazeSpace;   // Aim with your eyes shows only with one
         settingsModel.SetContext(context);settings::layout::SettleView(settingsModel);
     }
-    // Effects quality shows in the world behind the panel before Apply.
-    foveation::PreviewSeeThrough(settingsModel.ready?int(settingsModel.Get()[settings::SeeThroughDetail]):-1);
+    // Effects quality and its proximity optimization show in the world behind the panel before Apply.
+    foveation::PreviewSeeThrough(settingsModel.ready?int(settingsModel.Get()[settings::SeeThroughDetail]):-1,
+                                 settingsModel.ready?int(settingsModel.Get()[settings::EffectsProximity]):-1);
     const auto previousView=settingsModel.view;
     const auto previousGroup=settings::layout::OpenGroup(settingsModel);
     float canvasX=-1,canvasY=-1;

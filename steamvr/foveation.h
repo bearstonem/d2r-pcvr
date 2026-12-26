@@ -9,9 +9,12 @@ void Initialize(ID3D12Device*,ID3D12CommandQueue*,uint32_t width,uint32_t height
 // peripheralRate is 2 (2x2) or 4 (4x4 where the device supports additional rates).
 // seeThroughLevel is the ladder of blended draws (rain, smoke, fire), foveation_math.h SeeThroughRings; 0 keeps them at full quality.
 // It works with enabled off too: that one is the solid world's only.
-void Configure(bool enabled,float innerRadius,float gazeRadius=.35f,int peripheralRate=2,int seeThroughLevel=4);
-// The level VR Settings shows while it is open, before Apply; -1: the configured one.
-void PreviewSeeThrough(int level);
+void Configure(bool enabled,float innerRadius,float gazeRadius=.35f,int peripheralRate=2,int seeThroughLevel=4,int proximity=0);
+// The level and the proximity choice VR Settings shows while it is open, before Apply; -1: the configured one.
+void PreviewSeeThrough(int level,int proximity=-1);
+// [render] effects_proximity: whether anyone needs the band, and the band now (vr/near_effects.h; 0: nothing near).
+bool ProximityWanted();
+void SetProximity(int band);
 // solid false: only the see-through draws take a rate this eye.
 void BeginEye(int eye,float centerX,float centerY,bool gazeDriven=false,bool solid=true);
 void EndWorld();

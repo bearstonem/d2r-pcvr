@@ -6,6 +6,8 @@
 #include "sigscan.h"
 #include "logging.h"
 #include "aura_filter.h"
+#include "near_effects.h"
+#include "foveation.h"
 #include "skeletons.h"
 #include <cstdio>
 namespace gamestate {uint64_t LocalPlayer();}
@@ -47,10 +49,30 @@ void LogEffects() {
         framevr::logging::Write(line);
     }
 }
+// [render] effects_proximity (near_effects.h): where the effects around the head are. Nothing is read while it is None.
+void SampleNearEffects() {
+    if(!framevr::foveation::ProximityWanted())return;
+    const auto now=GetTickCount64();neareffects::Vec eye,forward;
+    constexpr uint8_t componentBack[]={0x48,0x89,0x58,0x30};
+    if(!neareffects::Head(now,eye,forward)||!d2rsig::Check(0xf6a913,componentBack,sizeof componentBack))return;
+    auto read=[](void* out,uint64_t p,size_t bytes){return p>=0x10000&&p<0x800000000000ull&&bytes<=0x10000&&framevr::ReadMemory(out,reinterpret_cast<const void*>(p),bytes);};
+    const auto base=reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr));
+    auto places=neareffects::Collect(read,base,eye);
+    static uint64_t next=0;
+    if(aurafilter::CensusWanted().load()&&now>=next){   // [debug] effect_census: what counts as near, every 10 s
+        next=now+10000;float distance=0;char path[160]{},line[300];
+        const auto* nearest=neareffects::Nearest(places,eye,forward,distance);
+        if(nearest&&billboards::portal::DefinitionPath(read,nearest->definition,base,path))
+            std::snprintf(line,sizeof line,"Frame effects: %u around you, the nearest in view %.1f units away: %s",unsigned(places.size()),distance,path);
+        else std::snprintf(line,sizeof line,"Frame effects: %u around you, none of them in view",unsigned(places.size()));
+        framevr::logging::Write(line);
+    }
+    neareffects::Publish(std::move(places),now);
+}
 void Init(const D2RL::PluginContext* c){context=c;c->QueryService(&tables);}
 framevr::companions::Roster Sample(uint64_t session) {
     using namespace framevr::companions;
-    if(session)LogEffects();
+    if(session){LogEffects();SampleNearEffects();}
     Roster result;uintptr_t game=0,player=0;uint8_t bank=255;
     std::array<uint32_t,64> companionIds{};unsigned companionCount=0;bool rosterOverflow=false;
     if(session&&session==gamestate::LocalPlayer()&&tables&&tables->getTable&&Ready()&&

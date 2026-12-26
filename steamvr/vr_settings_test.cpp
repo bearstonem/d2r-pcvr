@@ -198,6 +198,20 @@ int main(int argc,char** argv){
         Check(rateAt(4,96)==0&&rateAt(5,96)==framevr::Rate4x4&&rateAt(5,64)==0,"5: a smaller sharp center");
         Check(rateAt(7,64)==framevr::Rate2x2&&rateAt(7,0)==framevr::Rate4x4&&rateAt(8,64)==framevr::Rate4x4,"7: 2x2 in the center; 8: 4x4 everywhere");
         Check(rateAt(8,64,false)==framevr::Rate2x2&&rateAt(8,200)==0,"no 4x4 on the card: 2x2; outside the viewport: full");
+        // Proximity optimization: None by default; it only ever lowers the quality, and only with an effect near.
+        Check(Defaults()[EffectsProximity]==0&&Definitions[EffectsProximity].max==framevr::MaxEffectsProximity&&HelpText(EffectsProximity)[0]!=0&&
+              Normalize(EffectsProximity,3)==0&&Normalize(EffectsProximity,.5f)==0&&Normalize(EffectsProximity,2)==2,"proximity optimization: None / Medium / High, None by default");
+        for(int level=0;level<=framevr::MaxSeeThroughLevel;++level){
+            for(int band=0;band<=2;++band)Check(framevr::ProximitySeeThroughLevel(0,band,level)==level,"None changes nothing");
+            for(int mode=1;mode<=2;++mode){
+                Check(framevr::ProximitySeeThroughLevel(mode,0,level)==level,"nothing near: the chosen quality");
+                Check(framevr::ProximitySeeThroughLevel(mode,1,level)>=level&&framevr::ProximitySeeThroughLevel(mode,2,level)>=framevr::ProximitySeeThroughLevel(mode,1,level),"nearer is never sharper");
+            }
+        }
+        Check(framevr::ProximitySeeThroughLevel(1,1,4)==6&&framevr::ProximitySeeThroughLevel(1,2,4)==7&&framevr::ProximitySeeThroughLevel(2,1,4)==7&&framevr::ProximitySeeThroughLevel(2,2,4)==8,"Medium: 6, then 7; High: 7, then 8");
+        Model near_;near_.Open(s);layout::Press(near_,{Kind::Set,EffectsProximity,0,2},0);
+        Check(near_.Get()[EffectsProximity]==2&&near_.Get()[SeeThroughDetail]==s.values[SeeThroughDetail]&&
+              near_.Click({Kind::Apply}).changed==(ChangeMask{1}<<EffectsProximity),"Apply saves only the proximity optimization");
     }
     {
         Model stereo;stereo.Open(s);
@@ -1039,7 +1053,7 @@ int main(int argc,char** argv){
     {   // Left-handed (#307, hand_role.h): Off by default, experimental, a row of its own, saved alone
         Check(Defaults()[LeftHanded]==0&&std::wstring(Definitions[LeftHanded].section)==L"interactions"&&
               std::wstring(Definitions[LeftHanded].key)==L"left_handed"&&Definitions[LeftHanded].min==0&&Definitions[LeftHanded].max==1&&
-              HelpText(LeftHanded)[0]!=0&&LeftHanded<ChangeMask::Bits&&LeftHanded+1==HeldCollisions&&ControllerMenuSize<AllyHealthBars&&AllyHealthBars+1==DetachedMapPlacement&&GroundMapDistance+1==TeleportSkillAiming&&TeleportSkillAiming+1==LootBeamRuneMin&&LootBeamClassWarlock+1==LootBeamPopularNormal&&LootBeamPopularElite+1==GpuCrashReport&&AdvancedStats+1==HitIndicator&&HitIndicator+1==DeathCamera&&DeathCamera+1==DeathDrain&&DeathDrain+1==DeathSpotlight&&DeathSpotlight+1==WeaponBlood&&WeaponBlood+1==AllyBarStyle&&AllyBarStyle+1==AllyBarScope&&AllyBarScope+1==AllyWristScope&&AllyWristScope+1==WristPortraits&&WristPortraits+1==SeeThroughDetail&&SeeThroughDetail+1==GameMessagePanel&&GameMessagePanel+1==KillEffects&&KillEffects+1==MessageChat&&MessageChat+1==MessageGameInfo&&MessageGameInfo+1==MessageQuotes&&MessageQuotes==Count-1,
+              HelpText(LeftHanded)[0]!=0&&LeftHanded<ChangeMask::Bits&&LeftHanded+1==HeldCollisions&&ControllerMenuSize<AllyHealthBars&&AllyHealthBars+1==DetachedMapPlacement&&GroundMapDistance+1==TeleportSkillAiming&&TeleportSkillAiming+1==LootBeamRuneMin&&LootBeamClassWarlock+1==LootBeamPopularNormal&&LootBeamPopularElite+1==GpuCrashReport&&AdvancedStats+1==HitIndicator&&HitIndicator+1==DeathCamera&&DeathCamera+1==DeathDrain&&DeathDrain+1==DeathSpotlight&&DeathSpotlight+1==WeaponBlood&&WeaponBlood+1==AllyBarStyle&&AllyBarStyle+1==AllyBarScope&&AllyBarScope+1==AllyWristScope&&AllyWristScope+1==WristPortraits&&WristPortraits+1==SeeThroughDetail&&SeeThroughDetail+1==GameMessagePanel&&GameMessagePanel+1==KillEffects&&KillEffects+1==MessageChat&&MessageChat+1==MessageGameInfo&&MessageGameInfo+1==MessageQuotes&&MessageQuotes+1==EffectsProximity&&EffectsProximity==Count-1,
               "Left-handed: Off by default, [interactions] left_handed Off / On, explained, its own change bit, appended after the haptics (Weapons collide after it)");
         const auto* row=content::RowOf(LeftHanded);
         Check(row&&!row->beside&&row->page==View::Hands&&row->kind==content::RowKind::Toggle&&std::strcmp(row->label,"Left-handed (experimental)")==0&&
@@ -1246,7 +1260,7 @@ int main(int argc,char** argv){
             Check(RowEnabled(defaults,key)&&Normalize(key,0)==0&&defaults[key]==1,"aura controls default visible and allow explicit Off");
         }
         int rows=0;for(const auto& row:content::Menu().rows)if(row.page==View::Effects)++rows;
-        Check(rows==10,"Effects contains the effects quality, four protection, charges, two aura and two shout controls");
+        Check(rows==11,"Effects contains the effects quality, its proximity optimization, four protection, charges, two aura and two shout controls");
     }
     {
         const int index=content::KeyOfId("interactions.controller_menu_size");

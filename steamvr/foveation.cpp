@@ -33,6 +33,8 @@ std::atomic<uint8_t> requestedRate{Rate2x2};
 // The ladder of see-through draws (rain, smoke, fire, glows; SeeThroughRings), and the
 // one VR Settings previews while it is open (-1: none).
 std::atomic<int> requestedSeeThrough{DefaultSeeThroughLevel},previewSeeThrough{-1};
+// The same pair for [render] effects_proximity, and how near the nearest effect in view is.
+std::atomic<int> requestedProximity{0},previewProximity{-1},proximityBand{0};
 std::atomic<float> inner{.55f},centerX{.5f},centerY{.5f};
 std::atomic<float> gazeInner{.35f};
 std::atomic<int> eye{0};
@@ -50,13 +52,16 @@ uint32_t tile=0;
 // Blending alone does not: such a draw takes the see-through rate instead.
 enum : uint8_t {RejectUnknown=1,RejectPixel=2,RejectDepth=4,RejectBlend=8,RejectSamples=16,RejectCoverage=32};
 uint8_t PeripheralRate(){return requestedRate.load()==Rate4x4&&additionalRates.load()?Rate4x4:Rate2x2;}
-int SeeThroughLevel(){const int preview=previewSeeThrough.load(std::memory_order_relaxed);return preview>=0?preview:requestedSeeThrough.load(std::memory_order_relaxed);}
+int ProximityMode(){const int preview=previewProximity.load(std::memory_order_relaxed);return preview>=0?preview:requestedProximity.load(std::memory_order_relaxed);}
+int ChosenSeeThrough(){const int preview=previewSeeThrough.load(std::memory_order_relaxed);return preview>=0?preview:requestedSeeThrough.load(std::memory_order_relaxed);}
+int SeeThroughLevel(){return ProximitySeeThroughLevel(ProximityMode(),proximityBand.load(std::memory_order_relaxed),ChosenSeeThrough());}
 // Command lists are followed while either the solid world or the see-through draws take a rate.
 // Configure and PreviewSeeThrough come from different threads: the last one in decides on what both stored.
 NativeMutex followLock;
 void Follow(){
     std::lock_guard lock(followLock);
-    following.Set(enabled.load()||SeeThroughLevel()>0);
+    // With proximity on, followed all the time: an effect that comes near must not wait for the lists' next reset.
+    following.Set(enabled.load()||ChosenSeeThrough()>0||ProximityMode()>0);
 }
 // The rate image a draw takes now: the solid world's, or a see-through draw's own.
 RateRings Rings(bool seeThrough){
@@ -67,7 +72,7 @@ RateRings Rings(bool seeThrough){
 }
 const char* RateName(uint8_t rate){return rate==Rate4x4?"4x4":"2x2";}
 void SaySeeThrough(){
-    const int level=SeeThroughLevel();char line[180];
+    const int level=ChosenSeeThrough();char line[180];
     if(level<=0)std::snprintf(line,sizeof line,"Frame foveation: see-through draws (rain, smoke, fire) level 0, full quality");
     else{
         const auto rings=SeeThroughRings(level,inner.load(),0,additionalRates.load());
@@ -392,7 +397,7 @@ void Register(void (*log)(const char*)) {
     reshade::register_event<reshade::addon_event::destroy_command_list>(&Destroy);
     reshade::register_event<reshade::addon_event::reshade_begin_effects>(&Effects);
 }
-void Configure(bool on,float radius,float gazeRadius,int peripheral,int seeThroughLevel){
+void Configure(bool on,float radius,float gazeRadius,int peripheral,int seeThroughLevel,int proximity){
     const bool changed=enabled.exchange(on)!=on;
     const float value=std::isfinite(radius)?std::clamp(radius,.35f,.85f):.55f;
     const float gazeValue=std::isfinite(gazeRadius)?std::clamp(gazeRadius,.30f,.65f):.35f;
@@ -401,24 +406,32 @@ void Configure(bool on,float radius,float gazeRadius,int peripheral,int seeThrou
     const bool rateChanged=requestedRate.exchange(rate)!=rate;
     const int level=std::clamp(seeThroughLevel,0,MaxSeeThroughLevel);
     const bool levelChanged=requestedSeeThrough.exchange(level)!=level;
+    const int near_=std::clamp(proximity,0,MaxEffectsProximity);
+    const bool proximityChanged=requestedProximity.exchange(near_)!=near_;
     Follow();
     if(changed)Say(on?"Frame foveation: on; command lists follow from their next reset":
-        level>0?"Frame foveation: off for the solid world; see-through draws keep their own level":
+        level>0||near_>0?"Frame foveation: off for the solid world; see-through draws keep their own level":
                 "Frame foveation: off; draw and bind callbacks return early after the lists in flight");
-    if(inner.exchange(value)!=value||changed||gazeChanged||rateChanged||levelChanged)++maskEpoch;
+    if(inner.exchange(value)!=value||changed||gazeChanged||rateChanged||levelChanged||proximityChanged)++maskEpoch;
     if(levelChanged&&ready.load())SaySeeThrough();
+    if(proximityChanged)Say(near_==0?"Frame foveation: proximity optimization None":near_==1?
+        "Frame foveation: proximity optimization Medium (see-through level 6 with an effect within 4 m, 7 within 2 m)":
+        "Frame foveation: proximity optimization High (see-through level 7 with an effect within 4 m, 8 within 2 m)");
     if(rateChanged&&ready.load()){
         char line[120];std::snprintf(line,sizeof line,"Frame foveation: periphery %s requested%s",RateName(rate),
             rate==Rate4x4&&!additionalRates.load()?" (unsupported, using 2x2)":"");Say(line);
     }
 }
-void PreviewSeeThrough(int level){
-    level=std::clamp(level,-1,MaxSeeThroughLevel);
-    const int before=SeeThroughLevel();
-    if(previewSeeThrough.exchange(level)==level||SeeThroughLevel()==before)return;
+void PreviewSeeThrough(int level,int proximity){
+    level=std::clamp(level,-1,MaxSeeThroughLevel);proximity=std::clamp(proximity,-1,MaxEffectsProximity);
+    const int before=ChosenSeeThrough(),mode=ProximityMode();
+    previewSeeThrough=level;previewProximity=proximity;
+    if(ChosenSeeThrough()==before&&ProximityMode()==mode)return;
     Follow();
     ++maskEpoch;if(ready.load())SaySeeThrough();
 }
+bool ProximityWanted(){return ProximityMode()>0;}
+void SetProximity(int band){if(proximityBand.exchange(band)!=band)++maskEpoch;}
 void Initialize(ID3D12Device* dev,ID3D12CommandQueue* q,uint32_t w,uint32_t h){
     std::lock_guard lock(maskLock);
     nativeDevice=dev;nativeQueue=q;screenW=w;screenH=h;vrs::Features f{};
