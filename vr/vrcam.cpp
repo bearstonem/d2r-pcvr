@@ -110,6 +110,7 @@ namespace hud { void SetWorkspaceBand(float top, float bottom); void SetBoardCle
 #include "monster_bars.h"
 #ifdef D2RVR_NATIVE_OPENXR
 #include "foveation.h"
+#include "near_effects.h"
 #include "foveation_math.h"
 #include "logging.h"
 #include "thread_stats.h"
@@ -1413,7 +1414,9 @@ void LoadSettings() {
         if(strength>=0)preset=framevr::FoveationStrengthPreset(strength==std::floor(strength)?int(strength):-1);
         framevr::foveation::Configure(IniB(L"render",L"fixed_foveation",true),preset.fixedRadius,preset.gazeRadius,preset.peripheralRate,
                                       int(framevr::settings::Normalize(framevr::settings::SeeThroughDetail,
-                                          IniF(L"render",L"foveation_see_through",framevr::DefaultSeeThroughLevel))));
+                                          IniF(L"render",L"foveation_see_through",framevr::DefaultSeeThroughLevel))),
+                                      int(framevr::settings::Normalize(framevr::settings::EffectsProximity,
+                                          IniF(L"render",L"effects_proximity",1))));
     }
     d2rcam::SetStereoLabels(IniB(L"hud",L"stereo_labels",true));
     // Monster names (VR Settings > Interface > Labels): [hud] monster_names, else the older
@@ -3650,6 +3653,9 @@ bool VrViewInner(const d2rcam::WorldView& in, float out[16]) {
             right = {-ahead.z,0,ahead.x};
         }
         up = {center[1],center[5],center[9]};
+        // Proximity optimization: how far each effect is, once for both eyes of a pair.
+        if (const int mode = framevr::foveation::EffectsProximity(); mode > 0 && !RightOfPair())
+            neareffects::Look({eye.x,eye.y,eye.z}, mode, GetTickCount64());
     }
 #endif
     const float hangA[3] = {hang.x, hang.y, hang.z};
@@ -3792,8 +3798,22 @@ bool VrProjInner(const d2rcam::WorldView& in, float M[16]) {
         M[8] += g_eye.load() == 0 ? shift : -shift;
     }
 #ifdef D2RVR_NATIVE_OPENXR
-    if (!ThirdPerson() && !Overhead() && framevr::Projection(M, nearZ, g_eye.load(), g_campfire.load()) && (g_eye.load() & 1) == 0)
-        stereoreplay::SetProjection(M[0], framevr::ReplayProjShift());
+    if (!ThirdPerson() && !Overhead() && framevr::Projection(M, nearZ, g_eye.load(), g_campfire.load())) {
+        const int e = g_eye.load() & 1;
+        if (e == 0) stereoreplay::SetProjection(M[0], framevr::ReplayProjShift());
+        // Proximity optimization: where the effects stand in this eye's picture. The replay draws the right eye
+        // without a view of its own, so the left pass gives that one too (steamvr/replay_camera.h).
+        if (framevr::foveation::EffectsProximity() > 0 && prevscan::g_lastViewOk && !g_campfire.load()) {
+            const auto now = GetTickCount64();
+            framevr::foveation::SetEffectAreas(e, neareffects::Picture(prevscan::g_lastView, M, now));
+            if (e == 0) {
+                float view[16], proj[16];
+                memcpy(view, prevscan::g_lastView, sizeof view); memcpy(proj, M, sizeof proj);
+                view[12] -= framevr::ReplayShift(); proj[8] -= 2.0f * framevr::ReplayProjShift();
+                framevr::foveation::SetEffectAreas(1, neareffects::Picture(view, proj, now));
+            }
+        }
+    }
     g_projSx.store(M[0]); g_projSy.store(M[5]);
 #endif
     AcquireSRWLockExclusive(&g_skyLock);

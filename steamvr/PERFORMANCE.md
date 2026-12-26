@@ -27,6 +27,24 @@ is read live, and shown before Apply while VR Settings is open. Draws with
 alpha to coverage or logic operations stay at full quality. It works with Lower
 detail at edges off as well: then only see-through draws take a rate.
 
+**Optimization** (`[render] effects_proximity`, the row under Effects quality;
+Light by default). Effects far away take 2x2 pixels at least from a first
+distance and 4x4 from a second: Light 8 and 16 m, Medium 5 and 10 m, Heavy 3
+and 6 m (`FarEffects`, foveation_math.h). Closer ones keep Effects quality, and
+nothing is ever left out. The game batches effects into shared draws, so the
+distance of a single draw is not known. The see-through rate image is made
+coarser in places instead: only in the tiles a far effect fills and no known
+closer one touches (`SoftenFar`). The places come from the effect components
+(`vr/near_effects.h`), read on the game thread every 200 ms, carried on along
+their flight in between and put in each eye's picture every pass. Their sizes
+are not known: a close one is taken large, a far one small. What has no
+component, such as an effect made since the last read, is softened where it
+crosses a far one. An effect softens 10% farther out than it sharpens, so it
+does not flicker. An effect's pixels fall with the square of its distance, so
+far ones are the cheap ones: this can only save where many stand far off in the
+sharp centre, and with Max speed nothing is left to lower. On Off nothing is
+read, and the rate image is the plain one.
+
 Nothing covers the whole view as a picture any more, at any effects quality:
 low life's blood, Arcane Decay's low mana blue, the guard strain shadow and the
 hit direction glows are one triangle an eye over its own picture (`visor_tint.h`,

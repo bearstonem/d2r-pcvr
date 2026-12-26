@@ -195,10 +195,11 @@ static const GoldenRow Golden[]={
     {"light.radius_boost_pct",View::Environment,1,content::RowKind::Slider,"Light Radius boost",0,0},   // #440
     {"hud.weapon_blood",View::Environment,1,content::RowKind::Toggle,"Weapon stains and wear",0,0},
     {"render.foveation_see_through",View::Effects,0,content::RowKind::Choice,"Effects quality",9,0},
+    {"render.effects_proximity",View::Effects,0,content::RowKind::Choice,"Optimization",4,0},
     {"render.ice_armor_visual",View::Effects,1,content::RowKind::Choice,"Ice Armor",3,0},
+    {"render.bone_armor_visual",View::Effects,1,content::RowKind::Toggle,"Bone Armor",0,0},   // the right half of Ice Armor's row
     {"render.cyclone_armor_visual",View::Effects,1,content::RowKind::Choice,"Cyclone Armor",3,0},
     {"render.psychic_ward_mode",View::Effects,1,content::RowKind::Choice,"Psychic Ward",3,0},
-    {"render.bone_armor_visual",View::Effects,1,content::RowKind::Choice,"Bone Armor",2,0},
     {"render.assassin_charges_visual",View::Effects,1,content::RowKind::Choice,"Assassin charges",3,0},
     {"render.player_aura_visual",View::Effects,2,content::RowKind::Choice,"Your auras",2,0},
     {"render.summon_aura_visual",View::Effects,2,content::RowKind::Toggle,"Friendly auras",0,0},
@@ -311,7 +312,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==173,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains and the effects quality");
+        Check(tables.rowCount==174,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains, the effects quality and its proximity optimization");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};
@@ -332,6 +333,7 @@ int main(int argc,char** argv){
         Check(besideOf(LeatherMenu)==MenuDistance,"Hold menu beside Menu distance");
         Check(besideOf(FogDistance)==Fog,"Fog distance beside Distance fog");
         Check(besideOf(SummonShoutVisual)==PlayerShoutVisual,"Friendly shout buffs beside Your shout buffs (the Effects page is full)");
+        Check(besideOf(BoneArmorVisual)==IceArmorVisual&&besideOf(EffectsProximity)==-1,"Bone Armor beside Ice Armor, Optimization on a row of its own (the Effects page is full)");
         Check(besideOf(CeilingTorches)==Ceiling,"Dungeon torchlight beside Dungeon ceilings");
         Check(besideOf(CompanionTactical)==CompanionAi,"Commands beside Smarter mercenary");
         Check(besideOf(LootPick)==LootLabelSize,"Loot pick beside Loot name size");

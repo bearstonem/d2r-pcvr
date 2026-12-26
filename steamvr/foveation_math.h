@@ -1,7 +1,9 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace framevr {
 // A bounded immutable bank avoids texture creation/uploads on gaze motion.
@@ -73,5 +75,31 @@ inline RateRings SeeThroughRings(int level,float radius,float margin,bool additi
     const Step& s=steps[level>=0&&level<=MaxSeeThroughLevel?level:DefaultSeeThroughLevel];
     const auto at=[&](float share){return share<0?-1.f:radius*share+margin;};
     return {at(s.full),at(s.half),s.coarsest&&additionalRates?Rate4x4:Rate2x2};
+}
+// [render] effects_proximity: 0 Off, 1 Light, 2 Medium, 3 Heavy. Effects farther than the first distance take
+// 2x2 at least, farther than the second 4x4, in metres; closer ones keep Effects quality (vr/near_effects.h).
+constexpr int MaxEffectsProximity=3;
+constexpr float FarEffects[MaxEffectsProximity][2]={{8,16},{5,10},{3,6}};
+// Where an effect stands in an eye's picture, 0-1 of the viewport, y down, and its step:
+// 0 close, 1 past the first distance, 2 past the second.
+struct EffectArea {float left=0,top=0,right=0,bottom=0;uint8_t step=0;};
+// Softens a rate image where the closest effect known is a far one; never sharpens. A close one keeps every tile
+// it touches, a far one takes only the tiles it fills. Tiles with no known effect stay as they are.
+inline void SoftenFar(std::vector<uint8_t>& rates,uint32_t columns,uint32_t rows,uint32_t tile,float vx,float vy,float vw,float vh,
+                      const std::vector<EffectArea>& areas,bool additionalRates) {
+    if(!tile||rates.size()<size_t(columns)*rows)return;
+    std::vector<uint8_t> steps(rates.size(),0);
+    for(int step=2;step>=0;--step)for(const auto& a:areas){   // the closest last: it decides
+        if(a.step!=step)continue;
+        const auto edge=[&](float at,uint32_t count,bool up){
+            const float t=at/tile;return int(std::clamp(up?std::ceil(t):std::floor(t),0.f,float(count)));
+        };
+        const bool far_=step>0;
+        const int x0=edge(vx+vw*a.left,columns,far_),x1=edge(vx+vw*a.right,columns,!far_);
+        const int y0=edge(vy+vh*a.top,rows,far_),y1=edge(vy+vh*a.bottom,rows,!far_);
+        if(x1>x0)for(int y=y0;y<y1;++y)std::fill_n(steps.begin()+size_t(y)*columns+x0,x1-x0,uint8_t(step));
+    }
+    const uint8_t least[3]={0,Rate2x2,additionalRates?Rate4x4:Rate2x2};
+    for(size_t i=0;i<size_t(columns)*rows;++i)rates[i]=std::max(rates[i],least[steps[i]]);
 }
 }
