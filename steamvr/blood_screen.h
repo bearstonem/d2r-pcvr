@@ -59,7 +59,7 @@ inline float Danger(float health,float maxHealth) {
 }
 // How far the world's colour is drained near death, from Danger (eased as it is drawn): none from FadeFrom life up,
 // FadeMost with none left, evenly between.
-constexpr float FadeFrom=.15f,FadeMost=.45f;
+constexpr float FadeFrom=.15f,FadeMost=.65f;
 inline float Fade(float danger) {
     if(!std::isfinite(danger)||danger<=0)return 0;
     const float life=DangerFrom-std::min(danger,1.f)*(DangerFrom-DangerFull);

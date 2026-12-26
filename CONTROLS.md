@@ -398,8 +398,8 @@ none. Saved as `[interactions] skill_cooldowns`.
 **Interface > Warnings > Blood on visor** (default On) runs blood down the edges of the
 view and splatters it once life drops below 60%, and more with every bit you
 lose, evenly all the way down: more, longer and wider runs and more, bigger splats. Red
-closes in from the edges with it, faint at 50%, deep and wide near 0%, with a slow swell.
-Below 15% the world itself loses its color, evenly from all of it at 15% to 55% of it
+closes in from the edges with it, plain to see at 50%, deep and wide near 0%, with a slow swell.
+Below 15% the world itself loses its color, evenly from all of it at 15% to 35% of it
 at 0%; the blood stays red. Healing,
 from any source, fades what it uncovers over about a second. Changing maximum life alone (Battle Orders, Oak Sage, +life gear)
 neither adds blood nor fades it. With **Interface > Warnings > Wipe blood by hand** On (the default),
