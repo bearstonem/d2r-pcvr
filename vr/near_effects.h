@@ -1,5 +1,5 @@
 #pragma once
-// [render] effects_proximity (VR Settings > Graphics > Effects > Far): effects far away lose detail,
+// [render] effects_proximity (VR Settings > Graphics > Effects > Optimization): effects far away lose detail,
 // close ones keep it. The game draws many effects in one go, so no draw has a distance of its own:
 // instead the see-through draws' rate image is made softer only where an effect known to be far
 // stands in the picture and no closer one does (foveation.cpp, MovingMask). The places are read on the

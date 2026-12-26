@@ -439,7 +439,13 @@ inline constexpr Option SeeThroughOptions[]={
     {7,"Very low","Soft even in the middle."},
     {8,"Max speed","Big pixels everywhere. The fastest."},
 };
-inline constexpr ValueName EffectsProximityNames[]={{0,"Off"},{1,"Light"},{2,"Medium"},{3,"Heavy"}};   // [render] effects_proximity
+// [render] effects_proximity; the distances are foveation_math.h FarEffects.
+inline constexpr Option EffectsProximityOptions[]={
+    {0,"Off","Effects keep their quality at any distance."},
+    {1,"Light","Lowers effect quality based on distance: a little from 8 m away, much more from 16 m. Closer effects stay sharp."},
+    {2,"Medium","Lowers effect quality based on distance: a little from 5 m away, much more from 10 m. Closer effects stay sharp."},
+    {3,"Heavy","Lowers effect quality based on distance: a little from 3 m away, much more from 6 m. Closer effects stay sharp."},
+};
 // [render] frame_generation 0 / 1 / 2, frame_generation_preset, frame_generation_scale (frame_generation.h).
 inline constexpr Option FrameGenOptions[]={
     {0,"Off","No generated frames: the headset shows the frames the game draws."},
@@ -485,7 +491,6 @@ inline constexpr Option PsychicWardOptions[]={{0,"Off","Hide your Psychic Ward v
 inline constexpr Option ShoutVisualOptions[]={{0,"Off","Hide recognized shout buff visuals on this recipient; bonuses stay active."},{1,"On","Show the original shout buff visuals."}};
 inline constexpr Option IceArmorOptions[]={{0,"Off","Hide your native ice armor and icicles; protection remains active."},{1,"Original","Show the original ice armor effect."},{2,"Icicles","Show the forearm icicles instead of your original effect."}};
 inline constexpr Option CycloneArmorOptions[]={{0,"Off","Hide your original Cyclone Armor visual; absorption remains active."},{1,"Original","Show the original Cyclone Armor visual."},{2,"White mist","Soft white wisps circle your forearms, fading near your face."}};
-inline constexpr Option BoneArmorOptions[]={{0,"Off","Hide your native Bone Armor orbit and the forearm bones."},{1,"Bones","Show forearm bones instead of your native orbit."}};
 inline constexpr Override Overrides[]={
     // Combat: Melee
     {.id="gameplay.motion_controls",.page=View::Combat,.section="Melee",.kind=RowKind::Toggle,.label="Motion combat",
@@ -981,14 +986,14 @@ inline constexpr Override Overrides[]={
     {.id="render.foveation_see_through",.page=View::Effects,.section="Fire, spells and weather",.kind=RowKind::Choice,.label="Effects quality",
      .help="How sharp flames, spells, smoke and rain look. Lower is faster.",
      FRAMEVR_OPTIONS(SeeThroughOptions)},
-    // Its right half (the Effects page is full): a longer word than "Far:" would crowd Effects quality's label.
-    {.id="render.effects_proximity",.page=View::Effects,.section="Fire, spells and weather",.kind=RowKind::Stepper,.label="Proximity optimization",
-     .help="Flames, spells and smoke far away lose detail, close ones stay sharp. Light: from 8 m. Medium: from 5 m. Heavy: from 3 m.",
-     FRAMEVR_NAMES(EffectsProximityNames),.beside=true,.besideLabel="Far:"},
+    {.id="render.effects_proximity",.page=View::Effects,.section="Fire, spells and weather",.kind=RowKind::Choice,.label="Optimization",
+     .help="Lowers effect quality based on distance: the farther a flame, spell or smoke is, the less detail it gets. Close ones stay sharp.",
+     FRAMEVR_OPTIONS(EffectsProximityOptions)},
     {.id="render.ice_armor_visual",.page=View::Effects,.section="Armor",.label="Ice Armor",.help="Choose your armor visuals. Protection stays active in every mode.",FRAMEVR_OPTIONS(IceArmorOptions)},
+    // The right half of Ice Armor's row: the page's 8 rows are taken.
+    {.id="render.bone_armor_visual",.page=View::Effects,.section="Armor",.kind=RowKind::Toggle,.label="Bone Armor",.help="On: forearm bones instead of the native orbit. Off: neither is shown. Damage absorption is unchanged.",.beside=true},
     {.id="render.cyclone_armor_visual",.page=View::Effects,.section="Armor",.label="Cyclone Armor",.help="Show original wind, replace it with white mist around your forearms, or hide it. Damage absorption is unchanged.",FRAMEVR_OPTIONS(CycloneArmorOptions)},
     {.id="render.psychic_ward_mode",.page=View::Effects,.section="Armor",.label="Psychic Ward",.help="Show the original ward, replace it with purple mist around both hands, or hide it. Protection is unchanged. Other units keep their effects.",FRAMEVR_OPTIONS(PsychicWardOptions)},
-    {.id="render.bone_armor_visual",.page=View::Effects,.section="Armor",.label="Bone Armor",.help="Hide or show your forearm bones. Damage absorption is unchanged.",FRAMEVR_OPTIONS(BoneArmorOptions)},
     {.id="render.assassin_charges_visual",.page=View::Effects,.section="Armor",.label="Assassin charges",.help="Tiger, Cobra, Fire, Thunder, Ice and Phoenix charges. Orbs shows native 1/2/3 counts. Unknown counts keep original visuals.",FRAMEVR_OPTIONS(AssassinChargeOptions)},
     {.id="render.player_aura_visual",.page=View::Effects,.section="Auras and shouts",.kind=RowKind::Choice,.label="Your auras",.help="Show or hide recognized persistent aura visuals on your character. Enemy auras, curses and unknown effects remain visible; gameplay is unchanged.",FRAMEVR_OPTIONS(AuraVisualOptions)},
     {.id="render.summon_aura_visual",.page=View::Effects,.section="Auras and shouts",.kind=RowKind::Toggle,.label="Friendly auras",.help="Aura visuals on your summons and mercenary. Enemy and unknown recipients remain visible; gameplay is unchanged.",.beside=true,.besideLabel="Friendly"},

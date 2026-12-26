@@ -198,9 +198,9 @@ int main(int argc,char** argv){
         Check(rateAt(4,96)==0&&rateAt(5,96)==framevr::Rate4x4&&rateAt(5,64)==0,"5: a smaller sharp center");
         Check(rateAt(7,64)==framevr::Rate2x2&&rateAt(7,0)==framevr::Rate4x4&&rateAt(8,64)==framevr::Rate4x4,"7: 2x2 in the center; 8: 4x4 everywhere");
         Check(rateAt(8,64,false)==framevr::Rate2x2&&rateAt(8,200)==0,"no 4x4 on the card: 2x2; outside the viewport: full");
-        // Proximity optimization: Off by default; it only ever lowers the quality, and only of far effects.
-        Check(Defaults()[EffectsProximity]==0&&Definitions[EffectsProximity].max==framevr::MaxEffectsProximity&&HelpText(EffectsProximity)[0]!=0&&
-              Normalize(EffectsProximity,4)==0&&Normalize(EffectsProximity,.5f)==0&&Normalize(EffectsProximity,3)==3,"proximity optimization: Off / Light / Medium / Heavy, Off by default");
+        // Optimization: Light by default; it only ever lowers the quality, and only of far effects.
+        Check(Defaults()[EffectsProximity]==1&&Definitions[EffectsProximity].max==framevr::MaxEffectsProximity&&HelpText(EffectsProximity)[0]!=0&&
+              Normalize(EffectsProximity,4)==1&&Normalize(EffectsProximity,.5f)==1&&Normalize(EffectsProximity,0)==0&&Normalize(EffectsProximity,3)==3,"proximity optimization: Off / Light / Medium / Heavy, Light by default");
         for(int mode=0;mode<framevr::MaxEffectsProximity;++mode){
             const auto& far_=framevr::FarEffects[mode];
             Check(far_[0]>0&&far_[1]>far_[0]&&(mode==0||(far_[0]<framevr::FarEffects[mode-1][0]&&far_[1]<framevr::FarEffects[mode-1][1])),"a heavier choice starts closer");

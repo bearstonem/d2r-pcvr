@@ -1416,7 +1416,7 @@ void LoadSettings() {
                                       int(framevr::settings::Normalize(framevr::settings::SeeThroughDetail,
                                           IniF(L"render",L"foveation_see_through",framevr::DefaultSeeThroughLevel))),
                                       int(framevr::settings::Normalize(framevr::settings::EffectsProximity,
-                                          IniF(L"render",L"effects_proximity",0))));
+                                          IniF(L"render",L"effects_proximity",1))));
     }
     d2rcam::SetStereoLabels(IniB(L"hud",L"stereo_labels",true));
     // Monster names (VR Settings > Interface > Labels): [hud] monster_names, else the older
