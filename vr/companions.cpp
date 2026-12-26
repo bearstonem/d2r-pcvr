@@ -51,20 +51,20 @@ void LogEffects() {
 }
 // [render] effects_proximity (near_effects.h): where the effects around the head are. Nothing is read while it is Off.
 void SampleNearEffects() {
-    if(!framevr::foveation::ProximityWanted())return;
-    const auto now=GetTickCount64();neareffects::Vec eye,forward;
+    if(!framevr::foveation::EffectsProximity())return;
+    const auto now=GetTickCount64();neareffects::Vec eye;
     constexpr uint8_t componentBack[]={0x48,0x89,0x58,0x30};
-    if(!neareffects::Head(now,eye,forward)||!d2rsig::Check(0xf6a913,componentBack,sizeof componentBack))return;
+    if(!neareffects::Head(now,eye)||!d2rsig::Check(0xf6a913,componentBack,sizeof componentBack))return;
     auto read=[](void* out,uint64_t p,size_t bytes){return p>=0x10000&&p<0x800000000000ull&&bytes<=0x10000&&framevr::ReadMemory(out,reinterpret_cast<const void*>(p),bytes);};
     const auto base=reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr));
     auto places=neareffects::Collect(read,base,eye);
     static uint64_t next=0;
-    if(aurafilter::CensusWanted().load()&&now>=next){   // [debug] effect_census: what counts as near, every 10 s
+    if(aurafilter::CensusWanted().load()&&now>=next){   // [debug] effect_census: the closest one, every 10 s
         next=now+10000;float distance=0;char path[160]{},line[300];
-        const auto* nearest=neareffects::Nearest(places,eye,forward,distance);
+        const auto* nearest=neareffects::Nearest(places,eye,distance);
         if(nearest&&billboards::portal::DefinitionPath(read,nearest->definition,base,path))
-            std::snprintf(line,sizeof line,"Frame effects: %u around you, the nearest in view %.1f units away: %s",unsigned(places.size()),distance,path);
-        else std::snprintf(line,sizeof line,"Frame effects: %u around you, none of them in view",unsigned(places.size()));
+            std::snprintf(line,sizeof line,"Frame effects: %u placed, the closest %.1f units away: %s",unsigned(places.size()),distance,path);
+        else std::snprintf(line,sizeof line,"Frame effects: none placed");
         framevr::logging::Write(line);
     }
     neareffects::Publish(std::move(places),now);

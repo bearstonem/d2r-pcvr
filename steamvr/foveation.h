@@ -1,8 +1,10 @@
 #pragma once
 #include <cstdint>
+#include <vector>
 struct ID3D12Device;
 struct ID3D12CommandQueue;
 namespace reshade::api {struct command_list;}
+namespace framevr {struct EffectArea;}   // foveation_math.h
 namespace framevr::foveation {
 void Register(void (*log)(const char*));
 void Initialize(ID3D12Device*,ID3D12CommandQueue*,uint32_t width,uint32_t height);
@@ -12,9 +14,10 @@ void Initialize(ID3D12Device*,ID3D12CommandQueue*,uint32_t width,uint32_t height
 void Configure(bool enabled,float innerRadius,float gazeRadius=.35f,int peripheralRate=2,int seeThroughLevel=4,int proximity=0);
 // The level and the proximity choice VR Settings shows while it is open, before Apply; -1: the configured one.
 void PreviewSeeThrough(int level,int proximity=-1);
-// [render] effects_proximity: whether anyone needs the band, and the band now (vr/near_effects.h; 0: nothing near).
-bool ProximityWanted();
-void SetProximity(int band);
+// [render] effects_proximity as shown now (0: Off), and where the effects stand in an eye's picture (vr/near_effects.h).
+// The places hold for that eye's pass; without new ones the see-through draws go back to their own level.
+int EffectsProximity();
+void SetEffectAreas(int eye,std::vector<EffectArea> areas);
 // solid false: only the see-through draws take a rate this eye.
 void BeginEye(int eye,float centerX,float centerY,bool gazeDriven=false,bool solid=true);
 void EndWorld();
