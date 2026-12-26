@@ -883,7 +883,7 @@ inline constexpr Override Overrides[]={
      .help="Both controllers beat like a heart while the heartbeat sounds, faster and harder as life drops. Vibration > Low life and mana alerts sets its strength.",
      .beside=true,.besideLabel="Felt"},
     {.id="hud.blood_visor",.page=View::Warnings,.section="Low life",.kind=RowKind::Toggle,.label="Blood on visor",
-     .help="Blood runs down the edges of your view as life drops below 60%, 40% and 20%, more at each step."},
+     .help="Blood runs down the edges of your view once life drops below 60%, more with every bit you lose."},
     {.id="hud.blood_wipe",.page=View::Warnings,.section="Low life",.kind=RowKind::Toggle,.label="Wipe blood by hand",
      .help="Wave a hand side to side in front of your face, trigger released, to wipe the blood away. While you are hurt it returns after 5 to 10 seconds."},
     // Warnings: Low mana
