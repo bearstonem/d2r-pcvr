@@ -10,8 +10,8 @@
 // Blood on the visor. Value-only: the transport supplies the published life
 // snapshot and tracked poses; nothing here reads native memory or XR state.
 //
-// Every loss of life below 60 % runs more blood (Marks), and healing, from any
-// source, fades what it uncovers. With the face wipe gesture on, scrubbing a
+// Every loss of life below 60 % runs more blood (Marks), evenly down to none left,
+// and healing, from any source, fades what it uncovers. With the face wipe gesture on, scrubbing a
 // hand side to side in front of the face wipes blood at any time; while still
 // hurt the visor then stays clean until the next hit or ReturnSeconds. Danger,
 // the red closing in near death, is the wound itself: only healing takes it.
@@ -20,8 +20,9 @@
 namespace framevr::blood {
 struct Mark {float life,coverage;};
 // Worst first: the blood at this much life, a straight line between two marks. None from the last mark up.
-inline constexpr std::array<Mark,4> Marks{{{.10f,1.f},{.25f,.65f},{.50f,.30f},{.60f,.10f}}};
-constexpr float DangerFrom=.35f,DangerFull=.05f;    // life fractions between which Danger goes 0..1
+inline constexpr std::array<Mark,2> Marks{{{0.f,1.f},{.60f,0.f}}};
+inline constexpr std::array<float,3> HealSteps{.10f,.25f,.50f};   // life fractions that healing past counts as a step
+constexpr float DangerFrom=.60f,DangerFull=0.f;    // life fractions between which Danger goes 0..1
 constexpr float RiseRate=4;         // coverage per second while a new wound spreads
 constexpr float SplashRate=8;       // opacity per second as one splat lands
 constexpr float HealFadeSeconds=1,WipeFadeSeconds=.2f;
@@ -55,6 +56,14 @@ inline float Target(float health,float maxHealth) {
 inline float Danger(float health,float maxHealth) {
     if(!std::isfinite(health)||!std::isfinite(maxHealth)||health<=0||maxHealth<=0)return -1;
     return std::clamp((DangerFrom-health/maxHealth)/(DangerFrom-DangerFull),0.f,1.f);
+}
+// How far the world's colour is drained near death, from Danger (eased as it is drawn): none from FadeFrom life up,
+// FadeMost with none left, evenly between.
+constexpr float FadeFrom=.15f,FadeMost=.45f;
+inline float Fade(float danger) {
+    if(!std::isfinite(danger)||danger<=0)return 0;
+    const float life=DangerFrom-std::min(danger,1.f)*(DangerFrom-DangerFull);
+    return FadeMost*std::clamp((FadeFrom-life)/FadeFrom,0.f,1.f);
 }
 inline bool InFace(math::Vec p) {
     return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z)&&
@@ -175,7 +184,7 @@ struct Output {
     bool fading=false;                      // a splat is landing or fading: repaint smoothly
     bool stroke[2]{},block[2]{};
     bool clean=false;                       // a scrub removed the last blood
-    bool healed=false;                      // life came back above one of the Marks this step, and blood goes
+    bool healed=false;                      // life came back past one of HealSteps, or above all blood, this step, and blood goes
 };
 class Engine {
     uint64_t session=0,epoch=0;
@@ -214,7 +223,8 @@ public:
                 if((target>band&&fell&&wipedAt<0)||(hit&&target>0))rising=true;
                 if(target<band&&rose&&coverage>target) {
                     coverage=target;
-                    for(const auto& mark:Marks)out.healed=out.healed||(band>=mark.coverage&&target<mark.coverage);
+                    out.healed=target<=0;
+                    for(const float life:HealSteps){const float step=Target(life,1);out.healed=out.healed||(band>=step&&target<step);}
                 }
                 if(coverage>=target)rising=false;
                 const float deadly=Danger(in.health,in.maxHealth);

@@ -38,9 +38,14 @@ that time went is not measured. The shader's blood cost about 0.3 ms an eye
 (GPU timer) before it grew with every bit of life lost and had splatter. Both are in the
 same pass. A pixel looks at one square of each grid of splats and one column of each set
 of runs, and leaves early where there is none. The pool's noise is worked out only near
-the rim, the finger streaks' only while a wipe shows, and the third set of runs and the
-large splats only once badly hurt. A splat's ragged edge is worked out only on and close to it. Counted in the shader's hashes a pixel, at most: 20 before;
-now 14 inside and 22 at the rim, and 21 and 29 once badly hurt. Log: `Frame visor tint: ... drawn`.
+the rim and the finger streaks' only while a wipe shows. A splat's ragged edge is worked out only on and close to it. Counted in the shader's hashes a pixel, at most: 20 before;
+now 21 inside and 29 at the rim. Log: `Frame visor tint: ... drawn`.
+
+Below 15% life the world loses color (`LayWorldLook`, the death screen's look with only
+its drain). Color cannot be taken out by blending, so each eye's picture is copied once
+and drawn back through one small pass. That runs only below 15%; above it nothing is
+copied or drawn. The copy's texture, one eye's size and shared by both eyes, is made the
+first time it is needed; drawing the eyes by turns needs a second.
 
 Log: `see-through at the edge rate N` at the end of the `Frame foveation
 coverage` line, and `blended` in the same line falling by as much. To look for
