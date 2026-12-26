@@ -80,7 +80,7 @@ int main(){
     for(int life=59;life>1;--life)Check(blood::Target(float(life-1),100)>blood::Target(float(life),100)+.005f,"every percent lost adds blood");
     Check(blood::Danger(60,100)==0&&Close(blood::Danger(45,100),.25f)&&Close(blood::Danger(30,100),.5f)&&Close(blood::Danger(6,100),.9f)&&blood::Danger(0,100)<0,"danger closes in evenly from 60 % to none left");
     const auto Color=[](float life){return 1-blood::Fade(blood::Danger(life,100));};
-    Check(Color(100)==1&&Color(16)==1&&Close(Color(15),1)&&Close(Color(10),.85f)&&Close(Color(5),.70f)&&Close(Color(.001f),.55f),"the world keeps its colour and light down to 15 %, then loses both evenly to 55 %");
+    Check(Color(100)==1&&Color(16)==1&&Close(Color(15),1)&&Close(Color(10),.85f)&&Close(Color(5),.70f)&&Close(Color(.001f),.55f),"the world keeps its colour down to 15 %, then loses it evenly to 55 %");
     Check(blood::Fade(NAN)==0&&blood::Fade(-1)==0&&Close(blood::Fade(3),.45f),"no danger known, no colour lost");
     Check(blood::Target(0,100)<0&&blood::Target(NAN,100)<0&&blood::Target(50,0)<0,"dead or unknown life holds");
     {Sim s;s.Step(5);s.in.health=55;s.Step();Check(s.out.coverage>0&&s.out.coverage<.2f,"a new wound spreads rather than snapping");
