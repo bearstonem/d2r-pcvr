@@ -59,11 +59,13 @@ of runs, and leaves early where there is none. The pool's noise is worked out on
 the rim and the finger streaks' only while a wipe shows. A splat's ragged edge is worked out only on and close to it. Counted in the shader's hashes a pixel, at most: 20 before;
 now 21 inside and 29 at the rim. Log: `Frame visor tint: ... drawn`.
 
-Below 15% life the world loses color (`LayWorldLook`, the death screen's look with only
-its drain). Color cannot be taken out by blending, so each eye's picture is copied once
-and drawn back through one small pass. That runs only below 15%; above it nothing is
-copied or drawn. The copy's texture, one eye's size and shared by both eyes, is made the
-first time it is needed; drawing the eyes by turns needs a second.
+Below 15% life the whole picture loses color, in the same pass (`TintFadePS`). Color cannot
+be taken out by blending, so the eye is put together in a texture instead of its headset
+image (`FadeCanvas`: the game's picture, then the hands' elements, wards and belt potions)
+and the pass draws it into the image, faded, with the blood over it. No picture is copied
+twice for it; the pass then covers every pixel and reads one texel. Above 15% the eye goes
+straight into its image as before. The texture, one eye's size and shared by both eyes, is
+made the first time it is needed.
 
 Log: `see-through at the edge rate N` at the end of the `Frame foveation
 coverage` line, and `blended` in the same line falling by as much. To look for

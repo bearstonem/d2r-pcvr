@@ -251,10 +251,11 @@ int main(){
         Check(visortint::Make(rim,left,left,right,a)&&a[19]==1&&a[0]==0&&a[2]==0,"near death shows on a wiped visor");
         for(double t=0;t<4;t+=.01)Check(visortint::Danger(1,t)>=.899f&&visortint::Danger(1,t)<=1,"it swells, never flashes");
         Check(visortint::Danger(0,1)==0&&visortint::Danger(NAN,1)==0&&std::fabs(visortint::Danger(1,visortint::ClockSeconds)-1)<1e-4f,"none is none; the swell runs on over the clock's wrap");
+        rim.fade=.4f;Check(visortint::Make(rim,left,left,right,a)&&a[27]==.4f&&a[23]>0,"the colour that goes, beside the glows");
         rim={};rim.shadow={.6f,.5f,.45f,2.5f,0x102030};
         Check(visortint::Make(rim,left,left,right,a)&&a[12]==.6f&&a[13]==.5f&&a[15]==2.5f&&std::fabs(a[17]-32/255.f)<1e-5f&&a[0]==0,"the guard strain shadow alone, in its colour");
         rim={};rim.glows[1]={1.5707963f,.5f};
-        Check(visortint::Make(rim,left,left,right,a)&&a[22]==0&&std::fabs(a[24]-1)<1e-4f&&std::fabs(a[25])<1e-4f&&a[26]==.5f,"a hit from the right glows on the right");
+        Check(visortint::Make(rim,left,left,right,a)&&a[22]==0&&std::fabs(a[24]-1)<1e-4f&&std::fabs(a[25])<1e-4f&&a[26]==.5f&&a[27]==0,"a hit from the right glows on the right");
         rim.glows[1].bearing=std::nanf("");Check(!visortint::Make(rim,left,left,right,a),"no bearing, no glow");
     }
     {   // the wipe's sound, made in code: silent ends (no click), within its peak, scaled by the game's volume

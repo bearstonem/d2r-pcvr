@@ -9525,14 +9525,40 @@ bool TurnTarget(ID3D12Resource* image) {
 constexpr float CarriedNear=1.0f,CarriedFar=1.6f;
 bool DeathPlateWanted();
 bool LayDeathPlate(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state);
-bool WorldLookWanted();
-bool LayWorldLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state);
+bool DeathLookWanted();
+bool LayDeathLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state);
 // The hero in play in the world: what low life and hits do to the view shows.
 bool VisorShown() {return !panelMode&&!deathMenuMode&&inWorld&&inWorld()&&gamestate::LocalPlayer()&&!campfirePointer.load();}
+// How much of the world's colour low life takes, 0..blood::FadeMost: none from blood::FadeFrom life up.
+float LifeFade() {return blood::Fade(dangerTint.value);}
+// While it takes any, an eye is put together here in place of its swapchain image, everything in it: the game's
+// picture, the hands' elements, the potions. LayVisorTint then draws it into the image, its colour faded and the
+// blood over it, in one pass. RENDER_TARGET between uses; one for both eyes, as their lists run in turn on one queue.
+// Null: nothing to fade (the eye goes straight into its image).
+ComPtr<ID3D12Resource> fadeCanvas;bool fadeCanvasFailed=false;
+ID3D12Resource* FadeCanvas(ID3D12Resource* image) {
+    if(fadeCanvasFailed||!(LifeFade()>.004f)||!VisorShown())return nullptr;
+    if(!turnWarpTried){turnWarpTried=true;turnWarp.Initialize(device.Get(),turnFormat,&Say);}
+    const auto d=image->GetDesc();
+    if(!fadeCanvas&&turnWarp.FadeReady()) {
+        D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;
+        auto r=d;r.Alignment=0;r.MipLevels=1;r.Format=TypelessFamily(turnFormat);r.Flags=D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        if(r.Format!=DXGI_FORMAT_UNKNOWN)
+            Hr(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&r,D3D12_RESOURCE_STATE_RENDER_TARGET,nullptr,IID_PPV_ARGS(&fadeCanvas)),"create low life canvas");
+    }
+    if(!fadeCanvas) {
+        fadeCanvasFailed=true;
+        Say("Frame visor tint: the world keeps its color at low life (no pass or no texture for it)");
+        return nullptr;
+    }
+    const auto c=fadeCanvas->GetDesc();
+    return c.Width==d.Width&&c.Height==d.Height?fadeCanvas.Get():nullptr;   // one size a session
+}
 // What shows round the rim of the view (visor_tint.h), straight into an eye's swapchain image
 // (RENDER_TARGET, and left so): blood, low mana, guard strain and the hit direction glows.
-void LayVisorTint(ID3D12GraphicsCommandList* list,ID3D12Resource* image,int eye) {
-    if(!VisorShown())return;
+// canvas: the eye's picture is there, not in the image yet (FadeCanvas).
+bool LayRim(ID3D12GraphicsCommandList* list,ID3D12Resource* image,int eye,ID3D12Resource* canvas) {
+    if(!VisorShown())return false;
     visortint::Rim rim;
     rim.time=interactionInput.time;rim.blood=bloodTint.value;rim.smear=bloodTint.smear;rim.danger=dangerTint.value;
     rim.mana=visortint::Mana(arcaneOutput.visible?arcaneOutput.intensity:0.f);
@@ -9552,15 +9578,34 @@ void LayVisorTint(ID3D12GraphicsCommandList* list,ID3D12Resource* image,int eye)
     }
     const auto fov=[](const XrView& v){return math::Fov{v.fov.angleLeft,v.fov.angleRight,v.fov.angleDown,v.fov.angleUp};};
     visortint::Constants tint{};
-    if(!visortint::Make(rim,fov(views[eye&1]),fov(views[0]),fov(views[1]),tint))return;
+    rim.fade=canvas?LifeFade():0.f;
+    if(!visortint::Make(rim,fov(views[eye&1]),fov(views[0]),fov(views[1]),tint))return false;
     if(!turnWarpTried){turnWarpTried=true;turnWarp.Initialize(device.Get(),turnFormat,&Say);}
-    const bool laid=turnWarp.Tint(device.Get(),list,image,tint);
+    const bool laid=turnWarp.Tint(device.Get(),list,image,tint,canvas,(eye&1)*2+int(frameSerial&1));
     static int told=-1;
     if(told!=int(laid)) {
         told=int(laid);
         Say(laid?"Frame visor tint: blood, low mana, guard strain and hits drawn into the eyes by shader (first frame)":
                  "Frame visor tint: no pipeline for the eye image; blood, low mana, guard strain and hits stay hidden");
     }
+    return laid;
+}
+void LayVisorTint(ID3D12GraphicsCommandList* list,ID3D12Resource* image,int eye,ID3D12Resource* canvas=nullptr) {
+    if(!canvas){LayRim(list,image,eye,nullptr);return;}
+    D3D12_RESOURCE_BARRIER b[2]{};
+    for(auto& x:b){x.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;x.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;x.Transition.StateBefore=D3D12_RESOURCE_STATE_RENDER_TARGET;}
+    b[0].Transition.pResource=canvas;b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    b[1].Transition.pResource=image;b[1].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_DEST;
+    list->ResourceBarrier(1,b);
+    const bool laid=LayRim(list,image,eye,canvas);
+    if(!laid) {   // the eye must never go without its picture
+        b[0].Transition.StateBefore=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE;
+        list->ResourceBarrier(2,b);list->CopyResource(image,canvas);
+        std::swap(b[1].Transition.StateBefore,b[1].Transition.StateAfter);list->ResourceBarrier(1,&b[1]);
+    }
+    b[0].Transition.StateBefore=laid?D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE:D3D12_RESOURCE_STATE_COPY_SOURCE;
+    b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_RENDER_TARGET;
+    list->ResourceBarrier(1,b);
 }
 bool BossLookWanted();
 bool LayBossLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,const EyeWorld& world,D3D12_RESOURCE_STATES state);
@@ -9625,9 +9670,11 @@ bool TurnEye(int i) {
     // With its interface kept (the game's labels, out of its picture) the eye
     // is turned into turnTarget, its interface laid over it there as the game
     // blends it (UNORM), and then it goes to its swapchain image.
-    ID3D12Resource* image=e.images[e.index].texture;
+    ID3D12Resource* shown=e.images[e.index].texture;
+    ID3D12Resource* canvas=FadeCanvas(shown);        // low life: put together there first
+    ID3D12Resource* image=canvas?canvas:shown;
     const bool plate=DeathPlateWanted();   // the killer's plate goes over the turned eye too
-    const bool look=WorldLookWanted();     // and the death screen's or low life's look under it
+    const bool look=DeathLookWanted();     // and the death screen's look under it
     const bool bossLook=BossLookWanted();  // or a kill's
     const bool layered=(layerKept[i]||plate||look||bossLook)&&TurnTarget(image);
     turnWarp.Sharpen(turnsSharp.load());turnWarp.Fill(turnsFill.load());turnWarp.Rims(turnsRims.load());
@@ -9639,7 +9686,7 @@ bool TurnEye(int i) {
         // Its own interface as its pass drew it, turned as its picture was:
         // each label where this eye last saw it, at its own depth, never moved
         // with the scene behind it or cut along a monster's edge.
-        if(look)LayWorldLook(e.commands.Get(),turnTarget.Get(),i,D3D12_RESOURCE_STATE_RENDER_TARGET);
+        if(look)LayDeathLook(e.commands.Get(),turnTarget.Get(),i,D3D12_RESOURCE_STATE_RENDER_TARGET);
         if(bossLook) {   // from where this eye is now: View places only the drawn eye
             EyeWorld here;here.at=at;here.turn=math::Multiply(w.base,Q(now.pose.orientation));here.hero=w.hero;
             here.ok=w.valid&&w.upm>0&&GetTickCount64()-w.at<250;
@@ -9682,7 +9729,7 @@ bool TurnEye(int i) {
        elements::Current(wipeDustScene,gamestate::LocalPlayer(),GetTickCount64()))
         elementalRenderer.Render(e.commands.Get(),image,unsigned(i),{V(now.pose.position),Q(now.pose.orientation)},
             {now.fov.angleLeft,now.fov.angleRight,now.fov.angleDown,now.fov.angleUp},wipeDustScene);
-    if(turned)LayVisorTint(e.commands.Get(),image,i);
+    if(turned)LayVisorTint(e.commands.Get(),shown,i,canvas);
     if(!Hr(e.commands->Close(),"close turn list")||!turned){failed=true;return false;}
     ID3D12CommandList* lists[]={e.commands.Get()};queue->ExecuteCommandLists(1,lists);
     if(!SignalCopy("signal turn fence")){failed=true;return false;}
@@ -9900,43 +9947,27 @@ bool DeathEyeUv(int eye,math::Vec world,float& u,float& v,float& depth) {
     depth=-d.z;u=(d.x/depth-l)/(r-l);v=(up-d.y/depth)/(up-down);
     return true;
 }
-// An eye's picture, read while the look, or a kill's, is drawn over it: one for the game's own pictures, one for the turned eye's
-// target (its format may differ). Both eyes share them: their lists run in turn on one queue.
-std::array<ComPtr<ID3D12Resource>,2> worldLookCopy;
-// The colour low life takes from the world, 0..blood::FadeMost: nothing to draw above blood::FadeFrom.
-float LifeFade() {return blood::Fade(dangerTint.value);}
-bool WorldLookWanted() {return deathMenuMode?deathCorpseOk&&deathCorpseUpm>0:LifeFade()>.004f&&VisorShown();}
+std::array<ComPtr<ID3D12Resource>,2> deathLookCopy;   // each eye's picture, read while the death screen's or a kill's look is drawn over it
+bool DeathLookWanted() {return deathMenuMode&&deathCorpseOk&&deathCorpseUpm>0;}
 // target in `state` (and left so): an eye's picture, UNORM-compatible. The
-// world drained and darkened round the killer's pool; in play with little life
-// left, only drained a part (LifeFade).
-bool LayWorldLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state) {
-    if(!WorldLookWanted()||!RenderTargetCompatible(target->GetDesc().Format,UnormView(turnFormat)))return false;
-    const bool dead=deathMenuMode;
-    // In play by the visor tint's own warp, built long before; its look descriptors serve nothing else.
-    if(dead){if(!PlateWarpReady())return false;}
-    else if(!turnWarpTried){turnWarpTried=true;turnWarp.Initialize(device.Get(),turnFormat,&Say);}
-    auto& warp=dead?plateWarp:turnWarp;
-    if(!warp.LookReady()) {
-        static bool missing=false;
-        if(!dead&&!missing){missing=true;Say("Frame low life: the world keeps its colour (the look's shader did not build)");}
-        return false;
-    }
+// world drained and darkened round the killer's pool.
+bool LayDeathLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state) {
+    if(!DeathLookWanted()||!PlateWarpReady()||!plateWarp.LookReady())return false;
     const auto now=GetTickCount64();
     const float seconds=float(now>=deathLookStart?now-deathLookStart:0)*.001f,ramp=deathlook::Ramp(seconds),upm=deathCorpseUpm;
     std::array<float,TurnWarp::LookConstants> k{};
-    // Dying takes over from the colour already gone, without a jump.
-    k[0]=dead?std::max(std::clamp(deathDrain.load(),0.f,1.f)*ramp,LifeFade()*(1-ramp)):LifeFade();
-    k[1]=dead?std::clamp(deathSpotlight.load(),0.f,1.f)*ramp:0.f;k[3]=deathlook::Darken;k[7]=deathlook::Lift;
+    k[0]=std::max(std::clamp(deathDrain.load(),0.f,1.f)*ramp,LifeFade()*(1-ramp));   // from the colour low life had already taken, without a jump
+    k[1]=std::clamp(deathSpotlight.load(),0.f,1.f)*ramp;k[3]=deathlook::Darken;k[7]=deathlook::Lift;
     const auto& f=views[eye&1].fov;
     k[8]=std::tan(f.angleRight)-std::tan(f.angleLeft);k[9]=std::tan(f.angleUp)-std::tan(f.angleDown);
     if(!(k[8]>0&&k[9]>0))return false;
     float u=0,v=0,depth=0;
     const auto killer=deathcamera::Latest(now);
-    if(dead&&deathcam::Fresh(killer,gamestate::LocalPlayer(),now)&&
+    if(deathcam::Fresh(killer,gamestate::LocalPlayer(),now)&&
        DeathEyeUv(eye,killer.position+math::Vec{0,deathlook::PoolUpM*upm,0},u,v,depth)){k[2]=1;k[4]=u;k[5]=v;k[6]=deathlook::PoolM*upm/depth;}
     if(!(k[0]>0||k[1]*k[2]>0))return false;
     const auto desc=target->GetDesc();
-    auto& copy=worldLookCopy[target==turnTarget.Get()?1:0];
+    auto& copy=deathLookCopy[eye&1];
     if(copy) {
         const auto c=copy->GetDesc();
         if(c.Width!=desc.Width||c.Height!=desc.Height||c.Format!=desc.Format){if(!WaitGpu())return false;copy.Reset();}
@@ -9944,7 +9975,7 @@ bool LayWorldLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye
     if(!copy) {
         D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;
         auto d=desc;d.Alignment=0;d.Flags=D3D12_RESOURCE_FLAG_NONE;d.MipLevels=1;d.DepthOrArraySize=1;
-        if(!Hr(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&d,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,nullptr,IID_PPV_ARGS(&copy)),"create world look copy"))return false;
+        if(!Hr(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&d,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,nullptr,IID_PPV_ARGS(&copy)),"create death screen look copy"))return false;
     }
     D3D12_RESOURCE_BARRIER b[2]{};
     for(auto& x:b){x.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;x.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;}
@@ -9956,13 +9987,13 @@ bool LayWorldLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye
     b[0].Transition.StateBefore=D3D12_RESOURCE_STATE_COPY_DEST;b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
     b[1].Transition.StateBefore=D3D12_RESOURCE_STATE_COPY_SOURCE;b[1].Transition.StateAfter=D3D12_RESOURCE_STATE_RENDER_TARGET;
     list->ResourceBarrier(2,b);
-    const bool drawn=warp.Look(device.Get(),list,copy.Get(),target,k,(eye&1)*2+int(frameSerial&1));
+    const bool drawn=plateWarp.Look(device.Get(),list,copy.Get(),target,k,(eye&1)*2+int(frameSerial&1));
     if(state!=D3D12_RESOURCE_STATE_RENDER_TARGET) {
         b[1].Transition.StateBefore=D3D12_RESOURCE_STATE_RENDER_TARGET;b[1].Transition.StateAfter=state;
         list->ResourceBarrier(1,&b[1]);
     }
     static bool told=false;
-    if(dead&&drawn&&!told){told=true;Say("Frame death camera: the death screen's look drawn over each eye (first frame)");}
+    if(drawn&&!told){told=true;Say("Frame death camera: the death screen's look drawn over each eye (first frame)");}
     return drawn;
 }
 // The kill moment's look and wave (boss_kill.h), with the death screen's
@@ -10002,7 +10033,7 @@ bool LayBossLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,
         if(wave.bend>0){q[2]=wave.radiusM*metre;q[3]=wave.widthM*metre;q[6]=wave.bend*q[3];q[7]=wave.bend;}
     }
     const auto desc=target->GetDesc();
-    auto& copy=worldLookCopy[target==turnTarget.Get()?1:0];
+    auto& copy=deathLookCopy[eye&1];
     if(copy) {
         const auto c=copy->GetDesc();
         if(c.Width!=desc.Width||c.Height!=desc.Height||c.Format!=desc.Format){if(!WaitGpu())return false;copy.Reset();}
@@ -10123,7 +10154,9 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     if(gpu)reinterpret_cast<ID3D12GraphicsCommandList*>(rq->get_immediate_command_list()->get_native())->EndQuery(gpuProfile.heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,eye*5+2);
     rq->flush_immediate_command_list(); // finish all ReShade writes before using the native queue.
     if(!Hr(e.allocator->Reset(),"reset allocator")||!Hr(e.commands->Reset(e.allocator.Get(),nullptr),"reset copy list"))return false;
-    ID3D12Resource* dest=e.images[e.index].texture;
+    ID3D12Resource* shown=e.images[e.index].texture;
+    ID3D12Resource* canvas=FadeCanvas(shown);        // low life: put together there first
+    ID3D12Resource* dest=canvas?canvas:shown;
     D3D12_RESOURCE_BARRIER barriers[2]{};
     for(auto& b:barriers){b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;b.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;}
     barriers[0].Transition.pResource=src;barriers[0].Transition.StateBefore=D3D12_RESOURCE_STATE_PRESENT;barriers[0].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE;
@@ -10143,8 +10176,8 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     turnKept[eye]=keepTurns&&KeepTurn(e.commands.Get(),src,int(eye),D3D12_RESOURCE_STATE_COPY_SOURCE);
     // and where the game's effects were in it (TurnDepth::keepEffects)
     if(keepDepth&&turnDepths[eye].ok)KeepEffects(e.commands.Get(),int(eye));else turnWarp.ForgetEffects(int(eye));
-    // The death screen's look, or the colour low life takes, on the world: under the interface, where it was taken out, and the killer's plate.
-    LayWorldLook(e.commands.Get(),src,int(eye),D3D12_RESOURCE_STATE_COPY_SOURCE);
+    // The death screen's look, on the world only: under the game's interface and the killer's plate.
+    if(deathMenuMode)LayDeathLook(e.commands.Get(),src,int(eye),D3D12_RESOURCE_STATE_COPY_SOURCE);
     // A kill's look likewise: after the picture is kept, as TurnEye lays its own over the turned eye.
     if(BossLookWanted())LayBossLook(e.commands.Get(),src,int(eye),viewWorld[eye],D3D12_RESOURCE_STATE_COPY_SOURCE);
     // By turns the game's interface was taken out of its picture: laid back as
@@ -10211,7 +10244,7 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
         elementalRenderer.Render(e.commands.Get(),dest,eye,{V(v.pose.position),Q(v.pose.orientation)},
             {v.fov.angleLeft,v.fov.angleRight,v.fov.angleDown,v.fov.angleUp},wipeDustScene);
     }
-    LayVisorTint(e.commands.Get(),dest,int(eye));
+    LayVisorTint(e.commands.Get(),shown,int(eye),canvas);
     if(gpu){
         e.commands->EndQuery(gpuProfile.heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,eye*5+4);
         e.commands->ResolveQueryData(gpuProfile.heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,eye*5,5,gpuProfile.readback.Get(),eye*5*sizeof(uint64_t));
@@ -13448,7 +13481,7 @@ void Shutdown(bool preserveResolution) {
     mirrorSupported=mirrorMono=false;
     stainedWeaponVisible.store(false,std::memory_order_relaxed);
     turnFrame=keepTurns=keepDepth=false;lastEyes={};viewBase={{{0,0,0,1},{0,0,0,1}}};viewWorld={};turnDepths={};turnCounts={};turnImages={};turnKept={};turnImagesFailed=turnWarpTried=false;turnWarp={};
-    turnLayers={};layerKept={};turnTarget.Reset();layersFailed=false;deathPlate.Reset();plateWarp={};plateWarpTried=false;plateFollow={};worldLookCopy={};deathCorpseOk=false;placesKept={};placesKeptCount=0;
+    turnLayers={};layerKept={};turnTarget.Reset();layersFailed=false;deathPlate.Reset();plateWarp={};plateWarpTried=false;plateFollow={};deathLookCopy={};fadeCanvas.Reset();fadeCanvasFailed=false;deathCorpseOk=false;placesKept={};placesKeptCount=0;
     turnCapture.left=0;turnCapture.buffer.Reset();turnCapture.size=0;turnCapture.list.Reset();turnCapture.allocator.Reset();
     for(auto& s:handSpaces){if(s&&pDestroySpace)pDestroySpace(s);s=XR_NULL_HANDLE;}
     if(headSpace&&pDestroySpace)pDestroySpace(headSpace);if(space&&pDestroySpace)pDestroySpace(space);

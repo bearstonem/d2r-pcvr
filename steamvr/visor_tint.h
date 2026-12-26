@@ -57,6 +57,7 @@ struct Shadow {float edge=1,alpha=0,feather=strain::Feather,density=1;uint32_t c
 struct Glow {float bearing=0,strength=0;};
 struct Rim {
     float blood=0,smear=0,mana=0,danger=0;
+    float fade=0;   // how much of the picture's own colour goes (blood::Fade), where the pass has the picture
     Shadow shadow;
     std::array<Glow,hitdir::Slots> glows{};
     double time=0;
@@ -92,6 +93,8 @@ inline bool Make(const Rim& rim,math::Fov eye,math::Fov left,math::Fov right,Con
         out[20+4*i]=std::sin(strength>0?glow.bearing:0.f);out[21+4*i]=std::cos(strength>0?glow.bearing:0.f);
         out[22+4*i]=strength;out[23+4*i]=std::tan(hitdir::RingRadians);
     }
+    static_assert(hitdir::Slots==2);   // the second glow's radius is the first's: its place holds the fade
+    out[27]=on(rim.fade);any=any||out[27]>0;
     return any;
 }
 }
