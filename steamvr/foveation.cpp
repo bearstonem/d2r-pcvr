@@ -9,6 +9,7 @@
 #include "gpu_crash_report.h"   // markers by the rate image's binding, for the GPU crash report
 #include <reshade.hpp>
 #include <wrl/client.h>
+#include <algorithm>
 #include <atomic>
 #include <array>
 #include <cstdio>
@@ -33,12 +34,15 @@ std::atomic<uint8_t> requestedRate{Rate2x2};
 // The ladder of see-through draws (rain, smoke, fire, glows; SeeThroughRings), and the
 // one VR Settings previews while it is open (-1: none).
 std::atomic<int> requestedSeeThrough{DefaultSeeThroughLevel},previewSeeThrough{-1};
-// The same pair for [render] effects_proximity, and how near the nearest effect in view is.
-std::atomic<int> requestedProximity{0},previewProximity{-1},proximityBand{0};
+// The same pair for [render] effects_proximity.
+std::atomic<int> requestedProximity{0},previewProximity{-1};
 std::atomic<float> inner{.55f},centerX{.5f},centerY{.5f};
 std::atomic<float> gazeInner{.35f};
 std::atomic<int> eye{0};
 std::atomic<uint64_t> maskEpoch{1};
+// Eye passes begun, and the one each eye last got far effects in (0: none).
+std::atomic<uint64_t> passes{0};
+std::array<std::atomic<uint64_t>,2> farPass{};
 std::atomic<uint64_t> stateGeneration{1},pipelineGeneration{1};
 std::atomic<uint32_t> shadedDraws{0},fullDraws{0};
 std::array<std::atomic<uint32_t>,CoverageCount> worldDraws{};
@@ -54,20 +58,28 @@ enum : uint8_t {RejectUnknown=1,RejectPixel=2,RejectDepth=4,RejectBlend=8,Reject
 uint8_t PeripheralRate(){return requestedRate.load()==Rate4x4&&additionalRates.load()?Rate4x4:Rate2x2;}
 int ProximityMode(){const int preview=previewProximity.load(std::memory_order_relaxed);return preview>=0?preview:requestedProximity.load(std::memory_order_relaxed);}
 int ChosenSeeThrough(){const int preview=previewSeeThrough.load(std::memory_order_relaxed);return preview>=0?preview:requestedSeeThrough.load(std::memory_order_relaxed);}
-int SeeThroughLevel(){return ProximitySeeThroughLevel(ProximityMode(),proximityBand.load(std::memory_order_relaxed),ChosenSeeThrough());}
+// Whether this eye's picture has far effects to soften. Places older than two passes belong to another view.
+bool FarNow(){
+    const auto at=farPass[eye.load(std::memory_order_relaxed)&1].load(std::memory_order_relaxed);
+    return at&&ProximityMode()>0&&passes.load(std::memory_order_relaxed)<=at+2;
+}
 // Command lists are followed while either the solid world or the see-through draws take a rate.
 // Configure and PreviewSeeThrough come from different threads: the last one in decides on what both stored.
 NativeMutex followLock;
 void Follow(){
     std::lock_guard lock(followLock);
-    // With proximity on, followed all the time: an effect that comes near must not wait for the lists' next reset.
+    // With proximity on, followed all the time: a far effect that comes into view must not wait for the lists' next reset.
     following.Set(enabled.load()||ChosenSeeThrough()>0||ProximityMode()>0);
 }
 // The rate image a draw takes now: the solid world's, or a see-through draw's own.
 RateRings Rings(bool seeThrough){
     const bool gaze=gazeDriven.load();
     const float radius=gaze?gazeInner.load():inner.load(),margin=gaze?GazeQuantizationMargin:0.f;
-    if(seeThrough)return SeeThroughRings(SeeThroughLevel(),radius,margin,additionalRates.load());
+    if(seeThrough){
+        const int level=ChosenSeeThrough();
+        if(level<=0)return {1e6f,1e6f,Rate2x2};   // full quality everywhere: only far effects take a rate
+        return SeeThroughRings(level,radius,margin,additionalRates.load());
+    }
     return {radius+margin,radius+margin,PeripheralRate()};
 }
 const char* RateName(uint8_t rate){return rate==Rate4x4?"4x4":"2x2";}
@@ -104,6 +116,31 @@ struct GazeBank {
 // Shared between eyes, independent of the actual gaze path. Upload the complete
 // grid once per viewport/radius; never rewrite a resource still in GPU use.
 std::vector<GazeBank> gazeBanks;
+// The see-through draws' image with the far effects softened: it changes with every eye pass, so its textures are
+// used in turn. One is rewritten only when the GPU is done with its last upload and no list of a recent pass has it.
+struct MovingMask {
+    uint32_t w=0,h=0;int eye=0;float vx=0,vy=0,vw=0,vh=0,cx=0,cy=0;RateRings rings;
+    uint64_t areas=0,pass=0,fence=0;
+    ComPtr<ID3D12Resource> texture,upload;
+    ComPtr<ID3D12CommandAllocator> allocator;
+    ComPtr<ID3D12GraphicsCommandList> commands;
+    uint8_t* data=nullptr;D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
+};
+constexpr size_t MaxMovingMasks=32;
+constexpr uint64_t RestPasses=6,RetirePasses=600;
+std::vector<MovingMask> movingMasks;
+ComPtr<ID3D12Fence> movingFence;
+uint64_t movingFenceValue=0;
+std::array<std::vector<EffectArea>,2> effectAreas;   // these and the rest here under maskLock
+std::array<uint64_t,2> areasSerial{};
+uint64_t lastAreas=0;
+// The image before far effects are put in, kept: it is the same from pass to pass.
+struct BaseRates {
+    uint32_t w=0,h=0;float vx=0,vy=0,vw=0,vh=0,cx=0,cy=0;RateRings rings;std::vector<uint8_t> rates;
+};
+constexpr size_t MaxBaseRates=32;
+std::vector<BaseRates> baseRates;
+size_t nextBase=0;
 inline constexpr GUID stateId={0x30889b19,0xcdc7,0x4649,{0xb9,0xb3,0x0d,0xc3,0x62,0x69,0xa2,0x47}};
 struct State {
     ComPtr<vrs::CommandList5> native;
@@ -219,11 +256,82 @@ ID3D12Resource* GetMask(const State& state,const RateRings& rings) {
     char line[230];std::snprintf(line,sizeof line,"Frame foveation: eye %d mask %llux%u for %ux%u viewport %.0fx%.0f, center %.3f,%.3f, inner %.2f, 2x2 to %.2f; %u peripheral %s tiles",e,(unsigned long long)d.Width,d.Height,m.w,m.h,vp.width,vp.height,cx,cy,rings.full,rings.half,coarse,RateName(rings.coarse));Say(line);
     masks.push_back(std::move(m));return masks.back().texture.Get();
 }
+const std::vector<uint8_t>& Base(const State& state,const RateRings& rings,float cx,float cy) {
+    const auto& vp=state.vp;
+    for(auto& b:baseRates)if(b.w==state.w&&b.h==state.h&&b.vx==vp.x&&b.vy==vp.y&&b.vw==vp.width&&b.vh==vp.height&&b.cx==cx&&b.cy==cy&&b.rings==rings)return b.rates;
+    if(baseRates.size()<MaxBaseRates){baseRates.emplace_back();nextBase=baseRates.size()-1;}
+    else nextBase=(nextBase+1)%MaxBaseRates;
+    auto& b=baseRates[nextBase];
+    b.w=state.w;b.h=state.h;b.vx=vp.x;b.vy=vp.y;b.vw=vp.width;b.vh=vp.height;b.cx=cx;b.cy=cy;b.rings=rings;
+    const uint32_t columns=(b.w+tile-1)/tile,rows=(b.h+tile-1)/tile;b.rates.resize(size_t(columns)*rows);
+    for(uint32_t y=0;y<rows;++y)for(uint32_t x=0;x<columns;++x)
+        b.rates[size_t(y)*columns+x]=RingRate(x,y,tile,vp.x,vp.y,vp.width,vp.height,cx,cy,rings);
+    return b.rates;
+}
+// nullptr: no texture is free, the draw keeps the image without far effects.
+ID3D12Resource* GetMovingMask(const State& state,const RateRings& rings) {
+    const auto& vp=state.vp;const int e=eye.load()&1;const uint64_t pass=passes.load(),serial=areasSerial[e];
+    float cx=centerX.load(),cy=centerY.load();
+    if(gazeDriven.load()){const int cell=GazeCell(cx,cy);cx=GazeGridCoordinate(cell%GazeGrid);cy=GazeGridCoordinate(cell/GazeGrid);}   // as the gaze bank
+    for(auto& m:movingMasks)if(m.areas==serial&&m.w==state.w&&m.h==state.h&&m.eye==e&&m.vx==vp.x&&m.vy==vp.y&&m.vw==vp.width&&m.vh==vp.height&&
+                               m.cx==cx&&m.cy==cy&&m.rings==rings){m.pass=pass;return m.texture.Get();}
+    if(!movingFence&&!Hr(nativeDevice->CreateFence(movingFenceValue,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&movingFence)),"create far effects fence"))return nullptr;
+    const uint64_t done=movingFence->GetCompletedValue();
+    MovingMask* m=nullptr;
+    for(auto& old:movingMasks)if(old.w==state.w&&old.h==state.h&&old.fence<=done&&pass>old.pass+RestPasses){m=&old;break;}
+    const bool fresh=!m;
+    if(fresh){
+        if(movingMasks.size()>=MaxMovingMasks){   // one of a size no longer drawn
+            const auto old=std::find_if(movingMasks.begin(),movingMasks.end(),[&](const MovingMask& o){return o.fence<=done&&pass>o.pass+RetirePasses;});
+            if(old==movingMasks.end())return nullptr;
+            movingMasks.erase(old);
+        }
+        MovingMask n;n.w=state.w;n.h=state.h;
+        D3D12_RESOURCE_DESC d{};d.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;d.Width=(n.w+tile-1)/tile;d.Height=(n.h+tile-1)/tile;
+        d.DepthOrArraySize=d.MipLevels=d.SampleDesc.Count=1;d.Format=DXGI_FORMAT_R8_UINT;
+        UINT64 bytes=0;nativeDevice->GetCopyableFootprints(&d,0,1,0,&n.footprint,nullptr,nullptr,&bytes);
+        D3D12_RESOURCE_DESC u{};u.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;u.Width=bytes;u.Height=u.DepthOrArraySize=u.MipLevels=u.SampleDesc.Count=1;u.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;D3D12_RANGE range{};
+        if(!Hr(nativeDevice->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&d,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&n.texture)),"create far effects image"))return nullptr;
+        n.texture->SetName(L"d2rvr far effects shading rate image");
+        heap.Type=D3D12_HEAP_TYPE_UPLOAD;
+        if(!Hr(nativeDevice->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&u,D3D12_RESOURCE_STATE_GENERIC_READ,nullptr,IID_PPV_ARGS(&n.upload)),"create far effects upload")||
+           !Hr(n.upload->Map(0,&range,reinterpret_cast<void**>(&n.data)),"map far effects upload")||
+           !Hr(nativeDevice->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&n.allocator)),"create far effects allocator")||
+           !Hr(nativeDevice->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,n.allocator.Get(),nullptr,IID_PPV_ARGS(&n.commands)),"create far effects list"))return nullptr;
+        n.commands->SetName(L"d2rvr far effects rate list");
+        movingMasks.push_back(std::move(n));m=&movingMasks.back();
+    }else if(!Hr(m->allocator->Reset(),"reset far effects allocator")||!Hr(m->commands->Reset(m->allocator.Get(),nullptr),"reset far effects list"))return nullptr;
+    const uint32_t columns=(m->w+tile-1)/tile,rows=(m->h+tile-1)/tile;
+    static std::vector<uint8_t> rates;rates=Base(state,rings,cx,cy);
+    SoftenFar(rates,columns,rows,tile,vp.x,vp.y,vp.width,vp.height,effectAreas[e],additionalRates.load());
+    for(uint32_t y=0;y<rows;++y)std::memcpy(m->data+m->footprint.Offset+size_t(y)*m->footprint.Footprint.RowPitch,rates.data()+size_t(y)*columns,columns);
+    D3D12_RESOURCE_BARRIER barrier{};barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    if(!fresh){
+        barrier.Transition={m->texture.Get(),D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,vrs::sourceState,D3D12_RESOURCE_STATE_COPY_DEST};
+        m->commands->ResourceBarrier(1,&barrier);
+    }
+    D3D12_TEXTURE_COPY_LOCATION src{},dst{};src.pResource=m->upload.Get();src.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;src.PlacedFootprint=m->footprint;
+    dst.pResource=m->texture.Get();dst.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;m->commands->CopyTextureRegion(&dst,0,0,0,&src,nullptr);
+    barrier.Transition={m->texture.Get(),D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,D3D12_RESOURCE_STATE_COPY_DEST,vrs::sourceState};m->commands->ResourceBarrier(1,&barrier);
+    if(!Hr(m->commands->Close(),"close far effects list"))return nullptr;
+    ID3D12CommandList* lists[]={m->commands.Get()};nativeQueue->ExecuteCommandLists(1,lists);
+    m->fence=++movingFenceValue;
+    if(!Hr(nativeQueue->Signal(movingFence.Get(),m->fence),"signal far effects fence"))return nullptr;
+    m->eye=e;m->vx=vp.x;m->vy=vp.y;m->vw=vp.width;m->vh=vp.height;m->cx=cx;m->cy=cy;m->rings=rings;m->areas=serial;m->pass=pass;
+    return m->texture.Get();
+}
+ID3D12Resource* GetSeeThroughMask(const State& state) {
+    const auto rings=Rings(true);
+    // Nothing sharper than 4x4 left to soften on Max speed.
+    if(FarNow()&&!(rings.full<0&&rings.half<0))if(auto* image=GetMovingMask(state,rings))return image;
+    return ready&&ChosenSeeThrough()>0?GetMask(state,rings):nullptr;
+}
 void Apply(command_list* cl,State& s) {
     const bool blended=s.reject==RejectBlend;
     s.dirty=false;s.appliedEpoch=maskEpoch.load(std::memory_order_relaxed);
     const bool want=ready.load(std::memory_order_relaxed)&&worldDrawing.load(std::memory_order_relaxed)&&
-        (s.reject?blended&&SeeThroughLevel()>0:enabled.load(std::memory_order_relaxed)&&solidEye.load(std::memory_order_relaxed))&&s.targets&&
+        (s.reject?blended&&(ChosenSeeThrough()>0||FarNow()):enabled.load(std::memory_order_relaxed)&&solidEye.load(std::memory_order_relaxed))&&s.targets&&
         s.vp.width>=screenW*.45f&&s.vp.height>=screenH*.45f&&s.vp.x>=0&&s.vp.y>=0&&s.vp.x+s.vp.width<=s.w+1&&s.vp.y+s.vp.height<=s.h+1&&
         std::abs(s.vp.width/s.vp.height-float(screenW)/screenH)<.04f;
     if(!want&&!s.applied){s.hasMask=false;return;}
@@ -243,7 +351,7 @@ void Apply(command_list* cl,State& s) {
             // closes admission under the same lock before draining the queue.
             std::lock_guard lock(maskLock);
             if(ready&&worldDrawing&&current==maskEpoch.load()){
-                cached=GetMask(s,Rings(blended));
+                cached=blended?GetSeeThroughMask(s):GetMask(s,Rings(false));
                 epoch=current;
             }else{
                 cached.Reset();
@@ -414,10 +522,6 @@ void Configure(bool on,float radius,float gazeRadius,int peripheral,int seeThrou
                 "Frame foveation: off; draw and bind callbacks return early after the lists in flight");
     if(inner.exchange(value)!=value||changed||gazeChanged||rateChanged||levelChanged||proximityChanged)++maskEpoch;
     if(levelChanged&&ready.load())SaySeeThrough();
-    if(proximityChanged)Say(near_==0?"Frame foveation: proximity optimization Off":near_==1?
-        "Frame foveation: proximity optimization Light (see-through level 5 with an effect within 4 m, 6 within 2 m)":near_==2?
-        "Frame foveation: proximity optimization Medium (see-through level 6 with an effect within 4 m, 7 within 2 m)":
-        "Frame foveation: proximity optimization Heavy (see-through level 7 with an effect within 4 m, 8 within 2 m)");
     if(rateChanged&&ready.load()){
         char line[120];std::snprintf(line,sizeof line,"Frame foveation: periphery %s requested%s",RateName(rate),
             rate==Rate4x4&&!additionalRates.load()?" (unsupported, using 2x2)":"");Say(line);
@@ -431,8 +535,16 @@ void PreviewSeeThrough(int level,int proximity){
     Follow();
     ++maskEpoch;if(ready.load())SaySeeThrough();
 }
-bool ProximityWanted(){return ProximityMode()>0;}
-void SetProximity(int band){if(proximityBand.exchange(band)!=band)++maskEpoch;}
+int EffectsProximity(){return ProximityMode();}
+void SetEffectAreas(int e,std::vector<EffectArea> areas){
+    e&=1;
+    const bool any=std::any_of(areas.begin(),areas.end(),[](const EffectArea& a){return a.step>0;});
+    std::lock_guard lock(maskLock);
+    const uint64_t before=farPass[e].load();
+    farPass[e]=any?std::max<uint64_t>(passes.load(),1):0;
+    if(!any&&!before)return;
+    effectAreas[e]=std::move(areas);areasSerial[e]=++lastAreas;++maskEpoch;
+}
 void Initialize(ID3D12Device* dev,ID3D12CommandQueue* q,uint32_t w,uint32_t h){
     std::lock_guard lock(maskLock);
     nativeDevice=dev;nativeQueue=q;screenW=w;screenH=h;vrs::Features f{};
@@ -443,7 +555,7 @@ void Initialize(ID3D12Device* dev,ID3D12CommandQueue* q,uint32_t w,uint32_t h){
     if(ready)SaySeeThrough();
     Say("Frame foveation: cached command-list state, deferred rate binding, batched draw statistics");
 }
-void BeginEye(int e,float cx,float cy,bool tracked,bool solid){following.EyePass();solidEye=solid;eye=e;centerX=cx;centerY=cy;gazeDriven=tracked;++maskEpoch;worldDrawing=true;}
+void BeginEye(int e,float cx,float cy,bool tracked,bool solid){following.EyePass();++passes;solidEye=solid;eye=e;centerX=cx;centerY=cy;gazeDriven=tracked;++maskEpoch;worldDrawing=true;}
 void EndWorld(){if(worldDrawing.exchange(false))++maskEpoch;}
 void Suspend(command_list* cl){auto& s=*Get(cl);s.targets=false;Apply(cl,s);}
 Stats TakeStats(){
@@ -459,6 +571,6 @@ void StopUploads(){
 }
 void Shutdown(){
     std::lock_guard lock(maskLock);
-    masks.clear();gazeBanks.clear();nativeQueue.Reset();nativeDevice.Reset();
+    masks.clear();gazeBanks.clear();movingMasks.clear();baseRates.clear();movingFence.Reset();nativeQueue.Reset();nativeDevice.Reset();
 }
 }

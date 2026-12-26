@@ -198,19 +198,27 @@ int main(int argc,char** argv){
         Check(rateAt(4,96)==0&&rateAt(5,96)==framevr::Rate4x4&&rateAt(5,64)==0,"5: a smaller sharp center");
         Check(rateAt(7,64)==framevr::Rate2x2&&rateAt(7,0)==framevr::Rate4x4&&rateAt(8,64)==framevr::Rate4x4,"7: 2x2 in the center; 8: 4x4 everywhere");
         Check(rateAt(8,64,false)==framevr::Rate2x2&&rateAt(8,200)==0,"no 4x4 on the card: 2x2; outside the viewport: full");
-        // Proximity optimization: Off by default; it only ever lowers the quality, and only with an effect near.
+        // Proximity optimization: Off by default; it only ever lowers the quality, and only of far effects.
         Check(Defaults()[EffectsProximity]==0&&Definitions[EffectsProximity].max==framevr::MaxEffectsProximity&&HelpText(EffectsProximity)[0]!=0&&
               Normalize(EffectsProximity,4)==0&&Normalize(EffectsProximity,.5f)==0&&Normalize(EffectsProximity,3)==3,"proximity optimization: Off / Light / Medium / Heavy, Off by default");
-        for(int level=0;level<=framevr::MaxSeeThroughLevel;++level){
-            for(int band=0;band<=2;++band)Check(framevr::ProximitySeeThroughLevel(0,band,level)==level,"Off changes nothing");
-            for(int mode=1;mode<=framevr::MaxEffectsProximity;++mode){
-                Check(framevr::ProximitySeeThroughLevel(mode,0,level)==level,"nothing near: the chosen quality");
-                Check(framevr::ProximitySeeThroughLevel(mode,1,level)>=level&&framevr::ProximitySeeThroughLevel(mode,2,level)>=framevr::ProximitySeeThroughLevel(mode,1,level),"nearer is never sharper");
-                for(int band=1;band<=2;++band)Check(framevr::ProximitySeeThroughLevel(mode,band,level)>=framevr::ProximitySeeThroughLevel(mode-1,band,level),"a heavier choice is never sharper");
-            }
+        for(int mode=0;mode<framevr::MaxEffectsProximity;++mode){
+            const auto& far_=framevr::FarEffects[mode];
+            Check(far_[0]>0&&far_[1]>far_[0]&&(mode==0||(far_[0]<framevr::FarEffects[mode-1][0]&&far_[1]<framevr::FarEffects[mode-1][1])),"a heavier choice starts closer");
         }
-        Check(framevr::ProximitySeeThroughLevel(1,1,4)==5&&framevr::ProximitySeeThroughLevel(1,2,4)==6&&framevr::ProximitySeeThroughLevel(2,1,4)==6&&framevr::ProximitySeeThroughLevel(2,2,4)==7&&
-              framevr::ProximitySeeThroughLevel(3,1,4)==7&&framevr::ProximitySeeThroughLevel(3,2,4)==8,"Light: 5, then 6; Medium: 6, then 7; Heavy: 7, then 8");
+        {
+            constexpr uint32_t n=10;   // 10x10 tiles of 16
+            const auto soften=[&](std::vector<framevr::EffectArea> areas,uint8_t base=0,bool additional=true){
+                std::vector<uint8_t> rates(n*n,base);framevr::SoftenFar(rates,n,n,16,0,0,160,160,areas,additional);return rates;
+            };
+            const framevr::EffectArea far1{.2f,.2f,.6f,.6f,1},far2{.2f,.2f,.6f,.6f,2},close{.5f,.5f,.9f,.9f,0};
+            const auto at=[&](const std::vector<uint8_t>& r,int x,int y){return r[y*n+x];};
+            Check(soften({})==std::vector<uint8_t>(n*n,0)&&soften({close})==std::vector<uint8_t>(n*n,0),"no far effect: nothing changes");
+            auto r=soften({far1});Check(at(r,3,3)==framevr::Rate2x2&&at(r,1,3)==0&&at(r,7,3)==0,"past the first distance: 2x2, only where it stands");
+            r=soften({far2});Check(at(r,3,3)==framevr::Rate4x4&&at(soften({far2},0,false),3,3)==framevr::Rate2x2,"past the second: 4x4 where the card has it");
+            r=soften({close,far2});Check(at(r,3,3)==framevr::Rate4x4&&at(r,5,5)==0&&r==soften({far2,close}),"a close effect in front keeps its tiles, in any order");
+            r=soften({far2,far1});Check(at(r,3,3)==framevr::Rate2x2,"of two far ones the closer decides");
+            Check(at(soften({far1},framevr::Rate4x4),3,3)==framevr::Rate4x4&&at(soften({close},framevr::Rate4x4),7,7)==framevr::Rate4x4,"never sharper than Effects quality");
+        }
         Model near_;near_.Open(s);layout::Press(near_,{Kind::Set,EffectsProximity,0,3},0);
         Check(near_.Get()[EffectsProximity]==3&&near_.Get()[SeeThroughDetail]==s.values[SeeThroughDetail]&&
               near_.Click({Kind::Apply}).changed==(ChangeMask{1}<<EffectsProximity),"Apply saves only the proximity optimization");
