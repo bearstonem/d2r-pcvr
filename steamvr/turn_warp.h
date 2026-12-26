@@ -185,7 +185,7 @@ class TurnWarp {
     Microsoft::WRL::ComPtr<ID3D12PipelineState> rimPipeline;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> lookRoot;   // Look
     Microsoft::WRL::ComPtr<ID3D12PipelineState> lookPipeline;
-    Microsoft::WRL::ComPtr<ID3D12PipelineState> tintPipeline;   // Tint, with root
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> tintPipeline,fadePipeline;   // Tint, over the target and from a picture, with root
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> rimTargets;
     std::array<Microsoft::WRL::ComPtr<ID3D12Resource>,2> rims;
     bool rimsOn=true;
@@ -246,8 +246,12 @@ public:
     bool Look(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12Resource* picture,ID3D12Resource* target,
               const std::array<float,LookConstants>& look,int at);
     // Low life's blood, low mana, guard strain and hits round the view (visor_tint.h), blended
-    // over target (RENDER_TARGET; the eye format, or typeless). Reads nothing.
+    // over target (RENDER_TARGET; the eye format, or typeless). Reads nothing. With picture
+    // (PIXEL_SHADER_RESOURCE, the target's size, the eye format or typeless) that is drawn into
+    // target, its colour faded first (visortint::Rim::fade), then the same over it; at 0-3: its
+    // own descriptor, two an eye, shared with Look.
     bool TintReady() const {return tintPipeline!=nullptr;}
-    bool Tint(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12Resource* target,const visortint::Constants&);
+    bool FadeReady() const {return fadePipeline!=nullptr;}
+    bool Tint(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12Resource* target,const visortint::Constants&,ID3D12Resource* picture=nullptr,int at=0);
 };
 }
