@@ -110,9 +110,10 @@ float2 Runs(float2 at,float columns,float seed,float share) {
     if(there<=0)return 0;
     const float a=Hash(k),b=Hash(k+37.3),c=Hash(k+71.9);
     const float turn=frac(visor.z*(14+floor(b*20))/256+c);   // a cycle of 7 to 18 seconds, whole at the clock's wrap
-    const float above=at.y-(1.25-(.7+1.5*c)*lerp(1,1.35,amount.x)*(1-(1-turn)*(1-turn)));
+    const float above=at.y-(1.25-(.7+1.5*c)*lerp(1,1.6,amount.x)*(1-(1-turn)*(1-turn)));
     const float side=frac(at.x*columns)-.5-(b-.5)*.24-.07*sin(at.y*9+k*5);
-    const float w=(.11+.13*a)*lerp(1,1.3,amount.x)*lerp(.45,1,exp(-max(above,0)*columns*.7));   // thin behind, a drop at the head
+    // Thin behind, a drop at the head. More blood: the thin ones widen the most, to what a column holds, and stay wide behind.
+    const float w=min((.11+.13*a)*lerp(1,2,amount.x),.32)*lerp(lerp(.45,.95,amount.x),1,exp(-max(above,0)*columns*.7));
     const float thick=smoothstep(0,.45,1-length(float2(side,min(above,0)*columns))/w)*(1-smoothstep(.8,1,turn))*there;
     const float gleam=(side/w+.35)*4;
     return float2(thick,thick*exp(-gleam*gleam-max(above,0)*columns*.5));
@@ -141,9 +142,9 @@ float4 Tint(float2 uv) {
     }
     // Life running out: red closing in under the blood, deeper and farther in with every bit lost. It stays when the
     // blood is wiped. The blue keeps its lower half.
-    [branch] if(strainColor.w>0&&r>lerp(.62,.12,strainColor.w)) {
-        const float danger=strainColor.w,from=lerp(.62,.12,danger);
-        const float haze=lerp(.28,.96,danger)*saturate(danger*6)*smoothstep(from,from+lerp(.46,.70,danger),r)*lerp(1,smoothstep(-.45,.15,at.y),amount.z*.75);
+    [branch] if(strainColor.w>0&&r>lerp(.50,.03,strainColor.w)) {
+        const float danger=strainColor.w,from=lerp(.50,.03,danger);
+        const float haze=lerp(.62,.96,danger)*saturate(danger*10)*smoothstep(from,from+lerp(.50,.64,danger),r)*lerp(1,smoothstep(-.45,.15,at.y),amount.z*.75);
         color=color*(1-haze)+Encoded(float3(.35,.010,.008))*haze;rest*=1-haze;
     }
     [branch] if(amount.x>0&&r>lerp(.40,.22,amount.x)) {
