@@ -129,7 +129,7 @@ float Splats(float2 at,float squares,float seed,float share) {
     const float2 place=float2(cell.x+middle.x-frac(row*.618),cell.y+middle.y)/squares;
     const float inner=lerp(.50,.34,amount.x);
     const float turn=frac(visor.z*(8+floor(b*12))/256+c);   // 13 to 32 seconds, whole at the clock's wrap
-    const float size=(.110+.105*c*c)*lerp(.80,1.15,amount.x)*there*smoothstep(0,.006,turn)*smoothstep(inner,inner+.12,sqrt(place.x*place.x*.85+place.y*place.y));
+    const float size=(.110+.105*c*c)*lerp(.76,1.20,amount.x)*there*smoothstep(0,.006,turn)*smoothstep(inner,inner+.12,sqrt(place.x*place.x*.85+place.y*place.y));
     const float2 off=(spot-cell-middle)/max(size,1e-3);   // in blots
     if(dot(off,off)>9)return 0;
     const float2 q=float2(dot(off,way),dot(off,float2(-way.y,way.x)));   // x: ahead
@@ -168,15 +168,16 @@ float4 TintPS(Pixel p):SV_Target {
         const float dark=strain.y*(1-pow(saturate(1-a*a),strain.w));
         color=color*(1-dark)+Encoded(strainColor.rgb)*dark;rest*=1-dark;
     }
-    // Near death: a red edge under the blood, which stays when the blood is wiped. The blue keeps its lower half.
-    [branch] if(strainColor.w>0&&r>.66) {
-        const float danger=strainColor.w,from=lerp(.90,.66,danger);
-        const float haze=lerp(.40,.70,danger)*saturate(danger*5)*smoothstep(from,from+.45,r)*lerp(1,smoothstep(-.45,.15,at.y),amount.z*.75);
-        color=color*(1-haze)+Encoded(float3(.58,.02,.015))*haze;rest*=1-haze;
+    // Life running out: red closing in under the blood, deeper and farther in with every bit lost. It stays when the
+    // blood is wiped. The blue keeps its lower half.
+    [branch] if(strainColor.w>0&&r>lerp(.92,.17,strainColor.w)) {
+        const float danger=strainColor.w,from=lerp(.92,.17,danger);
+        const float haze=.96*danger*smoothstep(from,from+lerp(.40,.74,danger),r)*lerp(1,smoothstep(-.45,.15,at.y),amount.z*.75);
+        color=color*(1-haze)+Encoded(float3(.48,.015,.012))*haze;rest*=1-haze;
     }
     [branch] if(amount.x>0&&r>lerp(.40,.22,amount.x)) {
         // The pool, a narrow one round the rim, its edge ragged and creeping down; thinner below while the blue is there.
-        const float from=lerp(1.05,.78,amount.x);
+        const float from=lerp(1.05,.74,amount.x);
         float pool=0;
         [branch] if(r>from-.26) {   // no farther in can it reach
             const float rag=Noise(float2(at.x*7,at.y*3+visor.z*.04))*.65+Noise(float2(at.x*17,at.y*8+visor.z*.067))*.35;
@@ -184,14 +185,10 @@ float4 TintPS(Pixel p):SV_Target {
             pool=.9*smoothstep(from,from+.34,reach);
         }
         const float open=smoothstep(lerp(.40,.22,amount.x),lerp(.60,.44,amount.x),r);   // the very middle stays clear
-        const float share=.56+.55*amount.x;
-        const float spots=.32+.66*amount.x,worse=amount.x-.45;
-        float2 runs=max(Runs(at,11,3,share),Runs(at,6.3,41,share));
-        float splats=max(Splats(at,3.7,211,spots),Splats(at,7.3,977,spots));
-        [branch] if(worse>0) {   // badly hurt: a third set of thin runs, and large splats
-            runs=max(runs,Runs(at,17,83,worse*1.6));
-            splats=max(splats,Splats(at,2.2,1531,worse*1.6));
-        }
+        // How many of each, a straight line down to no life left: also of the thin runs and the large splats.
+        const float share=.62+.50*amount.x,spots=.30+.75*amount.x,more=.95*amount.x;
+        float2 runs=max(max(Runs(at,11,3,share),Runs(at,6.3,41,share)),Runs(at,17,83,more));
+        const float splats=max(max(Splats(at,3.7,211,spots),Splats(at,7.3,977,spots)),Splats(at,2.2,1531,more));
         runs*=open;
         const float thick=1-(1-pool)*(1-runs.x)*(1-splats);
         // Wiping: streaks side to side, as fingers leave them, closing again as the rest runs.
