@@ -899,6 +899,7 @@ std::atomic<bool> g_trackHero{false};      // vrcam wants the hero known even wh
 std::atomic<uintptr_t> g_heroSelf{0};      // the hero's SkeletonInstance, last posed
 std::atomic<uint32_t> g_heroGen{0};        // bumped when it changes (a weapon swap rebuilds his model)
 std::atomic<ULONGLONG> g_heroSeen{0};
+std::atomic<ULONGLONG> g_heroStoodAt{0};   // when he last stood at the player's own spot (hero_selection.h TrailingHero)
 
 void NoteHero(uintptr_t self) {
     g_heroSeen.store(GetTickCount64());
@@ -3633,7 +3634,9 @@ void PoseBody(Posed& posed, const Hero& h, const Input& given, float legHold) {
     // and looking down sees the chest, not a neck.
     // [arms] head_shadow (full body): the head stays whole, so the hero's shadow has one,
     // while the eye views cut it away instead (steamvr/head_shadow.h; not in a shapeshift form).
-    if (in.hideHead && in.headShadow && h.head >= 0)
+    // Only a body put under the neck this pose: the cut clears a head around the eyes, not one left where the
+    // animation has it, ahead of them (a load, a portal). That pose shrinks the head as without the shadow.
+    if (in.hideHead && in.headShadow && h.head >= 0 && trackedNeckApplied)
         in.hideHead = headshadow::HideHead(h.form != 0, reinterpret_cast<const float*>(newW.data()), h.inNeck.data(), n,
                                            in.haveEye ? in.eyeModel : nullptr, upm * 0.01f);
     if (in.hideHead && h.head >= 0) {
@@ -4868,8 +4871,11 @@ void Arms(Posed& posed) {
     // Standing at the hero's spot, or under your eyes: stepped away in the room the drawn body stands
     // under you, and past 3 units (about 0.7 m) it was refused and left to the game, the legs back at the
     // room's centre (owner, 2026-11-08: "my legs are staying attached to the center of the room").
-    if(!framevr::LocalStandingBodyInRoom(position[0],position[2],playerPosition[0],playerPosition[2],eyeGroundOk,eyeGround[0],eyeGround[1],
-                                         head[13],hero.bind[stand].m[13])) {
+    const bool atPlayer=framevr::LocalStandingBodyInRoom(position[0],position[2],playerPosition[0],playerPosition[2],eyeGroundOk,eyeGround[0],eyeGround[1],
+                                                         head[13],hero.bind[stand].m[13]);
+    const ULONGLONG stoodAt=g_heroStoodAt.load(),poseAt=GetTickCount64();
+    if(!atPlayer&&!framevr::TrailingHero(!hero.form&&stoodAt&&self==g_heroSelf.load(),poseAt>stoodAt?poseAt-stoodAt:0,
+                                         position[0],position[2],playerPosition[0],playerPosition[2],head[13],hero.bind[stand].m[13])) {
         ++g_neckWhy[WhyNotStanding];
         const float apart=std::hypot(position[0]-playerPosition[0],position[2]-playerPosition[2]);
         for(float was=g_neckApart.load();apart<was&&!g_neckApart.compare_exchange_weak(was,apart);){}
@@ -4932,6 +4938,7 @@ void Arms(Posed& posed) {
 #endif
     NoteHero(self);
 #ifdef D2RVR_NATIVE_OPENXR
+    if(atPlayer)g_heroStoodAt.store(poseAt);   // only a pose at the player's spot renews it: a rig that stays away is let go
     // His transform, for this pose's helpers (HeroOf): the look-up above found it. HeroTransform
     // gives none without the game's base, nor does this.
     posed.heroPlaced = g_gameBase.load() ? 1 : -1;

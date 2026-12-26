@@ -6,6 +6,8 @@
 #include "sigscan.h"
 #include "logging.h"
 #include "aura_filter.h"
+#include "near_effects.h"
+#include "foveation.h"
 #include "skeletons.h"
 #include <cstdio>
 namespace gamestate {uint64_t LocalPlayer();}
@@ -30,9 +32,47 @@ bool Ready() {
         d2rsig::Check(0x5014f6,node,sizeof node);
 }
 }
+// [debug] effect_census (aura_filter.h): the particle effects alive now, every 10 s.
+void LogEffects() {
+    static uint64_t next=0;const auto now=GetTickCount64();
+    if(!aurafilter::CensusWanted().load()||now<next)return;
+    next=now+10000;
+    constexpr uint8_t componentBack[]={0x48,0x89,0x58,0x30};
+    if(!d2rsig::Check(0xf6a913,componentBack,sizeof componentBack))return;
+    auto read=[](void* out,uint64_t p,size_t bytes){return p>=0x10000&&p<0x800000000000ull&&bytes<=0x10000&&framevr::ReadMemory(out,reinterpret_cast<const void*>(p),bytes);};
+    const auto rows=aurafilter::Census(read,reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr)));
+    unsigned total=0;for(const auto& row:rows)total+=row.count;
+    char line[256];std::snprintf(line,sizeof line,"Frame effects: %u particle effects alive, %u kinds",total,unsigned(rows.size()));
+    framevr::logging::Write(line);
+    for(const auto& row:rows){
+        std::snprintf(line,sizeof line,"Frame effects: %u x %s",row.count,row.path);
+        framevr::logging::Write(line);
+    }
+}
+// [render] effects_proximity (near_effects.h): where the effects around the head are. Nothing is read while it is Off.
+void SampleNearEffects() {
+    if(!framevr::foveation::EffectsProximity())return;
+    const auto now=GetTickCount64();neareffects::Vec eye;
+    constexpr uint8_t componentBack[]={0x48,0x89,0x58,0x30};
+    if(!neareffects::Head(now,eye)||!d2rsig::Check(0xf6a913,componentBack,sizeof componentBack))return;
+    auto read=[](void* out,uint64_t p,size_t bytes){return p>=0x10000&&p<0x800000000000ull&&bytes<=0x10000&&framevr::ReadMemory(out,reinterpret_cast<const void*>(p),bytes);};
+    const auto base=reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr));
+    auto places=neareffects::Collect(read,base,eye);
+    static uint64_t next=0;
+    if(aurafilter::CensusWanted().load()&&now>=next){   // [debug] effect_census: the closest one, every 10 s
+        next=now+10000;float distance=0;char path[160]{},line[300];
+        const auto* nearest=neareffects::Nearest(places,eye,distance);
+        if(nearest&&billboards::portal::DefinitionPath(read,nearest->definition,base,path))
+            std::snprintf(line,sizeof line,"Frame effects: %u placed, the closest %.1f units away: %s",unsigned(places.size()),distance,path);
+        else std::snprintf(line,sizeof line,"Frame effects: none placed");
+        framevr::logging::Write(line);
+    }
+    neareffects::Publish(std::move(places),now);
+}
 void Init(const D2RL::PluginContext* c){context=c;c->QueryService(&tables);}
 framevr::companions::Roster Sample(uint64_t session) {
     using namespace framevr::companions;
+    if(session){LogEffects();SampleNearEffects();}
     Roster result;uintptr_t game=0,player=0;uint8_t bank=255;
     std::array<uint32_t,64> companionIds{};unsigned companionCount=0;bool rosterOverflow=false;
     if(session&&session==gamestate::LocalPlayer()&&tables&&tables->getTable&&Ready()&&

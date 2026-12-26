@@ -815,8 +815,8 @@ monster's flags.
 a lub (0.30 strength for 45 ms at the first step, to 0.80 for 60 ms below 10% life) and a
 softer dub (0.20 / 35 ms to 0.55 / 45 ms) about a third of a beat later, at the sound's own
 tempo (77.5 beats a minute at the first step with the default start, 115 below 10%). It starts
-at **Heartbeat starts at** (60% when that is Off), winds down as the sound does, and wiping
-the visor quiets both. It stops at once in a menu, VR Settings or body calibration and when
+at **Heartbeat starts at** (60% when that is Off), winds down as the sound does, and
+beats on after the visor is wiped. It stops at once in a menu, VR Settings or body calibration and when
 you die. **Low life and mana alerts** and **Overall vibration** scale it; a weaker beat
 never cuts a landed melee tap short. The sound keeps its own clock, so the two share a tempo but
 are not locked beat for beat. The log's `Frame haptics heartbeat: started ...` and `stopped
@@ -2264,10 +2264,9 @@ instead of a random one. Classic keeps the native roll.
   every 10 % lost, louder and faster, to full loudness and `low_life_heart_bpm_max`
   (115) below 10 %: a 50 % start gives five steps, at 50, 40, 30, 20 and 10 %. The
   tempo runs from `low_life_heart_bpm_min` (70); loudness starts at 12 % of full and
-  rises with each step. Applied live. Wiping the visor clean (the last splat) fades
-  the heartbeat out while still hurt; the next hit (the blood visor's own hit size)
-  brings it straight back at its step, and healing to silence clears the wipe. A
-  partial wipe leaves it beating. The beat itself keeps
+  rises with each step. Applied live. Wiping the visor does not quiet it: you
+  are still hurt, and the blood is back 5 to 10 seconds after the last stroke, or at
+  the next hit. The beat itself keeps
   its natural speed and pitch; only the time between beats shortens. A heal winds it
   down no faster than `low_life_heart_fade_ms` (4000) from full: quieter and slower beat
   by beat, then silent; so does death or a loading screen. Loudness is

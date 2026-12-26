@@ -110,7 +110,9 @@ namespace hud { void SetWorkspaceBand(float top, float bottom); void SetBoardCle
 #include "monster_bars.h"
 #ifdef D2RVR_NATIVE_OPENXR
 #include "foveation.h"
+#include "near_effects.h"
 #include "foveation_math.h"
+#include "sky_edge.h"
 #include "logging.h"
 #include "thread_stats.h"
 #include "draw_sampler_capture.h"   // [debug] draw_sampler: where the draw thread's time goes
@@ -1211,9 +1213,11 @@ void LoadSettings() {
     #ifdef D2RVR_NATIVE_OPENXR
     framevr::profile::Request(GetPrivateProfileIntW(L"debug",L"profile_capture",0,g_iniPath));
     billboards::ConfigurePortalCenters(IniB(L"debug",L"portal_centers",true));
+    aurafilter::CensusWanted().store(IniB(L"debug",L"effect_census",false));   // which particle effects are alive, every 10 s
     billboards::ConfigureBoneArmorHeight(IniF(L"render",L"bone_armor_height",-1));   // missing: default, just above the floor
     framevr::profile::ConfigureGpu(IniB(L"debug",L"profile_gpu",true));
     framevr::profile::ConfigureHooks(IniB(L"debug",L"profile_hooks",true));
+    framevr::profile::ConfigureSlow(IniB(L"debug",L"profile_slow",false));   // a capture by itself when the game turns slow
     framevr::ConfigureDeferredWait(IniB(L"render",L"defer_gpu_wait",false));
     framevr::ConfigureSlowFrameLog(IniB(L"debug",L"log_slow_frames",false));   // VR Settings > Graphics > Diagnostics
     // What the next start reads (as gpucrash::Enable reads it below), for Diagnostics' "logging after a restart".
@@ -1409,7 +1413,11 @@ void LoadSettings() {
         const float strength=IniF(L"render",L"foveation_strength",-1);
         framevr::FoveationPreset preset{IniF(L"render",L"foveation_inner",0.55f),IniF(L"render",L"gaze_foveation_inner",0.35f),2};
         if(strength>=0)preset=framevr::FoveationStrengthPreset(strength==std::floor(strength)?int(strength):-1);
-        framevr::foveation::Configure(IniB(L"render",L"fixed_foveation",true),preset.fixedRadius,preset.gazeRadius,preset.peripheralRate);
+        framevr::foveation::Configure(IniB(L"render",L"fixed_foveation",true),preset.fixedRadius,preset.gazeRadius,preset.peripheralRate,
+                                      int(framevr::settings::Normalize(framevr::settings::SeeThroughDetail,
+                                          IniF(L"render",L"foveation_see_through",framevr::DefaultSeeThroughLevel))),
+                                      int(framevr::settings::Normalize(framevr::settings::EffectsProximity,
+                                          IniF(L"render",L"effects_proximity",1))));
     }
     d2rcam::SetStereoLabels(IniB(L"hud",L"stereo_labels",true));
     // Monster names (VR Settings > Interface > Labels): [hud] monster_names, else the older
@@ -3646,6 +3654,9 @@ bool VrViewInner(const d2rcam::WorldView& in, float out[16]) {
             right = {-ahead.z,0,ahead.x};
         }
         up = {center[1],center[5],center[9]};
+        // Proximity optimization: how far each effect is, once for both eyes of a pair.
+        if (const int mode = framevr::foveation::EffectsProximity(); mode > 0 && !RightOfPair())
+            neareffects::Look({eye.x,eye.y,eye.z}, mode, GetTickCount64());
     }
 #endif
     const float hangA[3] = {hang.x, hang.y, hang.z};
@@ -3788,8 +3799,22 @@ bool VrProjInner(const d2rcam::WorldView& in, float M[16]) {
         M[8] += g_eye.load() == 0 ? shift : -shift;
     }
 #ifdef D2RVR_NATIVE_OPENXR
-    if (!ThirdPerson() && !Overhead() && framevr::Projection(M, nearZ, g_eye.load(), g_campfire.load()) && (g_eye.load() & 1) == 0)
-        stereoreplay::SetProjection(M[0], framevr::ReplayProjShift());
+    if (!ThirdPerson() && !Overhead() && framevr::Projection(M, nearZ, g_eye.load(), g_campfire.load())) {
+        const int e = g_eye.load() & 1;
+        if (e == 0) stereoreplay::SetProjection(M[0], framevr::ReplayProjShift());
+        // Proximity optimization: where the effects stand in this eye's picture. The replay draws the right eye
+        // without a view of its own, so the left pass gives that one too (steamvr/replay_camera.h).
+        if (framevr::foveation::EffectsProximity() > 0 && prevscan::g_lastViewOk && !g_campfire.load()) {
+            const auto now = GetTickCount64();
+            framevr::foveation::SetEffectAreas(e, neareffects::Picture(prevscan::g_lastView, M, now));
+            if (e == 0) {
+                float view[16], proj[16];
+                memcpy(view, prevscan::g_lastView, sizeof view); memcpy(proj, M, sizeof proj);
+                view[12] -= framevr::ReplayShift(); proj[8] -= 2.0f * framevr::ReplayProjShift();
+                framevr::foveation::SetEffectAreas(1, neareffects::Picture(view, proj, now));
+            }
+        }
+    }
     g_projSx.store(M[0]); g_projSy.store(M[5]);
 #endif
     AcquireSRWLockExclusive(&g_skyLock);
@@ -12723,9 +12748,9 @@ void OnReshadePresent(reshade::api::effect_runtime* rt) {
         uint64_t worldDraws=0;for(const auto n:f.world)worldDraws+=n;
         if(worldDraws)
             LogF("Frame foveation coverage: full-size colour+depth draws during eyes: covered %u | full quality: blended %u, "
-                 "no depth test %u, no pixel shader %u, unknown pipeline %u, multisample %u, target mismatch %u, eligible but unmasked %u",
+                 "no depth test %u, no pixel shader %u, unknown pipeline %u, multisample %u, target mismatch %u, eligible but unmasked %u | see-through at the edge rate %u",
                  f.world[fv::Covered],f.world[fv::Blended],f.world[fv::NoDepthTest],f.world[fv::NoPixelShader],
-                 f.world[fv::UnknownPipeline],f.world[fv::Multisample],f.world[fv::TargetMismatch],f.world[fv::ViewportOther]);
+                 f.world[fv::UnknownPipeline],f.world[fv::Multisample],f.world[fv::TargetMismatch],f.world[fv::ViewportOther],f.world[fv::CoveredBlended]);
 #endif
         if (!pairtime::g_drawThread.load()) pairtime::g_drawThread.store(GetCurrentThreadId());
 #ifdef D2RVR_NATIVE_OPENXR
@@ -12893,6 +12918,17 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
     if (sky) uses |= fxp::Sky;
     SetBool(rt, "ArcaneSkyOn", sky && arcane);
     SetBool(rt, "SkyOverRims", g_set.skyRims.load());
+#ifdef D2RVR_NATIVE_OPENXR
+    {   // Lower detail at edges: the sky's share of it (D2R_Sky.fxh SkyEdge0/1), only in a picture for the headset's eyes
+        const bool eyes = framevr::Active();
+        for (int e = 0; e < 2; ++e) {
+            float edge[4];
+            framevr::foveation::SkyEdgeOf(AfrOn() ? e : eye, edge);
+            if (!eyes) edge[2] = framevr::SkyEdgeFull;
+            SetFloats(rt, e ? "SkyEdge1" : "SkyEdge0", edge, 4);
+        }
+    }
+#endif
     if (g_campfire.load() && !g_set.campfireEffects.load()) {   // the campfire's night: black fog, nothing else of the sky
         static const float kNight[3] = {0.0f, 0.0f, 0.0f};
         const float start = g_set.campfireNightStart.load();

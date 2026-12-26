@@ -85,6 +85,7 @@
 #include "guard_strain.h"
 #include "guard_strain_paint.h"
 #include "heartbeat.h"
+#include "visor_wipe_sound.h"
 #include "campfire_audio.h"
 #include "wrist_compass.h"
 #include "panel_atlas.h"
@@ -246,8 +247,9 @@ ULONGLONG frameGenReadAt=0,frameGenInstalledAt=0;
 // the start): FrameGenNow asks the next frame to rebuild the session the way a window
 // resize does (Capture), and the new instance names the layer (LoadFunctions). The owner
 // found a resolution change started it (2026-10-24); before, it waited for a restart.
-// Once each time it is turned on (frameGenRebuildArmed), so it never loops; cleared by
-// every instance made meanwhile.
+// Once each time it comes to run (frameGenRebuildArmed: turned on, or Both eyes again), so
+// it never loops; cleared by every instance made meanwhile. The other way too: loaded with
+// nothing to make (off, or by turns), the rebuild leaves it out (UnloadsWithNewSession).
 std::atomic<bool> frameGenRebuild{false},frameGenRebuildArmed{true};
 // A live request asked the loaded layer to run (Both eyes again, or new settings): if it
 // fails, FrameGenNow has the session rebuilt once (framegen::RetriesWithNewSession).
@@ -329,34 +331,13 @@ template<class Work> auto ForAtlas(Work work,int width,int height) {
         return image;
     };
 }
-// Blood on the visor: state on the frame thread, artwork composed in the
-// background, one head-locked quad directly above the world.
+// Blood on the visor: how much, and the scrub that wipes it. Drawn by shader (LayVisorTint, visor_tint.h).
 blood::Engine bloodScreen;
 blood::Output bloodOutput;
-struct BloodJob {uint32_t visible=0;std::array<float,blood::Placements> age{},opacity{};};
-struct BloodImage {std::vector<uint8_t> pixels;uint32_t visible=0;atlasdirty::Change change;};
-LatestWorker<BloodJob,BloodImage> bloodPainter(ForAtlas([](const BloodJob& job) {
-    // Decoded and placed once, on this thread; read-only afterwards.
-    static const auto patches=[]{
-        const auto strip=interaction::BloodArt(blood::StripWidth,blood::StripHeight);
-        return blood::Prepare(strip.empty()?blood::FallbackStrip():strip);
-    }();
-    auto pixels=blood::Compose(patches,job.visible,job.age,job.opacity);
-    blood::Premultiply(pixels,atlasSrgb.load(std::memory_order_relaxed));
-    return BloodImage{std::move(pixels),job.visible};
-},blood::Size,blood::Size));
-uint64_t bloodPaintKey=~0ull,bloodRequestedKey=~0ull,bloodPaintRequest=0;
-uint32_t bloodShown=0; // splats in the uploaded image
-ULONGLONG bloodPaintAt=0;
-bool bloodAtlasPending=false,bloodImageReady=false;
+visortint::Ease bloodTint,dangerTint;
 // Arcane Decay: subtle spectral peripheral warning when mana is low.
 arcane::Controller arcaneController;
 arcane::Output arcaneOutput;
-arcane::Painter arcanePainter(ForAtlas(arcane::Paint,arcane::Size,arcane::Size));
-uint64_t arcanePaintKey=~0ull;
-uint64_t arcanePaintSession=0;
-ULONGLONG arcanePaintAt=0;
-bool arcaneAtlasPending=false,arcaneImageReady=false;
 // Glyph casting (glyph_cast.h): the stroke the Draw glyph button draws, the cast it makes, and its
 // trail (glyph_trail.h), painted into the shared atlas and shown where it was drawn.
 glyphcast::Stroke glyphStroke;
@@ -473,19 +454,15 @@ bool noticeAtlasPending=false,noticeImageReady=false;
 // the game thread's blocks and the guard tick; painted small in the background.
 strain::Engine guardStrain;
 strain::Output strainOutput;
+visortint::Shadow strainShadow;   // as LayVisorTint draws it
 std::mutex strainTuningMutex;strain::Tuning strainTuning;
 // Directional hit indicator (hit_indicator.h): the game thread notes each monster or missile that takes the
-// player's life (HitFrom); the frame shows a red glow toward each latest attacker, from the static atlas.
+// player's life (HitFrom); the frame shows a red glow toward each latest attacker (LayVisorTint).
 std::mutex hitMutex;hitdir::Board hitBoard;
 std::atomic<float> strainRecoverSeconds{1.5f};   // [gameplay] guard_strain_recover_ms; 0 = only lowering drains
 std::atomic<unsigned> guardBlockEvents{0},guardParryEvents{0},guardBlockWeight{0}; // weight in 1/1000ths
 std::atomic<bool> guardBroken{false};   // the game thread's chip check
 std::atomic<ULONGLONG> guardStateAt{0};std::atomic<bool> guardEligible{false},guardRaised{false};
-strain::Painter strainPainter(ForAtlas(strain::Paint,strain::Size,strain::Size));
-uint64_t strainPaintKey=~0ull,strainPaintSession=0;
-float strainShownReach[2]={1,1};   // the uploaded image's reach (guard_strain.h): its quad is the visor times this
-ULONGLONG strainPaintAt=0;
-bool strainAtlasPending=false,strainImageReady=false,strainSlotReported=false;
 // Bow path laser: its own small atlas, repainted only when its color changes.
 float bowLaserHue=-1;
 bool bowLaserAtlasPending=false,bowLaserImageReady=false;
@@ -504,7 +481,6 @@ std::shared_ptr<const heartbeat::Pcm> heartSource=std::make_shared<heartbeat::Pc
 std::wstring heartFile=L"?";   // never a real path: the first configure loads the built-in beat
 const char* heartSourceName="built-in recording"; // for the first "started" line (under heartMutex)
 heartbeat::Level heartLevel;double heartAt=0;
-heartbeat::Hush heartHush;float heartHealth=-1;   // wiped visor; last fresh life, for hits
 void Say(const char* msg);   // logging, defined below
 class HeartStream {
     using OpenFn=MMRESULT(WINAPI*)(LPHWAVEOUT,UINT,LPCWAVEFORMATEX,DWORD_PTR,DWORD_PTR,DWORD);
@@ -571,6 +547,7 @@ bool heartPlaying=false;
 // Guard break: a bone snap on its own stream, so neither the heartbeat nor the
 // riposte (PlaySound) cuts it off. Frame thread only; source under breakMutex.
 HeartStream breakStream,rubStream;
+std::array<HeartStream,2> wipeStreams;   // in turn, so a stroke starts over the last one's reverb and does not wait for it
 void WeaponRubAudio(){
     rubStream.Reap();
     if(!weaponblood::rubSound.exchange(false,std::memory_order_relaxed)||rubStream.Remaining())return;
@@ -586,6 +563,19 @@ void WeaponRubAudio(){
         pcm[i]=int16_t(2900.f*(fast-slow)*4.f*t*(1.f-t));
     }
     rubStream.Queue(24000,1,std::move(pcm));
+}
+// A hand wiping the blood off the visor (visor_wipe_sound.h), once a stroke, at the game's own volume. The strokes are
+// built once, off the frame thread, as the settings load (ConfigureGuardBreakSound); here one is only copied and played.
+std::atomic<const visorwipe::Strokes*> wipeStrokes{nullptr};
+void PlayVisorWipe(bool clean) {
+    static uint32_t stroke=0;
+    for(auto& s:wipeStreams)s.Reap();
+    auto& last=wipeStreams[stroke%2];auto& next=wipeStreams[(stroke+1)%2];
+    // Strokes faster than the rub itself (its reverb aside): skipped, not queued up behind the hand. The one that clears it is always heard.
+    if(!clean&&last.Remaining()>uint64_t(visorwipe::Rate*(1.f/12+visorwipe::TailSeconds)))return;
+    const float gain=combat::GameVolume();const auto* strokes=wipeStrokes.load(std::memory_order_acquire);
+    if(!(gain>0)||!strokes)return;
+    if(!next.Queue(visorwipe::Rate,1,visorwipe::Pick(*strokes,stroke++,clean,gain)))Say("Frame blood visor: the wipe sound did not play");
 }
 std::mutex breakMutex;std::shared_ptr<const heartbeat::Pcm> breakSource;float breakVolume=1;
 std::wstring breakFile=L"?";   // never a real path: the first configure loads the built-in snap
@@ -649,7 +639,7 @@ ComPtr<ID3D12GraphicsCommandList> sharedCommands;
 uint64_t sharedFence=0;bool sharedDirty=false;
 atlasdirty::Lag sharedLag;
 // The serial of each painter's picture staged for the master last (atlasdirty::Follows); 0: its next goes up whole.
-struct SharedSeen {uint64_t blood=0,arcane=0,strain=0,glyph=0,interaction=0;} sharedSeen;
+struct SharedSeen {uint64_t glyph=0,interaction=0;} sharedSeen;
 // Steady layer places (layer_slots.h): the copied pictures' cells in one dynamic swapchain; the static
 // atlas's pixels kept in a texture of our own to copy from (its swapchain image is the runtime's once
 // released); a transparent texture a cell's margin is cleared from. slotUiRect: what the native menus'
@@ -964,6 +954,7 @@ uint64_t interactionPaintKey=~0ull;
 uint64_t interactionRequestedKey=~0ull,interactionPaintRequest=0;
 interaction::PaintContext interactionPaintContext{},interactionRequestedContext{};
 bool interactionPaintValid=false;
+interaction::WheelImage wheelImage;
 LatestWorker<interaction::PaintJob,interaction::PaintedAtlas> interactionPainter([differ=std::make_shared<atlasdirty::Differ>()](const interaction::PaintJob& job) {
     const auto start=hookmetrics::Nanos();
     auto pixels=interaction::Paint(job.snapshot,job.output,job.selection,job.labels);
@@ -1446,6 +1437,7 @@ TurnWarp turnWarp;
 // (RTX 5090 / Ryzen 9 5950X, 2026-10-20).
 struct TurnWarmJob {ComPtr<ID3D12Device> device;DXGI_FORMAT format=DXGI_FORMAT_UNKNOWN;};
 LatestWorker<TurnWarmJob,bool> turnCompiler([](const TurnWarmJob& job){TurnWarp warm;return warm.Initialize(job.device.Get(),job.format,nullptr);});
+uint64_t turnWarmId=0;
 // By turns: each eye's scene depth as drawn, beside its kept image (KeepDepth).
 bool keepDepth=false;
 struct KeptDepth {ComPtr<ID3D12Resource> texture;DXGI_FORMAT format=DXGI_FORMAT_UNKNOWN;float scale[2]{1,1};bool ok=false;};
@@ -2077,7 +2069,7 @@ void FrameGenAsk(const framegen::Options& o,bool bothEyes,bool live=true) {
     const auto control=framegen::Control(o,bothEyes);
     frameGenRunAsked=bothEyes;frameGenRetry=live&&control.enabled;
     const bool saved=frameGenRequest(&control)!=0;
-    const std::string what=!o.On()?"bypass (Off until the game restarts)":!bothEyes?"a pause (By turns; it runs with Both eyes)":
+    const std::string what=!o.On()?"bypass (Off)":!bothEyes?"a pause (By turns; it runs with Both eyes)":
                            framegen::Describe(control.backend,control.preset,control.scale);
     char line[200];std::snprintf(line,sizeof line,"Frame generation: asked OFXR Bridge for %s%s",what.c_str(),saved?"":" (not saved to its ofxr_bridge.ini)");Say(line);
     frameGenReadAt=0;
@@ -2143,6 +2135,12 @@ framegen::Readout FrameGenNow(ULONGLONG now,float predictedHz=0) {
     const bool answered=frameGenSnapshot&&frameGenSnapshot(&snapshot)!=0;
     auto readout=framegen::Classify(frameGenStart,frameGenInstalled,wanted,answered?&snapshot:nullptr,bothEyes);
     readout.runtimeHalves=readout.state==framegen::State::Active&&frameGenHalving.halved;
+    // Loaded with nothing to make: a new session leaves it out, as paused it still holds the frames back.
+    // The setting decides, not a pair drawn by turns for a moment (FrameGenCommit).
+    if(!framegen::Runs(wanted,bothEyes)) {
+        frameGenRebuildArmed.store(true);   // the next time it would run is a new one
+        if(framegen::UnloadsWithNewSession(frameGenStart,wanted,bothEyes))frameGenRebuild.store(true);
+    }
     // It would run, but this instance has no OFXR Bridge: a new session loads it (frameGenRebuild).
     if(framegen::LoadsWithNewSession(readout.state)&&frameGenRebuildArmed.exchange(false))frameGenRebuild.store(true);
     // It failed a live request: a new session sets it up afresh, once (frameGenRetry).
@@ -2165,8 +2163,9 @@ bool LoadFunctions() {
     loader=LoadLibraryW(L"wineopenxr.dll");
     wineOpenXR=loader!=nullptr;
     // Frame generation: OFXR Bridge is offered to the Khronos loader before it
-    // loads; WineOpenXR has no API layers.
+    // loads, only when it would make frames; WineOpenXR has no API layers.
     const auto frameGen=FrameGenWanted();
+    const bool frameGenRuns=framegen::Runs(frameGen,StereoRendering()==0);
     frameGenRebuild.store(false);   // this instance is made with the settings now
     auto frameGenStarted=wineOpenXR?framegen::Start::Unavailable:framegen::Start::NotAsked;
     bool frameGenOffered=false;
@@ -2185,7 +2184,7 @@ bool LoadFunctions() {
                 while(n&&path[n-1]!=L'\\')--n;
                 path[n]=0;
                 frameGenFolder=std::wstring(path)+framegen::Folder;
-                if(frameGen.On()) {
+                if(frameGenRuns) {
                     frameGenOffered=FrameGenOffer(frameGenFolder);
                     if(!frameGenOffered)frameGenStarted=framegen::Start::Missing;
                 }
@@ -2833,12 +2832,8 @@ bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uin
                 q.size.height=q.size.width*allyhealth::StripHeight/allyhealth::StripWidth;
             }
             const auto r=q.subImage.imageRect;const Fit fit=Centre(cell,r.extent.width,r.extent.height);
-            // Only blood currently supplies a content revision here. Other panels
-            // still copy, and overwrite/invalidate a blood entry in their cell.
-            const bool blood=q.subImage.swapchain==sharedChain&&r.offset.x==panelatlas::Blood.x&&
-                r.offset.y==panelatlas::Blood.y&&r.extent.width==panelatlas::Blood.w&&r.extent.height==panelatlas::Blood.h;
             copies[copyCount++]={q.subImage.swapchain==staticChain?staticMaster.Get():sharedMaster.Get(),r,fit.x,fit.y,cell,p,
-                blood&&!bloodAtlasPending?sharedSeen.blood:0,fold && layers[i]==reinterpret_cast<const XrCompositionLayerBaseHeader*>(&strip)};
+                0,fold && layers[i]==reinterpret_cast<const XrCompositionLayerBaseHeader*>(&strip)};
             q.subImage.swapchain=slotChain;q.subImage.imageRect={{cell.x,cell.y},{cell.w,cell.h}};
             q.size.width*=fit.scaleW;q.size.height*=fit.scaleH;
             quads[size_t(p)]=q;placed[size_t(p)]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quads[size_t(p)]);
@@ -2982,14 +2977,6 @@ std::vector<uint8_t> PaintGameplay() {
         rgba[4*i]=b[4*i+2];rgba[4*i+1]=b[4*i+1];rgba[4*i+2]=b[4*i];
         rgba[4*i+3]=(b[4*i]||b[4*i+1]||b[4*i+2])?255:0;
     }
-    {   // The hit indicator's glows (hit_indicator.h), premultiplied, over the unused corner's dark fill.
-        using namespace panelatlas;
-        for(int y=0;y<HitGlow(hitdir::Steps-1).y+hitdir::CellHeight+Gap;++y)std::memset(&rgba[size_t(y)*1024*4],0,size_t(3*(hitdir::CellWidth+Gap))*4);
-        for(int step=0;step<hitdir::Steps;++step) {
-            const auto cell=hitdir::PaintCell(step);const auto r=HitGlow(step);
-            for(int y=0;y<r.h;++y)std::memcpy(&rgba[(size_t(r.y+y)*1024+r.x)*4],&cell[size_t(y)*r.w*4],size_t(r.w)*4);
-        }
-    }
     SelectObject(dc,oldFont);DeleteObject(font);SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);
     return rgba;
 }
@@ -3045,11 +3032,8 @@ bool SetupStatic(DXGI_FORMAT eyeFormat) {
     }
     if(!allyPainter.Start())Say("Frame allies: background painter unavailable");
     if(!interactionPainter.Start())Say("Frame UI: background painter unavailable; interaction artwork cannot refresh");
-    if(!bloodPainter.Start())Say("Frame blood visor: background painter unavailable; blood stays hidden");
-    if(!arcanePainter.Start())Say("Frame arcane decay: background painter unavailable; arcane warning stays hidden");
     if(!glyphPainter.Start())Say("Frame glyph: background painter unavailable; glyph trails stay hidden");
     if(!noticePainter.Start())Say("Frame notices: background painter unavailable; quest and level-up cards stay hidden");
-    if(!strainPainter.Start())Say("Frame guard strain: background painter unavailable; the light stays hidden");
     if(!settingsPainter.Start())Say("Frame VR settings: background painter unavailable; VR Settings and calibration cannot be shown");
     if(!collectionPainter.Start())Say("Frame collection: background painter unavailable; the panel cannot be shown");
     using namespace panelatlas;
@@ -3276,7 +3260,7 @@ bool Initialize(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
     char b[160];std::snprintf(b,sizeof b,"Frame OpenXR: D3D12 session ready, eyes %ux%u format %d (game format %d)",width,height,int(eyeFormat),int(format));Say(b);
     // Only for a session that started: a failed one is shut down at once, and
     // that would wait here for the warm-up.
-    if(turnCompiler.Start())turnCompiler.Submit({device,turnFormat});   // else the first turned eye builds it all
+    if(turnCompiler.Start())turnWarmId=turnCompiler.Submit({device,turnFormat});   // else the first turned eye builds it all
     return true;
 }
 // Each hand's vibration as the runtime has it, logged when the controllers' profiles change: the
@@ -4657,7 +4641,7 @@ void OpenSettings() {
 // Every close (B too) keeps the page for the next open; only a new game starts it over (Input).
 // how: names the close in the log only ("B"); it changes nothing.
 void CloseSettings(const char* how=nullptr) {
-    settingsModel.Close();settingsOpen=false;settingsImageReady=false;ResetSettingsInput();
+    settingsModel.Close();settingsOpen=false;settingsImageReady=false;ResetSettingsInput();foveation::PreviewSeeThrough(-1);
     char line[128];const auto tab=settings::content::PageOf(settingsModel.view).name;
     if(how)std::snprintf(line,sizeof line,"Frame VR settings: panel closed (%s) on %s; held input consumed",how,tab);
     else std::snprintf(line,sizeof line,"Frame VR settings: panel closed on %s; held input consumed",tab);
@@ -5171,6 +5155,9 @@ void SettingsPointer(bool grip) {
         context.eyeTracker=gazeReady&&gazeSpace;   // Aim with your eyes shows only with one
         settingsModel.SetContext(context);settings::layout::SettleView(settingsModel);
     }
+    // Effects quality and its proximity optimization show in the world behind the panel before Apply.
+    foveation::PreviewSeeThrough(settingsModel.ready?int(settingsModel.Get()[settings::SeeThroughDetail]):-1,
+                                 settingsModel.ready?int(settingsModel.Get()[settings::EffectsProximity]):-1);
     const auto previousView=settingsModel.view;
     const auto previousGroup=settings::layout::OpenGroup(settingsModel);
     float canvasX=-1,canvasY=-1;
@@ -6607,8 +6594,8 @@ void Input() {
         else playerCarry.Reset();
         interactionInput.carry=playerCarry.known?playerCarry.velocity:math::Vec{};
     }
-    if(!interactionPaintValid||interactionPaintContext!=interaction::Context(interactionInput.snapshot,interactionOutput,
-        interaction::Fresh(interactionInput.snapshot,interactionInput.session,interactionInput.at),controllerLabels))interactionInput.hover=-1;
+    if(!interactionPaintValid||!interaction::SameChoices(interactionPaintContext,interaction::Context(interactionInput.snapshot,interactionOutput,
+        interaction::Fresh(interactionInput.snapshot,interactionInput.session,interactionInput.at),controllerLabels)))interactionInput.hover=-1;
     interactionInput.spellGrips=spellGripsArmed.load();   // both grips cast spells: a grip grabs only alone
     for(int i=0;i<2;++i){interactionInput.tracked[i]=motionInput.tracked[i];interactionInput.grip[i]=motionInput.grip[i];
         interactionInput.hand[i]={motionInput.hand[i].p,motionInput.hand[i].q};
@@ -6886,6 +6873,10 @@ void Input() {
             weaponblood::rubSound.store(false,std::memory_order_relaxed);
             rubStream.Stop();
         }
+        // The tints' pipelines as soon as they are warm, not in the frame life first falls low (2026-12-22).
+        if(bool warm=false;!turnWarpTried&&turnCompiler.Take(turnWarmId,warm)&&warm) {
+            turnWarpTried=true;turnWarp.Initialize(device.Get(),turnFormat,&Say);
+        }
         in.enabled=hudSettings.values[settings::BloodVisor]>.5f;
         // The character-selection campfire also renders a world, but has no player.
         in.world=inWorld&&inWorld()&&gamestate::LocalPlayer()&&!campfirePointer.load();
@@ -6900,27 +6891,15 @@ void Input() {
             in.busy[h]=interactionOutput.Holding(h)||handInput.trigger[h]>.3f||(h==0&&motionOutput.bowDrawing);
         }
         bloodOutput=bloodScreen.Step(in);
+        if(bloodOutput.stroke[0]||bloodOutput.stroke[1])PlayVisorWipe(bloodOutput.clean);
+        bloodTint.Step(visortint::Blood(bloodOutput.coverage),in.time,bloodOutput.stroke[0]||bloodOutput.stroke[1]);
+        dangerTint.Step(bloodOutput.danger,in.time);
         for(int h=0;h<2;++h)if(bloodOutput.stroke[h]) {
             MotionPulse(h,haptics::Category::Interaction,bloodOutput.clean?.45f:.18f,bloodOutput.clean?45000000:20000000);
             char line[128];std::snprintf(line,sizeof line,"Frame blood visor: wipe hand=%d coverage=%.2f band=%.2f",h,bloodOutput.coverage,bloodOutput.band);Say(line);
         }
         if(bloodOutput.healed) {
             char line[96];std::snprintf(line,sizeof line,"Frame blood visor: healed, fading to band=%.2f",bloodOutput.band);Say(line);
-        }
-        // Repaint only when something visibly changes: 25 Hz while splats land
-        // or fade, otherwise at most 8 Hz for the slow drips.
-        const auto now=GetTickCount64();
-        const auto key=blood::PaintKey(bloodOutput.visible,bloodOutput.age,bloodOutput.opacity);
-        if(bloodOutput.visible&&key!=bloodPaintKey&&now>=bloodPaintAt&&(!bloodPaintRequest||key!=bloodRequestedKey)) {
-            bloodPaintRequest=bloodPainter.Submit({bloodOutput.visible,bloodOutput.age,bloodOutput.opacity});bloodRequestedKey=key;
-            bloodPaintAt=now+(bloodOutput.fading?40:125);
-        }
-        BloodImage painted;
-        if(bloodPaintRequest&&!bloodAtlasPending&&atlasUploads.size()<3&&bloodPainter.Take(bloodPaintRequest,painted)) {
-            if(!painted.pixels.empty()&&UploadShared(panelatlas::Blood,painted.pixels,&bloodAtlasPending,&painted.change,&sharedSeen.blood)) {
-                bloodPaintKey=bloodRequestedKey;bloodShown=painted.visible;
-            }
-            bloodPaintRequest=0;
         }
     }
     // Arcane Decay (arcane_decay.h): subtle spectral visual warning when mana is low
@@ -6951,40 +6930,6 @@ void Input() {
             Say(line);
         }
 
-        // Consume completed images before scheduling more work. Never replace an
-        // in-flight request: that discarded every animated result.
-        if(in.session!=arcanePaintSession||!arcaneOutput.visible) {
-            arcanePainter.Discard();arcanePaintKey=~0ull;
-            arcanePaintAt=0;arcanePaintSession=in.session;
-        }
-        if(arcaneOutput.visible) {
-            arcane::PaintImage painted;
-            if(!arcaneAtlasPending&&atlasUploads.size()<3&&arcanePainter.Take(painted)) {
-                if(!painted.pixels.empty()&&UploadShared(panelatlas::ArcaneDecay,painted.pixels,&arcaneAtlasPending,&painted.change,&sharedSeen.arcane)) {
-                    arcanePaintKey=painted.key;
-                    static bool uploadedReported=false;
-                    if(!uploadedReported) {
-                        char line[128];
-                        std::snprintf(line,sizeof line,"Frame arcane decay: uploaded to shared atlas key=%llx pixels=%zu",painted.key,painted.pixels.size());
-                        Say(line);uploadedReported=true;
-                    }
-                }
-            }
-            if(now>=arcanePaintAt&&!arcanePainter.Busy()&&!arcaneAtlasPending) {
-                const auto key=arcane::PaintKey(arcaneOutput.intensity,arcaneOutput.depletion,in.time);
-                if(key!=arcanePaintKey) {
-                    if(arcanePainter.Submit({arcaneOutput.intensity,arcaneOutput.depletion,in.time})) {
-                        arcanePaintAt=now+40;
-                        static bool submitReported=false;
-                        if(!submitReported) {
-                            char line[128];
-                            std::snprintf(line,sizeof line,"Frame arcane decay: submitted paint job key=%llx intensity=%.2f",key,arcaneOutput.intensity);
-                            Say(line);submitReported=true;
-                        }
-                    }
-                }
-            }
-        }
     }
     // Identify's cursor (identify_cursor.h): while a scroll or tome of identify waits for its target the laser
     // ends in the game's own identify cursor, or until the game has set one, the scroll's inventory art.
@@ -7039,44 +6984,7 @@ void Input() {
         }
         if(strainOutput.clearedNow)Say("Frame guard strain: cleared");
         StepCompanionTacticalGestures(now, Float(trigger, 0), Float(trigger, 1));
-        // Consume completed images before scheduling more work. Never replace an
-        // in-flight request: at <=25 FPS that discarded every animated result.
-        if(in.session!=strainPaintSession||!strainOutput.visible) {
-            strainPainter.Discard();strainPaintKey=~0ull;strainImageReady=false;sharedSeen.strain=0;   // its next picture goes up whole, and makes it ready
-            strainPaintAt=0;strainPaintSession=in.session;
-        }
-        if(strainOutput.visible) {
-            strain::PaintImage painted;
-            if(!strainAtlasPending&&atlasUploads.size()<3&&strainPainter.Take(painted)) {
-                if(!painted.pixels.empty()&&UploadShared(panelatlas::Strain,painted.pixels,&strainAtlasPending,&painted.change,&sharedSeen.strain)) {
-                    strainPaintKey=painted.key;strainShownReach[0]=painted.reachX;strainShownReach[1]=painted.reachY;
-                }
-            }
-            // Reach: the whole view over the blood's visor, per axis, eyes turned
-            // against the head included. 1 where the visor already is the whole
-            // view (Quest 3); wider headsets get the light out to their rim.
-            // Latched, so tracking noise in a canted eye's turn never repaints.
-            static float reach[2]={1,1};
-            {
-                const auto& lf=views[0].fov;const auto& rf=views[1].fov;
-                const math::Fov l{lf.angleLeft,lf.angleRight,lf.angleDown,lf.angleUp},r{rf.angleLeft,rf.angleRight,rf.angleDown,rf.angleUp};
-                const auto toHead=math::Conjugate(Q(head.orientation));
-                const auto visor=blood::VisorExtent(l,r);
-                const auto view=blood::ViewExtent(l,r,math::Multiply(toHead,Q(views[0].pose.orientation)),math::Multiply(toHead,Q(views[1].pose.orientation)));
-                if(visor.width>0&&visor.height>0&&view.width>0&&view.height>0) {
-                    const float x=strain::Reach(view.width/visor.width),y=strain::Reach(view.height/visor.height);
-                    if(std::fabs(x-reach[0])>.01f||std::fabs(y-reach[1])>.01f) {
-                        reach[0]=x;reach[1]=y;
-                        char message[128];std::snprintf(message,sizeof message,"Frame guard strain: light reaches %.2f x %.2f of the visor to cover the view",x,y);
-                        Say(message);
-                    }
-                }
-            }
-            const float reachX=reach[0],reachY=reach[1];
-            const auto key=strain::PaintKey(strainOutput.edge,strainOutput.alpha,tuning.feather,tuning.color,tuning.density,reachX,reachY);
-            if(key!=strainPaintKey&&now>=strainPaintAt&&!strainPainter.Busy()&&
-               strainPainter.Submit({strainOutput.edge,strainOutput.alpha,tuning.feather,tuning.color,tuning.density,reachX,reachY}))strainPaintAt=now+40;
-        }
+        strainShadow={strainOutput.edge,strainOutput.visible?strainOutput.alpha:0.f,tuning.feather,tuning.density,tuning.color};
     }
     // Low-life heartbeat (Classic and Unleashed): queue the next beat ~80 ms before
     // the current one ends, at the loudness and tempo of the 10 % step of life below
@@ -7097,28 +7005,23 @@ void Input() {
     }
     {
         WeaponRubAudio();
-        heartStream.Reap();breakStream.Reap();   // breakStream: the guard-break bone snap
+        heartStream.Reap();for(auto& s:wipeStreams)s.Reap();breakStream.Reap();   // breakStream: the guard-break bone snap
         if(questSmashSound.exchange(false))PlayGuardBreak();   // a quest object smashed by hand: its crack
         heartbeat::Tuning heart;std::shared_ptr<const heartbeat::Pcm> source;const char* sourceName=nullptr;
         {std::lock_guard lock(heartMutex);heart=heartTuning;source=heartSource;sourceName=heartSourceName;}
         const auto& vitals=interactionInput.snapshot;
         const bool lifeKnown=vitals.vitalsKnown&&interaction::Fresh(vitals,interactionInput.session,interactionInput.at);
         const float life=lifeKnown?heartbeat::LifeLevel(vitals.health,vitals.maxHealth,int(hudSettings.values[settings::HeartbeatStart])):0.f;
-        // Tied to the blood: a scrub that clears the visor fades it out; the next hit
-        // (the blood visor's own hit size) brings it back at its step.
-        const bool hit=lifeKnown&&heartHealth>=0&&heartHealth-vitals.health>=blood::HitFraction*vitals.maxHealth;
-        if(lifeKnown)heartHealth=vitals.health;
-        const bool wasHushed=heartHush.On();
-        const float target=heartHush.Step(life,bloodOutput.clean,hit);
-        if(heartHush.On()!=wasHushed)Say(heartHush.On()?"Frame low-life heartbeat: visor wiped, fading":"Frame low-life heartbeat: struck again, resuming");
+        // Life alone drives it: wiping the visor takes the blood, not the wound (owner 2026-12-22).
         // Its own level: winds down slower than a heal, quieter and slower beat by beat.
-        const float level=heartLevel.Step(target,heartAt>0?interactionInput.time-heartAt:0,heart.fadeSeconds);
+        const float level=heartLevel.Step(life,heartAt>0?interactionInput.time-heartAt:0,heart.fadeSeconds);
         heartAt=interactionInput.time;
         if(level>0&&heart.volume>0&&source) {
             if(heartStream.Remaining()<uint64_t(std::max(1,source->rate)*8/100)) {
                 heart.volume*=combat::GameVolume();
                 auto beat=heartbeat::Beat(*source,level,heart);
-                if(!beat.empty()&&heartStream.Queue(source->rate,source->channels,std::move(beat))&&!heartPlaying) {
+                const bool queued=!beat.empty()&&heartStream.Queue(source->rate,source->channels,std::move(beat));
+                if(queued&&!heartPlaying) {
                     heartPlaying=true;
                     static bool namedSource=false;   // the first start says which beat is playing
                     char line[120];
@@ -7130,14 +7033,14 @@ void Input() {
             }
         } else if(heartPlaying&&!heartStream.Remaining()){heartPlaying=false;Say("Frame low-life heartbeat: stopped");}
         // The same heart, felt (haptic_heartbeat.h; VR Settings > Interface > Warnings > Felt heartbeat): a
-        // lub-dub in both controllers at the audible beat's level and tempo, so the same life starts both and a wiped
-        // visor quiets both. Its own level, since the sound can be Off (start 0: the default start) or silent (volume
+        // lub-dub in both controllers at the audible beat's level and tempo, so the same life starts
+        // both. Its own level, since the sound can be Off (start 0: the default start) or silent (volume
         // 0). Not in a menu, the settings or a panel, not dead, not with life unknown: it stops at once.
         {
             const int start=int(hudSettings.values[settings::HeartbeatStart]);
             const bool alive=lifeKnown&&vitals.health>0&&vitals.maxHealth>0;
             const float felt=alive?heartbeat::LifeLevel(vitals.health,vitals.maxHealth,start>0?start:int(haptics::HeartDefaultStart)):0.f;
-            const float feltLevel=hapticHeartLevel.Step(heartHush.On()?0.f:felt,hapticHeartAt>0?interactionInput.time-hapticHeartAt:0,heart.fadeSeconds);
+            const float feltLevel=hapticHeartLevel.Step(felt,hapticHeartAt>0?interactionInput.time-hapticHeartAt:0,heart.fadeSeconds);
             hapticHeartAt=interactionInput.time;
             const bool allowed=hudSettings.values[settings::HapticHeartbeat]>.5f&&alive&&!panelMode&&!spatialMode&&!settingsModel.open&&
                 !bodyCalibration.Active()&&inWorld&&inWorld();
@@ -7154,7 +7057,7 @@ void Input() {
                     was?"beating":"started",vitals.maxHealth>0?100*vitals.health/vitals.maxHealth:-1.f,feltLevel,bpm,
                     haptics::HeartLub(feltLevel).amplitude,haptics::HeartLub(feltLevel).milliseconds,haptics::HeartDub(feltLevel).amplitude,haptics::HeartDub(feltLevel).milliseconds);
                 else snprintf(line,sizeof line,"Frame haptics heartbeat: stopped (%s)",
-                    hudSettings.values[settings::HapticHeartbeat]<=.5f?"Off":!lifeKnown?"life unknown":!alive?"dead":feltLevel<=0?"life recovered or visor wiped":"menu");
+                    hudSettings.values[settings::HapticHeartbeat]<=.5f?"Off":!lifeKnown?"life unknown":!alive?"dead":feltLevel<=0?"life recovered":"menu");
                 Say(line);heartToldAt=GetTickCount64()+5000;
             }
         }
@@ -9496,6 +9399,86 @@ bool DeathPlateWanted();
 bool LayDeathPlate(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state);
 bool DeathLookWanted();
 bool LayDeathLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state);
+// The hero in play in the world: what low life and hits do to the view shows.
+bool VisorShown() {return !panelMode&&!deathMenuMode&&inWorld&&inWorld()&&gamestate::LocalPlayer()&&!campfirePointer.load();}
+// How much of the world's colour low life takes, 0..blood::FadeMost: none from blood::FadeFrom life up.
+float LifeFade() {return blood::Fade(dangerTint.value);}
+// While it takes any, an eye is put together here in place of its swapchain image, everything in it: the game's
+// picture, the hands' elements, the potions. LayVisorTint then draws it into the image, its colour faded and the
+// blood over it, in one pass. RENDER_TARGET between uses; one for both eyes, as their lists run in turn on one queue.
+// Null: nothing to fade (the eye goes straight into its image).
+ComPtr<ID3D12Resource> fadeCanvas;bool fadeCanvasFailed=false;
+ID3D12Resource* FadeCanvas(ID3D12Resource* image) {
+    if(fadeCanvasFailed||!(LifeFade()>.004f)||!VisorShown())return nullptr;
+    if(!turnWarpTried){turnWarpTried=true;turnWarp.Initialize(device.Get(),turnFormat,&Say);}
+    const auto d=image->GetDesc();
+    if(!fadeCanvas&&turnWarp.FadeReady()) {
+        D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;
+        auto r=d;r.Alignment=0;r.MipLevels=1;r.Format=TypelessFamily(turnFormat);r.Flags=D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        if(r.Format!=DXGI_FORMAT_UNKNOWN)
+            Hr(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&r,D3D12_RESOURCE_STATE_RENDER_TARGET,nullptr,IID_PPV_ARGS(&fadeCanvas)),"create low life canvas");
+    }
+    if(!fadeCanvas) {
+        fadeCanvasFailed=true;
+        Say("Frame visor tint: the world keeps its color at low life (no pass or no texture for it)");
+        return nullptr;
+    }
+    const auto c=fadeCanvas->GetDesc();
+    return c.Width==d.Width&&c.Height==d.Height?fadeCanvas.Get():nullptr;   // one size a session
+}
+// What shows round the rim of the view (visor_tint.h), straight into an eye's swapchain image
+// (RENDER_TARGET, and left so): blood, low mana, guard strain and the hit direction glows.
+// canvas: the eye's picture is there, not in the image yet (FadeCanvas).
+bool LayRim(ID3D12GraphicsCommandList* list,ID3D12Resource* image,int eye,ID3D12Resource* canvas) {
+    if(!VisorShown())return false;
+    visortint::Rim rim;
+    rim.time=interactionInput.time;rim.blood=bloodTint.value;rim.smear=bloodTint.smear;rim.danger=dangerTint.value;
+    rim.mana=visortint::Mana(arcaneOutput.visible?arcaneOutput.intensity:0.f);
+    rim.shadow=strainShadow;
+    // Hits: the way is turned into the head's heading every frame, so a glow follows a turn and goes
+    // once the attacker is in view ahead. None in cinematics, the settings or the calibration.
+    const auto now=GetTickCount64();
+    std::array<hitdir::Hit,hitdir::Slots> live{};int n=0;
+    {std::lock_guard lock(hitMutex);n=hitBoard.Live(now,live);}
+    if(n&&!(cinemaMode&&!spatialMode)&&!settingsModel.open&&!bodyCalibration.Active()&&
+       stageWorld.valid&&now>=stageWorld.at&&now-stageWorld.at<=250&&vrsettings::Read().values[settings::HitIndicator]>.5f) {
+        for(int i=0;i<n;++i) {
+            const auto& hit=live[size_t(i)];float bearing=0;
+            if(hitdir::Bearing(hitdir::RoomWay(hit.dx,hit.dy,stageWorld.base),Q(head.orientation),bearing)&&hitdir::Shown(bearing))
+                rim.glows[size_t(i)]={bearing,hitdir::Strength(now-hit.at)};
+        }
+    }
+    const auto fov=[](const XrView& v){return math::Fov{v.fov.angleLeft,v.fov.angleRight,v.fov.angleDown,v.fov.angleUp};};
+    visortint::Constants tint{};
+    rim.fade=canvas?LifeFade():0.f;
+    if(!visortint::Make(rim,fov(views[eye&1]),fov(views[0]),fov(views[1]),tint))return false;
+    if(!turnWarpTried){turnWarpTried=true;turnWarp.Initialize(device.Get(),turnFormat,&Say);}
+    const bool laid=turnWarp.Tint(device.Get(),list,image,tint,canvas,(eye&1)*2+int(frameSerial&1));
+    static int told=-1;
+    if(told!=int(laid)) {
+        told=int(laid);
+        Say(laid?"Frame visor tint: blood, low mana, guard strain and hits drawn into the eyes by shader (first frame)":
+                 "Frame visor tint: no pipeline for the eye image; blood, low mana, guard strain and hits stay hidden");
+    }
+    return laid;
+}
+void LayVisorTint(ID3D12GraphicsCommandList* list,ID3D12Resource* image,int eye,ID3D12Resource* canvas=nullptr) {
+    if(!canvas){LayRim(list,image,eye,nullptr);return;}
+    D3D12_RESOURCE_BARRIER b[2]{};
+    for(auto& x:b){x.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;x.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;x.Transition.StateBefore=D3D12_RESOURCE_STATE_RENDER_TARGET;}
+    b[0].Transition.pResource=canvas;b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    b[1].Transition.pResource=image;b[1].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_DEST;
+    list->ResourceBarrier(1,b);
+    const bool laid=LayRim(list,image,eye,canvas);
+    if(!laid) {   // the eye must never go without its picture
+        b[0].Transition.StateBefore=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE;
+        list->ResourceBarrier(2,b);list->CopyResource(image,canvas);
+        std::swap(b[1].Transition.StateBefore,b[1].Transition.StateAfter);list->ResourceBarrier(1,&b[1]);
+    }
+    b[0].Transition.StateBefore=laid?D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE:D3D12_RESOURCE_STATE_COPY_SOURCE;
+    b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_RENDER_TARGET;
+    list->ResourceBarrier(1,b);
+}
 bool TurnEye(int i) {
     auto& e=eyes[i];
     // All of a swapchain's images are alike: checked before one is acquired,
@@ -9557,7 +9540,9 @@ bool TurnEye(int i) {
     // With its interface kept (the game's labels, out of its picture) the eye
     // is turned into turnTarget, its interface laid over it there as the game
     // blends it (UNORM), and then it goes to its swapchain image.
-    ID3D12Resource* image=e.images[e.index].texture;
+    ID3D12Resource* shown=e.images[e.index].texture;
+    ID3D12Resource* canvas=FadeCanvas(shown);        // low life: put together there first
+    ID3D12Resource* image=canvas?canvas:shown;
     const bool plate=DeathPlateWanted();   // the killer's plate goes over the turned eye too
     const bool look=DeathLookWanted();     // and the death screen's look under it
     const bool layered=(layerKept[i]||plate||look)&&TurnTarget(image);
@@ -9608,6 +9593,7 @@ bool TurnEye(int i) {
        elements::Current(wipeDustScene,gamestate::LocalPlayer(),GetTickCount64()))
         elementalRenderer.Render(e.commands.Get(),image,unsigned(i),{V(now.pose.position),Q(now.pose.orientation)},
             {now.fov.angleLeft,now.fov.angleRight,now.fov.angleDown,now.fov.angleUp},wipeDustScene);
+    if(turned)LayVisorTint(e.commands.Get(),shown,i,canvas);
     if(!Hr(e.commands->Close(),"close turn list")||!turned){failed=true;return false;}
     ID3D12CommandList* lists[]={e.commands.Get()};queue->ExecuteCommandLists(1,lists);
     if(!SignalCopy("signal turn fence")){failed=true;return false;}
@@ -9834,7 +9820,8 @@ bool LayDeathLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye
     const auto now=GetTickCount64();
     const float seconds=float(now>=deathLookStart?now-deathLookStart:0)*.001f,ramp=deathlook::Ramp(seconds),upm=deathCorpseUpm;
     std::array<float,TurnWarp::LookConstants> k{};
-    k[0]=std::clamp(deathDrain.load(),0.f,1.f)*ramp;k[1]=std::clamp(deathSpotlight.load(),0.f,1.f)*ramp;k[3]=deathlook::Darken;k[7]=deathlook::Lift;
+    k[0]=std::max(std::clamp(deathDrain.load(),0.f,1.f)*ramp,LifeFade()*(1-ramp));   // from the colour low life had already taken, without a jump
+    k[1]=std::clamp(deathSpotlight.load(),0.f,1.f)*ramp;k[3]=deathlook::Darken;k[7]=deathlook::Lift;
     const auto& f=views[eye&1].fov;
     k[8]=std::tan(f.angleRight)-std::tan(f.angleLeft);k[9]=std::tan(f.angleUp)-std::tan(f.angleDown);
     if(!(k[8]>0&&k[9]>0))return false;
@@ -9966,7 +9953,9 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     if(gpu)reinterpret_cast<ID3D12GraphicsCommandList*>(rq->get_immediate_command_list()->get_native())->EndQuery(gpuProfile.heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,eye*5+2);
     rq->flush_immediate_command_list(); // finish all ReShade writes before using the native queue.
     if(!Hr(e.allocator->Reset(),"reset allocator")||!Hr(e.commands->Reset(e.allocator.Get(),nullptr),"reset copy list"))return false;
-    ID3D12Resource* dest=e.images[e.index].texture;
+    ID3D12Resource* shown=e.images[e.index].texture;
+    ID3D12Resource* canvas=FadeCanvas(shown);        // low life: put together there first
+    ID3D12Resource* dest=canvas?canvas:shown;
     D3D12_RESOURCE_BARRIER barriers[2]{};
     for(auto& b:barriers){b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;b.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;}
     barriers[0].Transition.pResource=src;barriers[0].Transition.StateBefore=D3D12_RESOURCE_STATE_PRESENT;barriers[0].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE;
@@ -10052,6 +10041,7 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
         elementalRenderer.Render(e.commands.Get(),dest,eye,{V(v.pose.position),Q(v.pose.orientation)},
             {v.fov.angleLeft,v.fov.angleRight,v.fov.angleDown,v.fov.angleUp},wipeDustScene);
     }
+    LayVisorTint(e.commands.Get(),shown,int(eye),canvas);
     if(gpu){
         e.commands->EndQuery(gpuProfile.heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,eye*5+4);
         e.commands->ResolveQueryData(gpuProfile.heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,eye*5,5,gpuProfile.readback.Get(),eye*5*sizeof(uint64_t));
@@ -11059,7 +11049,7 @@ void Capture(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
         Say("Frame OpenXR: window resized; recreating eye swapchains");
         scenedepth::Reset();RenderWait("queue idle",[&]{rq->wait_idle();return true;});Shutdown(true);failed=false;rebuildFlush=true;return;
     }
-    if(frameGenRebuild.exchange(false)) {   // frame generation turned on, or it failed: a new instance names OFXR Bridge
+    if(frameGenRebuild.exchange(false)) {   // OFXR Bridge is to load, to go or to start afresh: a new instance names it or leaves it out
         Say("Frame generation: restarting the OpenXR session for OFXR Bridge");Shutdown(true);failed=false;return;
     }
     if(!afr) {
@@ -11299,7 +11289,7 @@ void ConfigureFrameGeneration(float mode,float preset,float scale) {
     std::lock_guard lock(frameGenMutex);
     if(frameGenRequest){frameGenOptionsPending=true;return;}
     frameGenReadAt=0;
-    if(was<0){if(o.On())Say("Frame generation: on (OFXR Bridge, experimental); it starts with OpenXR");return;}
+    if(was<0){if(o.On())Say("Frame generation: on (OFXR Bridge, experimental); it starts with OpenXR when both eyes are drawn");return;}
     if(o.On()==wasOn)return;
     if(!o.On()){frameGenRebuild.store(false);Say("Frame generation: off");return;}
     // Not loaded: OFXR Bridge loads with an OpenXR instance, so FrameGenNow has a new one made.
@@ -11380,8 +11370,13 @@ void BeginEye(int eye) {
     const float l=std::tan(f.angleLeft),r=std::tan(f.angleRight),d=std::tan(f.angleDown),u=std::tan(f.angleUp);
     if(eyeTracking.load()) {
         if(gazeValid)foveation::BeginEye(eye&1,gazeCenters[eye&1].x,gazeCenters[eye&1].y,true);
+        // No eye tracker at all: the solid world stays at full quality, Effects quality still works, from the lens center.
+        else if(!gazeSupported)foveation::BeginEye(eye&1,-l/(r-l),u/(u-d),false,false);
         else foveation::EndWorld();
     } else foveation::BeginEye(eye&1,-l/(r-l),u/(u-d));
+    // The added sky follows the same center.
+    if(eyeTracking.load())foveation::SetSkyCenter(eye&1,gazeCenters[eye&1].x,gazeCenters[eye&1].y,true,gazeValid);
+    else foveation::SetSkyCenter(eye&1,-l/(r-l),u/(u-d),false,true);
 }
 void ResetHeight() {
     std::lock_guard lock(mutex);
@@ -11578,12 +11573,12 @@ void EndPair() {
             *p=false;
             if(!flushed){if(p==&interactionAtlasPending)interactionPaintValid=false;else if(p==&companionAtlasPending)companionPaintValid=false;else allyPaintValid=false;}
         }
-        for(auto* p:{&settingsAtlasPending,&bloodAtlasPending,&strainAtlasPending,&bowLaserAtlasPending,&noticeAtlasPending,&arcaneAtlasPending,&glyphAtlasPending,&chatAtlasPending,&collectionAtlasPending,&identifyAtlasPending})if(*p) {
+        for(auto* p:{&settingsAtlasPending,&bowLaserAtlasPending,&noticeAtlasPending,&glyphAtlasPending,&chatAtlasPending,&collectionAtlasPending,&identifyAtlasPending})if(*p) {
             *p=false;
             if(p==&identifyAtlasPending){identifyImageReady=flushed;if(!flushed)identifyArt=identifyTried=0;}
-            else if(p==&chatAtlasPending)chatImageReady=flushed;else if(p==&settingsAtlasPending)settingsImageReady=flushed;else if(p==&bloodAtlasPending)bloodImageReady=flushed;
-            else if(p==&strainAtlasPending)strainImageReady=flushed;else if(p==&bowLaserAtlasPending)bowLaserImageReady=flushed;
-            else if(p==&arcaneAtlasPending)arcaneImageReady=flushed;else if(p==&glyphAtlasPending)glyphImageReady=flushed;
+            else if(p==&chatAtlasPending)chatImageReady=flushed;else if(p==&settingsAtlasPending)settingsImageReady=flushed;
+            else if(p==&bowLaserAtlasPending)bowLaserImageReady=flushed;
+            else if(p==&glyphAtlasPending)glyphImageReady=flushed;
             else if(p==&collectionAtlasPending)collectionImageReady=flushed;else noticeImageReady=flushed;
         }
     }
@@ -11624,9 +11619,9 @@ void EndPair() {
         layers[count++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);
     };
     const bool interactionVisible=layer&&!panelMode&&interactionInput.active&&sharedChain;
-    if(interactionVisible&&interactionOutput.wheel&&interactionPaintValid&&interactionPaintContext==interaction::Context(
-        interactionInput.snapshot,interactionOutput,interaction::Fresh(interactionInput.snapshot,interactionInput.session,interactionInput.at),controllerLabels))
-        {
+    const bool wheelShown=wheelImage.Step(interactionOutput.wheel,interactionPaintValid,interactionPaintContext,interaction::Context(
+        interactionInput.snapshot,interactionOutput,interaction::Fresh(interactionInput.snapshot,interactionInput.session,interactionInput.at),controllerLabels));
+    if(interactionVisible&&wheelShown) {
         if(chatShown&&chatModel.tab){
             constexpr int top=680;const float frac=float(768-top)/768.f;auto footer=MotionPose(palettePose);
             footer.p=footer.p+math::Rotate(footer.q,{0,-paletteHeight*(1-frac)*.5f,0});
@@ -11638,7 +11633,7 @@ void EndPair() {
     const float previousAllySpace=wristAllySpace;
     wristAllySpace=0;
     wristMapShown=menuMapShown=false;
-    if(palette.subImage.swapchain&&mapEye.copied&&interaction::MenuMapWanted(interactionInput,interactionOutput,GetTickCount64())) {
+    if(palette.subImage.swapchain&&interactionPaintContext.map==interactionOutput.map&&mapEye.copied&&interaction::MenuMapWanted(interactionInput,interactionOutput,GetTickCount64())) {
         const auto bounds=interaction::MapContent;
         auto pose=MotionPose(palettePose);
         pose.p=pose.p+math::Rotate(pose.q,{((bounds.left+bounds.right)*.5f-.5f)*paletteWidth,
@@ -12104,84 +12099,6 @@ void EndPair() {
             motionQuad(dot,dotPose,identifycursor::QuadMetres,identifycursor::QuadMetres,Rect(panelatlas::Cursor),sharedChain);
         else if(pointerHit||keyboardPointer)motionQuad(dot,dotPose,.018f,.018f,At(panelatlas::Pointer,{{0,32},{64,64}}),pointerChain);
     }
-    // Head-locked blood: VIEW space, with a bounded angular size so large render
-    // frusta cannot push the rim out of sight. It goes directly above
-    // the world and below every HUD quad, and only into a spare layer slot.
-    // Visor effects must yield the large atlas slot to interactive menus.
-    // Blood is inserted before the wheel; both fit only the single D slot,
-    // so submitting both made the open wheel disappear at low health.
-    XrCompositionLayerQuad bloodQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    if(inWorld&&inWorld()&&gamestate::LocalPlayer()&&!campfirePointer.load()&&bloodImageReady&&!deathMenuMode&&bloodShown&&bloodOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
-       !bodyCalibration.Active()&&headSpace&&count<contentLimit) {
-        const auto extent=blood::VisorExtent(
-            {views[0].fov.angleLeft,views[0].fov.angleRight,views[0].fov.angleDown,views[0].fov.angleUp},
-            {views[1].fov.angleLeft,views[1].fov.angleRight,views[1].fov.angleDown,views[1].fov.angleUp});
-        const float width=extent.width,height=extent.height;
-        if(std::isfinite(width)&&std::isfinite(height)&&width>0&&height>0) {
-            bloodQuad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT; // already premultiplied by the painter
-            bloodQuad.space=headSpace;bloodQuad.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
-            bloodQuad.pose.orientation.w=1;bloodQuad.pose.position.z=-blood::VisorDistance;bloodQuad.size={width,height};
-            bloodQuad.subImage.swapchain=sharedChain;bloodQuad.subImage.imageRect=Rect(panelatlas::Blood);
-            const uint32_t below=count&&layers[0]==layer?1:0;
-            for(uint32_t i=count;i>below;--i)layers[i]=layers[i-1];
-            layers[below]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&bloodQuad);++count;
-        }
-    }
-    // Guard strain light: head-locked, its shape on the blood's visor extent and
-    // the quad grown by the painted image's reach to the edge of the view;
-    // inserted at the same slot after the blood, so it sits directly above the
-    // world and beneath the blood.
-    XrCompositionLayerQuad strainQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    if(strainImageReady&&strainPaintKey&&strainPaintKey!=~0ull&&strainOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
-       !bodyCalibration.Active()&&headSpace) {
-        auto extent=blood::VisorExtent(
-            {views[0].fov.angleLeft,views[0].fov.angleRight,views[0].fov.angleDown,views[0].fov.angleUp},
-            {views[1].fov.angleLeft,views[1].fov.angleRight,views[1].fov.angleDown,views[1].fov.angleUp});
-        extent.width*=strain::Reach(strainShownReach[0]);extent.height*=strain::Reach(strainShownReach[1]);
-        if(count>=contentLimit) {
-            if(!strainSlotReported){Say("Frame guard strain: no spare composition layer; light hidden");strainSlotReported=true;}
-        } else if(std::isfinite(extent.width)&&std::isfinite(extent.height)&&extent.width>0&&extent.height>0) {
-            strainQuad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT|XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
-            strainQuad.space=headSpace;strainQuad.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
-            strainQuad.pose.orientation.w=1;strainQuad.pose.position.z=-blood::VisorDistance;strainQuad.size={extent.width,extent.height};
-            strainQuad.subImage.swapchain=sharedChain;strainQuad.subImage.imageRect=Rect(panelatlas::Strain);
-            const uint32_t below=count&&layers[0]==layer?1:0;
-            for(uint32_t i=count;i>below;--i)layers[i]=layers[i-1];
-            layers[below]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&strainQuad);++count;
-        }
-    }
-    // Arcane Decay: head-locked quad directly above the world scene and beneath HUD panels
-    XrCompositionLayerQuad arcaneQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    if(arcaneImageReady&&arcanePaintKey&&arcanePaintKey!=~0ull&&arcaneOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
-       !bodyCalibration.Active()&&headSpace&&count<contentLimit) {
-        const auto extent=blood::VisorExtent(
-            {views[0].fov.angleLeft,views[0].fov.angleRight,views[0].fov.angleDown,views[0].fov.angleUp},
-            {views[1].fov.angleLeft,views[1].fov.angleRight,views[1].fov.angleDown,views[1].fov.angleUp});
-        const float width=extent.width,height=extent.height;
-        if(std::isfinite(width)&&std::isfinite(height)&&width>0&&height>0) {
-            arcaneQuad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT|XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
-            arcaneQuad.space=headSpace;arcaneQuad.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
-            arcaneQuad.pose.orientation.w=1;arcaneQuad.pose.position.z=-blood::VisorDistance;arcaneQuad.size={width,height};
-            arcaneQuad.subImage.swapchain=sharedChain;arcaneQuad.subImage.imageRect=Rect(panelatlas::ArcaneDecay);
-            const uint32_t below=count&&layers[0]==layer?1:0;
-            for(uint32_t i=count;i>below;--i)layers[i]=layers[i-1];
-            layers[below]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&arcaneQuad);++count;
-            static bool submittedReported=false;
-            if(!submittedReported) {
-                char line[160];
-                std::snprintf(line,sizeof line,"Frame arcane decay: quad SUBMITTED to layers at index %u, size=%.2fx%.2f",below,width,height);
-                Say(line);submittedReported=true;
-            }
-        }
-    } else if(arcaneOutput.visible) {
-        static ULONGLONG failReportAt=0;const auto now=GetTickCount64();
-        if(now>=failReportAt) {
-            char line[240];
-            std::snprintf(line,sizeof line,"Frame arcane decay: quad NOT submitted (ready=%d key=%llx vis=%d layer=%d panel=%d black=%d open=%d count=%u/%u)",
-                arcaneImageReady,arcanePaintKey,arcaneOutput.visible,layer!=nullptr,panelMode,blackMenu,settingsModel.open,count,contentLimit);
-            Say(line);failReportAt=now+2000;
-        }
-    }
     // Floating map: the pulled copy is added last, only while a content slot is free, so a full layer budget drops only
     // the copy, never another layer; then it is moved back to its place just above floatMapAnchor (the wrist panels), so
     // the bow laser, skill cues, notices and HUD vitals still draw over it.
@@ -12257,32 +12174,6 @@ void EndPair() {
         count=kept;
     }
     const uint32_t firstHit=count;
-    // Directional hit indicator (hit_indicator.h): a soft red glow on a ring round the view's centre toward each
-    // latest attacker, head-locked like the blood, while the stage-to-world frame is fresh. The way is turned
-    // into the head's heading every frame, so it follows a turn and goes once the attacker is in view ahead.
-    // Suppress these during cinematics and on the death screen.
-    std::array<XrCompositionLayerQuad,hitdir::Slots> hitQuads{};
-    {
-        const auto now=GetTickCount64();
-        std::array<hitdir::Hit,hitdir::Slots> live{};int n=0;
-        {std::lock_guard lock(hitMutex);n=hitBoard.Live(now,live);}
-        if(n&&vrsettings::Read().values[settings::HitIndicator]>.5f&&gameplayChain&&layer&&!(cinemaMode&&!spatialMode)&&!deathMenuMode&&!panelMode&&!blackMenu&&!settingsModel.open&&!bodyCalibration.Active()&&headSpace&&
-           stageWorld.valid&&now>=stageWorld.at&&now-stageWorld.at<=250) {
-            for(int i=0;i<n&&count<contentLimit;++i) {
-                float bearing=0;
-                if(!hitdir::Bearing(hitdir::RoomWay(live[size_t(i)].dx,live[size_t(i)].dy,stageWorld.base),Q(head.orientation),bearing)||!hitdir::Shown(bearing))continue;
-                const int step=hitdir::Step(hitdir::Strength(now-live[size_t(i)].at));
-                if(step<0)continue;
-                const auto place=hitdir::Place(bearing);
-                auto& q=hitQuads[size_t(i)];q={XR_TYPE_COMPOSITION_LAYER_QUAD};
-                q.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;   // premultiplied (PaintGameplay)
-                q.space=headSpace;q.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
-                q.pose=XrPose({place.position,place.orientation});q.size={hitdir::QuadWidth,hitdir::QuadHeight};
-                q.subImage.swapchain=gameplayChain;q.subImage.imageRect=Rect(panelatlas::HitGlow(step));
-                layers[count++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);
-            }
-        }
-    }
     const uint32_t firstAlly=count;
     // Optional ally markers consume only spare layers, after primary controls.
     const auto allyNow=GetTickCount64();
@@ -12954,6 +12845,8 @@ void ConfigureHeartbeat(float volume,float bpmMin,float bpmMax,float fadeSeconds
         embedded?"Frame low-life heartbeat: built-in recording":"Frame low-life heartbeat: recording missing; synthesized beat");
 }
 void ConfigureGuardBreakSound(float volume,const wchar_t* file) {
+    static const visorwipe::Strokes wipes=visorwipe::Build();   // the visor wipe's strokes, once, on this thread
+    wipeStrokes.store(&wipes,std::memory_order_release);
     const std::wstring path=file?file:L"";
     bool reload=false;
     {std::lock_guard lock(breakMutex);breakVolume=std::isfinite(volume)?std::clamp(volume,0.f,4.f):1.f;reload=path!=breakFile;if(reload)breakFile=path;}
@@ -13244,7 +13137,7 @@ void Shutdown(bool preserveResolution) {
     if(!preserveResolution)resolution::Restore();
     windowFocus.Cancel();
 
-    EndPair();ClearInput();allyPainter.Stop();interactionPainter.Stop();bloodPainter.Stop();arcanePainter.Stop();glyphPainter.Stop();strainPainter.Stop();noticePainter.Stop();settingsPainter.Stop();turnCompiler.Stop();bodyStepper.Stop();bodyNow={};interaction::icons::Shutdown();
+    EndPair();ClearInput();allyPainter.Stop();interactionPainter.Stop();glyphPainter.Stop();noticePainter.Stop();settingsPainter.Stop();turnCompiler.Stop();bodyStepper.Stop();bodyNow={};interaction::icons::Shutdown();
 
     // Completion is mandatory before destroying our commands/resources, even
     // when ordinary frame submission uses queue ordering without a CPU wait.
@@ -13260,7 +13153,7 @@ void Shutdown(bool preserveResolution) {
     if(mapEye.chain&&pDestroySwapchain)pDestroySwapchain(mapEye.chain);mapEye={};mapSupported=false;mapBlit={};gamestate::MenuMap(false);hud::MenuMapCapture(false);
     CancelChatTyping();chatModel.Close();chatShown=chatConsumes=chatAtlasPending=chatImageReady=chatNativeCaptured=false;chatPaintKey.clear();
     wristchatnative::Want(false,0);wristchatnative::Tick();hud::ChatFrame(false);
-    settingsModel.Close();settingsOpen=false;settingsInputGate.Suspend();settingsPainted={};settingsAtlasPending=settingsImageReady=false;
+    settingsModel.Close();foveation::PreviewSeeThrough(-1);settingsOpen=false;settingsInputGate.Suspend();settingsPainted={};settingsAtlasPending=settingsImageReady=false;
     settingsPaintRequest=0;settingsRequested={};
     bodyCalibration.Cancel();tCross.Reset();tCrossScan=false;tCrossAnswered=tCrossHostile=false;calibrationRelease={};calibrationPrompted=floorSpace=false;calibrationSession=0;calibrationPaintKey=calibrationRequestedKey=-1;
     if(sharedChain&&pDestroySwapchain)pDestroySwapchain(sharedChain);sharedChain=XR_NULL_HANDLE;
@@ -13275,8 +13168,8 @@ void Shutdown(bool preserveResolution) {
     compassChain=XR_NULL_HANDLE;wristHeading.Reset();compassLastAt=0;compassFrame=compassAtlasReady=false;   // staticChain, below
     gameplayChain=XR_NULL_HANDLE;
     {std::lock_guard lock(hitMutex);hitBoard.Clear();}
-    bloodScreen.Reset();bloodOutput={};bloodShown=0;bloodPaintKey=bloodRequestedKey=~0ull;bloodPaintRequest=0;bloodPaintAt=0;bloodAtlasPending=bloodImageReady=false;
-    arcaneController.Reset();arcaneOutput={};arcanePaintKey=~0ull;arcanePaintSession=0;arcanePaintAt=0;arcaneAtlasPending=arcaneImageReady=false;
+    bloodScreen.Reset();bloodOutput={};bloodTint=dangerTint={};
+    arcaneController.Reset();arcaneOutput={};
     glyphStroke={};glyphHand=-1;glyphCast={};glyphPaintKey=glyphShownStroke=0;glyphBeganAt=0;glyphEndedAt=-1;glyphPaintAt=0;glyphLook=glyphtrail::Look::Drawing;glyphPressRt=glyphTrailShown=false;glyphAtlasPending=glyphImageReady=false;
     glyphPress={};glyphRecordAt.store(0);corpseGestureAt.store(0);
     motionLanding={};whirlStick={};teleportArc={};teleportarc::Current().Clear();
@@ -13288,9 +13181,9 @@ void Shutdown(bool preserveResolution) {
     bowLaserHue=-1;bowLaserAtlasPending=bowLaserImageReady=false;
     identifyArt=0;identifyTried=0;identifyAtlasPending=identifyImageReady=identifyShown=false;
     noticeWatch={};noticeCards.Clear();noticeCard={};noticePaintRequest=noticeRequestedSequence=noticePaintedSequence=0;noticeAtlasPending=noticeImageReady=false;
-    rubStream.Stop();weaponblood::rubSound.store(false);
-    heartStream.Stop();heartPlaying=false;heartLevel.Reset();heartAt=0;heartHush.Reset();heartHealth=-1;
-    guardStrain.Reset();strainOutput={};strainPaintKey=~0ull;strainPaintSession=0;strainPaintAt=0;strainAtlasPending=strainImageReady=strainSlotReported=false;
+    rubStream.Stop();for(auto& s:wipeStreams)s.Stop();weaponblood::rubSound.store(false);
+    heartStream.Stop();heartPlaying=false;heartLevel.Reset();heartAt=0;
+    guardStrain.Reset();strainOutput={};strainShadow={};
     if(staticChain&&pDestroySwapchain)pDestroySwapchain(staticChain);staticChain=pointerChain=leatherChain=XR_NULL_HANDLE;staticMaster.Reset();stashArtReady=stashShown=false;stashInput.Reset();stashPad=0;statsIconReady=statsShown=statsLit=false;grabHintReady=grabHintSigns=false;
     if(aimSpace&&pDestroySpace)pDestroySpace(aimSpace);aimSpace=XR_NULL_HANDLE;
     if(leftAimSpace&&pDestroySpace)pDestroySpace(leftAimSpace);leftAimSpace=XR_NULL_HANDLE;
@@ -13303,7 +13196,7 @@ void Shutdown(bool preserveResolution) {
     mirrorSupported=mirrorMono=false;
     stainedWeaponVisible.store(false,std::memory_order_relaxed);
     turnFrame=keepTurns=keepDepth=false;lastEyes={};viewBase={{{0,0,0,1},{0,0,0,1}}};viewWorld={};turnDepths={};turnCounts={};turnImages={};turnKept={};turnImagesFailed=turnWarpTried=false;turnWarp={};
-    turnLayers={};layerKept={};turnTarget.Reset();layersFailed=false;deathPlate.Reset();plateWarp={};plateWarpTried=false;plateFollow={};deathLookCopy={};deathCorpseOk=false;placesKept={};placesKeptCount=0;
+    turnLayers={};layerKept={};turnTarget.Reset();layersFailed=false;deathPlate.Reset();plateWarp={};plateWarpTried=false;plateFollow={};deathLookCopy={};fadeCanvas.Reset();fadeCanvasFailed=false;deathCorpseOk=false;placesKept={};placesKeptCount=0;
     turnCapture.left=0;turnCapture.buffer.Reset();turnCapture.size=0;turnCapture.list.Reset();turnCapture.allocator.Reset();
     for(auto& s:handSpaces){if(s&&pDestroySpace)pDestroySpace(s);s=XR_NULL_HANDLE;}
     if(headSpace&&pDestroySpace)pDestroySpace(headSpace);if(space&&pDestroySpace)pDestroySpace(space);
