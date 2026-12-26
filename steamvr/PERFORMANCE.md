@@ -53,11 +53,10 @@ while none shows. As pictures the first three were each a head-locked quad over
 the whole view; the owner measured almost half the speed lost with the blood or
 the mana one showing, with frame generation on and Max speed (2026-12-22). Where
 that time went is not measured. The shader's blood cost about 0.3 ms an eye
-(GPU timer) before it grew with every bit of life lost and had splatter. Both are in the
-same pass. A pixel looks at one square of each grid of splats and one column of each set
+(GPU timer) before it grew with every bit of life lost. A pixel looks at one column of each set
 of runs, and leaves early where there is none. The pool's noise is worked out only near
-the rim and the finger streaks' only while a wipe shows. A splat's ragged edge is worked out only on and close to it. Counted in the shader's hashes a pixel, at most: 20 before;
-now 21 inside and 29 at the rim. Log: `Frame visor tint: ... drawn`.
+the rim and the finger streaks' only while a wipe shows. Counted in the shader's hashes a pixel, at most: 20 before;
+now 12 inside and 20 at the rim. Log: `Frame visor tint: ... drawn`.
 
 Below 15% life the whole picture loses color, in the same pass (`TintFadePS`). Color cannot
 be taken out by blending, so the eye is put together in a texture instead of its headset

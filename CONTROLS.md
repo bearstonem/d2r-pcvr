@@ -396,8 +396,8 @@ game's own, read from your offline game's server; a game hosted by another playe
 none. Saved as `[interactions] skill_cooldowns`.
 
 **Interface > Warnings > Blood on visor** (default On) runs blood down the edges of the
-view and splatters it once life drops below 60%, and more with every bit you
-lose, evenly all the way down: more, longer and wider runs and more, bigger splats. Red
+view once life drops below 60%, and more with every bit you
+lose, evenly all the way down: more, longer and wider runs. Red
 closes in from the edges with it, plain to see at 50%, deep and wide near 0%, with a slow swell.
 Below 15% everything in view, flames and spells too, loses its color, evenly from all of it at 15% to 35% of it
 at 0%; the blood stays red. Healing,
