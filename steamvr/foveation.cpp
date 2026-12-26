@@ -3,6 +3,7 @@
 #include "profile.h"
 #include "foveation_math.h"
 #include "foveation_switch.h"
+#include "sky_edge.h"
 #include "native_lock.h"
 #include "generation_cache.h"
 #include "resource_descriptions.h"
@@ -565,6 +566,19 @@ Stats TakeStats(){
 }
 bool Available(){return ready.load();}
 bool Counting(){return following.On();}
+namespace {
+struct SkyCenter {float x=.5f,y=.5f;bool gaze=false,valid=false;};
+NativeMutex skyLock;
+SkyCenter skyCenters[2];
+}
+void SetSkyCenter(int e,float cx,float cy,bool gaze,bool valid){std::lock_guard lock(skyLock);skyCenters[e&1]={cx,cy,gaze,valid};}
+void SkyEdgeOf(int e,float out[4]){
+    SkyCenter c;{std::lock_guard lock(skyLock);c=skyCenters[e&1];}
+    // The block follows the setting alone; without a center only the radius grows. ReShade rewrites its uniforms in place
+    // while the frame before is still drawn: a block that came and went would show that frame a sky from an older one.
+    const auto edge=SkyEdgeAt(c.x,c.y,c.gaze?gazeInner.load():inner.load(),c.gaze,ready.load()&&enabled.load()?PeripheralRate():uint8_t(0));
+    out[0]=edge.x;out[1]=edge.y;out[2]=c.valid?edge.radius:SkyEdgeFull;out[3]=edge.block;
+}
 void StopUploads(){
     std::lock_guard lock(maskLock);
     ready=false;worldDrawing=false;++maskEpoch;
