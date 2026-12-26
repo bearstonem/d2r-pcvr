@@ -9903,12 +9903,12 @@ bool DeathEyeUv(int eye,math::Vec world,float& u,float& v,float& depth) {
 // An eye's picture, read while the look, or a kill's, is drawn over it: one for the game's own pictures, one for the turned eye's
 // target (its format may differ). Both eyes share them: their lists run in turn on one queue.
 std::array<ComPtr<ID3D12Resource>,2> worldLookCopy;
-// The colour and the light low life takes from the world, each 0..blood::FadeMost: nothing to draw above blood::FadeFrom.
+// The colour low life takes from the world, 0..blood::FadeMost: nothing to draw above blood::FadeFrom.
 float LifeFade() {return blood::Fade(dangerTint.value);}
 bool WorldLookWanted() {return deathMenuMode?deathCorpseOk&&deathCorpseUpm>0:LifeFade()>.004f&&VisorShown();}
 // target in `state` (and left so): an eye's picture, UNORM-compatible. The
 // world drained and darkened round the killer's pool; in play with little life
-// left, drained and darkened a part, all over (LifeFade).
+// left, only drained a part (LifeFade).
 bool LayWorldLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state) {
     if(!WorldLookWanted()||!RenderTargetCompatible(target->GetDesc().Format,UnormView(turnFormat)))return false;
     const bool dead=deathMenuMode;
@@ -9924,9 +9924,8 @@ bool LayWorldLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye
     const auto now=GetTickCount64();
     const float seconds=float(now>=deathLookStart?now-deathLookStart:0)*.001f,ramp=deathlook::Ramp(seconds),upm=deathCorpseUpm;
     std::array<float,TurnWarp::LookConstants> k{};
-    // Dying takes over from what is already gone, without a jump.
-    const float fade=dead?LifeFade()*(1-ramp):LifeFade();
-    k[0]=dead?std::max(std::clamp(deathDrain.load(),0.f,1.f)*ramp,fade):fade;
+    // Dying takes over from the colour already gone, without a jump.
+    k[0]=dead?std::max(std::clamp(deathDrain.load(),0.f,1.f)*ramp,LifeFade()*(1-ramp)):LifeFade();
     k[1]=dead?std::clamp(deathSpotlight.load(),0.f,1.f)*ramp:0.f;k[3]=deathlook::Darken;k[7]=deathlook::Lift;
     const auto& f=views[eye&1].fov;
     k[8]=std::tan(f.angleRight)-std::tan(f.angleLeft);k[9]=std::tan(f.angleUp)-std::tan(f.angleDown);
@@ -9935,10 +9934,6 @@ bool LayWorldLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye
     const auto killer=deathcamera::Latest(now);
     if(dead&&deathcam::Fresh(killer,gamestate::LocalPlayer(),now)&&
        DeathEyeUv(eye,killer.position+math::Vec{0,deathlook::PoolUpM*upm,0},u,v,depth)){k[2]=1;k[4]=u;k[5]=v;k[6]=deathlook::PoolM*upm/depth;}
-    if(fade>0) {   // the light: k[1]*k[3] is how much darker outside the pool
-        if(k[2]>0)k[1]=std::max(k[1],fade/k[3]);
-        else {k[1]=fade/k[3];k[2]=1;k[4]=k[5]=-10;k[6]=0;}   // no killer: a pool out of the picture, so all of it
-    }
     if(!(k[0]>0||k[1]*k[2]>0))return false;
     const auto desc=target->GetDesc();
     auto& copy=worldLookCopy[target==turnTarget.Get()?1:0];

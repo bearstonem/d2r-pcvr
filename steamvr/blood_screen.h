@@ -57,7 +57,7 @@ inline float Danger(float health,float maxHealth) {
     if(!std::isfinite(health)||!std::isfinite(maxHealth)||health<=0||maxHealth<=0)return -1;
     return std::clamp((DangerFrom-health/maxHealth)/(DangerFrom-DangerFull),0.f,1.f);
 }
-// How far the world's colour is drained, and the world darkened, near death, from Danger (eased as it is drawn): none from FadeFrom life up,
+// How far the world's colour is drained near death, from Danger (eased as it is drawn): none from FadeFrom life up,
 // FadeMost with none left, evenly between.
 constexpr float FadeFrom=.15f,FadeMost=.45f;
 inline float Fade(float danger) {
