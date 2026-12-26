@@ -28,7 +28,7 @@ alpha to coverage or logic operations stay at full quality. It works with Lower
 detail at edges off as well: then only see-through draws take a rate.
 
 **Proximity optimization** (`[render] effects_proximity`, the same row's "Near:"
-half; None by default). **Its gain is not measured.** The idea: a flame right in
+half; None by default). The idea: a flame right in
 front of you covers much of the view, so it shades the most pixels, and the
 default level keeps the centre sharp exactly there. While an effect is near and
 in view, every see-through draw takes at least a coarser level: Medium 6 within
