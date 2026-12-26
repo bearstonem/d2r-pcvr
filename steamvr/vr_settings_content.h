@@ -932,8 +932,8 @@ inline constexpr Override Overrides[]={
     // NVIDIA's quality and scale show while NVIDIA is chosen. Its status: the row's sub line and card
     // (hooks). Defer GPU wait is drawn as a button in the readout of both Graphics pages (Page()).
     {.id="render.frame_generation",.page=View::Frames,.section="Frame generation",.label="Frame generation",
-     .help="Experimental (OFXR Bridge by tig3rmast3r): makes every other frame. Needs Both above; on: a moment of black. With Virtual Desktop, set its SSW to Disabled.",
-     .warn="Experimental: on reloads VR",FRAMEVR_OPTIONS(FrameGenOptions)},
+     .help="Experimental (OFXR Bridge by tig3rmast3r): makes every other frame. Needs Both above; on/off: a moment of black. With Virtual Desktop, set its SSW to Disabled.",
+     .warn="Experimental: reloads VR",FRAMEVR_OPTIONS(FrameGenOptions)},
     {.id="render.frame_generation_preset",.page=View::Frames,.section="Frame generation",.label="NVIDIA flow quality",
      .help="How carefully NVIDIA's optical flow looks for the motion between two frames. Medium is the suggested start. Changes apply while you play.",
      FRAMEVR_OPTIONS(FrameGenPresetOptions)},
