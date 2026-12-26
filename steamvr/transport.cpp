@@ -255,8 +255,9 @@ ULONGLONG frameGenReadAt=0,frameGenInstalledAt=0;
 // the start): FrameGenNow asks the next frame to rebuild the session the way a window
 // resize does (Capture), and the new instance names the layer (LoadFunctions). The owner
 // found a resolution change started it (2026-10-24); before, it waited for a restart.
-// Once each time it is turned on (frameGenRebuildArmed), so it never loops; cleared by
-// every instance made meanwhile.
+// Once each time it comes to run (frameGenRebuildArmed: turned on, or Both eyes again), so
+// it never loops; cleared by every instance made meanwhile. The other way too: loaded with
+// nothing to make (off, or by turns), the rebuild leaves it out (UnloadsWithNewSession).
 std::atomic<bool> frameGenRebuild{false},frameGenRebuildArmed{true};
 // A live request asked the loaded layer to run (Both eyes again, or new settings): if it
 // fails, FrameGenNow has the session rebuilt once (framegen::RetriesWithNewSession).
@@ -2171,7 +2172,7 @@ void FrameGenAsk(const framegen::Options& o,bool bothEyes,bool live=true) {
     const auto control=framegen::Control(o,bothEyes);
     frameGenRunAsked=bothEyes;frameGenRetry=live&&control.enabled;
     const bool saved=frameGenRequest(&control)!=0;
-    const std::string what=!o.On()?"bypass (Off until the game restarts)":!bothEyes?"a pause (By turns; it runs with Both eyes)":
+    const std::string what=!o.On()?"bypass (Off)":!bothEyes?"a pause (By turns; it runs with Both eyes)":
                            framegen::Describe(control.backend,control.preset,control.scale);
     char line[200];std::snprintf(line,sizeof line,"Frame generation: asked OFXR Bridge for %s%s",what.c_str(),saved?"":" (not saved to its ofxr_bridge.ini)");Say(line);
     frameGenReadAt=0;
@@ -2237,6 +2238,12 @@ framegen::Readout FrameGenNow(ULONGLONG now,float predictedHz=0) {
     const bool answered=frameGenSnapshot&&frameGenSnapshot(&snapshot)!=0;
     auto readout=framegen::Classify(frameGenStart,frameGenInstalled,wanted,answered?&snapshot:nullptr,bothEyes);
     readout.runtimeHalves=readout.state==framegen::State::Active&&frameGenHalving.halved;
+    // Loaded with nothing to make: a new session leaves it out, as paused it still holds the frames back.
+    // The setting decides, not a pair drawn by turns for a moment (FrameGenCommit).
+    if(!framegen::Runs(wanted,bothEyes)) {
+        frameGenRebuildArmed.store(true);   // the next time it would run is a new one
+        if(framegen::UnloadsWithNewSession(frameGenStart,wanted,bothEyes))frameGenRebuild.store(true);
+    }
     // It would run, but this instance has no OFXR Bridge: a new session loads it (frameGenRebuild).
     if(framegen::LoadsWithNewSession(readout.state)&&frameGenRebuildArmed.exchange(false))frameGenRebuild.store(true);
     // It failed a live request: a new session sets it up afresh, once (frameGenRetry).
@@ -2259,8 +2266,9 @@ bool LoadFunctions() {
     loader=LoadLibraryW(L"wineopenxr.dll");
     wineOpenXR=loader!=nullptr;
     // Frame generation: OFXR Bridge is offered to the Khronos loader before it
-    // loads; WineOpenXR has no API layers.
+    // loads, only when it would make frames; WineOpenXR has no API layers.
     const auto frameGen=FrameGenWanted();
+    const bool frameGenRuns=framegen::Runs(frameGen,StereoRendering()==0);
     frameGenRebuild.store(false);   // this instance is made with the settings now
     auto frameGenStarted=wineOpenXR?framegen::Start::Unavailable:framegen::Start::NotAsked;
     bool frameGenOffered=false;
@@ -2279,7 +2287,7 @@ bool LoadFunctions() {
                 while(n&&path[n-1]!=L'\\')--n;
                 path[n]=0;
                 frameGenFolder=std::wstring(path)+framegen::Folder;
-                if(frameGen.On()) {
+                if(frameGenRuns) {
                     frameGenOffered=FrameGenOffer(frameGenFolder);
                     if(!frameGenOffered)frameGenStarted=framegen::Start::Missing;
                 }
@@ -11252,7 +11260,7 @@ void Capture(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
         Say("Frame OpenXR: window resized; recreating eye swapchains");
         scenedepth::Reset();RenderWait("queue idle",[&]{rq->wait_idle();return true;});Shutdown(true);failed=false;rebuildFlush=true;return;
     }
-    if(frameGenRebuild.exchange(false)) {   // frame generation turned on, or it failed: a new instance names OFXR Bridge
+    if(frameGenRebuild.exchange(false)) {   // OFXR Bridge is to load, to go or to start afresh: a new instance names it or leaves it out
         Say("Frame generation: restarting the OpenXR session for OFXR Bridge");Shutdown(true);failed=false;return;
     }
     if(!afr) {
@@ -11501,7 +11509,7 @@ void ConfigureFrameGeneration(float mode,float preset,float scale) {
     std::lock_guard lock(frameGenMutex);
     if(frameGenRequest){frameGenOptionsPending=true;return;}
     frameGenReadAt=0;
-    if(was<0){if(o.On())Say("Frame generation: on (OFXR Bridge, experimental); it starts with OpenXR");return;}
+    if(was<0){if(o.On())Say("Frame generation: on (OFXR Bridge, experimental); it starts with OpenXR when both eyes are drawn");return;}
     if(o.On()==wasOn)return;
     if(!o.On()){frameGenRebuild.store(false);Say("Frame generation: off");return;}
     // Not loaded: OFXR Bridge loads with an OpenXR instance, so FrameGenNow has a new one made.

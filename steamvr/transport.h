@@ -26,9 +26,9 @@ void QueuePlayerNotice(const char* text);
 // against the Steam Frame flash on SteamVR 2.19). Off: placed as before (composition::StablePlaces).
 void ConfigureSteadyPlaces(bool enabled);
 // [render] frame_generation (0 Off, 1 FidelityFX, 2 NVIDIA), frame_generation_preset
-// and frame_generation_scale: OFXR Bridge (frame_generation.h). On or off at
-// the next OpenXR start; the backend and NVIDIA's options reach a loaded layer
-// at once, and Off bypasses it until then.
+// and frame_generation_scale: OFXR Bridge (frame_generation.h). It is loaded
+// only while on with Both eyes: a change of either restarts the OpenXR session.
+// The backend and NVIDIA's options reach a loaded layer at once.
 void ConfigureFrameGeneration(float mode,float preset,float scale);
 // [render] frame_generation_late_wait (late_wait.h): while OFXR Bridge makes frames on SteamVR, a pair's
 // xrWaitFrame and xrBeginFrame come after its first eye's draw. Off unless set.
