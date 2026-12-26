@@ -414,9 +414,10 @@ void Configure(bool on,float radius,float gazeRadius,int peripheral,int seeThrou
                 "Frame foveation: off; draw and bind callbacks return early after the lists in flight");
     if(inner.exchange(value)!=value||changed||gazeChanged||rateChanged||levelChanged||proximityChanged)++maskEpoch;
     if(levelChanged&&ready.load())SaySeeThrough();
-    if(proximityChanged)Say(near_==0?"Frame foveation: proximity optimization None":near_==1?
+    if(proximityChanged)Say(near_==0?"Frame foveation: proximity optimization Off":near_==1?
+        "Frame foveation: proximity optimization Light (see-through level 5 with an effect within 4 m, 6 within 2 m)":near_==2?
         "Frame foveation: proximity optimization Medium (see-through level 6 with an effect within 4 m, 7 within 2 m)":
-        "Frame foveation: proximity optimization High (see-through level 7 with an effect within 4 m, 8 within 2 m)");
+        "Frame foveation: proximity optimization Heavy (see-through level 7 with an effect within 4 m, 8 within 2 m)");
     if(rateChanged&&ready.load()){
         char line[120];std::snprintf(line,sizeof line,"Frame foveation: periphery %s requested%s",RateName(rate),
             rate==Rate4x4&&!additionalRates.load()?" (unsupported, using 2x2)":"");Say(line);

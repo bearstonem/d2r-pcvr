@@ -74,11 +74,11 @@ inline RateRings SeeThroughRings(int level,float radius,float margin,bool additi
     const auto at=[&](float share){return share<0?-1.f:radius*share+margin;};
     return {at(s.full),at(s.half),s.coarsest&&additionalRates?Rate4x4:Rate2x2};
 }
-// [render] effects_proximity: 0 None, 1 Medium, 2 High. While an effect is near (vr/near_effects.h
+// [render] effects_proximity: 0 Off, 1 Light, 2 Medium, 3 Heavy. While an effect is near (vr/near_effects.h
 // Band: 1 within 4 m, 2 within 2 m), every see-through draw takes at least this level of the ladder.
-constexpr int MaxEffectsProximity=2;
+constexpr int MaxEffectsProximity=3;
 inline int ProximitySeeThroughLevel(int mode,int band,int level) {
-    constexpr int least[MaxEffectsProximity][2]={{6,7},{7,8}};
+    constexpr int least[MaxEffectsProximity][2]={{5,6},{6,7},{7,8}};
     if(mode<1||mode>MaxEffectsProximity||band<1||band>2)return level;
     return std::max(level,least[mode-1][band-1]);
 }

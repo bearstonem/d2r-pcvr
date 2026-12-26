@@ -198,19 +198,21 @@ int main(int argc,char** argv){
         Check(rateAt(4,96)==0&&rateAt(5,96)==framevr::Rate4x4&&rateAt(5,64)==0,"5: a smaller sharp center");
         Check(rateAt(7,64)==framevr::Rate2x2&&rateAt(7,0)==framevr::Rate4x4&&rateAt(8,64)==framevr::Rate4x4,"7: 2x2 in the center; 8: 4x4 everywhere");
         Check(rateAt(8,64,false)==framevr::Rate2x2&&rateAt(8,200)==0,"no 4x4 on the card: 2x2; outside the viewport: full");
-        // Proximity optimization: None by default; it only ever lowers the quality, and only with an effect near.
+        // Proximity optimization: Off by default; it only ever lowers the quality, and only with an effect near.
         Check(Defaults()[EffectsProximity]==0&&Definitions[EffectsProximity].max==framevr::MaxEffectsProximity&&HelpText(EffectsProximity)[0]!=0&&
-              Normalize(EffectsProximity,3)==0&&Normalize(EffectsProximity,.5f)==0&&Normalize(EffectsProximity,2)==2,"proximity optimization: None / Medium / High, None by default");
+              Normalize(EffectsProximity,4)==0&&Normalize(EffectsProximity,.5f)==0&&Normalize(EffectsProximity,3)==3,"proximity optimization: Off / Light / Medium / Heavy, Off by default");
         for(int level=0;level<=framevr::MaxSeeThroughLevel;++level){
-            for(int band=0;band<=2;++band)Check(framevr::ProximitySeeThroughLevel(0,band,level)==level,"None changes nothing");
-            for(int mode=1;mode<=2;++mode){
+            for(int band=0;band<=2;++band)Check(framevr::ProximitySeeThroughLevel(0,band,level)==level,"Off changes nothing");
+            for(int mode=1;mode<=framevr::MaxEffectsProximity;++mode){
                 Check(framevr::ProximitySeeThroughLevel(mode,0,level)==level,"nothing near: the chosen quality");
                 Check(framevr::ProximitySeeThroughLevel(mode,1,level)>=level&&framevr::ProximitySeeThroughLevel(mode,2,level)>=framevr::ProximitySeeThroughLevel(mode,1,level),"nearer is never sharper");
+                for(int band=1;band<=2;++band)Check(framevr::ProximitySeeThroughLevel(mode,band,level)>=framevr::ProximitySeeThroughLevel(mode-1,band,level),"a heavier choice is never sharper");
             }
         }
-        Check(framevr::ProximitySeeThroughLevel(1,1,4)==6&&framevr::ProximitySeeThroughLevel(1,2,4)==7&&framevr::ProximitySeeThroughLevel(2,1,4)==7&&framevr::ProximitySeeThroughLevel(2,2,4)==8,"Medium: 6, then 7; High: 7, then 8");
-        Model near_;near_.Open(s);layout::Press(near_,{Kind::Set,EffectsProximity,0,2},0);
-        Check(near_.Get()[EffectsProximity]==2&&near_.Get()[SeeThroughDetail]==s.values[SeeThroughDetail]&&
+        Check(framevr::ProximitySeeThroughLevel(1,1,4)==5&&framevr::ProximitySeeThroughLevel(1,2,4)==6&&framevr::ProximitySeeThroughLevel(2,1,4)==6&&framevr::ProximitySeeThroughLevel(2,2,4)==7&&
+              framevr::ProximitySeeThroughLevel(3,1,4)==7&&framevr::ProximitySeeThroughLevel(3,2,4)==8,"Light: 5, then 6; Medium: 6, then 7; Heavy: 7, then 8");
+        Model near_;near_.Open(s);layout::Press(near_,{Kind::Set,EffectsProximity,0,3},0);
+        Check(near_.Get()[EffectsProximity]==3&&near_.Get()[SeeThroughDetail]==s.values[SeeThroughDetail]&&
               near_.Click({Kind::Apply}).changed==(ChangeMask{1}<<EffectsProximity),"Apply saves only the proximity optimization");
     }
     {
