@@ -112,6 +112,7 @@ namespace hud { void SetWorkspaceBand(float top, float bottom); void SetBoardCle
 #include "foveation.h"
 #include "near_effects.h"
 #include "foveation_math.h"
+#include "sky_edge.h"
 #include "logging.h"
 #include "thread_stats.h"
 #include "draw_sampler_capture.h"   // [debug] draw_sampler: where the draw thread's time goes
@@ -12917,6 +12918,17 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
     if (sky) uses |= fxp::Sky;
     SetBool(rt, "ArcaneSkyOn", sky && arcane);
     SetBool(rt, "SkyOverRims", g_set.skyRims.load());
+#ifdef D2RVR_NATIVE_OPENXR
+    {   // Lower detail at edges: the sky's share of it (D2R_Sky.fxh SkyEdge0/1), only in a picture for the headset's eyes
+        const bool eyes = framevr::Active();
+        for (int e = 0; e < 2; ++e) {
+            float edge[4];
+            framevr::foveation::SkyEdgeOf(AfrOn() ? e : eye, edge);
+            if (!eyes) edge[2] = framevr::SkyEdgeFull;
+            SetFloats(rt, e ? "SkyEdge1" : "SkyEdge0", edge, 4);
+        }
+    }
+#endif
     if (g_campfire.load() && !g_set.campfireEffects.load()) {   // the campfire's night: black fog, nothing else of the sky
         static const float kNight[3] = {0.0f, 0.0f, 0.0f};
         const float start = g_set.campfireNightStart.load();

@@ -400,6 +400,12 @@ reduced and foveation had no visible or GPU effect. Unsupported devices/command
 lists fall back to full quality. Immutable masks are uploaded once per viewport;
 routine draws do not upload or wait for them.
 
+The added sky follows the same center, radius and rate. It is painted by the
+fog effect's full-picture pass, where a rate image would also coarsen the
+scenery's edges, so a small pass before it paints one sky color per 2x2 or 4x4
+block of the periphery (`PS_SkyEdge` in `reshade/D2R_Sky.fxh`) and the fog pass
+reads those for sky pixels only. Fog and scenery keep their own detail.
+
 VR Settings > Graphics > Performance > **Edge detail reduction** (available when **Lower detail at edges**
 is Fixed or Eye tracked) chooses how much detail is reduced:
 
