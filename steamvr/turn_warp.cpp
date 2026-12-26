@@ -170,9 +170,9 @@ float4 TintPS(Pixel p):SV_Target {
     }
     // Life running out: red closing in under the blood, deeper and farther in with every bit lost. It stays when the
     // blood is wiped. The blue keeps its lower half.
-    [branch] if(strainColor.w>0&&r>lerp(.92,.17,strainColor.w)) {
-        const float danger=strainColor.w,from=lerp(.92,.17,danger);
-        const float haze=.96*danger*smoothstep(from,from+lerp(.40,.74,danger),r)*lerp(1,smoothstep(-.45,.15,at.y),amount.z*.75);
+    [branch] if(strainColor.w>0&&r>lerp(.62,.12,strainColor.w)) {
+        const float danger=strainColor.w,from=lerp(.62,.12,danger);
+        const float haze=lerp(.28,.96,danger)*saturate(danger*6)*smoothstep(from,from+lerp(.46,.70,danger),r)*lerp(1,smoothstep(-.45,.15,at.y),amount.z*.75);
         color=color*(1-haze)+Encoded(float3(.35,.010,.008))*haze;rest*=1-haze;
     }
     [branch] if(amount.x>0&&r>lerp(.40,.22,amount.x)) {
