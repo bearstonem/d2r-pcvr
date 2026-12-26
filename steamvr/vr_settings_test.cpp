@@ -2,6 +2,7 @@
 #include "vr_settings_pointer.h"
 #include "../vr/shield_pose.h"
 #include "reshade_addons.h"
+#include "foveation_math.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -189,6 +190,38 @@ int main(int argc,char** argv){
         strength.Click(Step(Foveation));strength.Click(Step(FoveationStrength,-1));
         Check(strength.Get()[FoveationStrength]==2,"strength edits resume when foveation is selected again");
         Check(Normalize(FoveationStrength,1.5f)==1&&Normalize(FoveationStrength,7)==1&&Normalize(FoveationStrength,-1)==1,"malformed strength shows Medium");
+        // Effects quality: the ladder and the rate images it asks for.
+        Check(Defaults()[SeeThroughDetail]==framevr::DefaultSeeThroughLevel&&Definitions[SeeThroughDetail].max==framevr::MaxSeeThroughLevel&&
+              Normalize(SeeThroughDetail,9)==4&&Normalize(SeeThroughDetail,2.5f)==4&&Normalize(SeeThroughDetail,0)==0,"effects quality: 0 - 8, Medium (4) by default");
+        const auto rateAt=[](int level,uint32_t x,bool additional=true){return framevr::RingRate(x,64,16,0,0,2048,2048,.5f,.5f,framevr::SeeThroughRings(level,.55f,0,additional));};
+        Check(rateAt(4,64)==0&&rateAt(4,0)==framevr::Rate4x4&&rateAt(2,0)==framevr::Rate2x2,"4: a sharp center and 4x4 edges; 2: 2x2 edges");
+        Check(rateAt(4,96)==0&&rateAt(5,96)==framevr::Rate4x4&&rateAt(5,64)==0,"5: a smaller sharp center");
+        Check(rateAt(7,64)==framevr::Rate2x2&&rateAt(7,0)==framevr::Rate4x4&&rateAt(8,64)==framevr::Rate4x4,"7: 2x2 in the center; 8: 4x4 everywhere");
+        Check(rateAt(8,64,false)==framevr::Rate2x2&&rateAt(8,200)==0,"no 4x4 on the card: 2x2; outside the viewport: full");
+        // Optimization: Light by default; it only ever lowers the quality, and only of far effects.
+        Check(Defaults()[EffectsProximity]==1&&Definitions[EffectsProximity].max==framevr::MaxEffectsProximity&&HelpText(EffectsProximity)[0]!=0&&
+              Normalize(EffectsProximity,4)==1&&Normalize(EffectsProximity,.5f)==1&&Normalize(EffectsProximity,0)==0&&Normalize(EffectsProximity,3)==3,"proximity optimization: Off / Light / Medium / Heavy, Light by default");
+        for(int mode=0;mode<framevr::MaxEffectsProximity;++mode){
+            const auto& far_=framevr::FarEffects[mode];
+            Check(far_[0]>0&&far_[1]>far_[0]&&(mode==0||(far_[0]<framevr::FarEffects[mode-1][0]&&far_[1]<framevr::FarEffects[mode-1][1])),"a heavier choice starts closer");
+        }
+        {
+            constexpr uint32_t n=10;   // 10x10 tiles of 16
+            const auto soften=[&](std::vector<framevr::EffectArea> areas,uint8_t base=0,bool additional=true){
+                std::vector<uint8_t> rates(n*n,base);framevr::SoftenFar(rates,n,n,16,0,0,160,160,areas,additional);return rates;
+            };
+            const framevr::EffectArea far1{.2f,.2f,.6f,.6f,1},far2{.2f,.2f,.6f,.6f,2},close{.5f,.5f,.9f,.9f,0};
+            const auto at=[&](const std::vector<uint8_t>& r,int x,int y){return r[y*n+x];};
+            Check(soften({})==std::vector<uint8_t>(n*n,0)&&soften({close})==std::vector<uint8_t>(n*n,0),"no far effect: nothing changes");
+            auto r=soften({far1});Check(at(r,3,3)==framevr::Rate2x2&&at(r,1,3)==0&&at(r,7,3)==0,"past the first distance: 2x2, only where it stands");
+            r=soften({far2});Check(at(r,3,3)==framevr::Rate4x4&&at(soften({far2},0,false),3,3)==framevr::Rate2x2,"past the second: 4x4 where the card has it");
+            r=soften({close,far2});Check(at(r,3,3)==framevr::Rate4x4&&at(r,5,5)==0&&r==soften({far2,close}),"a close effect in front keeps its tiles, in any order");
+            r=soften({far2,far1});Check(at(r,3,3)==framevr::Rate2x2,"of two far ones the closer decides");
+            Check(at(soften({far1},framevr::Rate4x4),3,3)==framevr::Rate4x4&&at(soften({close},framevr::Rate4x4),7,7)==framevr::Rate4x4,"never sharper than Effects quality");
+        }
+        Model near_;near_.Open(s);layout::Press(near_,{Kind::Set,EffectsProximity,0,3},0);
+        Check(near_.Get()[EffectsProximity]==3&&near_.Get()[SeeThroughDetail]==s.values[SeeThroughDetail]&&
+              near_.Click({Kind::Apply}).changed==(ChangeMask{1}<<EffectsProximity),"Apply saves only the proximity optimization");
     }
     {
         Model stereo;stereo.Open(s);
@@ -566,6 +599,8 @@ int main(int argc,char** argv){
         v[SmoothTurn]=1;Check(!RowShown(Snap,v,{})&&RowShown(TurnSpeed,v,{}),"smooth turning: its speed");
         v[Seated]=1;Check(!RowShown(Waist,v,{}),"seated: no standing belt drop");
         v[Foveation]=0;Check(!RowShown(FoveationStrength,v,{}),"no foveation strength while it is Off");
+        Check(RowShown(SeeThroughDetail,v,{})&&RowEnabled(v,SeeThroughDetail),"the effects quality works without lower detail at edges");
+        v[Foveation]=1;v[SeeThroughDetail]=4;
         v[BloodVisor]=0;Check(!RowShown(BloodWipe,v,{}),"no face wipe without blood");
     }
     Check(std::string(HelpTitle(HelpMonoAudio))=="Windows Mono audio"&&std::string(HelpText(HelpMonoAudio)).find("Accessibility > Audio")!=std::string::npos,
@@ -991,10 +1026,44 @@ int main(int argc,char** argv){
         Check(std::wstring(Definitions[DeathDrain].key)==L"death_drain_pct"&&std::wstring(Definitions[DeathSpotlight].key)==L"death_spotlight_pct",
               "Gray world and Killer spotlight: their ini keys");
     }
+    {   // Message panel (message_panel.h): On by default, [hud] message_panel, explained, saved alone, on Interface > Menus
+        const auto* row=content::RowOf(GameMessagePanel);
+        Check(Defaults()[GameMessagePanel]==1&&std::wstring(Definitions[GameMessagePanel].section)==L"hud"&&
+              std::wstring(Definitions[GameMessagePanel].key)==L"message_panel"&&Definitions[GameMessagePanel].min==0&&Definitions[GameMessagePanel].max==1&&
+              HelpText(GameMessagePanel)[0]!=0&&GameMessagePanel<ChangeMask::Bits&&row&&row->page==View::Menus&&row->kind==content::RowKind::Toggle,
+              "Message panel: On by default, [hud] message_panel Off / On, explained, its own change bit, on Interface > Menus");
+        Snapshot ready;ready.ready=true;ready.values=Defaults();Model m;m.Open(ready);
+        layout::Press(m,{Kind::Set,GameMessagePanel,0,0},0);
+        const auto saved=m.Click({Kind::Apply});
+        Check(saved.values[GameMessagePanel]==0&&saved.changed==(ChangeMask{1}<<GameMessagePanel),"the switch turns it Off, and Apply saves only it");
+        // What it shows (message_lines.h): chat and game information On, the character's quotes Off
+        struct Shown {Key key;const wchar_t* ini;float value;};
+        for(const auto& s:{Shown{MessageChat,L"message_chat",1},Shown{MessageGameInfo,L"message_game_info",1},Shown{MessageQuotes,L"message_quotes",0}}) {
+            const auto* kind=content::RowOf(s.key);const auto& d=Definitions[s.key];
+            Check(Defaults()[s.key]==s.value&&std::wstring(d.section)==L"hud"&&std::wstring(d.key)==s.ini&&d.min==0&&d.max==1&&HelpText(s.key)[0]!=0&&
+                  s.key<ChangeMask::Bits&&kind&&kind->page==View::Menus&&kind->kind==content::RowKind::Toggle&&kind->section==row->section,
+                  (std::string(d.label)+": its default, its [hud] key, explained, with Message panel on Interface > Menus").c_str());
+            Model one;one.Open(ready);
+            layout::Press(one,{Kind::Set,s.key,0,1-s.value},0);
+            const auto applied=one.Click({Kind::Apply});
+            Check(applied.values[s.key]==1-s.value&&applied.changed==(ChangeMask{1}<<s.key),(std::string(d.label)+": the switch flips it, and Apply saves only it").c_str());
+        }
+    }
+    {   // Kill effects (boss_kill.h): one switch, On by default, also for a settings file from before it
+        const auto& d=Definitions[KillEffects];
+        Check(std::wstring(d.section)==L"gameplay"&&std::wstring(d.key)==L"boss_kill_moment"&&d.defaultValue==1&&d.min==0&&d.max==1&&d.step==1&&
+              Defaults()[KillEffects]==1&&KillEffects<ChangeMask::Bits&&HelpText(KillEffects)[0]!=0,"[gameplay] boss_kill_moment: On or Off, On by default, explained, its own change bit");
+        const auto* row=content::RowOf(KillEffects);
+        Check(row&&row->beside&&row->page==View::Environment&&row->kind==content::RowKind::Toggle&&std::strcmp(row->label,"Kill effects")==0&&row->classes==content::AllClasses,
+              "a switch in the Additional effects row on Environment, every class");
+        Check(Normalize(KillEffects,NAN)==1&&Normalize(KillEffects,7)==1&&Normalize(KillEffects,0)==0,"a malformed value reads On, the default");
+        Model t;Snapshot ready;ready.ready=true;t.Open(ready);layout::Press(t,{Kind::Set,KillEffects,0,0},0);
+        Check(t.Get()[KillEffects]==0&&t.Click({Kind::Apply}).changed==(ChangeMask{1}<<KillEffects),"the switch turns it Off, and Apply saves only it");
+    }
     {   // Left-handed (#307, hand_role.h): Off by default, experimental, a row of its own, saved alone
         Check(Defaults()[LeftHanded]==0&&std::wstring(Definitions[LeftHanded].section)==L"interactions"&&
               std::wstring(Definitions[LeftHanded].key)==L"left_handed"&&Definitions[LeftHanded].min==0&&Definitions[LeftHanded].max==1&&
-              HelpText(LeftHanded)[0]!=0&&LeftHanded<ChangeMask::Bits&&LeftHanded+1==HeldCollisions&&ControllerMenuSize<AllyHealthBars&&AllyHealthBars+1==DetachedMapPlacement&&GroundMapDistance+1==TeleportSkillAiming&&TeleportSkillAiming+1==LootBeamRuneMin&&LootBeamClassWarlock+1==LootBeamPopularNormal&&LootBeamPopularElite+1==GpuCrashReport&&AdvancedStats+1==HitIndicator&&HitIndicator+1==DeathCamera&&DeathCamera+1==DeathDrain&&DeathDrain+1==DeathSpotlight&&DeathSpotlight+1==WeaponBlood&&WeaponBlood+1==AllyBarStyle&&AllyBarStyle+1==AllyBarScope&&AllyBarScope+1==AllyWristScope&&AllyWristScope+1==WristPortraits&&WristPortraits==Count-1,
+              HelpText(LeftHanded)[0]!=0&&LeftHanded<ChangeMask::Bits&&LeftHanded+1==HeldCollisions&&ControllerMenuSize<AllyHealthBars&&AllyHealthBars+1==DetachedMapPlacement&&GroundMapDistance+1==TeleportSkillAiming&&TeleportSkillAiming+1==LootBeamRuneMin&&LootBeamClassWarlock+1==LootBeamPopularNormal&&LootBeamPopularElite+1==GpuCrashReport&&AdvancedStats+1==HitIndicator&&HitIndicator+1==DeathCamera&&DeathCamera+1==DeathDrain&&DeathDrain+1==DeathSpotlight&&DeathSpotlight+1==WeaponBlood&&WeaponBlood+1==AllyBarStyle&&AllyBarStyle+1==AllyBarScope&&AllyBarScope+1==AllyWristScope&&AllyWristScope+1==WristPortraits&&WristPortraits+1==SeeThroughDetail&&SeeThroughDetail+1==GameMessagePanel&&GameMessagePanel+1==KillEffects&&KillEffects+1==MessageChat&&MessageChat+1==MessageGameInfo&&MessageGameInfo+1==MessageQuotes&&MessageQuotes+1==EffectsProximity&&EffectsProximity==Count-1,
               "Left-handed: Off by default, [interactions] left_handed Off / On, explained, its own change bit, appended after the haptics (Weapons collide after it)");
         const auto* row=content::RowOf(LeftHanded);
         Check(row&&!row->beside&&row->page==View::Hands&&row->kind==content::RowKind::Toggle&&std::strcmp(row->label,"Left-handed (experimental)")==0&&
@@ -1201,7 +1270,7 @@ int main(int argc,char** argv){
             Check(RowEnabled(defaults,key)&&Normalize(key,0)==0&&defaults[key]==1,"aura controls default visible and allow explicit Off");
         }
         int rows=0;for(const auto& row:content::Menu().rows)if(row.page==View::Effects)++rows;
-        Check(rows==9,"Effects contains four protection, charges, two aura and two shout controls");
+        Check(rows==11,"Effects contains the effects quality, its proximity optimization, four protection, charges, two aura and two shout controls");
     }
     {
         const int index=content::KeyOfId("interactions.controller_menu_size");

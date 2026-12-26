@@ -110,7 +110,9 @@ namespace hud { void SetWorkspaceBand(float top, float bottom); void SetBoardCle
 #include "monster_bars.h"
 #ifdef D2RVR_NATIVE_OPENXR
 #include "foveation.h"
+#include "near_effects.h"
 #include "foveation_math.h"
+#include "sky_edge.h"
 #include "logging.h"
 #include "thread_stats.h"
 #include "draw_sampler_capture.h"   // [debug] draw_sampler: where the draw thread's time goes
@@ -1211,9 +1213,11 @@ void LoadSettings() {
     #ifdef D2RVR_NATIVE_OPENXR
     framevr::profile::Request(GetPrivateProfileIntW(L"debug",L"profile_capture",0,g_iniPath));
     billboards::ConfigurePortalCenters(IniB(L"debug",L"portal_centers",true));
+    aurafilter::CensusWanted().store(IniB(L"debug",L"effect_census",false));   // which particle effects are alive, every 10 s
     billboards::ConfigureBoneArmorHeight(IniF(L"render",L"bone_armor_height",-1));   // missing: default, just above the floor
     framevr::profile::ConfigureGpu(IniB(L"debug",L"profile_gpu",true));
     framevr::profile::ConfigureHooks(IniB(L"debug",L"profile_hooks",true));
+    framevr::profile::ConfigureSlow(IniB(L"debug",L"profile_slow",false));   // a capture by itself when the game turns slow
     framevr::ConfigureDeferredWait(IniB(L"render",L"defer_gpu_wait",false));
     framevr::ConfigureSlowFrameLog(IniB(L"debug",L"log_slow_frames",false));   // VR Settings > Graphics > Diagnostics
     // What the next start reads (as gpucrash::Enable reads it below), for Diagnostics' "logging after a restart".
@@ -1409,7 +1413,11 @@ void LoadSettings() {
         const float strength=IniF(L"render",L"foveation_strength",-1);
         framevr::FoveationPreset preset{IniF(L"render",L"foveation_inner",0.55f),IniF(L"render",L"gaze_foveation_inner",0.35f),2};
         if(strength>=0)preset=framevr::FoveationStrengthPreset(strength==std::floor(strength)?int(strength):-1);
-        framevr::foveation::Configure(IniB(L"render",L"fixed_foveation",true),preset.fixedRadius,preset.gazeRadius,preset.peripheralRate);
+        framevr::foveation::Configure(IniB(L"render",L"fixed_foveation",true),preset.fixedRadius,preset.gazeRadius,preset.peripheralRate,
+                                      int(framevr::settings::Normalize(framevr::settings::SeeThroughDetail,
+                                          IniF(L"render",L"foveation_see_through",framevr::DefaultSeeThroughLevel))),
+                                      int(framevr::settings::Normalize(framevr::settings::EffectsProximity,
+                                          IniF(L"render",L"effects_proximity",1))));
     }
     d2rcam::SetStereoLabels(IniB(L"hud",L"stereo_labels",true));
     // Monster names (VR Settings > Interface > Labels): [hud] monster_names, else the older
@@ -3460,7 +3468,7 @@ bool CampfireView(const d2rcam::WorldView& in, float out[16]) {
     // origin at the head, so you stand where the game's camera stood.
     static float facing = 0.0f;
     framevr::OpenCampfireFrame();   // both eyes at one frame's poses: no eye built from the frame before's
-    if (g_campfireArrived.exchange(false)) {
+    if (framevr::HeadSettled() && g_campfireArrived.exchange(false)) {   // a bad head pose: a later frame
         float level[16];
         if (framevr::View(level, ground, eyeH, UserEyeHeightM(), mapNorth, 0.0f, -1, mapNorth, eyeH, true, !g_frontend3d.load())) {
             const float heading = atan2f(level[2], level[10]);   // the head's forward (-z) on the ground
@@ -3474,6 +3482,11 @@ bool CampfireView(const d2rcam::WorldView& in, float out[16]) {
             g_campfireArrived.store(true);   // no head yet: next frame
         }
     }
+    // The main menu's scene follows its board: the board is placed anew when the headset session is rebuilt (the
+    // game's resize at start-up) or a menu surface changes, and a scene still faced the old way left the hero off to
+    // one side of it.
+    float boardHeading = 0.0f;
+    if (front && g_campfireShown.load() && framevr::CampfireBoardHeading(boardHeading)) facing = boardHeading;
     const float recenter = facing;
     float center[16];
     if (!framevr::View(center, ground, eyeH, UserEyeHeightM(), mapNorth, recenter, -1, mapNorth, eyeH, true)) return false;
@@ -3646,6 +3659,9 @@ bool VrViewInner(const d2rcam::WorldView& in, float out[16]) {
             right = {-ahead.z,0,ahead.x};
         }
         up = {center[1],center[5],center[9]};
+        // Proximity optimization: how far each effect is, once for both eyes of a pair.
+        if (const int mode = framevr::foveation::EffectsProximity(); mode > 0 && !RightOfPair())
+            neareffects::Look({eye.x,eye.y,eye.z}, mode, GetTickCount64());
     }
 #endif
     const float hangA[3] = {hang.x, hang.y, hang.z};
@@ -3788,8 +3804,22 @@ bool VrProjInner(const d2rcam::WorldView& in, float M[16]) {
         M[8] += g_eye.load() == 0 ? shift : -shift;
     }
 #ifdef D2RVR_NATIVE_OPENXR
-    if (!ThirdPerson() && !Overhead() && framevr::Projection(M, nearZ, g_eye.load(), g_campfire.load()) && (g_eye.load() & 1) == 0)
-        stereoreplay::SetProjection(M[0], framevr::ReplayProjShift());
+    if (!ThirdPerson() && !Overhead() && framevr::Projection(M, nearZ, g_eye.load(), g_campfire.load())) {
+        const int e = g_eye.load() & 1;
+        if (e == 0) stereoreplay::SetProjection(M[0], framevr::ReplayProjShift());
+        // Proximity optimization: where the effects stand in this eye's picture. The replay draws the right eye
+        // without a view of its own, so the left pass gives that one too (steamvr/replay_camera.h).
+        if (framevr::foveation::EffectsProximity() > 0 && prevscan::g_lastViewOk && !g_campfire.load()) {
+            const auto now = GetTickCount64();
+            framevr::foveation::SetEffectAreas(e, neareffects::Picture(prevscan::g_lastView, M, now));
+            if (e == 0) {
+                float view[16], proj[16];
+                memcpy(view, prevscan::g_lastView, sizeof view); memcpy(proj, M, sizeof proj);
+                view[12] -= framevr::ReplayShift(); proj[8] -= 2.0f * framevr::ReplayProjShift();
+                framevr::foveation::SetEffectAreas(1, neareffects::Picture(view, proj, now));
+            }
+        }
+    }
     g_projSx.store(M[0]); g_projSy.store(M[5]);
 #endif
     AcquireSRWLockExclusive(&g_skyLock);
@@ -5505,12 +5535,37 @@ bool TeleportGripAim(int skill,float px,float py,framevr::spellaim::Cast& cast){
     if(!TeleportGripPoint(px,py,x,y))return false;
     // Native aim/command hooks execute on the game thread. Recheck here rather
     // than trusting a render-thread preview after a door/actor/player moved.
-    const auto landing=wallcells::ResolveTeleportOnGameThread(gamestate::LocalPlayer(),px,py,int(x),int(y));
+    const bool summon=framevr::aimrules::Summon(skill);
+    const auto landing=summon?wallcells::ResolveSummonOnGameThread(gamestate::LocalPlayer(),px,py,int(x),int(y)):
+        wallcells::ResolveTeleportOnGameThread(gamestate::LocalPlayer(),px,py,int(x),int(y));
+    if(summon&&landing.known&&!landing.found)return false;   // no free ground that way: the game's own spot
     if(landing.known){x=landing.x;y=landing.y;}
 
     const int mode=int(vrsettings::Read().values[framevr::settings::TeleportSkillAiming]);
     if(!framevr::gripaim::CastAt(skill,mode,true,x,y,cast))return false;
-    g_note.by="movement skill grip";g_note.distance=std::hypot(x-px,y-py);return true;
+    g_note.by=summon?"summon grip":"movement skill grip";g_note.distance=std::hypot(x-px,y-py);return true;
+}
+// A summon with no grip marker: where the casting hand points at the floor (the other hand, then the eyes, when it
+// does not point), whatever the Targeting options. Pointed level or up: SummonLevelCells ahead, as the Valkyrie's motion.
+// False (the game's own spot) when no free ground lies that way.
+constexpr float SummonLevelCells=14.f;
+bool SummonAim(int skill,int button,float playerX,float playerY,framevr::spellaim::Cast& cast) {
+    if(!framevr::aimrules::Summon(skill)||!g_spellAimReady.load()||!g_enabled.load()||gamestate::MenuOpen())return false;
+    float o[3],d[3],L[3],x=0,y=0,dx=0,dy=0;const char* how="free aim";
+    if(!aimtargets::FreeAimRay(button,false,o,d,false,&how))return false;
+    AcquireSRWLockShared(&g_lookLock);memcpy(L,g_lookAt,sizeof L);ReleaseSRWLockShared(&g_lookLock);
+    if(framevr::spellaim::GroundPoint({o[0],o[1],o[2]},{d[0],d[1],d[2]},L[1],.5f,playerX,playerY,x,y,framevr::aimreach::CornerCells)){dx=x-playerX;dy=y-playerY;}
+    else {
+        if(!framevr::spellaim::Horizontal({d[0],d[1],d[2]},dx,dy))return false;
+        dx*=SummonLevelCells;dy*=SummonLevelCells;
+    }
+    if(!framevr::aimreach::Clamp(dx,dy))return false;
+    x=playerX+dx;y=playerY+dy;
+    const auto landing=wallcells::ResolveSummonOnGameThread(gamestate::LocalPlayer(),playerX,playerY,int(x),int(y));
+    if(landing.known){if(!landing.found)return false;x=landing.x;y=landing.y;}
+    cast.x=x;cast.y=y;cast.directed=cast.contactPoint=true;
+    g_note.by=how;g_note.distance=std::hypot(x-playerX,y-playerY);
+    return true;
 }
 bool NativeSpellAim(float playerX,float playerY,framevr::spellaim::Cast& cast) {
     g_note={};whirlonvr::g_aimed={};
@@ -5528,8 +5583,13 @@ bool NativeSpellAim(float playerX,float playerY,framevr::spellaim::Cast& cast) {
     // Whirlwind on along the walk stick, Teleport on its shown landing or a thrown trap first; then the aim
     // rules only with this kind of cast's Aim option On; Off, as before them - except
     // Guided Arrow and Charge, handed the aimed monster whatever the option (aimrules::AlwaysHomes).
-    bool directed=WhirlSteerAim(c.skill,playerX,playerY,cast)||TeleportGripAim(c.skill,playerX,playerY,cast)||MotionAim(c.skill,playerX,playerY,cast)||TossAim(c.skill,playerX,playerY,cast);
-    if(!directed) {
+    // A summon's motion holds both grips and raises the arms: its own spot goes before the grip's pointer.
+    const bool summon=framevr::aimrules::Summon(c.skill);
+    bool directed=WhirlSteerAim(c.skill,playerX,playerY,cast)||(summon&&MotionAim(c.skill,playerX,playerY,cast))||
+        TeleportGripAim(c.skill,playerX,playerY,cast)||MotionAim(c.skill,playerX,playerY,cast)||TossAim(c.skill,playerX,playerY,cast)||
+        SummonAim(c.skill,c.button,playerX,playerY,cast);
+    if(!directed&&summon)g_note.by="the game's own spot";
+    else if(!directed) {
         if(aimtargets::RulesOn(c))directed=NativeSpellAimDecide(playerX,playerY,cast);
         else if(c.skill>=0&&framevr::aimrules::AlwaysHomes(c.skill)&&HandOffUnit(c)){g_note.by=c.skill==107?"unit (Charge always goes to the aimed monster)":"unit (Guided Arrow always homes)";cast.directed=false;}
         else directed=UpstreamSpellAim(playerX,playerY,cast);
@@ -5893,7 +5953,8 @@ float* HookAttackPoint(void* mgr, float* out, void* unit, uint64_t from, uint64_
 #endif
     // A skill the aim rules aim keeps their point (above), never 20 cells along
     // the hand: that pushed curses and corpse skills off their target. Others: upstream's.
-    if (selectedSpell && RulesAimCast()) return r;
+    // A summon with no free ground where it points keeps the game's own near spot.
+    if (selectedSpell && (RulesAimCast() || framevr::aimrules::Summon(framevr::NativeCastSkill()))) return r;
     if (!out || !AimByVector() || (!selectedSpell && w != 3 && w != 4 && !thrown && !StaffAim()) || !HandGridDir(&gx, &gy)) return r;
     float f[2]; memcpy(f, &from, sizeof f);
     // A crossbow or a staff aims finer held in both hands: the point farther out.
@@ -10569,6 +10630,9 @@ void PushArms() {
     in.leftShield=on&&gamestate::LeftShield();
 #endif
     in.weaponSide = (int)gamestate::WeaponHand();
+    // (a bow sits on the left wrist, its quiver in either slot)
+    in.leftNoWeapon = (gamestate::HandsHeld() & 2u) && !(gamestate::TwoHanded() & D2RVR_LEFT_WEAPON) &&
+                      in.weaponType != D2RVR_TYPE_BOW && in.weaponType != D2RVR_TYPE_CROSSBOW;
     // The grip is taken again for any change of what the two hands hold, not only of the kind: a barbarian's
     // axe and shield, then the shield for a dagger - still "Axe", the dagger hung where the shield's stance had
     // the left attach bone, out of the left hand (2026-10-06). Kept in the bits above the kind's own key.
@@ -12723,9 +12787,9 @@ void OnReshadePresent(reshade::api::effect_runtime* rt) {
         uint64_t worldDraws=0;for(const auto n:f.world)worldDraws+=n;
         if(worldDraws)
             LogF("Frame foveation coverage: full-size colour+depth draws during eyes: covered %u | full quality: blended %u, "
-                 "no depth test %u, no pixel shader %u, unknown pipeline %u, multisample %u, target mismatch %u, eligible but unmasked %u",
+                 "no depth test %u, no pixel shader %u, unknown pipeline %u, multisample %u, target mismatch %u, eligible but unmasked %u | see-through at the edge rate %u",
                  f.world[fv::Covered],f.world[fv::Blended],f.world[fv::NoDepthTest],f.world[fv::NoPixelShader],
-                 f.world[fv::UnknownPipeline],f.world[fv::Multisample],f.world[fv::TargetMismatch],f.world[fv::ViewportOther]);
+                 f.world[fv::UnknownPipeline],f.world[fv::Multisample],f.world[fv::TargetMismatch],f.world[fv::ViewportOther],f.world[fv::CoveredBlended]);
 #endif
         if (!pairtime::g_drawThread.load()) pairtime::g_drawThread.store(GetCurrentThreadId());
 #ifdef D2RVR_NATIVE_OPENXR
@@ -12893,6 +12957,17 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
     if (sky) uses |= fxp::Sky;
     SetBool(rt, "ArcaneSkyOn", sky && arcane);
     SetBool(rt, "SkyOverRims", g_set.skyRims.load());
+#ifdef D2RVR_NATIVE_OPENXR
+    {   // Lower detail at edges: the sky's share of it (D2R_Sky.fxh SkyEdge0/1), only in a picture for the headset's eyes
+        const bool eyes = framevr::Active();
+        for (int e = 0; e < 2; ++e) {
+            float edge[4];
+            framevr::foveation::SkyEdgeOf(AfrOn() ? e : eye, edge);
+            if (!eyes) edge[2] = framevr::SkyEdgeFull;
+            SetFloats(rt, e ? "SkyEdge1" : "SkyEdge0", edge, 4);
+        }
+    }
+#endif
     if (g_campfire.load() && !g_set.campfireEffects.load()) {   // the campfire's night: black fog, nothing else of the sky
         static const float kNight[3] = {0.0f, 0.0f, 0.0f};
         const float start = g_set.campfireNightStart.load();

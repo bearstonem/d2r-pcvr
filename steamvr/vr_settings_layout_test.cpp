@@ -116,6 +116,10 @@ static const GoldenRow Golden[]={
     {"interactions.detached_map_placement",View::Menus,1,content::RowKind::Choice,"Detached map",2,0},
     {"interactions.ground_map_size",View::Menus,1,content::RowKind::Slider,"Floor map width",0,0},
     {"interactions.ground_map_distance_cm",View::Menus,1,content::RowKind::Slider,"Ground map distance",0,0},
+    {"hud.message_panel",View::Menus,2,content::RowKind::Toggle,"Message panel",0,0},
+    {"hud.message_chat",View::Menus,2,content::RowKind::Toggle,"Chat",0,0},
+    {"hud.message_game_info",View::Menus,2,content::RowKind::Toggle,"Game info",0,0},
+    {"hud.message_quotes",View::Menus,2,content::RowKind::Toggle,"Hero quotes",0,0},
     {"hud.labels_size",View::Labels,0,content::RowKind::Slider,"Loot name size",0,0},
     {"interactions.loot_pick",View::Labels,0,content::RowKind::Toggle,"Loot pick",0,0},   // #257: Loot pick, Off / On
     {"hud.monster_names",View::Labels,0,content::RowKind::Choice,"Monster names",3,0},   // All / Bosses and elites / None (2026-11-11; the Weak monster bars toggle before)
@@ -193,16 +197,19 @@ static const GoldenRow Golden[]={
     {"torch.flame",View::Environment,1,content::RowKind::Toggle,"Torch flame",0,0},
     {"torch.spell_hands_pct",View::Environment,1,content::RowKind::Slider,"Spell hand light",0,1},   // a Sorceress's (2026-11-06)
     {"light.radius_boost_pct",View::Environment,1,content::RowKind::Slider,"Light Radius boost",0,0},   // #440
-    {"hud.weapon_blood",View::Environment,1,content::RowKind::Toggle,"Weapon stains and wear",0,0},
-    {"render.ice_armor_visual",View::Effects,0,content::RowKind::Choice,"Ice Armor",3,0},
-    {"render.cyclone_armor_visual",View::Effects,0,content::RowKind::Choice,"Cyclone Armor",3,0},
-    {"render.psychic_ward_mode",View::Effects,0,content::RowKind::Choice,"Psychic Ward",3,0},
-    {"render.bone_armor_visual",View::Effects,0,content::RowKind::Choice,"Bone Armor",2,0},
-    {"render.assassin_charges_visual",View::Effects,0,content::RowKind::Choice,"Assassin charges",3,0},
-    {"render.player_aura_visual",View::Effects,1,content::RowKind::Choice,"Your auras",2,0},
-    {"render.summon_aura_visual",View::Effects,1,content::RowKind::Toggle,"Friendly auras",0,0},
+    {"hud.weapon_blood",View::Environment,1,content::RowKind::Toggle,"Weapon stains",0,0},
+    {"gameplay.boss_kill_moment",View::Environment,1,content::RowKind::Toggle,"Kill effects",0,0},   // boss_kill.h, drawn inside the Additional effects row
+    {"render.foveation_see_through",View::Effects,0,content::RowKind::Choice,"Effects quality",9,0},
+    {"render.effects_proximity",View::Effects,0,content::RowKind::Choice,"Optimization",4,0},
+    {"render.ice_armor_visual",View::Effects,1,content::RowKind::Choice,"Ice Armor",3,0},
+    {"render.bone_armor_visual",View::Effects,1,content::RowKind::Toggle,"Bone Armor",0,0},   // the right half of Ice Armor's row
+    {"render.cyclone_armor_visual",View::Effects,1,content::RowKind::Choice,"Cyclone Armor",3,0},
+    {"render.psychic_ward_mode",View::Effects,1,content::RowKind::Choice,"Psychic Ward",3,0},
+    {"render.assassin_charges_visual",View::Effects,1,content::RowKind::Choice,"Assassin charges",3,0},
+    {"render.player_aura_visual",View::Effects,2,content::RowKind::Choice,"Your auras",2,0},
+    {"render.summon_aura_visual",View::Effects,2,content::RowKind::Toggle,"Friendly auras",0,0},
     {"render.player_shout_visual",View::Effects,2,content::RowKind::Choice,"Your shout buffs",2,0},
-    {"render.summon_shout_visual",View::Effects,2,content::RowKind::Choice,"Friendly shout buffs",2,0},
+    {"render.summon_shout_visual",View::Effects,2,content::RowKind::Toggle,"Friendly shout buffs",0,0},
     {"debug.gpu_crash_report",View::Diagnostics,0,content::RowKind::Toggle,"GPU crash report",0,0},   // gpu_crash_report.h
     {"debug.log_slow_frames",View::Diagnostics,0,content::RowKind::Toggle,"Log slow frames",0,0},
     {"debug.advanced_stats",View::Diagnostics,0,content::RowKind::Toggle,"Show advanced stats",0,0},
@@ -310,7 +317,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==172,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam and weapon stains");
+        Check(tables.rowCount==179,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains, the effects quality, the game message panel and its three kinds of lines, the kill effects and the proximity optimization");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};
@@ -330,8 +337,24 @@ int main(int argc,char** argv){
         const auto besideOf=[&](Key k){for(size_t i=1;i<tables.rowCount;++i)if(tables.rows[i].key==k&&tables.rows[i].beside)return int(tables.rows[i-1].key);return -1;};
         Check(besideOf(LeatherMenu)==MenuDistance,"Hold menu beside Menu distance");
         Check(besideOf(FogDistance)==Fog,"Fog distance beside Distance fog");
+        Check(besideOf(SummonShoutVisual)==PlayerShoutVisual,"Friendly shout buffs beside Your shout buffs (the Effects page is full)");
+        Check(besideOf(BoneArmorVisual)==IceArmorVisual&&besideOf(EffectsProximity)==-1,"Bone Armor beside Ice Armor, Optimization on a row of its own (the Effects page is full)");
         Check(besideOf(CeilingTorches)==Ceiling,"Dungeon torchlight beside Dungeon ceilings");
+        Check(besideOf(KillEffects)==WeaponBlood,"Kill effects beside Weapon stains (the Environment page is full)");
+        {   // Their row: a common name and two named switches, each its own setting.
+            Model e;Snapshot open;open.ready=true;e.Open(open);L::Press(e,{Kind::Open,int(View::Environment),-1},0);
+            auto page=L::Build(e,{},{});
+            const auto* name=FindRole(page,L::Role::Label,WeaponBlood);
+            const auto* stains=FindRole(page,L::Role::Value,WeaponBlood);const auto* kills=FindRole(page,L::Role::Value,KillEffects);
+            Check(name&&name->text=="Additional effects"&&!FindRole(page,L::Role::Toggle,WeaponBlood),"the row is Additional effects, with no nameless switch");
+            Check(stains&&stains->text=="Weapon stains On"&&kills&&kills->text=="Kill effects On"&&stains->rect.x+stains->rect.w<kills->rect.x,"Weapon stains, then Kill effects");
+            if(stains)L::Press(e,stains->hit,0);
+            page=L::Build(e,{},{});stains=FindRole(page,L::Role::Value,WeaponBlood);
+            Check(e.Get()[WeaponBlood]==0&&e.Get()[KillEffects]==1&&stains&&stains->text=="Weapon stains Off","a press turns off the stains alone");
+        }
         Check(besideOf(CompanionTactical)==CompanionAi,"Commands beside Smarter mercenary");
+        Check(L::FilterOf(GameMessagePanel).count==3&&L::FilterHead(MessageQuotes)&&L::FilterHead(MessageQuotes)->key==GameMessagePanel,"Message panel with its three kinds of messages");
+        Check(L::CountRows(View::Menus,Defaults(),{})==7,"Menus holds 7 rows: the kinds of messages take none");
         Check(besideOf(LootPick)==LootLabelSize,"Loot pick beside Loot name size");
         Check(besideOf(BowBash)==WeaponHeft,"Bow bash beside Weapon heft (#443: the Combat page's 8th row holds both)");
         Check(besideOf(HeldCollisions)==MeleeReach,"Weapons collide beside Melee reach (the Combat page is full)");
@@ -395,6 +418,32 @@ int main(int argc,char** argv){
         Check(filteredBody&&filteredBody->text.find("Crystal Sword")==std::string::npos&&filteredBody->text.find("Monarch")!=std::string::npos,"list excludes deselected normal bases and retains elite bases");
         L::Press(m,{Kind::Set,LootBeamPopularNormal,0,1},1450);
         L::Press(m,{Kind::PopoverClose},1500);Check(m.popoverKey<0&&m.Get()==before,"help closes with restored filters");
+    }
+    {   // Message panel: one row, On / Off and Configure; the card holds the three kinds of messages.
+        const Key P=GameMessagePanel;
+        Model m;m.Open(Ready());m.view=View::Menus;
+        const auto page=L::Build(m,{},{});CheckLayout(page,"menus: message panel row");
+        const auto* label=FindRole(page,L::Role::Label,P);
+        Check(label&&label->text=="Message panel"&&label->sub=="Chat, Game info","the row says which messages show");
+        const L::Element* configure=nullptr;for(const auto& e:page.elements)if(e.text=="Configure"&&e.hit==Hit{Kind::Popover,P})configure=&e;
+        const auto* power=FindRole(page,L::Role::Toggle,P);
+        Check(configure&&configure->Has(L::Enabled)&&power&&power->text=="On"&&power->rect.x>configure->rect.x,"a Configure button beside its switch");
+        Check(!FindRole(page,L::Role::Toggle,MessageChat)&&!FindRole(page,L::Role::Toggle,MessageGameInfo)&&!FindRole(page,L::Role::Value,MessageQuotes),"no kind has a switch on the page");
+        L::Press(m,{Kind::Popover,P},1000);Check(m.popoverKey==P,"Configure opens the card");
+        L::LayoutInput in;in.nowMs=1400;
+        const auto card=L::Build(m,{},in);CheckLayout(card,"message kinds open");
+        std::vector<const L::Element*> switches;for(const auto& e:card.elements)if(e.role==L::Role::PopoverSwitch)switches.push_back(&e);
+        Check(switches.size()==3&&switches[0]->key==MessageChat&&switches[0]->text=="On"&&switches[1]->key==MessageGameInfo&&switches[1]->text=="On"&&
+              switches[2]->key==MessageQuotes&&switches[2]->text=="Off","Chat and Game info On, Hero quotes Off");
+        L::Press(m,{Kind::Set,MessageQuotes,0,1},1400);
+        Check(m.popoverKey==P&&m.Get()[MessageQuotes]==1&&L::FilterSummary(P,m.Get())=="Chat, Game info, Hero quotes","a press flips one kind and the card stays open");
+        for(Key k:{MessageChat,MessageGameInfo,MessageQuotes})L::Press(m,{Kind::Set,k,0,0},1500);
+        Check(L::FilterSummary(P,m.Get())=="Nothing chosen","every kind Off: the row says so");
+        L::Press(m,{Kind::PopoverClose},1600);L::Press(m,{Kind::Set,P,0,0},1700);
+        const auto off=L::Build(m,{},{});CheckLayout(off,"message panel off");
+        const auto* offLabel=FindRole(off,L::Role::Label,P);
+        Check(offLabel&&offLabel->sub=="Off: top left, as in the game","Off: the row says where the messages go");
+        L::Press(m,{Kind::Undo,P},1800);Check(!m.Dirty(),"Undo takes the switch and its three kinds");
     }
     {
         Model m;m.Open(Ready());m.view=View::LootBeams;m.Set(LootBeamArmor,1);
@@ -546,6 +595,12 @@ int main(int argc,char** argv){
         Check(m.view==View::Guide&&m.lastPage==View::Combat,"the panel opens on the Controller guide");
         auto guide=L::Build(m,{},{});CheckLayout(guide,"guide");
         Check(CountRole(guide,L::Role::GuideLine)>=16,"the guide lists both hands");
+        const L::Element* walkLine=nullptr;const L::Element* cubeLine=nullptr;
+        for(const auto& e:guide.elements)if(e.role==L::Role::GuideLine){
+            if(e.sub=="Walk")walkLine=&e;
+            if(e.sub=="Pick up into a carried Cube")cubeLine=&e;
+        }
+        Check(walkLine&&cubeLine&&cubeLine->text=="Left Grip + Interact / Loot"&&cubeLine->rect.x==walkLine->rect.x,"Loot to Cube is listed under Left hand");
         Check(!FindRole(guide,L::Role::FooterResetPage)&&!FindRole(guide,L::Role::FooterApply)&&FindRole(guide,L::Role::FooterClose),"the guide's footer: Close only");
         L::Press(m,{Kind::Open,int(View::Shield),-1},0);Check(m.view==View::Shield&&m.lastPage==View::Shield,"a tab opens its page");
         L::Press(m,{Kind::Open,int(View::Guide),-1},0);L::Press(m,{Kind::Open,int(View::Guide),-1},0);
@@ -788,6 +843,22 @@ int main(int argc,char** argv){
             Check(tip&&tip->text.find("T cross at any time")!=std::string::npos,"the prompt says the T cross works at any time");
             L::LayoutInput off=in;off.calibration.anyTime=false;const auto noTip=L::Build(m,{},off);CheckLayout(noTip,"calibration, no T cross");
             Check(!FindRole(noTip,L::Role::CalibTip)&&FindRole(noTip,L::Role::CalibFigure),"T cross off or seated: the figure stays, the promise goes");
+        }
+        {   // The skip plate: the button by its own name, what skipping keeps, and gone once there is nothing to skip.
+            using framevr::controllers::Layout;
+            const auto skip=[&](Layout c,bool stored,bool measured){
+                L::LayoutInput s=in;s.detected.hands={c,c};s.calibration.stored=stored;s.calibration.measured=measured;
+                const auto l=L::Build(m,{},s);CheckLayout(l,"calibration, skip plate");
+                const auto* e=FindRole(l,L::Role::CalibSkip);return e?e->text:std::string{};
+            };
+            Check(skip(Layout::Touch,true,false)=="Press Right B to skip and keep your calibration","skip: Touch, a calibration saved");
+            Check(skip(Layout::Touch,false,false)=="Press Right B to skip for now","skip: nothing saved yet, so nothing is kept");
+            Check(skip(Layout::Generic,true,false)=="Press Right B to skip and keep your calibration","skip: the controller not known yet");
+            Check(skip(Layout::Motion,true,false).empty(),"skip: a controller with no such button promises none");
+            Check(skip(Layout::Touch,true,true).empty(),"saving or saved: nothing to skip");
+            framevr::handtext::Scope left(true);
+            Check(skip(Layout::Touch,true,false)=="Press Left Y to skip and keep your calibration","left-handed, Touch: Left Y");
+            Check(skip(Layout::Index,true,false)=="Press Left B to skip and keep your calibration","left-handed, Index: Left B");
         }
         static const char* const lines[]={"More natural shield wrists","Guard strain edge: Pale glow, Dark edge or Off","Grab a menu with right grip to move it","Performance settings in one place",
             "Menus and wrist maps fixed at high resolutions","Cleaner One by turns view","Smoother frames","Scenery distance now starts at 210"};
@@ -1268,7 +1339,7 @@ int main(int argc,char** argv){
     // ---- left-handed play (hand_text.h, #307): every word the menu shows, mirrored, and still fitting ----
     // Each panel is built as written (right-handed) and as shown left-handed. Every element's words must be
     // the written ones through handtext::Mirror - so a text read past the mirror (a new literal, a table
-    // read directly) fails here - except on the two rows about the physical hands themselves. The
+    // read directly) fails here - except for physical hands and fixed screen positions. The
     // left-handed panels pass the same geometry checks: no label, chip, hint or card outgrows its place.
     {
         using framevr::handtext::Mirror;
@@ -1296,7 +1367,10 @@ int main(int argc,char** argv){
                 // the Guide's controls are the buttons of whichever controller is in that hand (GuideControl, below)
                 const bool buttons=a.role==L::Role::GuideLine||a.text.rfind("Game menus: ",0)==0;
                 if(!buttons)Check(b.text==(keep?a.text:Mirror(a.text,sticks)),where+": \""+a.text+"\" reads \""+b.text+"\" left-handed, expected \""+(keep?a.text:Mirror(a.text,sticks))+"\"");
-                Check(b.sub==(keep?a.sub:Mirror(a.sub,sticks)),where+": \""+a.sub+"\" reads \""+b.sub+"\" left-handed, expected \""+(keep?a.sub:Mirror(a.sub,sticks))+"\"");
+                // With the panel off, the game's messages stay in the same screen corner for both hands.
+                const bool fixedCorner=a.role==L::Role::Label&&a.key==GameMessagePanel&&a.sub=="Off: top left, as in the game";
+                const auto expectedSub=(keep||fixedCorner)?a.sub:Mirror(a.sub,sticks);
+                Check(b.sub==expectedSub,where+": \""+a.sub+"\" reads \""+b.sub+"\" left-handed, expected \""+expectedSub+"\"");
                 ++compared;
                 if(b.text!=a.text||b.sub!=a.sub){++changed;sides.push_back(b.text!=a.text?b.text:b.sub);}
             }
@@ -1471,6 +1545,8 @@ int main(int argc,char** argv){
             Check(under("Open or close the left wheel")==0&&under("Open or close the right wheel")==1&&under("Inventory, character and skills")==1,
                   "each hand's stick click stays with its hand: the left wheel under Left hand, the right wheel and the grip + click inventory under Right hand");
             Check(under("Interact, or your skills")==0&&under("Your right-hand skills")==1,"the buttons stay mirrored: interact on the left controller");
+            const L::Element* cubeLine=nullptr;for(const auto& e:guide.elements)if(e.role==L::Role::GuideLine&&e.sub=="Pick up into a carried Cube")cubeLine=&e;
+            Check(cubeLine&&cubeLine->text=="Right Grip + Interact / Loot"&&under("Pick up into a carried Cube")==0,"Loot to Cube names the right grip and is listed with Interact");
         }
         Check(!framevr::handtext::Left()&&&content::Menu()==&content::WrittenMenu(),"OFF: the menu as written, the same table");
         Check(changed>=60,"the left-handed sweep saw sided words change ("+std::to_string(changed)+" of "+std::to_string(compared)+" texts)");

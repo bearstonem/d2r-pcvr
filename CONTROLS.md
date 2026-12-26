@@ -395,23 +395,27 @@ cast's, and a light tick on that hand follows once the skill is ready. The times
 game's own, read from your offline game's server; a game hosted by another player shows
 none. Saved as `[interactions] skill_cooldowns`.
 
-**Interface > Warnings > Blood on visor** (default On) splashes blood around the edge of the
-view as life drops below 60%, 40% and 20%; large splats drip slowly, then dry.
-Healing back above a band, from any source, fades that band's blood out over
-about a second. Changing maximum life alone (Battle Orders, Oak Sage, +life gear)
-neither splashes nor fades. With **Interface > Warnings > Wipe blood by hand** On (the default),
+**Interface > Warnings > Blood on visor** (default On) runs blood down the edges of the
+view once life drops below 60%, and more with every bit you
+lose, evenly all the way down: more, longer and wider runs. Red
+closes in from the edges with it, plain to see at 50%, deep and wide near 0%, with a slow swell.
+Below 15% everything in view, flames and spells too, loses its color, evenly from all of it at 15% to 35% of it
+at 0%; the blood stays red. Healing,
+from any source, fades what it uncovers over about a second. Changing maximum life alone (Battle Orders, Oak Sage, +life gear)
+neither adds blood nor fades it. With **Interface > Warnings > Wipe blood by hand** On (the default),
 scrubbing a hand side to side in front of the face wipes blood
-at any time: each stroke ticks the controller and smears some splats away. While
-you are still hurt, the visor then stays clean until the next hit splashes it
-again. The centre of the view always stays clear. While a hand is scrubbing it
+at any time: each stroke ticks the controller, sounds like a wet palm on glass and
+leaves finger streaks that close again in about a second. While you are still hurt,
+the blood starts coming back 5 to 6 seconds after the last stroke, or at once with the
+next hit; healing keeps it away. Wiping does not take the red at the edges or bring back the color: only healing does. The very centre of the view stays clear. While a hand is scrubbing it
 does not attack; a held potion, squeezed trigger or bow draw never counts as
 wiping.
 
 **Low-life heartbeat:** **Interface > Warnings > Heartbeat starts at** (default 60%, or Off)
 picks the life where a quiet heartbeat begins. Every 10% of life you lose below
 that, it gets louder and faster, at full strength below 10%. Healing winds it
-down beat by beat. Wiping the visor clean fades it out too, until the next hit
-brings it back. It plays in Classic and Unleashed; `[gameplay]
+down beat by beat. Wiping the visor does not: you wipe the blood, not the wound,
+so it beats on. It plays in Classic and Unleashed; `[gameplay]
 low_life_heartbeat` sets its loudness (200%, 0 = off). **Felt** in the same row (On by
 default) beats it in both controllers too, a lub-dub that quickens and strengthens as
 life drops and stops in menus and when you die; **Controls > Vibration > Low life and

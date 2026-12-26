@@ -172,6 +172,7 @@ enum class Role : uint8_t {
     CalibNote,      // body calibration: the measured values / notes
     CalibFigure,    // body calibration: the T cross figure (the painter draws it)
     CalibTip,       // body calibration: you can do the T cross at any time
+    CalibSkip,      // body calibration: the plate naming the button that skips it
     // the popover (a named list too long for chips; docs/VR_SETTINGS_MENU.md), over everything else
     PopoverDim,     // the whole panel dimmed 40%; hit PopoverClose (an outside press closes, without a change, and goes no further)
     Popover,        // the floating card; hit Card (swallows presses between its options)
@@ -235,6 +236,7 @@ struct CalibrationView {
     float progress=0;          // the hold, 0-1
     bool anyTime=true;         // the T cross can open this (its switch on, not Seated play, a floor): say so
     bool measured=false;       // Saving / Saved: show the measurements
+    bool stored=false;         // a measurement is saved already: skipping keeps it, and the plate says so
     float eyeHeight=0,armSpan=0;   // meters
     bool operator==(const CalibrationView&)const=default;
 };
@@ -394,6 +396,8 @@ inline bool KeyVisible(Key key,const Values& values,const Context& context,const
 }
 // A Filter row's card (content::RowKind::Filter, Loot beams): the inFilter rows after it,
 // in content order. The row's own setting is its slider, not in the card. Not a Filter row: none.
+// Sought-after bases and Message panel are a switch with a Configure button, which opens theirs.
+inline bool SwitchWithCard(Key key){return key==LootBeamPopular||key==GameMessagePanel;}
 struct FilterSwitches {
     std::array<const content::ContentRow*,8> rows{};
     int count=0;
@@ -403,7 +407,7 @@ inline FilterSwitches FilterOf(Key head,const Tables& t=ContentTables()){
     FilterSwitches f;
     for(size_t i=0;i<t.rowCount;++i){
         if(t.rows[i].key!=head)continue;
-        if(t.rows[i].kind!=content::RowKind::Filter&&head!=LootBeamPopular)return f;
+        if(t.rows[i].kind!=content::RowKind::Filter&&!SwitchWithCard(head))return f;
         for(size_t j=i+1;j<t.rowCount&&t.rows[j].inFilter&&f.count<int(f.rows.size());++j)f.rows[size_t(f.count++)]=&t.rows[j];
         return f;
     }
@@ -414,7 +418,7 @@ inline const content::ContentRow* FilterHead(Key key,const Tables& t=ContentTabl
     for(size_t i=0;i<t.rowCount;++i){
         if(t.rows[i].key!=key)continue;
         if(!t.rows[i].inFilter)return nullptr;
-        for(size_t j=i;j-->0;)if(t.rows[j].kind==content::RowKind::Filter||t.rows[j].key==LootBeamPopular)return &t.rows[j];else if(!t.rows[j].inFilter)return nullptr;
+        for(size_t j=i;j-->0;)if(t.rows[j].kind==content::RowKind::Filter||SwitchWithCard(t.rows[j].key))return &t.rows[j];else if(!t.rows[j].inFilter)return nullptr;
         return nullptr;
     }
     return nullptr;
@@ -440,7 +444,7 @@ inline std::string FilterSummary(Key head,const Values& values,const Tables& t=C
         return on==0?"Off: none":on==1?std::string(only):on==f.count?"All four types":std::to_string(on)+" types enabled";
     }
     for(int i=0;i<f.count;++i)if(values[f.rows[size_t(i)]->key]>.5f){if(!s.empty())s+=", ";s+=SwitchWord(*f.rows[size_t(i)]);}
-    return s.empty()?std::string("Off: none"):s;
+    return s.empty()?std::string(head==GameMessagePanel?"Nothing chosen":"Off: none"):s;
 }
 
 // Busy (saving) or not ready: no control that changes a value takes presses;
@@ -841,13 +845,16 @@ struct Builder {
         const bool chips=UsesChips(r);
         if(r.kind==RowKind::Toggle||k==LootBeamClass){
             const bool on=v>.5f&&!locked;
-            left=right-ToggleW;
-            if(k==LootBeamPopular){
+            // Under a common name (rowLabel) it is a box like the one beside it: "Weapon stains On".
+            const int tw=r.rowLabel?BesideWidth(r):ToggleW;
+            left=right-tw;
+            if(SwitchWithCard(k)){
                 const int width=std::max(MinTarget,int(std::ceil(W("Configure",draw::TextStyle::Value)))+48);
                 left-=width+PairGap;
-                control(Role::Button,{left,cy,width,ctlH},{Kind::Popover,k},live?Enabled:0,"Configure");
+                control(Role::Button,{left,cy,width,ctlH},{Kind::Popover,k},uint16_t((live?Enabled:0)|(filterDirty?Changed:0)),"Configure");
             }
-            control(Role::Toggle,{right-ToggleW,cy,ToggleW,ctlH},{Kind::Set,k,0,on?0.f:1.f},uint16_t((live?Enabled:0)|(on?Selected:0)|(Same(v,d.defaultValue)?IsDefault:0)|(dirty?Changed:0)|(locked?Locked:0)),on?"On":"Off");
+            control(r.rowLabel?Role::Value:Role::Toggle,{right-tw,cy,tw,ctlH},{Kind::Set,k,0,on?0.f:1.f},uint16_t((live?Enabled:0)|(on?Selected:0)|(Same(v,d.defaultValue)?IsDefault:0)|(dirty?Changed:0)|(locked?Locked:0)),
+                r.rowLabel?BesideText(BesideWord(r,c),on?"On":"Off"):std::string(on?"On":"Off"));
         }else if(chips){
             const auto options=OptionsOf(r,v,c);
             std::vector<int> widths;for(const auto& o:options)widths.push_back(std::max(ChipMin,int(std::ceil(W(o.label,draw::TextStyle::Value)))+ChipPad));
@@ -925,11 +932,12 @@ struct Builder {
         uint16_t labelFlags=rowDirty&&r.kind!=RowKind::Button?Changed:0;
         std::string sub=SubLine(r,locked,labelFlags);
         if(sub.empty()&&r.kind==RowKind::Filter)sub=FilterSummary(k,m.Get(),t);   // which switches are On
+        if(sub.empty()&&k==GameMessagePanel)sub=v>.5f?FilterSummary(k,m.Get(),t):std::string("Off: top left, as in the game");
         auto& slab=Add(Role::Row,{ContentX,y,ContentW,pitch},{},k,rowDirty?Changed:0);slab.key=k;
         if(std::isfinite(r.recommended)&&!Same(v,r.recommended)&&!locked){slab.flags|=Recommended;labelFlags|=Recommended;slab.sub="Recommended: "+ValueOf(r,r.recommended,c);}
         const int lx=ContentX+RowPad;
         const int labelW=std::max(0,left-16-lx);
-        std::string text=LabelOf(r,c);
+        std::string text=r.rowLabel?r.rowLabel:LabelOf(r,c);
         if(r.fallback)text=CutToFit(text,float(labelW-((labelFlags&Changed)?LabelEmberW:0)),draw::TextStyle::Label);   // upstream's words: only these may be cut
         auto& label=Add(Role::Label,{lx,y,labelW,pitch},{},k,labelFlags,std::move(text),std::move(sub));label.key=k;
         // Hit boxes: the full row height, meeting the neighbor control halfway across the gap.
@@ -1203,7 +1211,7 @@ struct Builder {
         s.title=r?LabelOf(*r,c):HelpTitle(k);
         std::string help=RowHelp(k);
         if(!r||r->kind==content::RowKind::Button){s.text=help;return s;}
-        if(r->kind==content::RowKind::Filter){   // the whole row's subject: its slider and the switches in its card
+        if(r->kind==content::RowKind::Filter||k==GameMessagePanel){   // the whole row's subject: its slider or switch, and the switches in its card
             s.text=help;
             const FilterSwitches f=FilterOf(k,t);
             bool dirty=Dirty(k);for(int i=0;i<f.count;++i)dirty=dirty||Dirty(f.rows[size_t(i)]->key);
@@ -1562,6 +1570,15 @@ struct Builder {
         }
     }
     // ---- body calibration: replaces the panel ----
+    // The button that skips it: the main hand's upper face button (transport's Bool(secondary,0)), named as on
+    // the detected controller. Not known yet: "Right B" ("Left Y" left-handed). Empty: the controller has none.
+    std::string SkipButton()const{
+        auto labels=in.detected;labels.leftMain=handtext::Left();
+        const int side=labels.Physical(0);
+        if(labels.hands[side]==controllers::Layout::Motion)return {};
+        if(labels.hands[side]==controllers::Layout::Generic)return handtext::T("Right B");
+        return std::string(side?"Left ":"Right ")+labels.Button(0,2);
+    }
     void Calibration(){
         const auto& cv=in.calibration;
         Add(Role::PageTitle,{60,48,1160,65},{},NoHelp,0,"Calibrate your body");
@@ -1571,11 +1588,14 @@ struct Builder {
         Add(Role::CalibStep,{80,303,800,100},{},NoHelp,0,"3. Release both triggers, then squeeze and hold both for a moment.");
         Add(Role::CalibHint,{80,452,1120,160},{},NoHelp,0,HintText(cv.hint));
         auto& bar=Add(Role::CalibProgress,{110,622,1060,13});bar.fill=std::clamp(cv.progress,0.f,1.f);
-        if(cv.anyTime)Add(Role::CalibTip,{80,672,1120,50},{},NoHelp,0,"You can do the T cross at any time to calibrate: hold it for 2 seconds.");
-        if(cv.measured)Add(Role::CalibNote,{80,736,1120,50},{},NoHelp,0,Printf("Standing eye height: %.1f cm     Controller span: %.1f cm",double(cv.eyeHeight*100),double(cv.armSpan*100)));
-        else Add(Role::CalibNote,{80,736,1120,50},{},NoHelp,0,"Height sets world scale. Controller span fits your character's arms.");
-        Add(Role::CalibNote,{80,796,1120,50},{},NoHelp,0,handtext::T("Right B: skip / cancel. Reopen any time: VR Settings > Comfort > Body > Height and arm span."));
-        Add(Role::CalibNote,{80,856,1120,50},{},NoHelp,0,"Controls are blocked. The game world remains live.");
+        // Nothing left to skip once it is saving or saved.
+        if(const auto button=SkipButton();!button.empty()&&!cv.measured)
+            Add(Role::CalibSkip,{80,668,1120,72},{},NoHelp,0,"Press "+button+(cv.stored?" to skip and keep your calibration":" to skip for now"));
+        if(cv.anyTime)Add(Role::CalibTip,{80,750,1120,50},{},NoHelp,0,"You can do the T cross at any time to calibrate: hold it for 2 seconds.");
+        if(cv.measured)Add(Role::CalibNote,{80,804,1120,50},{},NoHelp,0,Printf("Standing eye height: %.1f cm     Controller span: %.1f cm",double(cv.eyeHeight*100),double(cv.armSpan*100)));
+        else Add(Role::CalibNote,{80,804,1120,50},{},NoHelp,0,"Height sets world scale. Controller span fits your character's arms.");
+        Add(Role::CalibNote,{80,858,1120,50},{},NoHelp,0,"Reopen any time: VR Settings > Comfort > Body > Height and arm span.");
+        Add(Role::CalibNote,{80,912,1120,50},{},NoHelp,0,"Controls are blocked. The game world remains live.");
     }
     void Flags(){
         Key pointed=Count;
@@ -1598,7 +1618,7 @@ struct Builder {
         if(!r||out.popoverRow.w<=0)return;
         if(k==LootBeamPopular){PopularBasesPopover();return;}
         if(r->kind==content::RowKind::Swatch){ColorPopover(*r);return;}
-        if(r->kind==content::RowKind::Filter){FilterPopover(*r);return;}
+        if(r->kind==content::RowKind::Filter||k==GameMessagePanel){FilterPopover(*r);return;}
         const float v=m.Get()[k];const auto& d=Definitions[k];
         StepList steps;const auto options=ListOf(*r,v,c,steps);const int n=int(options.size());
         if(n<1)return;
@@ -1696,10 +1716,11 @@ struct Builder {
         out.popover=card;
         Add(Role::PopoverDim,PanelInner,{Kind::PopoverClose},k,Enabled);
         Add(Role::Popover,card,{Kind::Card},k,Enabled);
-        if(titleH)Add(Role::PopoverTitle,{card.x+PopPad,card.y+PopPad,card.w-2*PopPad,titleH},{},k,0,LabelOf(r,c));
+        if(titleH)Add(Role::PopoverTitle,{card.x+PopPad,card.y+PopPad,card.w-2*PopPad,titleH},{},k,0,k==GameMessagePanel?std::string("Messages to show"):std::string(LabelOf(r,c)));
         const int colW=(card.w-2*PopPad)/columns;
         const int top=card.y+PopPad+titleH;const int drawnH=cellP-PopCellGap;
         std::string hint=k==LootBeamBaseBrightness?"Choose types AND tiers; optionally require runeword compatibility.":"Choose each filter. Apply saves for this character.";
+        if(k==GameMessagePanel)hint=m.Get()[k]>.5f?"Choose which messages the panel shows.":"The message panel is Off. These choices count once it is On.";
         for(int i=0;i<n;++i){
             const auto& s=*f.rows[size_t(i)];const Key key=s.key;const float v=m.Get()[key];
             const char* locked=LockReason(m,key);
@@ -1715,7 +1736,7 @@ struct Builder {
                         uint16_t((armed?Enabled:0)|(on?Selected:0)|(Same(v,Definitions[key].defaultValue)?IsDefault:0)|(Dirty(key)?Changed:0)|(locked?Locked:0)),text);
             e.key=key;e.option=i;e.hitRect=cell;
             if(locked&&in.hover==hit)hint=locked;
-            else if((choice||k==LootBeamClass)&&in.hover==hit)hint=s.help;
+            else if((choice||k==LootBeamClass||k==GameMessagePanel)&&in.hover==hit)hint=s.help;
             else if(in.hover==hit)hint=std::string(SwitchWord(s))+(on?": On. Press to turn it Off.":": Off. Press to turn it On.");
         }
         Add(Role::PopoverHint,{card.x+PopPad,card.y+card.h-PopPad-hintH,card.w-2*PopPad,hintH},{},k,0,hint);

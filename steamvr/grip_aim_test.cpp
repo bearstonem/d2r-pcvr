@@ -57,6 +57,17 @@ int main(){
  auto reverse=gripaim::Backtrack(100,100,55,100,[](int x,int){return x>=80;});
  assert(reverse.found&&reverse.x==80);
  assert(!gripaim::Backtrack(100,100,NAN,100,[](int,int){return true;}).found);
+ // Summons take the grip marker, and stop before a wall instead of crossing it.
+ for(int skill:{28,32,75,85,94,221,222,226,227,231,236,237,241,246,247,268,279,373,376,377})assert(gripaim::Supported(skill)&&gripaim::OwnsAim(skill,true));
+ for(int skill:{62,70,80,90,95,271,382})assert(!gripaim::Supported(skill)); // ground, corpse, item and unit skills
+ auto open=gripaim::Reachable(100,100,120,100,[](int,int){return 0;});
+ assert(open.found&&open.x==120&&open.y==100);
+ auto before=gripaim::Reachable(100,100,140,100,[](int x,int){return x==110?2:0;});
+ assert(before.found&&before.x==109);
+ auto pit=gripaim::Reachable(100,100,140,100,[](int x,int){return x>=105&&x<=130?1:0;});
+ assert(pit.found&&pit.x==140); // open pits do not stop it
+ auto shut=gripaim::Reachable(100,100,140,100,[](int,int){return 2;});
+ assert(shut.known&&!shut.found);
  float cx=123.99f,cy=456.75f;assert(gripaim::Cell(cx,cy)&&cx==123&&cy==456);
  cx=NAN;assert(!gripaim::Cell(cx,cy));
  telegraph::Board b;b.Place(1,2,100,250,5,.65f,0,0,0,telegraph::GripRightMark);b.Place(3,4,100,250,5,.65f,0,0,0,telegraph::GripLeftMark);

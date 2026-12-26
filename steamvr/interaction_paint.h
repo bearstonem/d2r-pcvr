@@ -52,6 +52,26 @@ inline bool LocationImageCurrent(const PaintContext& painted,const Snapshot& sna
 inline bool CompanionImageCurrent(const PaintContext& painted,const Snapshot& snapshot) {
     return painted.fresh&&painted.session==snapshot.session&&(snapshot.companions.known||snapshot.effects.known)&&painted.companions==snapshot.companions&&painted.effects==snapshot.effects;
 }
+// The same choices in the same cells: what the wheel offers, whatever else the atlas shows beside it. Area,
+// companions' life, buffs, cooldown icons and the hands' skill notes change all the time and move no cell.
+inline bool SameChoices(const PaintContext& painted,PaintContext now) {
+    now.location=painted.location;now.companions=painted.companions;now.effects=painted.effects;
+    now.cooldowns=painted.cooldowns;now.cue=painted.cue;now.leftCue=painted.leftCue;
+    return painted==now;
+}
+// Whether the open wheel can show the picture painted last. It opens on a picture of its own choices; from then on it
+// stays up while a newer one is painted (a page turned, an item used). Hiding it until the two were equal blinked
+// the wheel for a few frames at every such change (owner, 2026-12-22). Clicks have their own check (SameChoices).
+class WheelImage {
+    bool shown=false;uint64_t session=0;int hand=-1;
+public:
+    bool Step(bool open,bool valid,const PaintContext& painted,const PaintContext& now) {
+        const bool kept=shown&&session==now.session&&hand==now.hand;
+        shown=open&&valid&&(kept||SameChoices(painted,now));
+        session=now.session;hand=now.hand;
+        return shown;
+    }
+};
 struct PaintJob {Snapshot snapshot;Output output;int selection=-1;controllers::Labels labels{};};
 // change: what of pixels differs from the atlas painted before (atlas_dirty.h), found on the painter's thread.
 struct PaintedAtlas {std::vector<uint8_t> pixels;double paintMs=0;std::vector<uint8_t> companions;atlasdirty::Change change;};

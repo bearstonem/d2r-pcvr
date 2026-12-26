@@ -78,6 +78,7 @@
 #include "../steamvr/journal.h"
 #include "../steamvr/wrist_full_map.h"
 #include "../steamvr/wrist_chat.h"
+#include "../steamvr/message_panel.h"
 #ifdef D2RVR_NATIVE_OPENXR
 #include "../steamvr/ui_world.h"
 #endif
@@ -153,9 +154,9 @@ framevr::NativeMutex g_lock;
 struct Drawing {
     resource_view layer{};
     uint32_t w = 0, h = 0;
-    bool inMap = false, inFull = false, inChat = false, privateChat = false;
-    rect listBox{};
-    bool FiltersDraws() const { return inMap || inFull || inChat; }
+    bool inMap = false, inFull = false, inChat = false, privateChat = false, inMessages = false;
+    rect listBox{}, messageBox{};
+    bool FiltersDraws() const { return inMap || inFull || inChat || inMessages; }
 };
 std::unordered_map<command_list*, Drawing> g_drawing;
 framevr::ActiveKeys g_drawingKeys;
@@ -379,6 +380,54 @@ void CopyChat(command_list* cl) {
  cl->barrier(chatTarget,resource_usage::copy_source,resource_usage::render_target);
  chatCopyFresh=false;chatHistory.Publish(chatFromStock);
 }
+// The game's message lines, out of the picture and into the panel's (steamvr/message_panel.h). All under g_lock but the switch.
+std::atomic<bool> messagesWanted{false};
+resource messageTarget{},messageCopy{};resource_view messageRtv{};
+uint32_t messageW=0,messageH=0,messageCopyW=0,messageCopyH=0;
+rect messageBox{};bool messageCopyFresh=true,messageFailed=false;
+bool messageCleared=false,messageSeen=false;    // this pass: the target emptied; lines copied out
+uint64_t messageElements=0,messageLast=0;       // drawn in the list this pass; at the last copy (0: it was empty since)
+uint64_t messageDrawnAt=0,messageChangedAt=0;
+// Made when the first line comes, as big as the layer: the list draws at its own place in it.
+bool EnsureMessages(device* dev,uint32_t w,uint32_t h) {
+ if(messageFailed)return false;
+ if(messageTarget.handle&&w==messageW&&h==messageH)return true;
+ if(messageTarget.handle)g_retired.push_back({messageTarget,messageRtv,nullptr,g_frames});
+ messageTarget={};messageRtv={};
+ const resource_desc desc(w,h,1,1,format::r16g16b16a16_float,1,memory_heap::default_,resource_usage::render_target|resource_usage::copy_source);
+ if(!dev->create_resource(desc,nullptr,resource_usage::render_target,&messageTarget)){messageTarget={};messageFailed=true;}
+ else if(!dev->create_resource_view(messageTarget,resource_usage::render_target,resource_view_desc(format::r16g16b16a16_float),&messageRtv)){
+  dev->destroy_resource(messageTarget);messageTarget={};messageRtv={};messageFailed=true;
+ }
+ if(messageFailed){Log("Frame messages: no texture for the message lines; they stay in the game's interface");return false;}
+ messageW=w;messageH=h;return true;
+}
+void CopyMessages(command_list* cl) {
+ const uint64_t elements=messageElements;messageElements=0;
+ if(!framevr::messagepanel::HasLines(elements)||!messageTarget.handle)return;
+ const uint32_t w=messageBox.right-messageBox.left,h=messageBox.bottom-messageBox.top;
+ if(messageBox.left<0||messageBox.top<0||messageBox.right>int(messageW)||messageBox.bottom>int(messageH)||!w||!h)return;
+ auto* dev=cl->get_device();
+ if(!messageCopy.handle||w!=messageCopyW||h!=messageCopyH) {
+  if(messageCopy.handle)g_retired.push_back({messageCopy,{},nullptr,g_frames});
+  messageCopy={};messageCopyFresh=true;
+  const resource_desc desc(w,h,1,1,format::r16g16b16a16_float,1,memory_heap::default_,resource_usage::copy_dest|resource_usage::shader_resource);
+  if(!dev->create_resource(desc,nullptr,resource_usage::copy_dest,&messageCopy)){
+   messageCopy={};messageFailed=true;Log("Frame messages: no texture for the panel; the message lines stay in the game's interface");return;
+  }
+  messageCopyW=w;messageCopyH=h;
+ }
+ const subresource_box from{uint32_t(messageBox.left),uint32_t(messageBox.top),0,uint32_t(messageBox.right),uint32_t(messageBox.bottom),1};
+ cl->barrier(messageTarget,resource_usage::render_target,resource_usage::copy_source);
+ if(!messageCopyFresh)cl->barrier(messageCopy,resource_usage::shader_resource,resource_usage::copy_dest);
+ cl->copy_texture_region(messageTarget,0,&from,messageCopy,0,nullptr,filter_mode::min_mag_mip_point);
+ cl->barrier(messageCopy,resource_usage::copy_dest,resource_usage::shader_resource);
+ cl->barrier(messageTarget,resource_usage::copy_source,resource_usage::render_target);
+ messageCopyFresh=false;messageSeen=true;
+ messageDrawnAt=GetTickCount64();
+ if(elements>messageLast)messageChangedAt=messageDrawnAt;   // more than before: a line came (fewer: one went)
+ messageLast=elements;
+}
 bool EnsureShare(device* dev, int i, uint32_t w, uint32_t h) {
     Share& s = g_share[i];
     if (s.tex.handle && s.w == w && s.h == h) return true;
@@ -601,12 +650,14 @@ void OnBindPipeline(command_list* cl, pipeline_stage stages, pipeline pl) {
         ((stages & pipeline_stage::pixel_shader) != 0 || stages == pipeline_stage::all || stages == pipeline_stage::all_graphics))
         t_bound = BoundPipeline{cl, pl.handle};
 }
-bool FilterHudDraw(command_list* cl) {
+// elements: the draw's vertices or indices, every instance's.
+bool FilterHudDraw(command_list* cl, uint64_t elements) {
     if (!g_drawFilterKeys.MaybeContains(ListKey(cl))) return false;
     const bool full = g_fullFrame.load(std::memory_order_relaxed);
     const bool hideNames = g_topDownNames.load(std::memory_order_relaxed) && t_bound.cl == cl;
     const bool chat = chatWanted.load(std::memory_order_relaxed);
-    if (!full && !hideNames && !chat) return false;
+    const bool messages = messagesWanted.load(std::memory_order_relaxed);
+    if (!full && !hideNames && !chat && !messages) return false;
     {
         DrawingLock lock;
         const auto it = g_drawing.find(cl);
@@ -616,6 +667,7 @@ bool FilterHudDraw(command_list* cl) {
             if (!d.inMap) { ++g_fullCounts.skipped; return true; }
             ++g_fullCounts.sent;
         }
+        if (d.inMessages) { messageElements += elements; return false; }
         // Publish only after a draw. The private list takes precedence over
         // the short-lived stock notification within the same pass.
         if (chat && d.inChat && (d.privateChat || !chatDrawn)) {
@@ -629,8 +681,8 @@ bool FilterHudDraw(command_list* cl) {
     const auto it = g_pixelShaders.find(t_bound.pipe);
     return it != g_pixelShaders.end() && (it->second == kMapTextPsA || it->second == kMapTextPsB);
 }
-bool OnMapDraw(command_list* cl, uint32_t, uint32_t, uint32_t, uint32_t) { return FilterHudDraw(cl); }
-bool OnMapDrawIndexed(command_list* cl, uint32_t, uint32_t, uint32_t, int32_t, uint32_t) { return FilterHudDraw(cl); }
+bool OnMapDraw(command_list* cl, uint32_t vertices, uint32_t instances, uint32_t, uint32_t) { return FilterHudDraw(cl, uint64_t(vertices) * instances); }
+bool OnMapDrawIndexed(command_list* cl, uint32_t indices, uint32_t instances, uint32_t, int32_t, uint32_t) { return FilterHudDraw(cl, uint64_t(indices) * instances); }
 
 bool OnClear(command_list* cl, resource_view rtv, const float c[4], uint32_t, const rect*) {
     device* dev = cl->get_device();
@@ -666,6 +718,8 @@ bool OnClear(command_list* cl, resource_view rtv, const float c[4], uint32_t, co
     const resource_desc d = (redirect||chatWanted.load()) ? framevr::resources::Describe(dev,framevr::resources::Resolve(dev,rtv)) : resource_desc{};
     std::lock_guard g(g_lock);
     stockListSeen=chatDrawn=false;
+    if(!messageSeen)messageLast=0;   // the last pass had no lines: the next ones are new, whatever they are
+    messageSeen=messageCleared=false;messageElements=0;
     if(chatWanted&&EnsureChat(dev,d.texture.width,d.texture.height))cl->clear_render_target_view(chatRtv,kEmpty);
     // one full map a frame: a later pass keeps the first pass's share (fullmap::DrawForWrist)
     g_fullReuse = redirect && g_fullFrame.load(std::memory_order_relaxed) &&
@@ -677,6 +731,20 @@ bool OnClear(command_list* cl, resource_view rtv, const float c[4], uint32_t, co
 
 // On the interface's list: the map's scissor sends the draws to our target, any other back to the layer.
 void SetScissor(command_list* cl, Drawing& d, const rect& box, bool redirect, bool fullFrame) { // g_lock held
+    // The game's message lines go to their panel; while the wrist chat is shown the same list is its history (below).
+    {
+        const bool list=messagesWanted.load(std::memory_order_relaxed)&&!chatShown&&
+            framevr::wristchat::StockList(box.left,box.top,box.right,box.bottom,d.w,d.h,g_uiScale.load());
+        const bool child=d.inMessages&&box.left>=d.messageBox.left&&box.top>=d.messageBox.top&&box.right<=d.messageBox.right&&box.bottom<=d.messageBox.bottom;
+        if((list||child)&&EnsureMessages(cl->get_device(),d.w,d.h)) {
+            if(list)d.messageBox=messageBox=box;
+            if(!d.inMessages)Bind(cl,messageRtv);
+            if(!messageCleared){cl->clear_render_target_view(messageRtv,kEmpty,1,&messageBox);messageCleared=true;}
+            d.inMessages=true;d.inChat=d.inMap=d.inFull=false;
+            return;
+        }
+        if(d.inMessages){Bind(cl,d.layer);d.inMessages=false;}
+    }
     const bool chatRoot=chatWanted&&chatRtv.handle&&framevr::wristchat::Scissor(box.left,box.top,box.right,box.bottom,d.w,d.h,g_uiScale.load());
     // Bounded evidence from the actual VR UI pass; no chat text or identifiers.
     if(chatWanted){
@@ -722,7 +790,7 @@ void OnScissor(command_list* cl, uint32_t, uint32_t count, const rect* rects) {
     framevr::hookmetrics::Scope measured(framevr::hookmetrics::HudScissor);
     const bool redirect = g_frameMap.load() == 1;   // else only seen: the labels keep the map flat
     const bool fullFrame = g_fullFrame.load(std::memory_order_relaxed);   // Map view = Full map
-    if (count == 0 || (!redirect && !g_labels.load() && !fullFrame && !chatWanted.load()) || !g_drawingKeys.MaybeContains(ListKey(cl))) return;
+    if (count == 0 || (!redirect && !g_labels.load() && !fullFrame && !chatWanted.load() && !messagesWanted.load()) || !g_drawingKeys.MaybeContains(ListKey(cl))) return;
     DrawingLock g;
     auto it = g_drawing.find(cl);
     if (it == g_drawing.end()) return;
@@ -746,6 +814,7 @@ void OnBind(command_list* cl, uint32_t count, const resource_view* rtvs, resourc
     auto it = g_drawing.find(cl);
     if (it != g_drawing.end() && it->second.layer.handle != now.handle) {
         CopyChat(cl);
+        CopyMessages(cl);
         const resource_view layerRtv = it->second.layer;
         const auto layerResource=framevr::resources::Resolve(dev,layerRtv);
         const auto layerDescription=framevr::resources::Describe(dev,layerResource);
@@ -883,6 +952,8 @@ uint64_t UiTexture(uint32_t& width,uint32_t& height,int32_t crop[4]) {
     width=g_lab.w;height=g_lab.h;std::copy_n(uiCrop,4,crop);return g_lab.tex.handle;
 }
 void ChatFrame(bool active,bool composing,bool shown,uint64_t session){std::lock_guard lock(g_lock);chatHistory.Begin(session);chatBootstrap=session&&!chatHistory.available;chatWanted=session&&(active||chatBootstrap);chatShown=shown;chatComposing=active&&composing;}
+void MessageFrame(bool wanted){messagesWanted.store(wanted);}
+MessageLines Messages(){std::lock_guard lock(g_lock);return {messageCopyFresh?0:messageCopy.handle,messageDrawnAt,messageChangedAt};}
 bool ChatHistoryReady(uint64_t s){std::lock_guard lock(g_lock);return s&&chatHistory.session==s&&chatHistory.available&&chatCopy.handle;}
 uint64_t ChatTexture(uint32_t& w,uint32_t& h){
  std::lock_guard lock(g_lock);if(!chatWanted||!chatHistory.available||!chatCopy.handle)return 0;

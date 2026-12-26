@@ -127,8 +127,8 @@ Legacy aim modes cannot replace that stick or hold stand-still Shift during a
 VR skill cast. The owner reports that casting still stops character movement;
 this input fix does not remove the game's animation/state restrictions.
 Teeth keeps its native fan, centered on the weapon's horizontal direction.
-Ground placements, buffs, summons and corpse-only skills keep native targeting
-(unless VR Settings > Gameplay > Targeting turns the aim rules on; see the Targeting page below).
+Ground placements, buffs and corpse-only skills keep native targeting
+(unless VR Settings > Gameplay > Targeting turns the aim rules on; see the Targeting page below). Summons go where the casting hand points (docs/grip-aim-indicator.md).
 Host tests and native signature/table checks pass; this aim correction still
 needs a headset check with Teeth. Immediate hand-origin **3D** spell flight/contact
 remains pending: missiles still use the native ground plane, animation, effects,
@@ -384,6 +384,28 @@ still apply outside active headset gameplay. Labels and tooltips outside the
 toolbar strip remain visible. Verify both eyes and the game's different UI
 safe-area sizes when testing this fix in a headset.
 
+The game's message lines (chat, terror zone changes, "Diablo Invades
+Sanctuary" and whatever else it prints in that list) are not drawn at the
+left edge of your eyes. They show on a small dark panel with a bronze rim,
+below the middle of your view and to the left, which stays with your head,
+fades in and out and is only as big as its lines. A line stays as long as
+the game keeps it, and the newest at least 8 seconds. The panel is hidden
+under menus, VR Settings and the wrist chat. Its place and times are the
+constants at the top of `message_panel.h`.
+**VR Settings > Interface > Menus > Message panel** (`[hud]
+message_panel`, On by default) turns it off; the lines then show where the
+game draws them. **Configure**, beside that switch, opens a card that chooses
+what the panel shows, for every character: **Chat** (`message_chat`, On: what
+players write, whispers too), **Game info** (`message_game_info`, On: terror
+zones, Diablo's invasion, players coming and going and every line nothing else
+claims) and **Hero quotes** (`message_quotes`, Off: what your character says
+of places, quests and dead bosses). Your character's short refusals ("I can't",
+"Not in town", "Not enough mana") are spoken but never shown. A change counts
+for new lines. `message_lines.h` tells the kinds apart: refusals and quotes by
+the game's string keys, so in every game language, bare or behind the speaker
+the game names ("Sorceress says: Not in town."), and chat by its form (a
+name, a colon, the words; the game's whisper and shout forms).
+
 Quest updates and level-ups no longer hang in front of your eyes. In the
 headset the game's notification box ("Quest has been updated", "You've
 leveled up") is hidden, and its message appears on a small card in the room
@@ -416,7 +438,9 @@ NPC choices and story text retain the complete native canvas, using the same
 fitted surface and laser coordinates on all supported controllers. Their
 placement stays fixed when speech ends and choices return. The previous
 widget-based magnified crop was removed because it cut off choices after a
-VR resize; readability and selection still need a headset check.
+VR resize. Setup installs the game's own layouts of the choices and the speech at
+1.5 times their stock size (`install.py`, `npc_dialog_layouts`), so the game draws
+them larger and sharp.
 Inventory/equipment, NPC
 choices and speech, shops, stash, cube, waypoint, skills and character panels
 retain D2R's original artwork, text, prices, grids and tooltips. Inventory and
@@ -676,7 +700,7 @@ sets the page's rows back to their defaults, with **Undo reset** for 6 seconds.
 | Interface > Warnings | The low life and mana alert, heartbeat, blood on the visor and wiping it, and Arcane Decay's low mana warning with its fade, starting level and strength |
 | Graphics > Performance | Eyes drawn per frame (Both / One by turns, One by turns by default), render resolution (Headset size by default), lower detail at edges (Off / Fixed / Eye tracked) and its edge detail reduction, terrain and scenery distances with **Big objects** beside Scenery distance (600 by default). Under them, the readout: the actual VR source size, a Defer GPU wait button while frames wait for the GPU, warnings while the game's Vertical Sync is on or its anti-aliasing is not FXAA, each second's frame rate and where the frame's time goes, whether the CPU's part fits the headset's frame, and the game's own graphics options |
 | Graphics > Frames | Eyes drawn per frame on top, the same setting as on Performance; frame generation (experimental: Off / FidelityFX / NVIDIA, grayed on One by turns with a line saying why, with what OFXR Bridge is doing under its label), NVIDIA's flow quality and scale while NVIDIA is chosen, and the same readout, where Defer GPU wait has its button |
-| Graphics > Environment | Outdoor sky, distance fog with its **Fog distance** beside it while the fog is on (where it is complete, 100-1200 units, 600 by default), dungeon ceilings with **Torches** (Dungeon torchlight) beside them (the game's own torches and braziers lighting the dungeon around them; Off by default, as finding them scans the game's memory every 1.5 s), the experimental Sorceress spell glow on hands (Off by default) and the torch club's flame (On; its light stays when it is off), and **Echo** (Game's own / More / Strong, More by default): how loud the game's own echo of the place is. |
+| Graphics > Environment | Outdoor sky, distance fog with its **Fog distance** beside it while the fog is on (where it is complete, 100-1200 units, 600 by default), dungeon ceilings with **Torches** (Dungeon torchlight) beside them (the game's own torches and braziers lighting the dungeon around them; Off by default, as finding them scans the game's memory every 1.5 s), the experimental Sorceress spell glow on hands (Off by default) and the torch club's flame (On; its light stays when it is off), **Additional effects** with a switch each for **Weapon stains** (the wear too) and **Kill effects** (both On by default), and **Echo** (Game's own / More / Strong, More by default): how loud the game's own echo of the place is. |
 | Guide | Left/right controller reference for movement, menus, melee, bow, spells, potions and game menus, in the button names Controls > Hands > Button names chooses |
 | What's new | The last published release's notes, read-only; a long release pages them, 12 lines a page, with **Previous** and **Next** |
 | More | Shown (a band link with a count) only while a setting has no place in the menu yet, such as one added since the menu was last sorted: its own label and help, 8 rows a page. A setting like that whose ini section has an owner page (sky, fog, ceiling and torch: Environment; render and stereo: Performance; haptics: Vibration; hud: Menus; bow: Targeting; turn: Moving; calibration: Body) shows in that page's New section instead, while the page has room |
@@ -815,8 +839,8 @@ monster's flags.
 a lub (0.30 strength for 45 ms at the first step, to 0.80 for 60 ms below 10% life) and a
 softer dub (0.20 / 35 ms to 0.55 / 45 ms) about a third of a beat later, at the sound's own
 tempo (77.5 beats a minute at the first step with the default start, 115 below 10%). It starts
-at **Heartbeat starts at** (60% when that is Off), winds down as the sound does, and wiping
-the visor quiets both. It stops at once in a menu, VR Settings or body calibration and when
+at **Heartbeat starts at** (60% when that is Off), winds down as the sound does, and
+beats on after the visor is wiped. It stops at once in a menu, VR Settings or body calibration and when
 you die. **Low life and mana alerts** and **Overall vibration** scale it; a weaker beat
 never cuts a landed melee tap short. The sound keeps its own clock, so the two share a tempo but
 are not locked beat for beat. The log's `Frame haptics heartbeat: started ...` and `stopped
@@ -2258,16 +2282,27 @@ instead of a random one. Classic keeps the native roll.
   `guard_strain_softness` % of the visor radius (45) about a fixed midpoint, so it
   fades toward the centre with no visible inner rim. Pulses re-trigger without
   dropping, so rapid blocks hold a swell rather than flashing.
+- **Kill effects** (**VR Settings > Graphics > Environment > Additional effects >
+  Kill effects**, On by default; `[gameplay] boss_kill_moment`): the killing blow on
+  an act boss, an uber or a colossal ancient turns the game's sound down under two
+  heartbeats, rumbles both controllers once, takes half the world's color and a little
+  of its light while the body keeps its own, brighter, and sends two waves out from it
+  that bend the view, for 1.5 s. A kill nearer than 6 m has its wave drawn as large as
+  from there, so it stays in view in melee.
+  Super uniques, quest bosses (Radament, the Summoner, Izual, Blood Raven, Griswold,
+  Nihlathak) and terror zone heralds get the look and one wave at 50 % for 0.9 s,
+  uniques at 35 % for 0.7 s, both without sound or rumble. Champions and minions get
+  nothing. The camera never moves and the game is never slowed. It plays in your own
+  games (offline or hosted), for kills near you.
 - **Low-life heartbeat** (Classic and Unleashed; guard strain no longer drives it):
   **VR Settings > Interface > Warnings > Heartbeat starts at** (`low_life_heart_start`, 60 %; Off or
   10-90 % in 10 % steps) sets where it begins. Below that life the heartbeat steps up
   every 10 % lost, louder and faster, to full loudness and `low_life_heart_bpm_max`
   (115) below 10 %: a 50 % start gives five steps, at 50, 40, 30, 20 and 10 %. The
   tempo runs from `low_life_heart_bpm_min` (70); loudness starts at 12 % of full and
-  rises with each step. Applied live. Wiping the visor clean (the last splat) fades
-  the heartbeat out while still hurt; the next hit (the blood visor's own hit size)
-  brings it straight back at its step, and healing to silence clears the wipe. A
-  partial wipe leaves it beating. The beat itself keeps
+  rises with each step. Applied live. Wiping the visor does not quiet it: you
+  are still hurt, and the blood is back 5 to 10 seconds after the last stroke, or at
+  the next hit. The beat itself keeps
   its natural speed and pitch; only the time between beats shortens. A heal winds it
   down no faster than `low_life_heart_fade_ms` (4000) from full: quieter and slower beat
   by beat, then silent; so does death or a loading screen. Loudness is

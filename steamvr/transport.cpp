@@ -13,6 +13,8 @@
 #include <reshade.hpp>
 #include <xinput.h>
 #include <mmsystem.h>
+#include <mmdeviceapi.h>
+#include <audiopolicy.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -36,6 +38,7 @@
 #include "../vr/billboards.h"
 #include "frame_math.h"
 #include "death_look.h"
+#include "boss_kill.h"
 #include "armor_graft.h"
 #include "composition_layers.h"
 #include "layer_slots.h"
@@ -85,6 +88,7 @@
 #include "guard_strain.h"
 #include "guard_strain_paint.h"
 #include "heartbeat.h"
+#include "visor_wipe_sound.h"
 #include "campfire_audio.h"
 #include "wrist_compass.h"
 #include "panel_atlas.h"
@@ -152,7 +156,11 @@
 #include "vr_keyboard.h"
 #include "wrist_chat.h"
 #include "wrist_chat_ui.h"
+#include "message_panel.h"
+#include "message_panel_blit.h"
 #include "../vr/wrist_chat_native.h"
+#include "message_lines.h"
+#include "../vr/message_lines.h"
 #include "../vr/offline_difficulty.h"
 #include "native_panels.h"
 #include "cinema_screen.h"
@@ -197,6 +205,7 @@
 namespace gamepatches { std::string UploadPoolsLine(); }   // vr/game_patches.cpp: the upload pools' last 10 s
 
 namespace gamestate {bool CinemaPlaying();}
+namespace gamedraw {bool Now(uint32_t* serial);}   // vrcam: inside the game's draw of the world; false outside one
 namespace gamestate {bool FrontOptionsOpen();bool CloseFrontOptions();bool StoneMenuOpen();bool FrontSettingsOpen();bool FrontOverlayOpen();bool CloseFrontSettings();bool FrontMultiplayerOpen();bool CloseFrontMultiplayer();}
 namespace gamestate {bool MenuOpen();uint32_t WeaponType();uint32_t HandsKey();uint32_t WeaponSet();uint32_t WeaponClass();uint32_t TwoHanded();uint64_t LocalPlayer();uint32_t MenuEpoch();int AttackWsm(int hand);}
 namespace gamecmd {void RequestPotion(int slot);void CancelPotion();}
@@ -246,8 +255,9 @@ ULONGLONG frameGenReadAt=0,frameGenInstalledAt=0;
 // the start): FrameGenNow asks the next frame to rebuild the session the way a window
 // resize does (Capture), and the new instance names the layer (LoadFunctions). The owner
 // found a resolution change started it (2026-10-24); before, it waited for a restart.
-// Once each time it is turned on (frameGenRebuildArmed), so it never loops; cleared by
-// every instance made meanwhile.
+// Once each time it comes to run (frameGenRebuildArmed: turned on, or Both eyes again), so
+// it never loops; cleared by every instance made meanwhile. The other way too: loaded with
+// nothing to make (off, or by turns), the rebuild leaves it out (UnloadsWithNewSession).
 std::atomic<bool> frameGenRebuild{false},frameGenRebuildArmed{true};
 // A live request asked the loaded layer to run (Both eyes again, or new settings): if it
 // fails, FrameGenNow has the session rebuilt once (framegen::RetriesWithNewSession).
@@ -329,34 +339,13 @@ template<class Work> auto ForAtlas(Work work,int width,int height) {
         return image;
     };
 }
-// Blood on the visor: state on the frame thread, artwork composed in the
-// background, one head-locked quad directly above the world.
+// Blood on the visor: how much, and the scrub that wipes it. Drawn by shader (LayVisorTint, visor_tint.h).
 blood::Engine bloodScreen;
 blood::Output bloodOutput;
-struct BloodJob {uint32_t visible=0;std::array<float,blood::Placements> age{},opacity{};};
-struct BloodImage {std::vector<uint8_t> pixels;uint32_t visible=0;atlasdirty::Change change;};
-LatestWorker<BloodJob,BloodImage> bloodPainter(ForAtlas([](const BloodJob& job) {
-    // Decoded and placed once, on this thread; read-only afterwards.
-    static const auto patches=[]{
-        const auto strip=interaction::BloodArt(blood::StripWidth,blood::StripHeight);
-        return blood::Prepare(strip.empty()?blood::FallbackStrip():strip);
-    }();
-    auto pixels=blood::Compose(patches,job.visible,job.age,job.opacity);
-    blood::Premultiply(pixels,atlasSrgb.load(std::memory_order_relaxed));
-    return BloodImage{std::move(pixels),job.visible};
-},blood::Size,blood::Size));
-uint64_t bloodPaintKey=~0ull,bloodRequestedKey=~0ull,bloodPaintRequest=0;
-uint32_t bloodShown=0; // splats in the uploaded image
-ULONGLONG bloodPaintAt=0;
-bool bloodAtlasPending=false,bloodImageReady=false;
+visortint::Ease bloodTint,dangerTint;
 // Arcane Decay: subtle spectral peripheral warning when mana is low.
 arcane::Controller arcaneController;
 arcane::Output arcaneOutput;
-arcane::Painter arcanePainter(ForAtlas(arcane::Paint,arcane::Size,arcane::Size));
-uint64_t arcanePaintKey=~0ull;
-uint64_t arcanePaintSession=0;
-ULONGLONG arcanePaintAt=0;
-bool arcaneAtlasPending=false,arcaneImageReady=false;
 // Glyph casting (glyph_cast.h): the stroke the Draw glyph button draws, the cast it makes, and its
 // trail (glyph_trail.h), painted into the shared atlas and shown where it was drawn.
 glyphcast::Stroke glyphStroke;
@@ -473,19 +462,15 @@ bool noticeAtlasPending=false,noticeImageReady=false;
 // the game thread's blocks and the guard tick; painted small in the background.
 strain::Engine guardStrain;
 strain::Output strainOutput;
+visortint::Shadow strainShadow;   // as LayVisorTint draws it
 std::mutex strainTuningMutex;strain::Tuning strainTuning;
 // Directional hit indicator (hit_indicator.h): the game thread notes each monster or missile that takes the
-// player's life (HitFrom); the frame shows a red glow toward each latest attacker, from the static atlas.
+// player's life (HitFrom); the frame shows a red glow toward each latest attacker (LayVisorTint).
 std::mutex hitMutex;hitdir::Board hitBoard;
 std::atomic<float> strainRecoverSeconds{1.5f};   // [gameplay] guard_strain_recover_ms; 0 = only lowering drains
 std::atomic<unsigned> guardBlockEvents{0},guardParryEvents{0},guardBlockWeight{0}; // weight in 1/1000ths
 std::atomic<bool> guardBroken{false};   // the game thread's chip check
 std::atomic<ULONGLONG> guardStateAt{0};std::atomic<bool> guardEligible{false},guardRaised{false};
-strain::Painter strainPainter(ForAtlas(strain::Paint,strain::Size,strain::Size));
-uint64_t strainPaintKey=~0ull,strainPaintSession=0;
-float strainShownReach[2]={1,1};   // the uploaded image's reach (guard_strain.h): its quad is the visor times this
-ULONGLONG strainPaintAt=0;
-bool strainAtlasPending=false,strainImageReady=false,strainSlotReported=false;
 // Bow path laser: its own small atlas, repainted only when its color changes.
 float bowLaserHue=-1;
 bool bowLaserAtlasPending=false,bowLaserImageReady=false;
@@ -504,7 +489,6 @@ std::shared_ptr<const heartbeat::Pcm> heartSource=std::make_shared<heartbeat::Pc
 std::wstring heartFile=L"?";   // never a real path: the first configure loads the built-in beat
 const char* heartSourceName="built-in recording"; // for the first "started" line (under heartMutex)
 heartbeat::Level heartLevel;double heartAt=0;
-heartbeat::Hush heartHush;float heartHealth=-1;   // wiped visor; last fresh life, for hits
 void Say(const char* msg);   // logging, defined below
 class HeartStream {
     using OpenFn=MMRESULT(WINAPI*)(LPHWAVEOUT,UINT,LPCWAVEFORMATEX,DWORD_PTR,DWORD_PTR,DWORD);
@@ -571,6 +555,7 @@ bool heartPlaying=false;
 // Guard break: a bone snap on its own stream, so neither the heartbeat nor the
 // riposte (PlaySound) cuts it off. Frame thread only; source under breakMutex.
 HeartStream breakStream,rubStream;
+std::array<HeartStream,2> wipeStreams;   // in turn, so a stroke starts over the last one's reverb and does not wait for it
 void WeaponRubAudio(){
     rubStream.Reap();
     if(!weaponblood::rubSound.exchange(false,std::memory_order_relaxed)||rubStream.Remaining())return;
@@ -587,6 +572,19 @@ void WeaponRubAudio(){
     }
     rubStream.Queue(24000,1,std::move(pcm));
 }
+// A hand wiping the blood off the visor (visor_wipe_sound.h), once a stroke, at the game's own volume. The strokes are
+// built once, off the frame thread, as the settings load (ConfigureGuardBreakSound); here one is only copied and played.
+std::atomic<const visorwipe::Strokes*> wipeStrokes{nullptr};
+void PlayVisorWipe(bool clean) {
+    static uint32_t stroke=0;
+    for(auto& s:wipeStreams)s.Reap();
+    auto& last=wipeStreams[stroke%2];auto& next=wipeStreams[(stroke+1)%2];
+    // Strokes faster than the rub itself (its reverb aside): skipped, not queued up behind the hand. The one that clears it is always heard.
+    if(!clean&&last.Remaining()>uint64_t(visorwipe::Rate*(1.f/12+visorwipe::TailSeconds)))return;
+    const float gain=combat::GameVolume();const auto* strokes=wipeStrokes.load(std::memory_order_acquire);
+    if(!(gain>0)||!strokes)return;
+    if(!next.Queue(visorwipe::Rate,1,visorwipe::Pick(*strokes,stroke++,clean,gain)))Say("Frame blood visor: the wipe sound did not play");
+}
 std::mutex breakMutex;std::shared_ptr<const heartbeat::Pcm> breakSource;float breakVolume=1;
 std::wstring breakFile=L"?";   // never a real path: the first configure loads the built-in snap
 void PlayGuardBreak() {
@@ -600,6 +598,68 @@ void PlayGuardBreak() {
     for(size_t i=0;i<pcm.size();++i)pcm[i]=int16_t(std::lround(heartbeat::Limit(float(source->samples[i])*gain/32768.f)*32767.f));
     breakStream.Reap();
     if(!breakStream.Queue(source->rate,source->channels,std::move(pcm)))Say("Frame guard break: sound did not play");
+}
+// The kill moment (boss_kill.h), seen at the game's mode setter (vr/melee.cpp,
+// BossKilled). The frame thread plays a boss's two beats and the eye passes
+// draw the look. With no kill playing each of them reads one atomic.
+std::atomic<bool> bossKillOn{true};   // VR Settings > Graphics > Environment > Kill effects ([gameplay] boss_kill_moment)
+std::mutex bossMutex;
+struct BossMoment {float x=0,z=0;ULONGLONG at=0;bosskill::Tier tier=bosskill::Tier::Champion;};
+BossMoment bossMoment;bosskill::Moments bossMoments;   // under bossMutex
+std::atomic<ULONGLONG> bossLookUntil{0};               // GetTickCount64 when the look is over
+std::atomic<ULONGLONG> bossBeatsAt{0};                 // a boss's blow whose beats are not queued yet
+HeartStream bossStream;       // the beats' own stream: the low-life heartbeat never cuts them off
+std::atomic<bool> bossDucking{false};
+// The game's sound turned down for the moment and back (bosskill::VolumeAt):
+// this process's audio sessions on every active output, through Windows' own
+// per-application volume (the Volume Mixer's slider), each put back exactly
+// as it was. Its own thread, so COM and the session walk never cost a frame.
+void DuckGameSound(ULONGLONG start) {
+    if(bossDucking.exchange(true))return;   // a second boss within the moment keeps the first's
+    const HRESULT co=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+    // The audio interfaces' ids, spelled out: no __uuidof needed from the headers.
+    static const CLSID enumeratorClass={0xbcde0395,0xe52f,0x467c,{0x8e,0x3d,0xc4,0x57,0x92,0x91,0x69,0x2e}};
+    static const IID enumeratorId={0xa95664d2,0x9614,0x4f35,{0xa7,0x46,0xde,0x8d,0xb6,0x36,0x17,0xe6}};
+    static const IID managerId={0x77aa99a0,0x1bd6,0x484f,{0x8b,0xc7,0x2c,0x65,0x4c,0x9a,0x9b,0x6f}};
+    static const IID control2Id={0xbfb7ff88,0x7239,0x4fc9,{0x8f,0xa2,0x07,0xc9,0x50,0xbe,0x9c,0x6d}};
+    static const IID volumeId={0x87ce5498,0x68d6,0x44e5,{0x92,0x15,0x6d,0xa4,0x7e,0xf8,0x83,0xd8}};
+    struct Session {ComPtr<ISimpleAudioVolume> volume;float level=1;};
+    std::vector<Session> sessions;
+    {
+        ComPtr<IMMDeviceEnumerator> devices;ComPtr<IMMDeviceCollection> outputs;UINT count=0;
+        if(SUCCEEDED(CoCreateInstance(enumeratorClass,nullptr,CLSCTX_ALL,enumeratorId,reinterpret_cast<void**>(devices.GetAddressOf())))&&
+           SUCCEEDED(devices->EnumAudioEndpoints(eRender,DEVICE_STATE_ACTIVE,&outputs))&&SUCCEEDED(outputs->GetCount(&count))) {
+            const DWORD self=GetCurrentProcessId();
+            for(UINT d=0;d<count&&d<16;++d) {
+                ComPtr<IMMDevice> output;ComPtr<IAudioSessionManager2> manager;ComPtr<IAudioSessionEnumerator> list;int n=0;
+                if(FAILED(outputs->Item(d,&output))||FAILED(output->Activate(managerId,CLSCTX_ALL,nullptr,reinterpret_cast<void**>(manager.GetAddressOf())))||
+                   FAILED(manager->GetSessionEnumerator(&list))||FAILED(list->GetCount(&n)))continue;
+                for(int i=0;i<n&&i<256;++i) {
+                    ComPtr<IAudioSessionControl> control;ComPtr<IAudioSessionControl2> control2;Session session;DWORD pid=0;
+                    if(FAILED(list->GetSession(i,&control))||FAILED(control->QueryInterface(control2Id,reinterpret_cast<void**>(control2.GetAddressOf())))||
+                       FAILED(control2->GetProcessId(&pid))||pid!=self||
+                       FAILED(control->QueryInterface(volumeId,reinterpret_cast<void**>(session.volume.GetAddressOf())))||
+                       FAILED(session.volume->GetMasterVolume(&session.level))||!std::isfinite(session.level))continue;
+                    sessions.push_back(session);
+                }
+            }
+        }
+    }
+    if(sessions.empty())Say("Frame boss kill: the game's sound session was not found; it is not turned down (the beats still play)");
+    else {
+        for(;;) {
+            const auto now=GetTickCount64();
+            const float seconds=float(now>=start?now-start:0)*.001f;
+            if(seconds>=bosskill::EndS)break;
+            const float k=bosskill::VolumeAt(seconds);
+            for(auto& s:sessions)s.volume->SetMasterVolume(std::clamp(s.level*k,0.f,1.f),nullptr);
+            Sleep(15);
+        }
+        for(auto& s:sessions)s.volume->SetMasterVolume(s.level,nullptr);   // exactly as it was
+    }
+    sessions.clear();
+    if(SUCCEEDED(co))CoUninitialize();
+    bossDucking.store(false);
 }
 // The campfire's own sound (campfire_audio.h): the fire's roar and crackle while the character
 // screen's scene is up, and a whoosh with a flurry of crackles at a click on the fire. Its own
@@ -649,7 +709,7 @@ ComPtr<ID3D12GraphicsCommandList> sharedCommands;
 uint64_t sharedFence=0;bool sharedDirty=false;
 atlasdirty::Lag sharedLag;
 // The serial of each painter's picture staged for the master last (atlasdirty::Follows); 0: its next goes up whole.
-struct SharedSeen {uint64_t blood=0,arcane=0,strain=0,glyph=0,interaction=0;} sharedSeen;
+struct SharedSeen {uint64_t glyph=0,interaction=0;} sharedSeen;
 // Steady layer places (layer_slots.h): the copied pictures' cells in one dynamic swapchain; the static
 // atlas's pixels kept in a texture of our own to copy from (its swapchain image is the runtime's once
 // released); a transparent texture a cell's margin is cleared from. slotUiRect: what the native menus'
@@ -685,6 +745,11 @@ keyboard::Board chatBoard{};
 bool chatShown=false,chatKeyboard=false,chatConsumes=false,chatTrigger=false,chatGrip=false,chatCancelPending=false;
 bool chatAtlasPending=false,chatImageReady=false,chatNativeCaptured=false;
 int chatLit=-1;std::string chatPaintKey;wristchat::FirstHistory firstHistory;wristchat::Composer chatSubmit;bool chatSourceRequested=false;uint64_t chatPollAt=0,chatOpenUntil=0;
+// The game's message lines on their panel (message_panel.h). messageSource: the picture FlushShared frames this frame.
+messagepanel::Panel messagePanel;
+MessagePanelBlit messageBlit;
+ID3D12Resource* messageSource=nullptr;bool messageImageReady=false;
+bool messagePanelOn=true;   // VR Settings > Interface > Menus > Message panel, read as a frame begins; Off: the game draws them
 bool chatAllowed=false;   // a multiplayer game this frame (ChatAllowed): the wheel's CHAT tab and the chat itself
 
 uint64_t settingsSession=0;
@@ -964,6 +1029,7 @@ uint64_t interactionPaintKey=~0ull;
 uint64_t interactionRequestedKey=~0ull,interactionPaintRequest=0;
 interaction::PaintContext interactionPaintContext{},interactionRequestedContext{};
 bool interactionPaintValid=false;
+interaction::WheelImage wheelImage;
 LatestWorker<interaction::PaintJob,interaction::PaintedAtlas> interactionPainter([differ=std::make_shared<atlasdirty::Differ>()](const interaction::PaintJob& job) {
     const auto start=hookmetrics::Nanos();
     auto pixels=interaction::Paint(job.snapshot,job.output,job.selection,job.labels);
@@ -1176,6 +1242,11 @@ ULONGLONG motionAt=0;
 // Loot pick's pointing hand (LootHandRay): why the motion layer is off (lootaim::Gate bits), the skill wheel, the aim poses' age.
 uint32_t lootGate=0;bool lootWheel=false;ULONGLONG handAimAt=0;
 bool motionHeadTracked=false;
+// The head pose agrees with the frame before's: after a stall one can be hundreds of metres off, and what is
+// placed once from it (the menu scene's camera, the calibration prompt) stays there.
+bool headSettled=false,headSeen=false;math::Vec headSeenAt{};
+// The menu scene's board as last placed: the way the head faced then (room space). The scene is turned to match it.
+bool campfireBoardPlaced=false;float campfireBoardHeading=0;
 bool gazeExtension=false,gazeSupported=false,gazeReady=false,gazeValid=false;
 XrAction gazeAction=XR_NULL_HANDLE;
 XrSpace gazeSpace=XR_NULL_HANDLE;
@@ -1446,6 +1517,7 @@ TurnWarp turnWarp;
 // (RTX 5090 / Ryzen 9 5950X, 2026-10-20).
 struct TurnWarmJob {ComPtr<ID3D12Device> device;DXGI_FORMAT format=DXGI_FORMAT_UNKNOWN;};
 LatestWorker<TurnWarmJob,bool> turnCompiler([](const TurnWarmJob& job){TurnWarp warm;return warm.Initialize(job.device.Get(),job.format,nullptr);});
+uint64_t turnWarmId=0;
 // By turns: each eye's scene depth as drawn, beside its kept image (KeepDepth).
 bool keepDepth=false;
 struct KeptDepth {ComPtr<ID3D12Resource> texture;DXGI_FORMAT format=DXGI_FORMAT_UNKNOWN;float scale[2]{1,1};bool ok=false;};
@@ -1707,7 +1779,30 @@ bool capturedAtPresent=false;                               // this frame taken 
 // The curved screen is shown: asked for, the runtime has cylinder layers, and not under Wine (its layer
 // converter sizes every element from the first layer's type; kept to the layers it is known to take).
 bool CinemaCurved(){return cinemaMode&&cinemaCurved.load()&&cylinderExtension&&!wineOpenXR;}
+// The game loads an area: it presents its loading picture outside its draw of the world, with no pair open.
+// That picture goes to the flat panel, as on a character's first load, and the panel stays through the first
+// pairs that draw nothing yet, LoadingHoldMs at most.
+// The game's first presents of a load can still hold an eye's picture of the area left. So a load's first frames
+// (LoadingKeepMs and LoadingKeepFrames, both) take nothing from the game: the world stays as last sent, where it was.
+constexpr ULONGLONG LoadingHoldMs=500,LoadingKeepMs=200;
+constexpr uint32_t LoadingKeepFrames=4;
+bool loadingFrame=false;                                    // this frame is a loading picture (Capture)
+ULONGLONG loadingPanelAt=0;                                 // when the panel last got one; 0: the world was drawn since
+ULONGLONG loadingSince=0;uint32_t loadingKept=0,loadingShown=0,loadingEmpty=0;   // this load's frames, told once at its end
+// The world as last sent, both eyes: its images stay the eyes' last released ones until the next copy.
+std::array<XrCompositionLayerProjectionView,2> worldViews{};
+bool worldSent=false;                                       // the last frame sent was the world, or the world kept in a load
+ULONGLONG worldShownSince=0;                                // the world drawn in every frame since; 0: not in the last one
+constexpr ULONGLONG WorldShownMs=500;
+bool WorldShown(){return worldShownSince&&GetTickCount64()-worldShownSince>=WorldShownMs;}
 bool panelMode=false,pointerVisible=false,pointerHit=false,mouseDown=false,triggerWasDown=false,cancelWasDown=false;
+// A loading picture is drawn and sent as the flat menu panel is: nothing of the world or the hands over it.
+struct LoadingPanel {
+    const bool on;
+    explicit LoadingPanel(bool wanted):on(wanted&&!panelMode){if(on)panelMode=true;}
+    ~LoadingPanel(){if(on)panelMode=false;}
+    LoadingPanel(const LoadingPanel&)=delete;LoadingPanel& operator=(const LoadingPanel&)=delete;
+};
 HWND gameWindow=nullptr;
 WORD heldKeyScan=0;
 ULONGLONG keyReleaseAt=0;
@@ -2077,7 +2172,7 @@ void FrameGenAsk(const framegen::Options& o,bool bothEyes,bool live=true) {
     const auto control=framegen::Control(o,bothEyes);
     frameGenRunAsked=bothEyes;frameGenRetry=live&&control.enabled;
     const bool saved=frameGenRequest(&control)!=0;
-    const std::string what=!o.On()?"bypass (Off until the game restarts)":!bothEyes?"a pause (By turns; it runs with Both eyes)":
+    const std::string what=!o.On()?"bypass (Off)":!bothEyes?"a pause (By turns; it runs with Both eyes)":
                            framegen::Describe(control.backend,control.preset,control.scale);
     char line[200];std::snprintf(line,sizeof line,"Frame generation: asked OFXR Bridge for %s%s",what.c_str(),saved?"":" (not saved to its ofxr_bridge.ini)");Say(line);
     frameGenReadAt=0;
@@ -2143,6 +2238,12 @@ framegen::Readout FrameGenNow(ULONGLONG now,float predictedHz=0) {
     const bool answered=frameGenSnapshot&&frameGenSnapshot(&snapshot)!=0;
     auto readout=framegen::Classify(frameGenStart,frameGenInstalled,wanted,answered?&snapshot:nullptr,bothEyes);
     readout.runtimeHalves=readout.state==framegen::State::Active&&frameGenHalving.halved;
+    // Loaded with nothing to make: a new session leaves it out, as paused it still holds the frames back.
+    // The setting decides, not a pair drawn by turns for a moment (FrameGenCommit).
+    if(!framegen::Runs(wanted,bothEyes)) {
+        frameGenRebuildArmed.store(true);   // the next time it would run is a new one
+        if(framegen::UnloadsWithNewSession(frameGenStart,wanted,bothEyes))frameGenRebuild.store(true);
+    }
     // It would run, but this instance has no OFXR Bridge: a new session loads it (frameGenRebuild).
     if(framegen::LoadsWithNewSession(readout.state)&&frameGenRebuildArmed.exchange(false))frameGenRebuild.store(true);
     // It failed a live request: a new session sets it up afresh, once (frameGenRetry).
@@ -2165,8 +2266,9 @@ bool LoadFunctions() {
     loader=LoadLibraryW(L"wineopenxr.dll");
     wineOpenXR=loader!=nullptr;
     // Frame generation: OFXR Bridge is offered to the Khronos loader before it
-    // loads; WineOpenXR has no API layers.
+    // loads, only when it would make frames; WineOpenXR has no API layers.
     const auto frameGen=FrameGenWanted();
+    const bool frameGenRuns=framegen::Runs(frameGen,StereoRendering()==0);
     frameGenRebuild.store(false);   // this instance is made with the settings now
     auto frameGenStarted=wineOpenXR?framegen::Start::Unavailable:framegen::Start::NotAsked;
     bool frameGenOffered=false;
@@ -2185,7 +2287,7 @@ bool LoadFunctions() {
                 while(n&&path[n-1]!=L'\\')--n;
                 path[n]=0;
                 frameGenFolder=std::wstring(path)+framegen::Folder;
-                if(frameGen.On()) {
+                if(frameGenRuns) {
                     frameGenOffered=FrameGenOffer(frameGenFolder);
                     if(!frameGenOffered)frameGenStarted=framegen::Start::Missing;
                 }
@@ -2623,6 +2725,7 @@ bool FlushShared() {
     auto* image=sharedImages[index].texture;
     for(const auto& upload:atlasUploads)
         if(upload.queued)RecordCopies(sharedCommands.Get(),sharedMaster.Get(),upload.staging.upload.Get(),upload.copies.data(),upload.count);
+    if(messageSource)messageBlit.Render(device.Get(),sharedCommands.Get(),messageSource,sharedMaster.Get(),panelatlas::Messages.x,panelatlas::Messages.y,messagePanel.alpha);
     D3D12_RESOURCE_BARRIER b[2]{};
     for(auto& x:b){x.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;x.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;}
     b[0].Transition.pResource=sharedMaster.Get();b[0].Transition.StateBefore=D3D12_RESOURCE_STATE_COPY_DEST;b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE;
@@ -2833,12 +2936,8 @@ bool PlaceInSlots(std::array<const XrCompositionLayerBaseHeader*,32>& layers,uin
                 q.size.height=q.size.width*allyhealth::StripHeight/allyhealth::StripWidth;
             }
             const auto r=q.subImage.imageRect;const Fit fit=Centre(cell,r.extent.width,r.extent.height);
-            // Only blood currently supplies a content revision here. Other panels
-            // still copy, and overwrite/invalidate a blood entry in their cell.
-            const bool blood=q.subImage.swapchain==sharedChain&&r.offset.x==panelatlas::Blood.x&&
-                r.offset.y==panelatlas::Blood.y&&r.extent.width==panelatlas::Blood.w&&r.extent.height==panelatlas::Blood.h;
             copies[copyCount++]={q.subImage.swapchain==staticChain?staticMaster.Get():sharedMaster.Get(),r,fit.x,fit.y,cell,p,
-                blood&&!bloodAtlasPending?sharedSeen.blood:0,fold && layers[i]==reinterpret_cast<const XrCompositionLayerBaseHeader*>(&strip)};
+                0,fold && layers[i]==reinterpret_cast<const XrCompositionLayerBaseHeader*>(&strip)};
             q.subImage.swapchain=slotChain;q.subImage.imageRect={{cell.x,cell.y},{cell.w,cell.h}};
             q.size.width*=fit.scaleW;q.size.height*=fit.scaleH;
             quads[size_t(p)]=q;placed[size_t(p)]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quads[size_t(p)]);
@@ -2982,14 +3081,6 @@ std::vector<uint8_t> PaintGameplay() {
         rgba[4*i]=b[4*i+2];rgba[4*i+1]=b[4*i+1];rgba[4*i+2]=b[4*i];
         rgba[4*i+3]=(b[4*i]||b[4*i+1]||b[4*i+2])?255:0;
     }
-    {   // The hit indicator's glows (hit_indicator.h), premultiplied, over the unused corner's dark fill.
-        using namespace panelatlas;
-        for(int y=0;y<HitGlow(hitdir::Steps-1).y+hitdir::CellHeight+Gap;++y)std::memset(&rgba[size_t(y)*1024*4],0,size_t(3*(hitdir::CellWidth+Gap))*4);
-        for(int step=0;step<hitdir::Steps;++step) {
-            const auto cell=hitdir::PaintCell(step);const auto r=HitGlow(step);
-            for(int y=0;y<r.h;++y)std::memcpy(&rgba[(size_t(r.y+y)*1024+r.x)*4],&cell[size_t(y)*r.w*4],size_t(r.w)*4);
-        }
-    }
     SelectObject(dc,oldFont);DeleteObject(font);SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);
     return rgba;
 }
@@ -3045,11 +3136,8 @@ bool SetupStatic(DXGI_FORMAT eyeFormat) {
     }
     if(!allyPainter.Start())Say("Frame allies: background painter unavailable");
     if(!interactionPainter.Start())Say("Frame UI: background painter unavailable; interaction artwork cannot refresh");
-    if(!bloodPainter.Start())Say("Frame blood visor: background painter unavailable; blood stays hidden");
-    if(!arcanePainter.Start())Say("Frame arcane decay: background painter unavailable; arcane warning stays hidden");
     if(!glyphPainter.Start())Say("Frame glyph: background painter unavailable; glyph trails stay hidden");
     if(!noticePainter.Start())Say("Frame notices: background painter unavailable; quest and level-up cards stay hidden");
-    if(!strainPainter.Start())Say("Frame guard strain: background painter unavailable; the light stays hidden");
     if(!settingsPainter.Start())Say("Frame VR settings: background painter unavailable; VR Settings and calibration cannot be shown");
     if(!collectionPainter.Start())Say("Frame collection: background painter unavailable; the panel cannot be shown");
     using namespace panelatlas;
@@ -3266,6 +3354,7 @@ bool Initialize(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
     if(!SetupStatic(eyeFormat))return false;
     atlasFormat=eyeFormat;atlasBgra.store(Bgra(eyeFormat));
     atlasSrgb.store(eyeFormat==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB||eyeFormat==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB);
+    messageBlit.Initialize(device.Get(),atlasFormat,atlasSrgb.load(),&Say);
     if(!MakeShared())Say("Frame panels: the shared atlas unavailable; VR Settings, the quest card, blood, the strain light, arcane decay, glyph trails and the bow laser stay hidden");
     potionModels.Initialize(device.Get(),queue.Get(),eyeFormat,width,height,&Say);
     turnFormat=eyeFormat;
@@ -3276,7 +3365,7 @@ bool Initialize(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
     char b[160];std::snprintf(b,sizeof b,"Frame OpenXR: D3D12 session ready, eyes %ux%u format %d (game format %d)",width,height,int(eyeFormat),int(format));Say(b);
     // Only for a session that started: a failed one is shut down at once, and
     // that would wait here for the warm-up.
-    if(turnCompiler.Start())turnCompiler.Submit({device,turnFormat});   // else the first turned eye builds it all
+    if(turnCompiler.Start())turnWarmId=turnCompiler.Submit({device,turnFormat});   // else the first turned eye builds it all
     return true;
 }
 // Each hand's vibration as the runtime has it, logged when the controllers' profiles change: the
@@ -4657,7 +4746,7 @@ void OpenSettings() {
 // Every close (B too) keeps the page for the next open; only a new game starts it over (Input).
 // how: names the close in the log only ("B"); it changes nothing.
 void CloseSettings(const char* how=nullptr) {
-    settingsModel.Close();settingsOpen=false;settingsImageReady=false;ResetSettingsInput();
+    settingsModel.Close();settingsOpen=false;settingsImageReady=false;ResetSettingsInput();foveation::PreviewSeeThrough(-1);
     char line[128];const auto tab=settings::content::PageOf(settingsModel.view).name;
     if(how)std::snprintf(line,sizeof line,"Frame VR settings: panel closed (%s) on %s; held input consumed",how,tab);
     else std::snprintf(line,sizeof line,"Frame VR settings: panel closed on %s; held input consumed",tab);
@@ -5093,11 +5182,14 @@ void CalibrationInput() {
         settingsOpen=false;settingsImageReady=false;settingsPainted={};ResetSettingsInput();
         Say("Frame body calibration: closed; held input consumed");return;
     }
-    const int key=int(bodyCalibration.hint)*100+int(bodyCalibration.progress*20);
+    // The skip button's name is in the picture: a controller detected late, or the hands exchanged, paints it again.
+    const int key=int(bodyCalibration.hint)*100+int(bodyCalibration.progress*20)+
+        10000*(int(controllerLabels.hands[controllerLabels.Physical(0)])*2+(controllerLabels.leftMain?1:0));
     const auto now=GetTickCount64();
     if(key!=calibrationPaintKey&&now>=settingsPaintAt&&!settingsPaintRequest&&settingsPaintGuard.CanRequest()){
         SettingsPaintJob job;job.model=settingsModel;job.input.calibration=settings::CalibrationOf(bodyCalibration);
-        {const auto config=vrsettings::Read().values;job.input.calibration.anyTime=calibration::TCrossAvailable(config,floorSpace);}
+        {const auto config=vrsettings::Read().values;job.input.calibration.anyTime=calibration::TCrossAvailable(config,floorSpace);
+         job.input.calibration.stored=calibration::Stored(config);job.input.detected=controllerLabels;}
         settingsPaintRequest=settingsPainter.Submit(std::move(job));calibrationRequestedKey=key;settingsPaintAt=now+100;
         if(!settingsPaintRequest&&settingsPaintGuard.Failed(true)){SettingsPaintFailed("background painter unavailable");return;}
     }
@@ -5171,6 +5263,9 @@ void SettingsPointer(bool grip) {
         context.eyeTracker=gazeReady&&gazeSpace;   // Aim with your eyes shows only with one
         settingsModel.SetContext(context);settings::layout::SettleView(settingsModel);
     }
+    // Effects quality and its proximity optimization show in the world behind the panel before Apply.
+    foveation::PreviewSeeThrough(settingsModel.ready?int(settingsModel.Get()[settings::SeeThroughDetail]):-1,
+                                 settingsModel.ready?int(settingsModel.Get()[settings::EffectsProximity]):-1);
     const auto previousView=settingsModel.view;
     const auto previousGroup=settings::layout::OpenGroup(settingsModel);
     float canvasX=-1,canvasY=-1;
@@ -6158,10 +6253,11 @@ void Input() {
     // Every character load opens Calibrate body (owner, 2026-11-10), not only the first with nothing stored.
     // Back at the menus there is no hero: the next one in a world is a load. An act change keeps its hero, so
     // it asks nothing. Seated play with a measurement stored is left alone: the prompt asks you to stand.
+    // The hero is there before the loading screen is gone: the prompt waits until the world is shown (WorldShown).
     if(calibrationPrompted&&!bodyCalibration.Active()&&!(inWorld&&inWorld())&&!gamestate::LocalPlayer())calibrationPrompted=false;
-    if(!calibrationPrompted&&!settingsModel.open&&!panelMode&&!spatialMode&&inWorld&&inWorld()&&gamestate::LocalPlayer()){
+    if(!calibrationPrompted&&headSettled&&!settingsModel.open&&!panelMode&&!spatialMode&&inWorld&&inWorld()&&gamestate::LocalPlayer()){
         const auto config=vrsettings::Read();
-        if(config.ready&&config.result!=settings::Result::Saving){
+        if(config.ready&&config.result!=settings::Result::Saving&&WorldShown()){
             calibrationPrompted=true;
             const bool stored=calibration::Stored(config.values),seated=config.values[settings::Seated]>.5f;
             if(!stored||!seated){OpenBodyCalibration();Say(stored?"Frame body calibration: character loaded, prompt opened (Right B keeps the stored measurement)":"Frame body calibration: character loaded with nothing stored, prompt opened");}
@@ -6607,8 +6703,8 @@ void Input() {
         else playerCarry.Reset();
         interactionInput.carry=playerCarry.known?playerCarry.velocity:math::Vec{};
     }
-    if(!interactionPaintValid||interactionPaintContext!=interaction::Context(interactionInput.snapshot,interactionOutput,
-        interaction::Fresh(interactionInput.snapshot,interactionInput.session,interactionInput.at),controllerLabels))interactionInput.hover=-1;
+    if(!interactionPaintValid||!interaction::SameChoices(interactionPaintContext,interaction::Context(interactionInput.snapshot,interactionOutput,
+        interaction::Fresh(interactionInput.snapshot,interactionInput.session,interactionInput.at),controllerLabels)))interactionInput.hover=-1;
     interactionInput.spellGrips=spellGripsArmed.load();   // both grips cast spells: a grip grabs only alone
     for(int i=0;i<2;++i){interactionInput.tracked[i]=motionInput.tracked[i];interactionInput.grip[i]=motionInput.grip[i];
         interactionInput.hand[i]={motionInput.hand[i].p,motionInput.hand[i].q};
@@ -6880,11 +6976,17 @@ void Input() {
     {
         blood::Input in;
         in.time=interactionInput.time;in.session=interactionInput.session;in.epoch=interactionInput.epoch;
+        const bool killsOn=hudSettings.values[settings::KillEffects]>.5f;
+        if(bossKillOn.exchange(killsOn,std::memory_order_relaxed)!=killsOn)Say(killsOn?"Frame boss kill: on":"Frame boss kill: off (Kill effects)");
         const bool stainsOn=hudSettings.values[settings::WeaponBlood]>.5f;
         if(weaponblood::enabled.exchange(stainsOn,std::memory_order_relaxed)&&!stainsOn){
             wipeDust.Reset();wipeDustScene={};
             weaponblood::rubSound.store(false,std::memory_order_relaxed);
             rubStream.Stop();
+        }
+        // The tints' pipelines as soon as they are warm, not in the frame life first falls low (2026-12-22).
+        if(bool warm=false;!turnWarpTried&&turnCompiler.Take(turnWarmId,warm)&&warm) {
+            turnWarpTried=true;turnWarp.Initialize(device.Get(),turnFormat,&Say);
         }
         in.enabled=hudSettings.values[settings::BloodVisor]>.5f;
         // The character-selection campfire also renders a world, but has no player.
@@ -6900,27 +7002,15 @@ void Input() {
             in.busy[h]=interactionOutput.Holding(h)||handInput.trigger[h]>.3f||(h==0&&motionOutput.bowDrawing);
         }
         bloodOutput=bloodScreen.Step(in);
+        if(bloodOutput.stroke[0]||bloodOutput.stroke[1])PlayVisorWipe(bloodOutput.clean);
+        bloodTint.Step(visortint::Blood(bloodOutput.coverage),in.time,bloodOutput.stroke[0]||bloodOutput.stroke[1]);
+        dangerTint.Step(bloodOutput.danger,in.time);
         for(int h=0;h<2;++h)if(bloodOutput.stroke[h]) {
             MotionPulse(h,haptics::Category::Interaction,bloodOutput.clean?.45f:.18f,bloodOutput.clean?45000000:20000000);
             char line[128];std::snprintf(line,sizeof line,"Frame blood visor: wipe hand=%d coverage=%.2f band=%.2f",h,bloodOutput.coverage,bloodOutput.band);Say(line);
         }
         if(bloodOutput.healed) {
             char line[96];std::snprintf(line,sizeof line,"Frame blood visor: healed, fading to band=%.2f",bloodOutput.band);Say(line);
-        }
-        // Repaint only when something visibly changes: 25 Hz while splats land
-        // or fade, otherwise at most 8 Hz for the slow drips.
-        const auto now=GetTickCount64();
-        const auto key=blood::PaintKey(bloodOutput.visible,bloodOutput.age,bloodOutput.opacity);
-        if(bloodOutput.visible&&key!=bloodPaintKey&&now>=bloodPaintAt&&(!bloodPaintRequest||key!=bloodRequestedKey)) {
-            bloodPaintRequest=bloodPainter.Submit({bloodOutput.visible,bloodOutput.age,bloodOutput.opacity});bloodRequestedKey=key;
-            bloodPaintAt=now+(bloodOutput.fading?40:125);
-        }
-        BloodImage painted;
-        if(bloodPaintRequest&&!bloodAtlasPending&&atlasUploads.size()<3&&bloodPainter.Take(bloodPaintRequest,painted)) {
-            if(!painted.pixels.empty()&&UploadShared(panelatlas::Blood,painted.pixels,&bloodAtlasPending,&painted.change,&sharedSeen.blood)) {
-                bloodPaintKey=bloodRequestedKey;bloodShown=painted.visible;
-            }
-            bloodPaintRequest=0;
         }
     }
     // Arcane Decay (arcane_decay.h): subtle spectral visual warning when mana is low
@@ -6951,40 +7041,6 @@ void Input() {
             Say(line);
         }
 
-        // Consume completed images before scheduling more work. Never replace an
-        // in-flight request: that discarded every animated result.
-        if(in.session!=arcanePaintSession||!arcaneOutput.visible) {
-            arcanePainter.Discard();arcanePaintKey=~0ull;
-            arcanePaintAt=0;arcanePaintSession=in.session;
-        }
-        if(arcaneOutput.visible) {
-            arcane::PaintImage painted;
-            if(!arcaneAtlasPending&&atlasUploads.size()<3&&arcanePainter.Take(painted)) {
-                if(!painted.pixels.empty()&&UploadShared(panelatlas::ArcaneDecay,painted.pixels,&arcaneAtlasPending,&painted.change,&sharedSeen.arcane)) {
-                    arcanePaintKey=painted.key;
-                    static bool uploadedReported=false;
-                    if(!uploadedReported) {
-                        char line[128];
-                        std::snprintf(line,sizeof line,"Frame arcane decay: uploaded to shared atlas key=%llx pixels=%zu",painted.key,painted.pixels.size());
-                        Say(line);uploadedReported=true;
-                    }
-                }
-            }
-            if(now>=arcanePaintAt&&!arcanePainter.Busy()&&!arcaneAtlasPending) {
-                const auto key=arcane::PaintKey(arcaneOutput.intensity,arcaneOutput.depletion,in.time);
-                if(key!=arcanePaintKey) {
-                    if(arcanePainter.Submit({arcaneOutput.intensity,arcaneOutput.depletion,in.time})) {
-                        arcanePaintAt=now+40;
-                        static bool submitReported=false;
-                        if(!submitReported) {
-                            char line[128];
-                            std::snprintf(line,sizeof line,"Frame arcane decay: submitted paint job key=%llx intensity=%.2f",key,arcaneOutput.intensity);
-                            Say(line);submitReported=true;
-                        }
-                    }
-                }
-            }
-        }
     }
     // Identify's cursor (identify_cursor.h): while a scroll or tome of identify waits for its target the laser
     // ends in the game's own identify cursor, or until the game has set one, the scroll's inventory art.
@@ -7039,44 +7095,7 @@ void Input() {
         }
         if(strainOutput.clearedNow)Say("Frame guard strain: cleared");
         StepCompanionTacticalGestures(now, Float(trigger, 0), Float(trigger, 1));
-        // Consume completed images before scheduling more work. Never replace an
-        // in-flight request: at <=25 FPS that discarded every animated result.
-        if(in.session!=strainPaintSession||!strainOutput.visible) {
-            strainPainter.Discard();strainPaintKey=~0ull;strainImageReady=false;sharedSeen.strain=0;   // its next picture goes up whole, and makes it ready
-            strainPaintAt=0;strainPaintSession=in.session;
-        }
-        if(strainOutput.visible) {
-            strain::PaintImage painted;
-            if(!strainAtlasPending&&atlasUploads.size()<3&&strainPainter.Take(painted)) {
-                if(!painted.pixels.empty()&&UploadShared(panelatlas::Strain,painted.pixels,&strainAtlasPending,&painted.change,&sharedSeen.strain)) {
-                    strainPaintKey=painted.key;strainShownReach[0]=painted.reachX;strainShownReach[1]=painted.reachY;
-                }
-            }
-            // Reach: the whole view over the blood's visor, per axis, eyes turned
-            // against the head included. 1 where the visor already is the whole
-            // view (Quest 3); wider headsets get the light out to their rim.
-            // Latched, so tracking noise in a canted eye's turn never repaints.
-            static float reach[2]={1,1};
-            {
-                const auto& lf=views[0].fov;const auto& rf=views[1].fov;
-                const math::Fov l{lf.angleLeft,lf.angleRight,lf.angleDown,lf.angleUp},r{rf.angleLeft,rf.angleRight,rf.angleDown,rf.angleUp};
-                const auto toHead=math::Conjugate(Q(head.orientation));
-                const auto visor=blood::VisorExtent(l,r);
-                const auto view=blood::ViewExtent(l,r,math::Multiply(toHead,Q(views[0].pose.orientation)),math::Multiply(toHead,Q(views[1].pose.orientation)));
-                if(visor.width>0&&visor.height>0&&view.width>0&&view.height>0) {
-                    const float x=strain::Reach(view.width/visor.width),y=strain::Reach(view.height/visor.height);
-                    if(std::fabs(x-reach[0])>.01f||std::fabs(y-reach[1])>.01f) {
-                        reach[0]=x;reach[1]=y;
-                        char message[128];std::snprintf(message,sizeof message,"Frame guard strain: light reaches %.2f x %.2f of the visor to cover the view",x,y);
-                        Say(message);
-                    }
-                }
-            }
-            const float reachX=reach[0],reachY=reach[1];
-            const auto key=strain::PaintKey(strainOutput.edge,strainOutput.alpha,tuning.feather,tuning.color,tuning.density,reachX,reachY);
-            if(key!=strainPaintKey&&now>=strainPaintAt&&!strainPainter.Busy()&&
-               strainPainter.Submit({strainOutput.edge,strainOutput.alpha,tuning.feather,tuning.color,tuning.density,reachX,reachY}))strainPaintAt=now+40;
-        }
+        strainShadow={strainOutput.edge,strainOutput.visible?strainOutput.alpha:0.f,tuning.feather,tuning.density,tuning.color};
     }
     // Low-life heartbeat (Classic and Unleashed): queue the next beat ~80 ms before
     // the current one ends, at the loudness and tempo of the 10 % step of life below
@@ -7097,28 +7116,35 @@ void Input() {
     }
     {
         WeaponRubAudio();
-        heartStream.Reap();breakStream.Reap();   // breakStream: the guard-break bone snap
+        heartStream.Reap();for(auto& s:wipeStreams)s.Reap();breakStream.Reap();   // breakStream: the guard-break bone snap
         if(questSmashSound.exchange(false))PlayGuardBreak();   // a quest object smashed by hand: its crack
         heartbeat::Tuning heart;std::shared_ptr<const heartbeat::Pcm> source;const char* sourceName=nullptr;
         {std::lock_guard lock(heartMutex);heart=heartTuning;source=heartSource;sourceName=heartSourceName;}
+        if(const auto blow=bossBeatsAt.load(std::memory_order_relaxed);blow&&bossBeatsAt.exchange(0)) {
+            // A boss kill's two beats, once: the heartbeat's own sound, at its % (or the default
+            // 200 % with the low-life heartbeat Off) x the game's volume.
+            bossStream.Reap();
+            if(const auto now=GetTickCount64();now>=blow&&now-blow<300) {
+                auto beats=source?bosskill::Beats(*source,(heart.volume>0?heart.volume:2.f)*combat::GameVolume()):std::vector<int16_t>{};
+                if(!beats.empty()&&!bossStream.Queue(source->rate,source->channels,std::move(beats)))Say("Frame boss kill: the heartbeats did not play");
+                // and one heavy rumble in both hands with the wave (VR Settings' Alerts strength)
+                for(int h=0;h<2;++h)
+                    MotionPulse(h,haptics::Category::Alert,bosskill::RumbleStrength,XrDuration(bosskill::RumbleMs)*1000000,bosskill::RumbleHz);
+            }
+        }
         const auto& vitals=interactionInput.snapshot;
         const bool lifeKnown=vitals.vitalsKnown&&interaction::Fresh(vitals,interactionInput.session,interactionInput.at);
         const float life=lifeKnown?heartbeat::LifeLevel(vitals.health,vitals.maxHealth,int(hudSettings.values[settings::HeartbeatStart])):0.f;
-        // Tied to the blood: a scrub that clears the visor fades it out; the next hit
-        // (the blood visor's own hit size) brings it back at its step.
-        const bool hit=lifeKnown&&heartHealth>=0&&heartHealth-vitals.health>=blood::HitFraction*vitals.maxHealth;
-        if(lifeKnown)heartHealth=vitals.health;
-        const bool wasHushed=heartHush.On();
-        const float target=heartHush.Step(life,bloodOutput.clean,hit);
-        if(heartHush.On()!=wasHushed)Say(heartHush.On()?"Frame low-life heartbeat: visor wiped, fading":"Frame low-life heartbeat: struck again, resuming");
+        // Life alone drives it: wiping the visor takes the blood, not the wound (owner 2026-12-22).
         // Its own level: winds down slower than a heal, quieter and slower beat by beat.
-        const float level=heartLevel.Step(target,heartAt>0?interactionInput.time-heartAt:0,heart.fadeSeconds);
+        const float level=heartLevel.Step(life,heartAt>0?interactionInput.time-heartAt:0,heart.fadeSeconds);
         heartAt=interactionInput.time;
         if(level>0&&heart.volume>0&&source) {
             if(heartStream.Remaining()<uint64_t(std::max(1,source->rate)*8/100)) {
                 heart.volume*=combat::GameVolume();
                 auto beat=heartbeat::Beat(*source,level,heart);
-                if(!beat.empty()&&heartStream.Queue(source->rate,source->channels,std::move(beat))&&!heartPlaying) {
+                const bool queued=!beat.empty()&&heartStream.Queue(source->rate,source->channels,std::move(beat));
+                if(queued&&!heartPlaying) {
                     heartPlaying=true;
                     static bool namedSource=false;   // the first start says which beat is playing
                     char line[120];
@@ -7130,14 +7156,14 @@ void Input() {
             }
         } else if(heartPlaying&&!heartStream.Remaining()){heartPlaying=false;Say("Frame low-life heartbeat: stopped");}
         // The same heart, felt (haptic_heartbeat.h; VR Settings > Interface > Warnings > Felt heartbeat): a
-        // lub-dub in both controllers at the audible beat's level and tempo, so the same life starts both and a wiped
-        // visor quiets both. Its own level, since the sound can be Off (start 0: the default start) or silent (volume
+        // lub-dub in both controllers at the audible beat's level and tempo, so the same life starts
+        // both. Its own level, since the sound can be Off (start 0: the default start) or silent (volume
         // 0). Not in a menu, the settings or a panel, not dead, not with life unknown: it stops at once.
         {
             const int start=int(hudSettings.values[settings::HeartbeatStart]);
             const bool alive=lifeKnown&&vitals.health>0&&vitals.maxHealth>0;
             const float felt=alive?heartbeat::LifeLevel(vitals.health,vitals.maxHealth,start>0?start:int(haptics::HeartDefaultStart)):0.f;
-            const float feltLevel=hapticHeartLevel.Step(heartHush.On()?0.f:felt,hapticHeartAt>0?interactionInput.time-hapticHeartAt:0,heart.fadeSeconds);
+            const float feltLevel=hapticHeartLevel.Step(felt,hapticHeartAt>0?interactionInput.time-hapticHeartAt:0,heart.fadeSeconds);
             hapticHeartAt=interactionInput.time;
             const bool allowed=hudSettings.values[settings::HapticHeartbeat]>.5f&&alive&&!panelMode&&!spatialMode&&!settingsModel.open&&
                 !bodyCalibration.Active()&&inWorld&&inWorld();
@@ -7154,7 +7180,7 @@ void Input() {
                     was?"beating":"started",vitals.maxHealth>0?100*vitals.health/vitals.maxHealth:-1.f,feltLevel,bpm,
                     haptics::HeartLub(feltLevel).amplitude,haptics::HeartLub(feltLevel).milliseconds,haptics::HeartDub(feltLevel).amplitude,haptics::HeartDub(feltLevel).milliseconds);
                 else snprintf(line,sizeof line,"Frame haptics heartbeat: stopped (%s)",
-                    hudSettings.values[settings::HapticHeartbeat]<=.5f?"Off":!lifeKnown?"life unknown":!alive?"dead":feltLevel<=0?"life recovered or visor wiped":"menu");
+                    hudSettings.values[settings::HapticHeartbeat]<=.5f?"Off":!lifeKnown?"life unknown":!alive?"dead":feltLevel<=0?"life recovered":"menu");
                 Say(line);heartToldAt=GetTickCount64()+5000;
             }
         }
@@ -9080,7 +9106,7 @@ bool Begin(bool pair=false) {
         frameDisplayTime=frameState.predictedDisplayTime;
     }
     lateWait.Posed(waitStart);
-    frame=true;render=frameState.shouldRender;valid=false;motionHeadTracked=false;compassFrame=false;
+    frame=true;render=frameState.shouldRender;valid=false;motionHeadTracked=headSettled=false;compassFrame=false;
     bowRenderTime=GetTickCount64();
     const bool loaded=inWorld&&inWorld();
     if(loaded||campfirePointer.load())startupPanel=false;
@@ -9140,6 +9166,12 @@ bool Begin(bool pair=false) {
     uiworld::ShowWorldBehindMenu(leatherClosePair||death||leatherShown.load()||campfirePointer.load()||StashMenuWorld());
     spatialMode=spatial;journalMode=book;npcChoicesMode=npc;opaqueMenuMode=opaque;upperBandMenuMode=spatial&&gamestate::UpperBandMenuOpen();uiEye.copied=false;
     mapEye.copied=false;hud::MapFrame();hud::ChatFrame(chatSourceRequested||chatShown||wristchatnative::Ready(),chatModel.editing&&wristchatnative::Typing(),chatShown,chatModel.session);
+    // In play the game's message lines go to their panel; a menu's board keeps them where the game draws them.
+    const auto messageSettings=vrsettings::Read().values;
+    messagePanelOn=messageSettings[settings::GameMessagePanel]>.5f;
+    ::messagelines::Hide(messagelines::Hidden(messagePanelOn&&messageBlit.Ready()&&loaded,messageSettings[settings::MessageChat]>.5f,
+        messageSettings[settings::MessageGameInfo]>.5f,messageSettings[settings::MessageQuotes]>.5f));   // in menus too: the list may be shown on the panel after
+    hud::MessageFrame(messagePanelOn&&messageBlit.Ready()&&loaded&&!cinema&&!spatialMode&&!panelMode);
     // The campfire draws no pair (no BeginEye): this frame begins at the present, after the menu
     // was drawn and copied - the copy is kept (-1), not dropped as a new pair's would be.
     hud::UiFrame(spatialMode||leatherClosePair,!journalMode,campfirePointer.load()?-1:0);
@@ -9164,6 +9196,11 @@ bool Begin(bool pair=false) {
         allyRuntimeViews=views; // before symmetric projection or replay overrides
         const auto trackedHead=XR_SPACE_LOCATION_POSITION_TRACKED_BIT|XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
         motionHeadTracked=(hs.locationFlags&trackedHead)==trackedHead;
+        {
+            const auto at=V(head.position),step=at-headSeenAt;
+            headSettled=motionHeadTracked&&headSeen&&math::Dot(step,step)<1.f&&math::Dot(at,at)<2500.f;   // within 1 m, and 50 m of the room
+            headSeenAt=at;headSeen=true;
+        }
         // Latch once per pair: camera matrices, foveation and xrEndFrame must
         // all describe the same frustum, including a live settings change.
         // LocateViews refreshes the original runtime FOVs on every frame.
@@ -9184,18 +9221,20 @@ bool Begin(bool pair=false) {
             Say(b);lastProjectionMode=int(centered);
         }
         if(!haveOrigin){origin=V(head.position);haveOrigin=true;}
-        if(worldCalibrationPending&&state==XR_SESSION_STATE_FOCUSED) {
+        if(worldCalibrationPending&&state==XR_SESSION_STATE_FOCUSED&&headSettled) {
             origin=V(head.position);worldCalibrationPending=false;worldRecenter=true;
             Say("Frame OpenXR: loaded game calibrated from current headset position");
         }
         const int distancePreset=int(vrsettings::Read().values[settings::MenuDistance]);
         static int previousDistance=-1;
         if(distancePreset!=previousDistance){workspacePlaced=menuPlaced=false;previousDistance=distancePreset;menuOffset={};npcMenuPull=1;}
-        if(spatialMode&&!journalMode&&!leatherMode&&panels::CanAnchor(workspacePlaced,render,state==XR_SESSION_STATE_FOCUSED,motionHeadTracked)) {
+        if(spatialMode&&!journalMode&&!leatherMode&&panels::CanAnchor(workspacePlaced,render,state==XR_SESSION_STATE_FOCUSED,campfirePointer.load()?headSettled:motionHeadTracked)) {
+            campfireBoardPlaced=false;
             uiBase=panels::AtEyeLevel(V(head.position),Q(head.orientation),panels::MenuDistance(distancePreset));
             if(campfirePointer.load()) {   // the campfire: low before you, between you and the heroes, tilted up to the eyes
                 const float distance=campfireMenuDistance.load(),drop=campfireMenuDrop.load();
                 uiBase=panels::AtEyeLevel(V(head.position),Q(head.orientation),distance);
+                campfireBoardHeading=math::Heading(Q(head.orientation));campfireBoardPlaced=true;
                 uiBase.position.y-=drop;
                 uiBase.orientation=math::Multiply(uiBase.orientation,panels::Pitch(-std::atan2(drop,distance)));
                 menuOffset={};
@@ -9496,6 +9535,88 @@ bool DeathPlateWanted();
 bool LayDeathPlate(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state);
 bool DeathLookWanted();
 bool LayDeathLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,D3D12_RESOURCE_STATES state);
+// The hero in play in the world: what low life and hits do to the view shows.
+bool VisorShown() {return !panelMode&&!deathMenuMode&&inWorld&&inWorld()&&gamestate::LocalPlayer()&&!campfirePointer.load();}
+// How much of the world's colour low life takes, 0..blood::FadeMost: none from blood::FadeFrom life up.
+float LifeFade() {return blood::Fade(dangerTint.value);}
+// While it takes any, an eye is put together here in place of its swapchain image, everything in it: the game's
+// picture, the hands' elements, the potions. LayVisorTint then draws it into the image, its colour faded and the
+// blood over it, in one pass. RENDER_TARGET between uses; one for both eyes, as their lists run in turn on one queue.
+// Null: nothing to fade (the eye goes straight into its image).
+ComPtr<ID3D12Resource> fadeCanvas;bool fadeCanvasFailed=false;
+ID3D12Resource* FadeCanvas(ID3D12Resource* image) {
+    if(fadeCanvasFailed||!(LifeFade()>.004f)||!VisorShown())return nullptr;
+    if(!turnWarpTried){turnWarpTried=true;turnWarp.Initialize(device.Get(),turnFormat,&Say);}
+    const auto d=image->GetDesc();
+    if(!fadeCanvas&&turnWarp.FadeReady()) {
+        D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;
+        auto r=d;r.Alignment=0;r.MipLevels=1;r.Format=TypelessFamily(turnFormat);r.Flags=D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        if(r.Format!=DXGI_FORMAT_UNKNOWN)
+            Hr(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&r,D3D12_RESOURCE_STATE_RENDER_TARGET,nullptr,IID_PPV_ARGS(&fadeCanvas)),"create low life canvas");
+    }
+    if(!fadeCanvas) {
+        fadeCanvasFailed=true;
+        Say("Frame visor tint: the world keeps its color at low life (no pass or no texture for it)");
+        return nullptr;
+    }
+    const auto c=fadeCanvas->GetDesc();
+    return c.Width==d.Width&&c.Height==d.Height?fadeCanvas.Get():nullptr;   // one size a session
+}
+// What shows round the rim of the view (visor_tint.h), straight into an eye's swapchain image
+// (RENDER_TARGET, and left so): blood, low mana, guard strain and the hit direction glows.
+// canvas: the eye's picture is there, not in the image yet (FadeCanvas).
+bool LayRim(ID3D12GraphicsCommandList* list,ID3D12Resource* image,int eye,ID3D12Resource* canvas) {
+    if(!VisorShown())return false;
+    visortint::Rim rim;
+    rim.time=interactionInput.time;rim.blood=bloodTint.value;rim.smear=bloodTint.smear;rim.danger=dangerTint.value;
+    rim.mana=visortint::Mana(arcaneOutput.visible?arcaneOutput.intensity:0.f);
+    rim.shadow=strainShadow;
+    // Hits: the way is turned into the head's heading every frame, so a glow follows a turn and goes
+    // once the attacker is in view ahead. None in cinematics, the settings or the calibration.
+    const auto now=GetTickCount64();
+    std::array<hitdir::Hit,hitdir::Slots> live{};int n=0;
+    {std::lock_guard lock(hitMutex);n=hitBoard.Live(now,live);}
+    if(n&&!(cinemaMode&&!spatialMode)&&!settingsModel.open&&!bodyCalibration.Active()&&
+       stageWorld.valid&&now>=stageWorld.at&&now-stageWorld.at<=250&&vrsettings::Read().values[settings::HitIndicator]>.5f) {
+        for(int i=0;i<n;++i) {
+            const auto& hit=live[size_t(i)];float bearing=0;
+            if(hitdir::Bearing(hitdir::RoomWay(hit.dx,hit.dy,stageWorld.base),Q(head.orientation),bearing)&&hitdir::Shown(bearing))
+                rim.glows[size_t(i)]={bearing,hitdir::Strength(now-hit.at)};
+        }
+    }
+    const auto fov=[](const XrView& v){return math::Fov{v.fov.angleLeft,v.fov.angleRight,v.fov.angleDown,v.fov.angleUp};};
+    visortint::Constants tint{};
+    rim.fade=canvas?LifeFade():0.f;
+    if(!visortint::Make(rim,fov(views[eye&1]),fov(views[0]),fov(views[1]),tint))return false;
+    if(!turnWarpTried){turnWarpTried=true;turnWarp.Initialize(device.Get(),turnFormat,&Say);}
+    const bool laid=turnWarp.Tint(device.Get(),list,image,tint,canvas,(eye&1)*2+int(frameSerial&1));
+    static int told=-1;
+    if(told!=int(laid)) {
+        told=int(laid);
+        Say(laid?"Frame visor tint: blood, low mana, guard strain and hits drawn into the eyes by shader (first frame)":
+                 "Frame visor tint: no pipeline for the eye image; blood, low mana, guard strain and hits stay hidden");
+    }
+    return laid;
+}
+void LayVisorTint(ID3D12GraphicsCommandList* list,ID3D12Resource* image,int eye,ID3D12Resource* canvas=nullptr) {
+    if(!canvas){LayRim(list,image,eye,nullptr);return;}
+    D3D12_RESOURCE_BARRIER b[2]{};
+    for(auto& x:b){x.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;x.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;x.Transition.StateBefore=D3D12_RESOURCE_STATE_RENDER_TARGET;}
+    b[0].Transition.pResource=canvas;b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    b[1].Transition.pResource=image;b[1].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_DEST;
+    list->ResourceBarrier(1,b);
+    const bool laid=LayRim(list,image,eye,canvas);
+    if(!laid) {   // the eye must never go without its picture
+        b[0].Transition.StateBefore=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE;
+        list->ResourceBarrier(2,b);list->CopyResource(image,canvas);
+        std::swap(b[1].Transition.StateBefore,b[1].Transition.StateAfter);list->ResourceBarrier(1,&b[1]);
+    }
+    b[0].Transition.StateBefore=laid?D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE:D3D12_RESOURCE_STATE_COPY_SOURCE;
+    b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_RENDER_TARGET;
+    list->ResourceBarrier(1,b);
+}
+bool BossLookWanted();
+bool LayBossLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,const EyeWorld& world,D3D12_RESOURCE_STATES state);
 bool TurnEye(int i) {
     auto& e=eyes[i];
     // All of a swapchain's images are alike: checked before one is acquired,
@@ -9557,10 +9678,13 @@ bool TurnEye(int i) {
     // With its interface kept (the game's labels, out of its picture) the eye
     // is turned into turnTarget, its interface laid over it there as the game
     // blends it (UNORM), and then it goes to its swapchain image.
-    ID3D12Resource* image=e.images[e.index].texture;
+    ID3D12Resource* shown=e.images[e.index].texture;
+    ID3D12Resource* canvas=FadeCanvas(shown);        // low life: put together there first
+    ID3D12Resource* image=canvas?canvas:shown;
     const bool plate=DeathPlateWanted();   // the killer's plate goes over the turned eye too
     const bool look=DeathLookWanted();     // and the death screen's look under it
-    const bool layered=(layerKept[i]||plate||look)&&TurnTarget(image);
+    const bool bossLook=BossLookWanted();  // or a kill's
+    const bool layered=(layerKept[i]||plate||look||bossLook)&&TurnTarget(image);
     turnWarp.Sharpen(turnsSharp.load());turnWarp.Fill(turnsFill.load());turnWarp.Rims(turnsRims.load());
     const bool turned=turnWarp.Render(device.Get(),e.commands.Get(),turnImages[i].Get(),layered?turnTarget.Get():image,h,i,moving,fromDrawn);
     if(turnCapture.left>0){auto& c=turnCapture;c.noted=true;c.fromDrawn=fromDrawn;c.moved=moving;c.other=other;c.own=depth;c.turn=h;}
@@ -9571,6 +9695,11 @@ bool TurnEye(int i) {
         // each label where this eye last saw it, at its own depth, never moved
         // with the scene behind it or cut along a monster's edge.
         if(look)LayDeathLook(e.commands.Get(),turnTarget.Get(),i,D3D12_RESOURCE_STATE_RENDER_TARGET);
+        if(bossLook) {   // from where this eye is now: View places only the drawn eye
+            EyeWorld here;here.at=at;here.turn=math::Multiply(w.base,Q(now.pose.orientation));here.hero=w.hero;
+            here.ok=w.valid&&w.upm>0&&GetTickCount64()-w.at<250;
+            LayBossLook(e.commands.Get(),turnTarget.Get(),i,here,D3D12_RESOURCE_STATE_RENDER_TARGET);
+        }
         if(layerKept[i])LayInterface(e.commands.Get(),turnLayers[i].Get(),turnTarget.Get(),h,i*2,D3D12_RESOURCE_STATE_RENDER_TARGET);
         if(plate)LayDeathPlate(e.commands.Get(),turnTarget.Get(),i,D3D12_RESOURCE_STATE_RENDER_TARGET);
         D3D12_RESOURCE_BARRIER c[2]{};
@@ -9608,6 +9737,7 @@ bool TurnEye(int i) {
        elements::Current(wipeDustScene,gamestate::LocalPlayer(),GetTickCount64()))
         elementalRenderer.Render(e.commands.Get(),image,unsigned(i),{V(now.pose.position),Q(now.pose.orientation)},
             {now.fov.angleLeft,now.fov.angleRight,now.fov.angleDown,now.fov.angleUp},wipeDustScene);
+    if(turned)LayVisorTint(e.commands.Get(),shown,i,canvas);
     if(!Hr(e.commands->Close(),"close turn list")||!turned){failed=true;return false;}
     ID3D12CommandList* lists[]={e.commands.Get()};queue->ExecuteCommandLists(1,lists);
     if(!SignalCopy("signal turn fence")){failed=true;return false;}
@@ -9825,7 +9955,7 @@ bool DeathEyeUv(int eye,math::Vec world,float& u,float& v,float& depth) {
     depth=-d.z;u=(d.x/depth-l)/(r-l);v=(up-d.y/depth)/(up-down);
     return true;
 }
-std::array<ComPtr<ID3D12Resource>,2> deathLookCopy;   // each eye's picture, read while the look is drawn over it
+std::array<ComPtr<ID3D12Resource>,2> deathLookCopy;   // each eye's picture, read while the death screen's or a kill's look is drawn over it
 bool DeathLookWanted() {return deathMenuMode&&deathCorpseOk&&deathCorpseUpm>0;}
 // target in `state` (and left so): an eye's picture, UNORM-compatible. The
 // world drained and darkened round the killer's pool.
@@ -9834,7 +9964,8 @@ bool LayDeathLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye
     const auto now=GetTickCount64();
     const float seconds=float(now>=deathLookStart?now-deathLookStart:0)*.001f,ramp=deathlook::Ramp(seconds),upm=deathCorpseUpm;
     std::array<float,TurnWarp::LookConstants> k{};
-    k[0]=std::clamp(deathDrain.load(),0.f,1.f)*ramp;k[1]=std::clamp(deathSpotlight.load(),0.f,1.f)*ramp;k[3]=deathlook::Darken;k[7]=deathlook::Lift;
+    k[0]=std::max(std::clamp(deathDrain.load(),0.f,1.f)*ramp,LifeFade()*(1-ramp));   // from the colour low life had already taken, without a jump
+    k[1]=std::clamp(deathSpotlight.load(),0.f,1.f)*ramp;k[3]=deathlook::Darken;k[7]=deathlook::Lift;
     const auto& f=views[eye&1].fov;
     k[8]=std::tan(f.angleRight)-std::tan(f.angleLeft);k[9]=std::tan(f.angleUp)-std::tan(f.angleDown);
     if(!(k[8]>0&&k[9]>0))return false;
@@ -9871,6 +10002,71 @@ bool LayDeathLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye
     }
     static bool told=false;
     if(drawn&&!told){told=true;Say("Frame death camera: the death screen's look drawn over each eye (first frame)");}
+    return drawn;
+}
+// The kill moment's look and wave (boss_kill.h), with the death screen's
+// TurnWarp and copies: the two never show together.
+bool BossLookWanted() {
+    const auto until=bossLookUntil.load(std::memory_order_relaxed);
+    return until&&!panelMode&&!deathMenuMode&&GetTickCount64()<until;
+}
+// target in `state` (and left so): an eye's picture, UNORM-compatible. world:
+// where that eye is; without it the picture is graded with no wave and no body.
+bool LayBossLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,const EyeWorld& world,D3D12_RESOURCE_STATES state) {
+    BossMoment m;{std::lock_guard lock(bossMutex);m=bossMoment;}
+    const auto now=GetTickCount64();
+    if(now<m.at)return false;
+    const float elapsed=float(now-m.at)*.001f,strength=bosskill::LookAt(elapsed,m.tier);
+    const auto wave=bosskill::WaveAt(elapsed,m.tier);
+    if(!(strength>0)&&!(wave.bend>0))return false;
+    if(!PlateWarpReady()||!plateWarp.ShockReady()) {
+        static bool failedTold=false;
+        if(!failedTold){failedTold=true;Say("Frame boss kill: no gray world or wave (its shader did not build); the sound still plays");}
+        return false;
+    }
+    const auto& f=views[eye&1].fov;
+    const float spanX=std::tan(f.angleRight)-std::tan(f.angleLeft),spanY=std::tan(f.angleUp)-std::tan(f.angleDown);
+    if(!(spanX>0&&spanY>0))return false;
+    // Where the kill is in this eye: its place on the server's grid, on the hero's floor.
+    const float upm=stageWorld.upm;float u=0,v=0,depth=0;
+    const bool placed=world.ok&&upm>=1&&upm<=12&&bosskill::EyeUv(world.at,world.turn,{f.angleLeft,f.angleRight,f.angleDown,f.angleUp},
+                                                                bosskill::PoolCentre(m.x,m.z,world.hero.y,upm),u,v,depth);
+    std::array<float,TurnWarp::ShockConstants> q{};
+    q[0]=q[1]=-10;q[4]=spanX;q[5]=spanY;q[12]=q[13]=1000;   // no body in view: all of it is the world
+    q[8]=bosskill::Gray*strength;q[9]=bosskill::BodyColor*strength;q[10]=bosskill::Dim*strength;q[11]=bosskill::BodyLight*strength;
+    if(placed) {
+        const float metre=bosskill::WaveTangent(depth,upm);
+        const auto oval=bosskill::BodyOval(m.tier,depth,upm);
+        q[0]=u;q[1]=v;q[12]=1/oval.x;q[13]=1/oval.y;
+        if(wave.bend>0){q[2]=wave.radiusM*metre;q[3]=wave.widthM*metre;q[6]=wave.bend*q[3];q[7]=wave.bend;}
+    }
+    const auto desc=target->GetDesc();
+    auto& copy=deathLookCopy[eye&1];
+    if(copy) {
+        const auto c=copy->GetDesc();
+        if(c.Width!=desc.Width||c.Height!=desc.Height||c.Format!=desc.Format){if(!WaitGpu())return false;copy.Reset();}
+    }
+    if(!copy) {
+        D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;
+        auto d=desc;d.Alignment=0;d.Flags=D3D12_RESOURCE_FLAG_NONE;d.MipLevels=1;d.DepthOrArraySize=1;
+        if(!Hr(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&d,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,nullptr,IID_PPV_ARGS(&copy)),"create boss kill look copy"))return false;
+    }
+    D3D12_RESOURCE_BARRIER b[2]{};
+    for(auto& x:b){x.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;x.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;}
+    b[0].Transition.pResource=copy.Get();b[0].Transition.StateBefore=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_DEST;
+    b[1].Transition.pResource=target;b[1].Transition.StateBefore=state;b[1].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE;
+    list->ResourceBarrier(state==D3D12_RESOURCE_STATE_COPY_SOURCE?1:2,b);
+    list->CopyResource(copy.Get(),target);
+    b[0].Transition.StateBefore=D3D12_RESOURCE_STATE_COPY_DEST;b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    b[1].Transition.StateBefore=D3D12_RESOURCE_STATE_COPY_SOURCE;b[1].Transition.StateAfter=D3D12_RESOURCE_STATE_RENDER_TARGET;
+    list->ResourceBarrier(2,b);
+    const bool drawn=plateWarp.Shock(device.Get(),list,copy.Get(),target,q,(eye&1)*2+int(frameSerial&1));
+    if(state!=D3D12_RESOURCE_STATE_RENDER_TARGET) {
+        b[1].Transition.StateBefore=D3D12_RESOURCE_STATE_RENDER_TARGET;b[1].Transition.StateAfter=state;
+        list->ResourceBarrier(1,&b[1]);
+    }
+    static bool told=false;
+    if(drawn&&!told){told=true;Say("Frame boss kill: a kill's look and wave drawn over each eye (first frame)");}
     return drawn;
 }
 bool DeathPlateWanted() {
@@ -9966,7 +10162,9 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     if(gpu)reinterpret_cast<ID3D12GraphicsCommandList*>(rq->get_immediate_command_list()->get_native())->EndQuery(gpuProfile.heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,eye*5+2);
     rq->flush_immediate_command_list(); // finish all ReShade writes before using the native queue.
     if(!Hr(e.allocator->Reset(),"reset allocator")||!Hr(e.commands->Reset(e.allocator.Get(),nullptr),"reset copy list"))return false;
-    ID3D12Resource* dest=e.images[e.index].texture;
+    ID3D12Resource* shown=e.images[e.index].texture;
+    ID3D12Resource* canvas=FadeCanvas(shown);        // low life: put together there first
+    ID3D12Resource* dest=canvas?canvas:shown;
     D3D12_RESOURCE_BARRIER barriers[2]{};
     for(auto& b:barriers){b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;b.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;}
     barriers[0].Transition.pResource=src;barriers[0].Transition.StateBefore=D3D12_RESOURCE_STATE_PRESENT;barriers[0].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE;
@@ -9988,6 +10186,8 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     if(keepDepth&&turnDepths[eye].ok)KeepEffects(e.commands.Get(),int(eye));else turnWarp.ForgetEffects(int(eye));
     // The death screen's look, on the world only: under the game's interface and the killer's plate.
     if(deathMenuMode)LayDeathLook(e.commands.Get(),src,int(eye),D3D12_RESOURCE_STATE_COPY_SOURCE);
+    // A kill's look likewise: after the picture is kept, as TurnEye lays its own over the turned eye.
+    if(BossLookWanted())LayBossLook(e.commands.Get(),src,int(eye),viewWorld[eye],D3D12_RESOURCE_STATE_COPY_SOURCE);
     // By turns the game's interface was taken out of its picture: laid back as
     // the game lays it, before the headset and the window get the picture.
     uint32_t layerWidth=0,layerHeight=0;
@@ -10052,6 +10252,7 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
         elementalRenderer.Render(e.commands.Get(),dest,eye,{V(v.pose.position),Q(v.pose.orientation)},
             {v.fov.angleLeft,v.fov.angleRight,v.fov.angleDown,v.fov.angleUp},wipeDustScene);
     }
+    LayVisorTint(e.commands.Get(),shown,int(eye),canvas);
     if(gpu){
         e.commands->EndQuery(gpuProfile.heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,eye*5+4);
         e.commands->ResolveQueryData(gpuProfile.heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,eye*5,5,gpuProfile.readback.Get(),eye*5*sizeof(uint64_t));
@@ -11059,30 +11260,39 @@ void Capture(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
         Say("Frame OpenXR: window resized; recreating eye swapchains");
         scenedepth::Reset();RenderWait("queue idle",[&]{rq->wait_idle();return true;});Shutdown(true);failed=false;rebuildFlush=true;return;
     }
-    if(frameGenRebuild.exchange(false)) {   // frame generation turned on, or it failed: a new instance names OFXR Bridge
+    if(frameGenRebuild.exchange(false)) {   // OFXR Bridge is to load, to go or to start afresh: a new instance names it or leaves it out
         Say("Frame generation: restarting the OpenXR session for OFXR Bridge");Shutdown(true);failed=false;return;
     }
     if(!afr) {
         afrHandle=OpenFileMappingW(FILE_MAP_READ,FALSE,FLATVR_AFR_EYE_NAME);
         if(afrHandle)afr=static_cast<FlatVRAfrEye*>(MapViewOfFile(afrHandle,FILE_MAP_READ,0,0,sizeof(FlatVRAfrEye)));
     }
-    const bool stereo=afr&&afr->version==FLATVR_AFR_EYE_VERSION&&afr->enabled&&(!(wantsPanel&&wantsPanel())||SpatialMenu());
+    const bool eyesWanted=afr&&afr->version==FLATVR_AFR_EYE_VERSION&&afr->enabled&&(!(wantsPanel&&wantsPanel())||SpatialMenu());
+    // Outside the game's draw this is no eye of the world but the picture of a loading area (LoadingPanel).
+    // The campfire's scenes are never drawn by it, and no draw at all yet says nothing.
+    uint32_t drawSerial=0;const bool inGameDraw=gamedraw::Now(&drawSerial);
+    const bool loading=eyesWanted&&!pairDrawing&&!inGameDraw&&drawSerial&&!campfirePointer.load();
+    const bool stereo=eyesWanted&&!loading;
     // A frame the runtime does not want drawn (the headset taken off: SYNCHRONIZED) still has to
     // end, or it stays open and no later frame begins - the session never came back to FOCUSED
     // (the campfire, where no pair ends it: only the menu's board on SteamVR's background).
     // A late wait (late_wait.h) comes here, the first eye drawn: before the pair's first copy. One that failed
     // leaves no frame open, as a wait that failed in Begin.
     if(!Begin()||(waitOwed&&!SettleFrame())||!render||!valid) {if(!stereo||!pairDrawing)EndPair();return;}
+    loadingFrame=loading;
+    const LoadingPanel loadingPanel(loading);
+    const bool keepWorld=loading&&worldSent&&
+        (!loadingSince||loadingKept<LoadingKeepFrames||GetTickCount64()-loadingSince<LoadingKeepMs);
     const uint32_t eye=stereo?((afr->eye^afr->swap)&1u):0u;
     mirrorMono=stereo&&vrsettings::Read().values[settings::DesktopOneEye]>.5f;
     // The map and menu surfaces are copied once a frame: from the left eye's
     // pass, or by turns from whichever eye this frame draws.
-    const bool shared=eye==0||(pairDrawing&&turnFrame);
+    const bool shared=!loading&&(eye==0||(pairDrawing&&turnFrame));
     if(shared&&!CopyMap(rq)) {mapSupported=false;mapEye.copied=false;Say("Frame menu map: copy unavailable; optional map suspended");}
     // The campfire: a copy refused this frame (the headset taken off and put back on) is this frame's
     // loss, not the session's - failed stays off for good, and the scene never came back (only the
     // menu's board, over SteamVR's own background).
-    const bool uiCopied=(!shared&&!chatShown)||CopyUi(rq);
+    const bool uiCopied=loading||(!shared&&!chatShown)||CopyUi(rq);
     if(uiShotWanted.exchange(false)) TakeUiShot(rq);   // both grips held: the captured UI to a PNG
     if(!uiCopied&&campfirePointer.load()){
         uiEye.copied=false;
@@ -11097,7 +11307,7 @@ void Capture(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
             Say(line);std::fill_n(campfireSame,2,0u);std::fill_n(campfireOther,2,0u);std::fill_n(campfireStale,2,0u);
         }
     }
-    if((!uiCopied&&!campfirePointer.load())||!Copy(src,eyes[eye],rq)){
+    if((!uiCopied&&!campfirePointer.load())||(!keepWorld&&!Copy(src,eyes[eye],rq))){
         if(campfirePointer.load()){
             static ULONGLONG told=0;if(GetTickCount64()-told>2000){told=GetTickCount64();Say("Frame OpenXR: campfire - an eye's copy refused this frame; retried on the next");}
             EndPair();return;
@@ -11106,7 +11316,7 @@ void Capture(reshade::api::command_queue* rq,reshade::api::swapchain* swap) {
         failed=true;EndPair();ClearInput();return;
     }
     if(!stereo) {
-        PlaceMainMenu();
+        if(!keepWorld)PlaceMainMenu();
         EndPair();
     } else if(!pairDrawing&&eyes[0].copied&&eyes[1].copied) {
         EndPair();
@@ -11299,7 +11509,7 @@ void ConfigureFrameGeneration(float mode,float preset,float scale) {
     std::lock_guard lock(frameGenMutex);
     if(frameGenRequest){frameGenOptionsPending=true;return;}
     frameGenReadAt=0;
-    if(was<0){if(o.On())Say("Frame generation: on (OFXR Bridge, experimental); it starts with OpenXR");return;}
+    if(was<0){if(o.On())Say("Frame generation: on (OFXR Bridge, experimental); it starts with OpenXR when both eyes are drawn");return;}
     if(o.On()==wasOn)return;
     if(!o.On()){frameGenRebuild.store(false);Say("Frame generation: off");return;}
     // Not loaded: OFXR Bridge loads with an OpenXR instance, so FrameGenNow has a new one made.
@@ -11380,8 +11590,13 @@ void BeginEye(int eye) {
     const float l=std::tan(f.angleLeft),r=std::tan(f.angleRight),d=std::tan(f.angleDown),u=std::tan(f.angleUp);
     if(eyeTracking.load()) {
         if(gazeValid)foveation::BeginEye(eye&1,gazeCenters[eye&1].x,gazeCenters[eye&1].y,true);
+        // No eye tracker at all: the solid world stays at full quality, Effects quality still works, from the lens center.
+        else if(!gazeSupported)foveation::BeginEye(eye&1,-l/(r-l),u/(u-d),false,false);
         else foveation::EndWorld();
     } else foveation::BeginEye(eye&1,-l/(r-l),u/(u-d));
+    // The added sky follows the same center.
+    if(eyeTracking.load())foveation::SetSkyCenter(eye&1,gazeCenters[eye&1].x,gazeCenters[eye&1].y,true,gazeValid);
+    else foveation::SetSkyCenter(eye&1,-l/(r-l),u/(u-d),false,true);
 }
 void ResetHeight() {
     std::lock_guard lock(mutex);
@@ -11481,7 +11696,8 @@ void EndPair() {
     groundstencil::SetActive(false);
     foveation::EndWorld();
     d2rcam::SetStereoUiEye(-1);
-    RenderScope lock;pairDrawing=false;const bool turn=turnFrame;turnFrame=false;replayPair=false;if(!frame||!session)return;
+    RenderScope lock;const bool pair=pairDrawing;pairDrawing=false;const bool turn=turnFrame;turnFrame=false;replayPair=false;
+    const bool loading=loadingFrame;loadingFrame=false;if(!frame||!session)return;
     // Held until the character is in the world and Calibrate body, which every character load opens, is done with:
     // on the title screen it came and went before the headset was on, and the loading screen covered it (owner
     // 2026-12-03: "move it to after the vr body calibration menu that shows up at first character start"). A second
@@ -11500,6 +11716,14 @@ void EndPair() {
     // A late wait still owed (no eye was copied, so nothing took an image): the frame is begun to be ended,
     // each xrEndFrame with its own xrWaitFrame and xrBeginFrame.
     if(waitOwed&&!SettleFrame())return;
+    // The first pairs after a load that draw nothing keep its panel: the left eye's image still holds it.
+    const bool flatMenu=panelMode&&!loading;   // Capture has it on for a loading picture
+    const bool loadingHeld=pair&&!flatMenu&&!cinemaMode&&loadingPanelAt&&GetTickCount64()-loadingPanelAt<LoadingHoldMs&&
+        menuPlaced&&render&&valid&&!failed&&!eyes[0].copied&&!eyes[1].copied;
+    // A load's first frames, and those first pairs when no loading picture came before them: the world as last sent.
+    const bool worldKept=!flatMenu&&!cinemaMode&&worldSent&&render&&valid&&!failed&&!eyes[0].copied&&!eyes[1].copied&&
+        (loading||(pair&&loadingPanelAt&&GetTickCount64()-loadingPanelAt<LoadingHoldMs));
+    const LoadingPanel loadingPanel(loading||loadingHeld||worldKept);
     d2rcam::TraceStereoLabels(-1);
     if(capturePair){Say(captureEyes==3?"Frame capture: both eye screenshots requested":"Frame capture: incomplete pair; do not use for stereo comparison");capturePair=false;}
     // By turns: the eye not drawn, turned to this frame's head.
@@ -11557,7 +11781,15 @@ void EndPair() {
         }
         projection.space=space;projection.viewCount=2;projection.views=pv.data();layer=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection);menuPlaced=false;
     } else lastEyes={};
-    if(!layer&&render&&valid&&eyes[0].copied&&menuPlaced) {
+    const bool worldDrawn=layer&&inWorld&&inWorld()&&!campfirePointer.load();
+    if(worldDrawn)worldViews=pv;
+    else if(worldKept) {
+        projection.space=space;projection.viewCount=2;projection.views=worldViews.data();layer=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection);
+    }
+    worldSent=worldDrawn||worldKept;
+    if(!worldDrawn)worldShownSince=0;else if(!worldShownSince)worldShownSince=GetTickCount64();
+    // A pair with only its left eye is never the panel, though a load's panel may still be placed.
+    if(!layer&&render&&valid&&menuPlaced&&(loadingHeld||(eyes[0].copied&&(!pair||flatMenu)))) {
         const auto flat=FlatPanel();   // the menu's whole frame, or the cinema screen's movie band
         quad.space=space;quad.eyeVisibility=XR_EYE_VISIBILITY_BOTH;quad.pose=menuPose;quad.size={flat.size.width,flat.size.height};
         quad.subImage.swapchain=eyes[0].chain;quad.subImage.imageRect=flat.rect;layer=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quad);
@@ -11569,21 +11801,43 @@ void EndPair() {
                 cylinder.subImage=quad.subImage;layer=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&cylinder);
             }
     }
+    if(loading) {
+        if(!loadingSince)loadingSince=GetTickCount64();
+        if(layer)loadingPanelAt=GetTickCount64();
+    }
+    if(loadingSince) {
+        const bool world=!worldKept&&layer==reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection);
+        if(world||flatMenu) {   // the world is back, or the menus after a game is left
+            char line[240];std::snprintf(line,sizeof line,"Frame loading: %llu ms, %u frames with the last area kept, %u with the loading picture on the flat panel, %u with nothing to show",
+                static_cast<unsigned long long>(GetTickCount64()-loadingSince),loadingKept,loadingShown,loadingEmpty);
+            Say(line);loadingSince=loadingPanelAt=0;loadingKept=loadingShown=loadingEmpty=0;
+        } else ++(worldKept?loadingKept:layer?loadingShown:loadingEmpty);
+    }
     XrFrameEndInfo ei{XR_TYPE_FRAME_END_INFO};ei.displayTime=frameDisplayTime;ei.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
     std::array<const XrCompositionLayerBaseHeader*,32> layers{};uint32_t count=0;
+    // The game's message lines: framed anew while they change or fade, into the same copy as the pictures below.
+    {
+        const auto now=GetTickCount64();const auto lines=hud::Messages();
+        messagePanel.Step(messagePanelOn&&messageBlit.Ready()?gamestate::LocalPlayer():0,lines.drawnAt,lines.changedAt,now);
+        if(lines.texture&&messagePanel.Repaint(now)&&MakeShared()) {
+            messageSource=reinterpret_cast<ID3D12Resource*>(lines.texture);messagePanel.Painted(now);
+            sharedLag.Mark({panelatlas::Messages.x,panelatlas::Messages.y,panelatlas::Messages.w,panelatlas::Messages.h});sharedDirty=true;
+        }
+    }
     // The shared panels' pictures uploaded this frame, all in one copy (panelatlas).
     if(sharedDirty) {
         const bool flushed=FlushShared();
+        if(messageSource){messageSource=nullptr;messageImageReady=flushed;if(!flushed)messagePanel.Lost();}
         for(auto* p:{&interactionAtlasPending,&companionAtlasPending,&allyAtlasPending})if(*p) {
             *p=false;
             if(!flushed){if(p==&interactionAtlasPending)interactionPaintValid=false;else if(p==&companionAtlasPending)companionPaintValid=false;else allyPaintValid=false;}
         }
-        for(auto* p:{&settingsAtlasPending,&bloodAtlasPending,&strainAtlasPending,&bowLaserAtlasPending,&noticeAtlasPending,&arcaneAtlasPending,&glyphAtlasPending,&chatAtlasPending,&collectionAtlasPending,&identifyAtlasPending})if(*p) {
+        for(auto* p:{&settingsAtlasPending,&bowLaserAtlasPending,&noticeAtlasPending,&glyphAtlasPending,&chatAtlasPending,&collectionAtlasPending,&identifyAtlasPending})if(*p) {
             *p=false;
             if(p==&identifyAtlasPending){identifyImageReady=flushed;if(!flushed)identifyArt=identifyTried=0;}
-            else if(p==&chatAtlasPending)chatImageReady=flushed;else if(p==&settingsAtlasPending)settingsImageReady=flushed;else if(p==&bloodAtlasPending)bloodImageReady=flushed;
-            else if(p==&strainAtlasPending)strainImageReady=flushed;else if(p==&bowLaserAtlasPending)bowLaserImageReady=flushed;
-            else if(p==&arcaneAtlasPending)arcaneImageReady=flushed;else if(p==&glyphAtlasPending)glyphImageReady=flushed;
+            else if(p==&chatAtlasPending)chatImageReady=flushed;else if(p==&settingsAtlasPending)settingsImageReady=flushed;
+            else if(p==&bowLaserAtlasPending)bowLaserImageReady=flushed;
+            else if(p==&glyphAtlasPending)glyphImageReady=flushed;
             else if(p==&collectionAtlasPending)collectionImageReady=flushed;else noticeImageReady=flushed;
         }
     }
@@ -11624,9 +11878,9 @@ void EndPair() {
         layers[count++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);
     };
     const bool interactionVisible=layer&&!panelMode&&interactionInput.active&&sharedChain;
-    if(interactionVisible&&interactionOutput.wheel&&interactionPaintValid&&interactionPaintContext==interaction::Context(
-        interactionInput.snapshot,interactionOutput,interaction::Fresh(interactionInput.snapshot,interactionInput.session,interactionInput.at),controllerLabels))
-        {
+    const bool wheelShown=wheelImage.Step(interactionOutput.wheel,interactionPaintValid,interactionPaintContext,interaction::Context(
+        interactionInput.snapshot,interactionOutput,interaction::Fresh(interactionInput.snapshot,interactionInput.session,interactionInput.at),controllerLabels));
+    if(interactionVisible&&wheelShown) {
         if(chatShown&&chatModel.tab){
             constexpr int top=680;const float frac=float(768-top)/768.f;auto footer=MotionPose(palettePose);
             footer.p=footer.p+math::Rotate(footer.q,{0,-paletteHeight*(1-frac)*.5f,0});
@@ -11638,7 +11892,7 @@ void EndPair() {
     const float previousAllySpace=wristAllySpace;
     wristAllySpace=0;
     wristMapShown=menuMapShown=false;
-    if(palette.subImage.swapchain&&mapEye.copied&&interaction::MenuMapWanted(interactionInput,interactionOutput,GetTickCount64())) {
+    if(palette.subImage.swapchain&&interactionPaintContext.map==interactionOutput.map&&mapEye.copied&&interaction::MenuMapWanted(interactionInput,interactionOutput,GetTickCount64())) {
         const auto bounds=interaction::MapContent;
         auto pose=MotionPose(palettePose);
         pose.p=pose.p+math::Rotate(pose.q,{((bounds.left+bounds.right)*.5f-.5f)*paletteWidth,
@@ -12104,84 +12358,6 @@ void EndPair() {
             motionQuad(dot,dotPose,identifycursor::QuadMetres,identifycursor::QuadMetres,Rect(panelatlas::Cursor),sharedChain);
         else if(pointerHit||keyboardPointer)motionQuad(dot,dotPose,.018f,.018f,At(panelatlas::Pointer,{{0,32},{64,64}}),pointerChain);
     }
-    // Head-locked blood: VIEW space, with a bounded angular size so large render
-    // frusta cannot push the rim out of sight. It goes directly above
-    // the world and below every HUD quad, and only into a spare layer slot.
-    // Visor effects must yield the large atlas slot to interactive menus.
-    // Blood is inserted before the wheel; both fit only the single D slot,
-    // so submitting both made the open wheel disappear at low health.
-    XrCompositionLayerQuad bloodQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    if(inWorld&&inWorld()&&gamestate::LocalPlayer()&&!campfirePointer.load()&&bloodImageReady&&!deathMenuMode&&bloodShown&&bloodOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
-       !bodyCalibration.Active()&&headSpace&&count<contentLimit) {
-        const auto extent=blood::VisorExtent(
-            {views[0].fov.angleLeft,views[0].fov.angleRight,views[0].fov.angleDown,views[0].fov.angleUp},
-            {views[1].fov.angleLeft,views[1].fov.angleRight,views[1].fov.angleDown,views[1].fov.angleUp});
-        const float width=extent.width,height=extent.height;
-        if(std::isfinite(width)&&std::isfinite(height)&&width>0&&height>0) {
-            bloodQuad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT; // already premultiplied by the painter
-            bloodQuad.space=headSpace;bloodQuad.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
-            bloodQuad.pose.orientation.w=1;bloodQuad.pose.position.z=-blood::VisorDistance;bloodQuad.size={width,height};
-            bloodQuad.subImage.swapchain=sharedChain;bloodQuad.subImage.imageRect=Rect(panelatlas::Blood);
-            const uint32_t below=count&&layers[0]==layer?1:0;
-            for(uint32_t i=count;i>below;--i)layers[i]=layers[i-1];
-            layers[below]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&bloodQuad);++count;
-        }
-    }
-    // Guard strain light: head-locked, its shape on the blood's visor extent and
-    // the quad grown by the painted image's reach to the edge of the view;
-    // inserted at the same slot after the blood, so it sits directly above the
-    // world and beneath the blood.
-    XrCompositionLayerQuad strainQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    if(strainImageReady&&strainPaintKey&&strainPaintKey!=~0ull&&strainOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
-       !bodyCalibration.Active()&&headSpace) {
-        auto extent=blood::VisorExtent(
-            {views[0].fov.angleLeft,views[0].fov.angleRight,views[0].fov.angleDown,views[0].fov.angleUp},
-            {views[1].fov.angleLeft,views[1].fov.angleRight,views[1].fov.angleDown,views[1].fov.angleUp});
-        extent.width*=strain::Reach(strainShownReach[0]);extent.height*=strain::Reach(strainShownReach[1]);
-        if(count>=contentLimit) {
-            if(!strainSlotReported){Say("Frame guard strain: no spare composition layer; light hidden");strainSlotReported=true;}
-        } else if(std::isfinite(extent.width)&&std::isfinite(extent.height)&&extent.width>0&&extent.height>0) {
-            strainQuad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT|XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
-            strainQuad.space=headSpace;strainQuad.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
-            strainQuad.pose.orientation.w=1;strainQuad.pose.position.z=-blood::VisorDistance;strainQuad.size={extent.width,extent.height};
-            strainQuad.subImage.swapchain=sharedChain;strainQuad.subImage.imageRect=Rect(panelatlas::Strain);
-            const uint32_t below=count&&layers[0]==layer?1:0;
-            for(uint32_t i=count;i>below;--i)layers[i]=layers[i-1];
-            layers[below]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&strainQuad);++count;
-        }
-    }
-    // Arcane Decay: head-locked quad directly above the world scene and beneath HUD panels
-    XrCompositionLayerQuad arcaneQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    if(arcaneImageReady&&arcanePaintKey&&arcanePaintKey!=~0ull&&arcaneOutput.visible&&layer&&!panelMode&&!blackMenu&&!settingsModel.open&&!interactionOutput.wheel&&!chatShown&&!collectionOpen&&
-       !bodyCalibration.Active()&&headSpace&&count<contentLimit) {
-        const auto extent=blood::VisorExtent(
-            {views[0].fov.angleLeft,views[0].fov.angleRight,views[0].fov.angleDown,views[0].fov.angleUp},
-            {views[1].fov.angleLeft,views[1].fov.angleRight,views[1].fov.angleDown,views[1].fov.angleUp});
-        const float width=extent.width,height=extent.height;
-        if(std::isfinite(width)&&std::isfinite(height)&&width>0&&height>0) {
-            arcaneQuad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT|XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
-            arcaneQuad.space=headSpace;arcaneQuad.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
-            arcaneQuad.pose.orientation.w=1;arcaneQuad.pose.position.z=-blood::VisorDistance;arcaneQuad.size={width,height};
-            arcaneQuad.subImage.swapchain=sharedChain;arcaneQuad.subImage.imageRect=Rect(panelatlas::ArcaneDecay);
-            const uint32_t below=count&&layers[0]==layer?1:0;
-            for(uint32_t i=count;i>below;--i)layers[i]=layers[i-1];
-            layers[below]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&arcaneQuad);++count;
-            static bool submittedReported=false;
-            if(!submittedReported) {
-                char line[160];
-                std::snprintf(line,sizeof line,"Frame arcane decay: quad SUBMITTED to layers at index %u, size=%.2fx%.2f",below,width,height);
-                Say(line);submittedReported=true;
-            }
-        }
-    } else if(arcaneOutput.visible) {
-        static ULONGLONG failReportAt=0;const auto now=GetTickCount64();
-        if(now>=failReportAt) {
-            char line[240];
-            std::snprintf(line,sizeof line,"Frame arcane decay: quad NOT submitted (ready=%d key=%llx vis=%d layer=%d panel=%d black=%d open=%d count=%u/%u)",
-                arcaneImageReady,arcanePaintKey,arcaneOutput.visible,layer!=nullptr,panelMode,blackMenu,settingsModel.open,count,contentLimit);
-            Say(line);failReportAt=now+2000;
-        }
-    }
     // Floating map: the pulled copy is added last, only while a content slot is free, so a full layer budget drops only
     // the copy, never another layer; then it is moved back to its place just above floatMapAnchor (the wrist panels), so
     // the bow laser, skill cues, notices and HUD vitals still draw over it.
@@ -12228,6 +12404,16 @@ void EndPair() {
             }
         }
     }
+    // The game's message lines, low and to the left, fixed to the head (message_panel.h). Asked for after
+    // the wrist, the vitals and the chat, so of their size class it only takes a place they leave; not under the chat, a menu or VR Settings.
+    XrCompositionLayerQuad messageQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    if(layer&&messageImageReady&&messagePanel.alpha>0&&sharedChain&&headSpace&&!chatShown&&!cinemaMode&&!panelMode&&!spatialMode&&!blackMenu&&
+       !settingsModel.open&&!collectionOpen&&!bodyCalibration.Active()&&count<contentLimit) {
+        const auto at=messagepanel::Place();
+        motionQuad(messageQuad,XrPose({at.position,at.orientation}),messagepanel::PanelWidth,messagepanel::PanelHeight,Rect(panelatlas::Messages),sharedChain);
+        messageQuad.space=headSpace;
+        messageQuad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;   // premultiplied (message_panel_blit.cpp)
+    }
     // The grab hint (grab_hint.h): up to six premultiplied quads of the static image at the wrist map, only into the
     // content slots still free (short of six it drops the border's strips first), then moved together just above
     // floatMapAnchor, as the copy. No swapchain of its own: it can never leave the runtime short of one.
@@ -12257,32 +12443,6 @@ void EndPair() {
         count=kept;
     }
     const uint32_t firstHit=count;
-    // Directional hit indicator (hit_indicator.h): a soft red glow on a ring round the view's centre toward each
-    // latest attacker, head-locked like the blood, while the stage-to-world frame is fresh. The way is turned
-    // into the head's heading every frame, so it follows a turn and goes once the attacker is in view ahead.
-    // Suppress these during cinematics and on the death screen.
-    std::array<XrCompositionLayerQuad,hitdir::Slots> hitQuads{};
-    {
-        const auto now=GetTickCount64();
-        std::array<hitdir::Hit,hitdir::Slots> live{};int n=0;
-        {std::lock_guard lock(hitMutex);n=hitBoard.Live(now,live);}
-        if(n&&vrsettings::Read().values[settings::HitIndicator]>.5f&&gameplayChain&&layer&&!(cinemaMode&&!spatialMode)&&!deathMenuMode&&!panelMode&&!blackMenu&&!settingsModel.open&&!bodyCalibration.Active()&&headSpace&&
-           stageWorld.valid&&now>=stageWorld.at&&now-stageWorld.at<=250) {
-            for(int i=0;i<n&&count<contentLimit;++i) {
-                float bearing=0;
-                if(!hitdir::Bearing(hitdir::RoomWay(live[size_t(i)].dx,live[size_t(i)].dy,stageWorld.base),Q(head.orientation),bearing)||!hitdir::Shown(bearing))continue;
-                const int step=hitdir::Step(hitdir::Strength(now-live[size_t(i)].at));
-                if(step<0)continue;
-                const auto place=hitdir::Place(bearing);
-                auto& q=hitQuads[size_t(i)];q={XR_TYPE_COMPOSITION_LAYER_QUAD};
-                q.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;   // premultiplied (PaintGameplay)
-                q.space=headSpace;q.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
-                q.pose=XrPose({place.position,place.orientation});q.size={hitdir::QuadWidth,hitdir::QuadHeight};
-                q.subImage.swapchain=gameplayChain;q.subImage.imageRect=Rect(panelatlas::HitGlow(step));
-                layers[count++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);
-            }
-        }
-    }
     const uint32_t firstAlly=count;
     // Optional ally markers consume only spare layers, after primary controls.
     const auto allyNow=GetTickCount64();
@@ -12953,7 +13113,26 @@ void ConfigureHeartbeat(float volume,float bpmMin,float bpmMax,float fadeSeconds
                                 "Frame low-life heartbeat: ini WAV missing or not 16-bit PCM; synthesized beat"):
         embedded?"Frame low-life heartbeat: built-in recording":"Frame low-life heartbeat: recording missing; synthesized beat");
 }
+void BossKilled(uint32_t unitId,uint32_t classId,float gridX,float gridZ,bosskill::Tier tier) {
+    if(!bosskill::Counts(tier)||!bossKillOn.load()||!std::isfinite(gridX)||!std::isfinite(gridZ))return;
+    const auto now=GetTickCount64();
+    {
+        std::lock_guard lock(bossMutex);
+        // A lesser or equal kill never cuts a moment short; a boss always gets its own.
+        if(tier!=bosskill::Tier::Boss&&tier<=bossMoment.tier&&now<bossLookUntil.load())return;
+        if(!bossMoments.Start(unitId,now))return;
+        bossMoment={gridX,gridZ,now,tier};
+        bossLookUntil=now+ULONGLONG(bosskill::LengthS(tier)*1000);
+    }
+    if(tier!=bosskill::Tier::Boss)return;   // the look and the wave only
+    bossBeatsAt=now;
+    try{std::thread(DuckGameSound,now).detach();}catch(...){Say("Frame boss kill: no thread to turn the game's sound down");}
+    char line[160];std::snprintf(line,sizeof line,"Frame boss kill: monster %u (class %u) fell at cell (%.1f, %.1f); the moment plays",unitId,classId,gridX*.5f,gridZ*.5f);
+    Say(line);
+}
 void ConfigureGuardBreakSound(float volume,const wchar_t* file) {
+    static const visorwipe::Strokes wipes=visorwipe::Build();   // the visor wipe's strokes, once, on this thread
+    wipeStrokes.store(&wipes,std::memory_order_release);
     const std::wstring path=file?file:L"";
     bool reload=false;
     {std::lock_guard lock(breakMutex);breakVolume=std::isfinite(volume)?std::clamp(volume,0.f,4.f):1.f;reload=path!=breakFile;if(reload)breakFile=path;}
@@ -13047,6 +13226,12 @@ bool BowPreviewPose(bowflight::Shot& pose,bool& visible) {
         gamestate::LocalPlayer(),(meleeEpoch<<32)|bowWorldEpoch,motionAt,motionInput.equipment};
     if(!bowflight::Allowed(bowPreviewPose,gate,GetTickCount64()))return false;
     pose=bowPreviewPose;visible=bowPreviewVisible;return true;
+}
+bool HeadSettled() {std::lock_guard lock(mutex);return valid&&headSettled;}
+bool CampfireBoardHeading(float& heading) {
+    std::lock_guard lock(mutex);
+    if(!spatialMode||!workspacePlaced||!campfireBoardPlaced||!campfirePointer.load())return false;
+    heading=campfireBoardHeading;return true;
 }
 bool ViewHeadHeading(float& heading) {
     std::lock_guard lock(mutex);
@@ -13244,7 +13429,7 @@ void Shutdown(bool preserveResolution) {
     if(!preserveResolution)resolution::Restore();
     windowFocus.Cancel();
 
-    EndPair();ClearInput();allyPainter.Stop();interactionPainter.Stop();bloodPainter.Stop();arcanePainter.Stop();glyphPainter.Stop();strainPainter.Stop();noticePainter.Stop();settingsPainter.Stop();turnCompiler.Stop();bodyStepper.Stop();bodyNow={};interaction::icons::Shutdown();
+    EndPair();ClearInput();allyPainter.Stop();interactionPainter.Stop();glyphPainter.Stop();noticePainter.Stop();settingsPainter.Stop();turnCompiler.Stop();bodyStepper.Stop();bodyNow={};interaction::icons::Shutdown();
 
     // Completion is mandatory before destroying our commands/resources, even
     // when ordinary frame submission uses queue ordering without a CPU wait.
@@ -13260,7 +13445,8 @@ void Shutdown(bool preserveResolution) {
     if(mapEye.chain&&pDestroySwapchain)pDestroySwapchain(mapEye.chain);mapEye={};mapSupported=false;mapBlit={};gamestate::MenuMap(false);hud::MenuMapCapture(false);
     CancelChatTyping();chatModel.Close();chatShown=chatConsumes=chatAtlasPending=chatImageReady=chatNativeCaptured=false;chatPaintKey.clear();
     wristchatnative::Want(false,0);wristchatnative::Tick();hud::ChatFrame(false);
-    settingsModel.Close();settingsOpen=false;settingsInputGate.Suspend();settingsPainted={};settingsAtlasPending=settingsImageReady=false;
+    ::messagelines::Hide(0);hud::MessageFrame(false);messagePanel={};messageBlit={};messageSource=nullptr;messageImageReady=false;
+    settingsModel.Close();foveation::PreviewSeeThrough(-1);settingsOpen=false;settingsInputGate.Suspend();settingsPainted={};settingsAtlasPending=settingsImageReady=false;
     settingsPaintRequest=0;settingsRequested={};
     bodyCalibration.Cancel();tCross.Reset();tCrossScan=false;tCrossAnswered=tCrossHostile=false;calibrationRelease={};calibrationPrompted=floorSpace=false;calibrationSession=0;calibrationPaintKey=calibrationRequestedKey=-1;
     if(sharedChain&&pDestroySwapchain)pDestroySwapchain(sharedChain);sharedChain=XR_NULL_HANDLE;
@@ -13275,8 +13461,8 @@ void Shutdown(bool preserveResolution) {
     compassChain=XR_NULL_HANDLE;wristHeading.Reset();compassLastAt=0;compassFrame=compassAtlasReady=false;   // staticChain, below
     gameplayChain=XR_NULL_HANDLE;
     {std::lock_guard lock(hitMutex);hitBoard.Clear();}
-    bloodScreen.Reset();bloodOutput={};bloodShown=0;bloodPaintKey=bloodRequestedKey=~0ull;bloodPaintRequest=0;bloodPaintAt=0;bloodAtlasPending=bloodImageReady=false;
-    arcaneController.Reset();arcaneOutput={};arcanePaintKey=~0ull;arcanePaintSession=0;arcanePaintAt=0;arcaneAtlasPending=arcaneImageReady=false;
+    bloodScreen.Reset();bloodOutput={};bloodTint=dangerTint={};
+    arcaneController.Reset();arcaneOutput={};
     glyphStroke={};glyphHand=-1;glyphCast={};glyphPaintKey=glyphShownStroke=0;glyphBeganAt=0;glyphEndedAt=-1;glyphPaintAt=0;glyphLook=glyphtrail::Look::Drawing;glyphPressRt=glyphTrailShown=false;glyphAtlasPending=glyphImageReady=false;
     glyphPress={};glyphRecordAt.store(0);corpseGestureAt.store(0);
     motionLanding={};whirlStick={};teleportArc={};teleportarc::Current().Clear();
@@ -13288,9 +13474,9 @@ void Shutdown(bool preserveResolution) {
     bowLaserHue=-1;bowLaserAtlasPending=bowLaserImageReady=false;
     identifyArt=0;identifyTried=0;identifyAtlasPending=identifyImageReady=identifyShown=false;
     noticeWatch={};noticeCards.Clear();noticeCard={};noticePaintRequest=noticeRequestedSequence=noticePaintedSequence=0;noticeAtlasPending=noticeImageReady=false;
-    rubStream.Stop();weaponblood::rubSound.store(false);
-    heartStream.Stop();heartPlaying=false;heartLevel.Reset();heartAt=0;heartHush.Reset();heartHealth=-1;
-    guardStrain.Reset();strainOutput={};strainPaintKey=~0ull;strainPaintSession=0;strainPaintAt=0;strainAtlasPending=strainImageReady=strainSlotReported=false;
+    rubStream.Stop();for(auto& s:wipeStreams)s.Stop();weaponblood::rubSound.store(false);
+    heartStream.Stop();heartPlaying=false;heartLevel.Reset();heartAt=0;
+    guardStrain.Reset();strainOutput={};strainShadow={};
     if(staticChain&&pDestroySwapchain)pDestroySwapchain(staticChain);staticChain=pointerChain=leatherChain=XR_NULL_HANDLE;staticMaster.Reset();stashArtReady=stashShown=false;stashInput.Reset();stashPad=0;statsIconReady=statsShown=statsLit=false;grabHintReady=grabHintSigns=false;
     if(aimSpace&&pDestroySpace)pDestroySpace(aimSpace);aimSpace=XR_NULL_HANDLE;
     if(leftAimSpace&&pDestroySpace)pDestroySpace(leftAimSpace);leftAimSpace=XR_NULL_HANDLE;
@@ -13303,7 +13489,7 @@ void Shutdown(bool preserveResolution) {
     mirrorSupported=mirrorMono=false;
     stainedWeaponVisible.store(false,std::memory_order_relaxed);
     turnFrame=keepTurns=keepDepth=false;lastEyes={};viewBase={{{0,0,0,1},{0,0,0,1}}};viewWorld={};turnDepths={};turnCounts={};turnImages={};turnKept={};turnImagesFailed=turnWarpTried=false;turnWarp={};
-    turnLayers={};layerKept={};turnTarget.Reset();layersFailed=false;deathPlate.Reset();plateWarp={};plateWarpTried=false;plateFollow={};deathLookCopy={};deathCorpseOk=false;placesKept={};placesKeptCount=0;
+    turnLayers={};layerKept={};turnTarget.Reset();layersFailed=false;deathPlate.Reset();plateWarp={};plateWarpTried=false;plateFollow={};deathLookCopy={};fadeCanvas.Reset();fadeCanvasFailed=false;deathCorpseOk=false;placesKept={};placesKeptCount=0;
     turnCapture.left=0;turnCapture.buffer.Reset();turnCapture.size=0;turnCapture.list.Reset();turnCapture.allocator.Reset();
     for(auto& s:handSpaces){if(s&&pDestroySpace)pDestroySpace(s);s=XR_NULL_HANDLE;}
     if(headSpace&&pDestroySpace)pDestroySpace(headSpace);if(space&&pDestroySpace)pDestroySpace(space);
@@ -13314,9 +13500,10 @@ void Shutdown(bool preserveResolution) {
     if(instance&&pDestroyInstance)pDestroyInstance(instance);
     session=XR_NULL_HANDLE;instance=XR_NULL_HANDLE;actionSet=XR_NULL_HANDLE;headSpace=space=XR_NULL_HANDLE;
     hapticActions.Reset();
-    running=frame=valid=render=haveOrigin=menuPlaced=panelMode=false;state=XR_SESSION_STATE_UNKNOWN;gameWindow=nullptr;
+    running=frame=valid=render=haveOrigin=menuPlaced=panelMode=headSettled=headSeen=false;state=XR_SESSION_STATE_UNKNOWN;gameWindow=nullptr;
     waitOwed=lateWaitOn=false;lateWait.Reset();frameDisplayTime=0;lastEndAtMs=0;   // a new session's periods and times are its own
     worldWasLoaded=worldCalibrationPending=worldRecenter=false;
+    loadingFrame=worldSent=false;loadingPanelAt=loadingSince=worldShownSince=0;loadingKept=loadingShown=loadingEmpty=0;
     if(fenceEvent)CloseHandle(fenceEvent);fenceEvent=nullptr;
     fence.Reset();queue.Reset();device.Reset();fenceValue=0;unsignalledCopy=false;
     gpuProfile={};

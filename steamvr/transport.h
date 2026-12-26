@@ -26,9 +26,9 @@ void QueuePlayerNotice(const char* text);
 // against the Steam Frame flash on SteamVR 2.19). Off: placed as before (composition::StablePlaces).
 void ConfigureSteadyPlaces(bool enabled);
 // [render] frame_generation (0 Off, 1 FidelityFX, 2 NVIDIA), frame_generation_preset
-// and frame_generation_scale: OFXR Bridge (frame_generation.h). On or off at
-// the next OpenXR start; the backend and NVIDIA's options reach a loaded layer
-// at once, and Off bypasses it until then.
+// and frame_generation_scale: OFXR Bridge (frame_generation.h). It is loaded
+// only while on with Both eyes: a change of either restarts the OpenXR session.
+// The backend and NVIDIA's options reach a loaded layer at once.
 void ConfigureFrameGeneration(float mode,float preset,float scale);
 // [render] frame_generation_late_wait (late_wait.h): while OFXR Bridge makes frames on SteamVR, a pair's
 // xrWaitFrame and xrBeginFrame come after its first eye's draw. Off unless set.
@@ -301,6 +301,12 @@ void ConfigureHeartbeat(float volume,float bpmMin,float bpmMax,float fadeSeconds
 // (x its length). Bad values: the defaults.
 void ConfigureBoneGraft(bool on,float size,float out,float spread,float along,float width);
 void ConfigureFrozenArmorGraft(bool on);
+// The kill moment (boss_kill.h; VR Settings > Graphics > Environment > Kill effects).
+// The game thread's mode setter saw a boss, super unique, herald or unique
+// (bosskill::TierOf) start to die: its unit id, MonStats row and server grid
+// place (world units). Starts the moment once per monster.
+namespace bosskill {enum class Tier;}
+void BossKilled(uint32_t unitId,uint32_t classId,float gridX,float gridZ,bosskill::Tier tier);
 // [gameplay] guard_break_volume (x the game's Master x Combat volume, 0 = off) and an
 // optional 16-bit PCM WAV (empty: the built-in bone snap) played once as the guard breaks.
 void ConfigureGuardBreakSound(float volume,const wchar_t* file);
@@ -385,6 +391,9 @@ bool Active();
 // False in desktop/flat play, so VR-only world effects stay out of it.
 bool VrGameplay(uint64_t now);
 bool SpatialMenu();
+bool HeadSettled();   // this frame's head pose can be trusted to place things by
+// The way the head faced as the campfire's or main menu's board was placed (room space, radians); false: no board up.
+bool CampfireBoardHeading(float& heading);
 // Horizontal heading of the same frozen head pose used by native View, radians.
 bool ViewHeadHeading(float& heading);
 // mapNorth is the unmodified native camera's horizontal heading (map-up).

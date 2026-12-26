@@ -70,6 +70,7 @@
 #include "render_resolution.h"
 #include "active_effects.h"
 #include "settings_menu.h"
+#include "message_lines.h"
 #include "sigscan.h"
 #include "memory.h"
 #endif
@@ -786,6 +787,7 @@ void __cdecl ReadItems(const PluginContext* ctx, void* token) noexcept {
     MaintainToolbar(ctx);
     ReadAdvancedStats();
     ReadNoticeTexts();
+    messagelines::Refresh(g_ctx,g_strings);
     const auto now=GetTickCount64(),mapAt=g_menuMapAt.load();
     const bool mapWanted=mapAt&&now>=mapAt&&now-mapAt<400;
     // Every menu stops the map, the held tabbed menu too: no game map is ever open under a menu

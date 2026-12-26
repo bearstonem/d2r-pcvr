@@ -22,6 +22,25 @@ import uninstall_windows as uninstall
 
 
 class InstallationTests(unittest.TestCase):
+    def test_npc_dialogs_are_enlarged_and_an_unknown_layout_is_refused(self):
+        stock = {f'data/global/ui/layouts/{name}hd.json': b'\n'.join(old for old, _, count in edits for _ in range(count))
+                 for name, edits in install.NPC_DIALOG_EDITS.items()}
+
+        class Assets:
+            def __enter__(self): return self
+            def __exit__(self, *_): pass
+            def read(self, path): return stock[path]
+
+        with patch('game_assets.open_assets', return_value=Assets()):
+            result = install.npc_dialog_layouts(Path('game'), None)
+            self.assertEqual(set(result), {mod_identity.MODINFO.parent / path for path in stock})
+            for data in result.values():
+                self.assertIn(b'"pointSize": 39', data)
+                self.assertNotIn(b'$', data)   # every profile size replaced
+            stock['data/global/ui/layouts/scrollspeechpanelhd.json'] += b'\n"wheelScrollAmount": 30'
+            with self.assertRaises(ValueError):
+                install.npc_dialog_layouts(Path('game'), None)
+
     def test_shader_files_are_found_by_pattern_and_missing_ones_stop_the_install(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

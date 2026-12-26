@@ -843,7 +843,8 @@ struct Grip {
     int type = -1;
     bool ok = false;
     uint32_t generation=0;
-    Mat attach[2];       // R/L_weapon_attach relative to its wrist
+    Mat attach[2];       // R/L_weapon_attach relative to its wrist, as held (a Warlock's off his fingers: reach::FloatPoint)
+    Mat game[2];         // the same as the game's animation had it
     Mat inStaff[2];      // each wrist relative to the staff (the attach bone that holds it)
     // Each palm's middle (wrist to middle knuckle, halfway) in the staff's
     // frame: the shaft runs through both fists, so through these two points.
@@ -853,6 +854,8 @@ struct Grip {
     // -1 when they did not tell.
     int hand = -1;
     float scale[2] = {};
+    bool floats = false;    // the main weapon hovers off the fingers, no fist round it: a Warlock's (reach::FloatPoint)
+    bool tipDown = false;   // the main weapon's point is on its bone's -Y: a Warlock's dagger (reach::TurnInFist)
 };
 SRWLOCK g_gripLock = SRWLOCK_INIT;
 Grip g_grip;
@@ -899,6 +902,7 @@ std::atomic<bool> g_trackHero{false};      // vrcam wants the hero known even wh
 std::atomic<uintptr_t> g_heroSelf{0};      // the hero's SkeletonInstance, last posed
 std::atomic<uint32_t> g_heroGen{0};        // bumped when it changes (a weapon swap rebuilds his model)
 std::atomic<ULONGLONG> g_heroSeen{0};
+std::atomic<ULONGLONG> g_heroStoodAt{0};   // when he last stood at the player's own spot (hero_selection.h TrailingHero)
 
 void NoteHero(uintptr_t self) {
     g_heroSeen.store(GetTickCount64());
@@ -1592,6 +1596,13 @@ float StopShieldWrist(const Hero& h,std::vector<Mat>& newW,int* sideOut=nullptr)
     return (asked-given)*57.2958f;
 }
 #endif
+
+// Where a hand has its weapon hovering off its fingers (reach::FloatPoint), from its bones in W.
+V3 FloatPoint(const Hero& h, int side, const std::vector<Mat>& W) {
+    const V3 w = Pos(W[h.hand[side]]), k = Pos(W[h.mid[side]]), a = Sub(Pos(W[h.ind[side]]), Pos(W[h.pnk[side]]));
+    const auto p = reach::FloatPoint({w.x, w.y, w.z}, {k.x, k.y, k.z}, {a.x, a.y, a.z}, side == 1);
+    return {p.x, p.y, p.z};
+}
 
 // Where the controller puts that hand's grip point (the middle of the palm), in
 // model space. The hands hang off the eye we see through, so they land where
@@ -2364,19 +2375,50 @@ void PoseBody(Posed& posed, const Hero& h, const Input& given, float legHold) {
     }
 #endif
     if ((grip.type != in.weaponType || !grip.ok) && !in.attacking && h.weapon[0] >= 0 && h.weapon[1] >= 0 && h.hand[0] >= 0 && h.hand[1] >= 0) {
+        // The palms' middles, and each attach bone where it is held: the Warlock's weapon hovers in front of his
+        // fingers, turned as the other classes hold theirs (hand_reach.h). Not a crossbow in the controller's frame,
+        // which is placed in the palm below, nor a shield or a grimoire on the left arm; a bow is brought nearer the
+        // palm and keeps its turn. Hits, trails and blood read the bone as drawn.
+        V3 pw[2];
         for (int side = 0; side < 2; ++side) {
-            grip.attach[side] = Mul(oldW[h.weapon[side]], InvAffine(oldW[h.hand[side]]));
+            pw[side] = Pos(oldW[h.hand[side]]);
+            if (h.mid[side] >= 0) pw[side] = Scale(Add(pw[side], Pos(oldW[h.mid[side]])), 0.5f);
+        }
+        const float share = h.form || in.gunStock ? 1.0f : reach::WeaponShare(h.cls);
+        const int kind = in.weaponType & 0xFF;   // (the bits above are how and with what it is held)
+        // (a staff's or a haft's line through both fists is read from the game's grip where no axis is set for it, or
+        // where both hands always hold it: that one keeps its turn)
+        const bool shaftKnown = !in.staff || (in.staffFreeLeft && in.shaftAxis != 0);
+        const bool turn = share != 1.0f && shaftKnown && kind != D2RVR_TYPE_BOW && kind != D2RVR_TYPE_CROSSBOW && h.mid[0] >= 0 && h.ind[0] >= 0 && h.pnk[0] >= 0;
+        grip.floats = turn;
+        grip.tipDown = turn && kind == D2RVR_TYPE_DAGGER;
+        auto heldAt = [&](int bone, int hand) {
+            Mat m = oldW[h.weapon[bone]];
+            if (share == 1.0f || (bone == 1 && hand == 1 && (in.leftShield || in.leftNoWeapon))) return m;
+            if (turn && hand == 0) {
+                const V3 point = Sub(Pos(oldW[h.mid[0]]), Pos(oldW[h.hand[0]])), along = Sub(Pos(oldW[h.ind[0]]), Pos(oldW[h.pnk[0]]));
+                reach::TurnInFist(m.m, {point.x, point.y, point.z}, {along.x, along.y, along.z}, grip.tipDown);
+                const V3 at = FloatPoint(h, 0, oldW);
+                m.m[12] = at.x; m.m[13] = at.y; m.m[14] = at.z;
+                return m;
+            }
+            const V3 p = Pos(m);
+            const auto moved = reach::NearPalm({p.x, p.y, p.z}, {pw[hand].x, pw[hand].y, pw[hand].z}, share);
+            m.m[12] = moved.x; m.m[13] = moved.y; m.m[14] = moved.z;
+            return m;
+        };
+        for (int side = 0; side < 2; ++side) {
+            grip.game[side] = Mul(oldW[h.weapon[side]], InvAffine(oldW[h.hand[side]]));
+            grip.attach[side] = Mul(heldAt(side, side), InvAffine(oldW[h.hand[side]]));
             grip.scale[side] = Len({grip.attach[side].m[0], grip.attach[side].m[1], grip.attach[side].m[2]});
         }
         grip.hand = grip.scale[0] > 0.7f && grip.scale[1] < 0.3f ? 0 : grip.scale[1] > 0.7f && grip.scale[0] < 0.3f ? 1 : -1;
-        const int sb = h.weapon[in.staffHandAuto && grip.hand >= 0 ? grip.hand : in.staffHand == 0 ? 0 : 1];
-        V3 pw[2];
+        const int staffBone = in.staffHandAuto && grip.hand >= 0 ? grip.hand : in.staffHand == 0 ? 0 : 1;
+        // held by the right hand alone (freeStaff, below) whichever wrist it hangs on, else by that wrist's
+        const Mat staffHeld = heldAt(staffBone, in.staffFreeLeft ? 0 : staffBone);
         for (int side = 0; side < 2; ++side) {
-            grip.inStaff[side] = Mul(oldW[h.hand[side]], InvAffine(oldW[sb]));
-            V3 p = Pos(oldW[h.hand[side]]);
-            if (h.mid[side] >= 0) p = Scale(Add(p, Pos(oldW[h.mid[side]])), 0.5f);
-            pw[side] = p;
-            p = Through(InvAffine(oldW[sb]), p);
+            grip.inStaff[side] = Mul(oldW[h.hand[side]], InvAffine(staffHeld));
+            const V3 p = Through(InvAffine(staffHeld), pw[side]);
             grip.palm[side][0] = p.x; grip.palm[side][1] = p.y; grip.palm[side][2] = p.z;
         }
         grip.type = in.weaponType;
@@ -2644,6 +2686,16 @@ void PoseBody(Posed& posed, const Hero& h, const Input& given, float legHold) {
 #endif
         const V3 atR = Through(staff, inR);
         const float tR = gun ? 0.0f : Dot(Sub(atR, origin), axis);   // the right palm, along the shaft
+        // A Warlock's shaft hovers off both hands: the left one has it off its own fingers too, never in the palm.
+        const bool floats = grip.floats && !gun && lk >= 0 && h.ind[1] >= 0 && h.pnk[1] >= 0 && h.mid[1] >= 0;
+        // where the left hand would have the shaft: at its controller, or hovering off its fingers there, the hand
+        // turned along the shaft as it is below (so its palm stays on its controller)
+        auto leftHolds = [&] {
+            const V3 C = ControllerPoint(h, 1, in, newW, c, s);
+            if (!floats) return C;
+            const V3 palm = Scale(Add(Pos(newW[lk]), Pos(newW[h.mid[1]])), 0.5f);
+            return Add(C, RotOnly(Sub(FloatPoint(h, 1, newW), palm), RotBetween(Sub(Pos(newW[h.pnk[1]]), Pos(newW[h.ind[1]])), axis)));
+        };
         // A crossbow's palms in the game's grip need not lie along its stock: the gap
         // between them is taken whole (along the stock it could be near nothing, and
         // the left hand would never take it).
@@ -2660,16 +2712,19 @@ void PoseBody(Posed& posed, const Hero& h, const Input& given, float legHold) {
             // left hand has to be for the grip to take the staff.
             bool inReach = false;
             if (in.handsValid & 2u) {
-                const V3 C = ControllerPoint(h, 1, in, newW, c, s);
                 const float headY = in.haveEye ? in.eyeModel[1] : Pos(newW[h.head]).y;
                 const float upm = framevr::body::UnitsPerMetre(h.eyeY>0?h.eyeY:headY, in.userHeadM, in.scale);   // model units per metre
-                // a crossbow is taken at its one place only (leftStaffAtM), a sword's hilt
-                // about its one place (leftHilt), a staff anywhere along it
-                const float t = in.leftStaffAtM >= 0.0f ? tR + in.leftStaffAtM * upm
-                              : in.leftHilt ? tR + std::clamp(Dot(Sub(C, origin), axis) - tR, (in.leftHiltAtM - in.leftHiltSlideM) * upm,
-                                                              (in.leftHiltAtM + in.leftHiltSlideM) * upm)
-                                            : std::clamp(Dot(Sub(C, origin), axis), tR - kStaffReach * gap, tR + kStaffReach * gap);
-                inReach = Len(Sub(C, Add(origin, Scale(axis, t)))) <= in.staffGrabM * upm;
+                auto reaches = [&](V3 C) {
+                    // a crossbow is taken at its one place only (leftStaffAtM), a sword's hilt
+                    // about its one place (leftHilt), a staff anywhere along it
+                    const float t = in.leftStaffAtM >= 0.0f ? tR + in.leftStaffAtM * upm
+                                  : in.leftHilt ? tR + std::clamp(Dot(Sub(C, origin), axis) - tR, (in.leftHiltAtM - in.leftHiltSlideM) * upm,
+                                                                  (in.leftHiltAtM + in.leftHiltSlideM) * upm)
+                                                : std::clamp(Dot(Sub(C, origin), axis), tR - kStaffReach * gap, tR + kStaffReach * gap);
+                    return Len(Sub(C, Add(origin, Scale(axis, t)))) <= in.staffGrabM * upm;
+                };
+                // (a hovering one: the hand on it, or as far off it as it then hovers)
+                inReach = reaches(ControllerPoint(h, 1, in, newW, c, s)) || (floats && reaches(leftHolds()));
             }
             const float e = gun ? StaffEase(in.grip[1],inReach,true,(in.handsValid&2u)!=0,uint32_t(in.weaponType),HeroGen())
                                : (in.handsValid & 2u) ? StaffEase(in.grip[1], inReach, false, true, 0, 0, in.grip[0], in.soloStaffGrip) : 1.0f;
@@ -2682,12 +2737,17 @@ void PoseBody(Posed& posed, const Hero& h, const Input& given, float legHold) {
             // Not a crossbow: it points where the right controller does, the left hand only holds it.
             // Nor a two-handed sword: the hands sit a fist apart on its hilt, and the line between
             // the controllers that close turned the blade with every tremor.
+            // A hovering shaft runs from where it is off the right fingers to where the left hand would have it,
+            // turned with the right hand about that hand's palm: it stays as far off the hand, which stays on its
+            // controller. That moves the point it runs from, so it is turned again, less each time.
             if (!gun && !in.leftHilt && e > 0.0f && (in.handsValid & 2u) && rk >= 0) {
-                const V3 pR = Add(origin, Scale(axis, tR));
-                V3 toL = Sub(ControllerPoint(h, 1, in, newW, c, s), pR);
+              const V3 shaftWas = axis;
+              for (int pass = 0; pass < (floats ? 3 : 1); ++pass) {
+                const V3 from = Add(origin, Scale(axis, tR)), pR = floats ? Through(staff, inR) : from;
+                V3 toL = Sub(leftHolds(), from);
                 if (Dot(toL, axis) < 0.0f) toL = Scale(toL, -1.0f);   // the left hand past the right one: the same line
                 if (Len(toL) > 0.3f * gap) {
-                    const Mat R = RotBetween(axis, Add(Scale(axis, 1.0f - e), Scale(Norm(toL), e)));
+                    const Mat R = RotBetween(axis, Add(Scale(shaftWas, 1.0f - e), Scale(Norm(toL), e)));
                     auto about = [&](Mat& w) {   // turned by R about pR
                         const V3 q = RotOnly(Sub(Pos(w), pR), R);
                         TurnAboutSelf(w, R);
@@ -2705,6 +2765,7 @@ void PoseBody(Posed& posed, const Hero& h, const Input& given, float legHold) {
                     axis = Norm(RotOnly(shaftInStaff, staff));
                     origin = Pos(staff);
                 }
+              }
             }
             // Along the shaft as far as the controller's grip point is, within
             // reach of the staff's length either way, and never inside the right
@@ -2722,10 +2783,10 @@ void PoseBody(Posed& posed, const Hero& h, const Input& given, float legHold) {
                 const float upm = framevr::body::UnitsPerMetre(h.eyeY>0?h.eyeY:headY, in.userHeadM, in.scale);   // model units per metre
                 along = in.leftHiltAtM * upm;
                 if (in.handsValid & 2u)
-                    along = std::clamp(Dot(Sub(ControllerPoint(h, 1, in, newW, c, s), origin), axis) - tR,
+                    along = std::clamp(Dot(Sub(leftHolds(), origin), axis) - tR,
                                        (in.leftHiltAtM - in.leftHiltSlideM) * upm, (in.leftHiltAtM + in.leftHiltSlideM) * upm);
             } else if (in.handsValid & 2u) {
-                along = std::clamp(Dot(Sub(ControllerPoint(h, 1, in, newW, c, s), origin), axis) - tR, -kStaffReach * gap, kStaffReach * gap);
+                along = std::clamp(Dot(Sub(leftHolds(), origin), axis) - tR, -kStaffReach * gap, kStaffReach * gap);
                 if (fabsf(along) < 0.3f * gap) along = along < 0.0f ? -0.3f * gap : 0.3f * gap;
             }
             const V3 onShaft = Add(origin, Scale(axis, tR + along));
@@ -2747,7 +2808,7 @@ void PoseBody(Posed& posed, const Hero& h, const Input& given, float legHold) {
             if ((gun || in.leftHilt || in.shaftAxis != 0) && h.ind[1] >= 0 && h.pnk[1] >= 0 && h.mid[1] >= 0) {
                 const Mat toHand = InvAffine(freeHand);
                 alongInHand = RotOnly(Sub(Pos(newW[h.pnk[1]]), Pos(newW[h.ind[1]])), toHand);
-                palmInHand = Through(toHand, Scale(Add(Pos(freeHand), Pos(newW[h.mid[1]])), 0.5f));
+                palmInHand = Through(toHand, floats ? FloatPoint(h, 1, newW) : Scale(Add(Pos(freeHand), Pos(newW[h.mid[1]])), 0.5f));
             }
             Mat onStaff = freeHand;
             // A support palm can cup the stock from below or rest on top.
@@ -2962,10 +3023,12 @@ void PoseBody(Posed& posed, const Hero& h, const Input& given, float legHold) {
             }
         }
     }
-    // An attach bone as its mirror image has it (turnedAxis): for directions read off its axes.
+    // An attach bone as its mirror image has it (turnedAxis), its +Y toward the item's point: for directions read off its axes.
     auto Held = [&](int side) {
         Mat m = newW[h.weapon[side]];
         if (const int t = turnedAxis[side]; t >= 0) for (int k = 0; k < 3; ++k) m.m[t * 4 + k] = -m.m[t * 4 + k];
+        // What reads it takes +Y as the way to the point: a Warlock's dagger has it on -Y.
+        if (side == 0 && in.mode == 2 && in.holdGrip && grip.ok && grip.tipDown) for (int k = 4; k < 7; ++k) m.m[k] = -m.m[k];
         return m;
     };
 
@@ -3272,8 +3335,8 @@ void PoseBody(Posed& posed, const Hero& h, const Input& given, float legHold) {
             const float headY = in.haveEye ? in.eyeModel[1] : Pos(oldW[h.head]).y;
             const float cm = 100.0f / (framevr::body::UnitsPerMetre(h.eyeY>0?h.eyeY:headY, in.userHeadM, in.scale));
             const Mat now = Mul(oldW[h.weapon[hs]], InvAffine(oldW[h.hand[hs]]));
-            const V3 a = Norm(V3{now.m[4], now.m[5], now.m[6]}), b = Norm(V3{grip.attach[hs].m[4], grip.attach[hs].m[5], grip.attach[hs].m[6]});
-            g_weaponCalm.store(Len(Sub(Pos(now), Pos(grip.attach[hs]))) * cm < 2.0f && Dot(a, b) > 0.9976f);   // cos 4 deg
+            const V3 a = Norm(V3{now.m[4], now.m[5], now.m[6]}), b = Norm(V3{grip.game[hs].m[4], grip.game[hs].m[5], grip.game[hs].m[6]});
+            g_weaponCalm.store(Len(Sub(Pos(now), Pos(grip.game[hs]))) * cm < 2.0f && Dot(a, b) > 0.9976f);   // cos 4 deg
         }
     }
     if (in.bothAttach && grip.ok && h.bindOk && h.hand[0] >= 0 && h.hand[1] >= 0 && h.weapon[0] >= 0 && h.weapon[1] >= 0) {
@@ -3281,8 +3344,8 @@ void PoseBody(Posed& posed, const Hero& h, const Input& given, float legHold) {
         const float cm = 100.0f / (framevr::body::UnitsPerMetre(h.eyeY>0?h.eyeY:headY, in.userHeadM, in.scale));   // model units -> cm
         for (int side = 0; side < 2; ++side) {
             const Mat now = Mul(oldW[h.weapon[side]], InvAffine(oldW[h.hand[side]]));
-            const V3 d = Sub(Pos(now), Pos(grip.attach[side]));
-            const V3 a = Norm(V3{now.m[4], now.m[5], now.m[6]}), b = Norm(V3{grip.attach[side].m[4], grip.attach[side].m[5], grip.attach[side].m[6]});
+            const V3 d = Sub(Pos(now), Pos(grip.game[side]));
+            const V3 a = Norm(V3{now.m[4], now.m[5], now.m[6]}), b = Norm(V3{grip.game[side].m[4], grip.game[side].m[5], grip.game[side].m[6]});
             g_diag[side * 2].store(Len(d) * cm);
             g_diag[side * 2 + 1].store(acosf(std::clamp(Dot(a, b), -1.0f, 1.0f)) * 57.2958f);
         }
@@ -3633,7 +3696,9 @@ void PoseBody(Posed& posed, const Hero& h, const Input& given, float legHold) {
     // and looking down sees the chest, not a neck.
     // [arms] head_shadow (full body): the head stays whole, so the hero's shadow has one,
     // while the eye views cut it away instead (steamvr/head_shadow.h; not in a shapeshift form).
-    if (in.hideHead && in.headShadow && h.head >= 0)
+    // Only a body put under the neck this pose: the cut clears a head around the eyes, not one left where the
+    // animation has it, ahead of them (a load, a portal). That pose shrinks the head as without the shadow.
+    if (in.hideHead && in.headShadow && h.head >= 0 && trackedNeckApplied)
         in.hideHead = headshadow::HideHead(h.form != 0, reinterpret_cast<const float*>(newW.data()), h.inNeck.data(), n,
                                            in.haveEye ? in.eyeModel : nullptr, upm * 0.01f);
     if (in.hideHead && h.head >= 0) {
@@ -4868,8 +4933,11 @@ void Arms(Posed& posed) {
     // Standing at the hero's spot, or under your eyes: stepped away in the room the drawn body stands
     // under you, and past 3 units (about 0.7 m) it was refused and left to the game, the legs back at the
     // room's centre (owner, 2026-11-08: "my legs are staying attached to the center of the room").
-    if(!framevr::LocalStandingBodyInRoom(position[0],position[2],playerPosition[0],playerPosition[2],eyeGroundOk,eyeGround[0],eyeGround[1],
-                                         head[13],hero.bind[stand].m[13])) {
+    const bool atPlayer=framevr::LocalStandingBodyInRoom(position[0],position[2],playerPosition[0],playerPosition[2],eyeGroundOk,eyeGround[0],eyeGround[1],
+                                                         head[13],hero.bind[stand].m[13]);
+    const ULONGLONG stoodAt=g_heroStoodAt.load(),poseAt=GetTickCount64();
+    if(!atPlayer&&!framevr::TrailingHero(!hero.form&&stoodAt&&self==g_heroSelf.load(),poseAt>stoodAt?poseAt-stoodAt:0,
+                                         position[0],position[2],playerPosition[0],playerPosition[2],head[13],hero.bind[stand].m[13])) {
         ++g_neckWhy[WhyNotStanding];
         const float apart=std::hypot(position[0]-playerPosition[0],position[2]-playerPosition[2]);
         for(float was=g_neckApart.load();apart<was&&!g_neckApart.compare_exchange_weak(was,apart);){}
@@ -4932,6 +5000,7 @@ void Arms(Posed& posed) {
 #endif
     NoteHero(self);
 #ifdef D2RVR_NATIVE_OPENXR
+    if(atPlayer)g_heroStoodAt.store(poseAt);   // only a pose at the player's spot renews it: a rig that stays away is let go
     // His transform, for this pose's helpers (HeroOf): the look-up above found it. HeroTransform
     // gives none without the game's base, nor does this.
     posed.heroPlaced = g_gameBase.load() ? 1 : -1;
