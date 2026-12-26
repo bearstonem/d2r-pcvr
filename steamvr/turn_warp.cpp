@@ -173,7 +173,7 @@ float4 TintPS(Pixel p):SV_Target {
     [branch] if(strainColor.w>0&&r>lerp(.92,.17,strainColor.w)) {
         const float danger=strainColor.w,from=lerp(.92,.17,danger);
         const float haze=.96*danger*smoothstep(from,from+lerp(.40,.74,danger),r)*lerp(1,smoothstep(-.45,.15,at.y),amount.z*.75);
-        color=color*(1-haze)+Encoded(float3(.48,.015,.012))*haze;rest*=1-haze;
+        color=color*(1-haze)+Encoded(float3(.35,.010,.008))*haze;rest*=1-haze;
     }
     [branch] if(amount.x>0&&r>lerp(.40,.22,amount.x)) {
         // The pool, a narrow one round the rim, its edge ragged and creeping down; thinner below while the blue is there.
@@ -195,7 +195,7 @@ float4 TintPS(Pixel p):SV_Target {
         float streak=0;
         [branch] if(visor.w>0)streak=smoothstep(.30,.60,Noise(float2(at.x*1.3+7,at.y*13+at.x*2)));
         const float red=thick*saturate(amount.x*10)*.94*(1-.9*visor.w*streak);
-        const float3 blood=lerp(float3(.52,.02,.015),float3(.32,.006,.006),thick)+runs.y*float3(.07,.01,.01);   // dark, barely wet
+        const float3 blood=lerp(float3(.40,.014,.011),float3(.22,.004,.004),thick)+runs.y*float3(.05,.007,.007);   // dark, barely wet
         color=color*(1-red)+Encoded(blood)*red;rest*=1-red;
     }
     [unroll] for(int i=0;i<2;++i) {

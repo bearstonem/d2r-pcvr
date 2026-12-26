@@ -41,8 +41,8 @@ of runs, and leaves early where there is none. The pool's noise is worked out on
 the rim and the finger streaks' only while a wipe shows. A splat's ragged edge is worked out only on and close to it. Counted in the shader's hashes a pixel, at most: 20 before;
 now 21 inside and 29 at the rim. Log: `Frame visor tint: ... drawn`.
 
-Below 15% life the world loses color (`LayWorldLook`, the death screen's look with only
-its drain). Color cannot be taken out by blending, so each eye's picture is copied once
+Below 15% life the world loses color and light (`LayWorldLook`, the death screen's look
+without its pool of light). Color cannot be taken out by blending, so each eye's picture is copied once
 and drawn back through one small pass. That runs only below 15%; above it nothing is
 copied or drawn. The copy's texture, one eye's size and shared by both eyes, is made the
 first time it is needed; drawing the eyes by turns needs a second.
