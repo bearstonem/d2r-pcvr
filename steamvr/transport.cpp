@@ -11382,6 +11382,9 @@ void BeginEye(int eye) {
         if(gazeValid)foveation::BeginEye(eye&1,gazeCenters[eye&1].x,gazeCenters[eye&1].y,true);
         else foveation::EndWorld();
     } else foveation::BeginEye(eye&1,-l/(r-l),u/(u-d));
+    // The added sky follows the same center.
+    if(eyeTracking.load())foveation::SetSkyCenter(eye&1,gazeCenters[eye&1].x,gazeCenters[eye&1].y,true,gazeValid);
+    else foveation::SetSkyCenter(eye&1,-l/(r-l),u/(u-d),false,true);
 }
 void ResetHeight() {
     std::lock_guard lock(mutex);

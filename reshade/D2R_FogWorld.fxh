@@ -62,7 +62,7 @@ float3 DepthFogWorld(float4 pos, float2 uv, int eye)
         // The main menu's sky ([frontend] cut, sky_edges, sky_blend), looked up ONCE for all four places below that
         // lay it over the picture, and only while one of them is on (in a game none is). Each Sky() is the whole sky
         // inlined: four of them made the effect take 47 s to build instead of 18, and the game froze while ReShade
-        // rebuilt it (2026-11-17; depth_fog_test allows DepthFogWorld two calls: this one and the world's below).
+        // rebuilt it (2026-11-17; depth_fog_test allows DepthFogWorld two calls: this one and the world's SkyAt below).
         float3 frontSky = float3(0.0, 0.0, 0.0);
         [branch] if (SkyOn && (SkyCutOn || SkyEdgeFix || SkyBlendDark > 0.0)) frontSky = Sky(dir) + dither;
         // [frontend] cut_right / cut_left (SkyCut*): another act's scene beside this one's goes to our sky
@@ -162,7 +162,7 @@ float3 DepthFogWorld(float4 pos, float2 uv, int eye)
         }
         if (ceilMode == 0 && (dNear <= 1e-6 || rim)) {
             if (SkyOn) {
-                sky = Sky(dir);
+                sky = SkyAt(pos.xy, dir, eye);
                 // with the act's own fog colour the sky's low part sinks into it too:
                 // the fogged land meets the sky without an edge
                 if (FogOn && FogFixed) sky = lerp(sky, FogColor, 1.0 - smoothstep(-0.03, 0.2, dir.y));

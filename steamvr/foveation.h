@@ -13,6 +13,10 @@ void EndWorld();
 void Suspend(reshade::api::command_list*);
 void StopUploads();
 void Shutdown();
+// The center the added sky takes in an eye's picture, as BeginEye's; valid false: full quality (no usable gaze).
+void SetSkyCenter(int eye,float centerX,float centerY,bool gazeDriven,bool valid);
+// Its center x and y, radius and block (sky_edge.h), for the effect's SkyEdge0/1.
+void SkyEdgeOf(int eye,float out[4]);
 bool Available();
 // Draws into a full-size colour + depth target pair during eye rendering,
 // by the first reason they stayed at full quality.
