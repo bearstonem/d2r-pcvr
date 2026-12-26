@@ -210,13 +210,18 @@ float4 Tint(float2 uv) {
     return float4(color,rest);
 }
 float4 TintPS(Pixel p):SV_Target {return Tint(p.uv);}
-// Every pixel of the finished picture alike: things, flames, spells, sky. Toward its own gray, as the eye sees it (gamma).
+float3 Shown(float3 c){c=max(c,0);return amount.w>0?lerp(c*12.92,1.055*pow(c,1/2.4)-.055,step(.0031308,c)):c;}   // sRGB, exact in the dark too
+float3 Stored(float3 c){return amount.w>0?lerp(c/12.92,pow((c+.055)/1.055,2.4),step(.04045,c)):c;}
+// Every pixel of the finished picture alike: things, flames, spells, sky. Its saturation goes by the same share whatever
+// the color, its brightness stays. Mixed with its gray instead, a pure blue or orange flame kept far more of its color
+// than the ground: that gray is dark beside it.
 float4 TintFadePS(Pixel p):SV_Target {
     const float4 seen=picture.Load(int3(p.position.xy,0));
-    const float3 c=amount.w>0?pow(max(seen.rgb,0),1/2.2):seen.rgb;
-    const float3 faded=lerp(c,dot(c,float3(.299,.587,.114)).xxx,hits[1].w);
+    const float3 c=Shown(seen.rgb),weights=float3(.299,.587,.114);
+    float3 faded=lerp(c,max(c.r,max(c.g,c.b)).xxx,hits[1].w);
+    faded*=dot(c,weights)/max(dot(faded,weights),1e-5);
     const float4 over=Tint(p.uv);
-    return float4(Encoded(faded)*over.a+over.rgb,seen.a);
+    return float4(Stored(faded)*over.a+over.rgb,seen.a);
 }
 )";
 // Rasterize the held mesh and reject obscured fragments. Both eyes use the same
