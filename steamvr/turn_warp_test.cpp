@@ -695,7 +695,61 @@ static void Lay(Gpu& gpu,bool typeless) {
     std::printf("Interface GPU pass passed (%s target): blend, turned, outside the layer, sRGB refused\n",typeless?"typeless":"typed");
 }
 
+// Optional hardware comparison. Only the turn is timed, never the CPU wait,
+// texture upload or readback. Alternate AB and BA after warming both paths.
+static void LensBenchmark(Gpu& gpu) {
+    constexpr UINT side=1536;
+    constexpr auto format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    framevr::TurnWarp warp;
+    Check(warp.Initialize(gpu.device.Get(),format,nullptr)&&warp.DepthReady()&&warp.MaskReady(),"lens pipelines");
+    warp.Sharpen(true);
+    auto source=gpu.Texture(side,side,format,D3D12_RESOURCE_FLAG_NONE,D3D12_RESOURCE_STATE_COPY_DEST);
+    auto target=gpu.Texture(side,side,format,D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,D3D12_RESOURCE_STATE_RENDER_TARGET);
+    auto depth=gpu.Texture(side,side,DXGI_FORMAT_R32_FLOAT,D3D12_RESOURCE_FLAG_NONE,D3D12_RESOURCE_STATE_COPY_DEST);
+    std::vector<uint32_t> texels(side*side);
+    for(UINT i=0;i<side*side;++i)texels[i]=0xff000000u|(i*2654435761u);
+    gpu.Upload(source.Get(),texels,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    for(UINT i=0;i<side*side;++i)texels[i]=(i%side)/96%2?0x3e800000u:0x3e000000u;
+    gpu.Upload(depth.Get(),texels,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE|D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    framevr::TurnDepth moved;moved.depth=depth.Get();moved.format=DXGI_FORMAT_R32_FLOAT;moved.nearPlane=1;
+    moved.drawnFov=moved.nowFov={-.94248f,.94248f,-.95993f,.95993f};
+    moved.move=framevr::TurnMove({0,0,0},{0,0,0,1},{.05f,0,0},{0,0,0,1});
+    D3D12_QUERY_HEAP_DESC desc{};desc.Type=D3D12_QUERY_HEAP_TYPE_TIMESTAMP;desc.Count=2;
+    ComPtr<ID3D12QueryHeap> heap;
+    Check(gpu.device->CreateQueryHeap(&desc,IID_PPV_ARGS(&heap)),"queries",0);
+    UINT64 hz=0;Check(gpu.queue->GetTimestampFrequency(&hz),"frequency",0);
+    auto data=gpu.Buffer(16,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
+    for(int level:{3,4}){
+        const framevr::DrawnArea area{0,14,109,128,level==3?96:128};
+        framevr::TurnDrawnAreas lens{area,area,area};
+        const auto reference=gpu.Warp(warp,source.Get(),target.Get(),framevr::TurnIdentity,0,&moved,nullptr,&lens);
+        lens.drawMask=true;
+        Check(reference==gpu.Warp(warp,source.Get(),target.Get(),framevr::TurnIdentity,0,&moved,nullptr,&lens),"1536 mask parity");
+        std::vector<double> samples[2];
+        for(int i=0;i<240;++i){
+            const int path=(i^(i>>1))&1;
+            lens.drawMask=path!=0;
+            gpu.Record([&]{
+                gpu.list->EndQuery(heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0);
+                Check(warp.Render(gpu.device.Get(),gpu.list.Get(),source.Get(),target.Get(),framevr::TurnIdentity,0,&moved,nullptr,&lens),"timed turn");
+                gpu.list->EndQuery(heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,1);
+                gpu.list->ResolveQueryData(heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0,2,data.Get(),0);
+            });
+            void* p=nullptr;D3D12_RANGE read{0,16},empty{};
+            Check(data->Map(0,&read,&p),"sample",0);
+            UINT64 ts[2];std::memcpy(ts,p,16);data->Unmap(0,&empty);
+            Check(hz&&ts[1]>=ts[0],"ordered timestamps");
+            if(i>=40)samples[path].push_back((ts[1]-ts[0])*1000.0/hz);
+        }
+        for(int j=0;j<2;++j){
+            auto& s=samples[j];std::sort(s.begin(),s.end());
+            std::printf("Level %d %s: %zu turns, median %.4f ms, p95 %.4f ms\n",level,j?"draw":"clears",s.size(),(s[49]+s[50])/2,s[94]);
+        }
+    }
+}
+
 int main(int argc,char** argv) {try {
+    if(argc>1&&!std::strcmp(argv[1],"--lens-benchmark")){Gpu gpu;LensBenchmark(gpu);return 0;}
     const bool typeless=argc>1&&!std::strcmp(argv[1],"--typeless");
     Math();Gpu gpu;Precompiled(gpu);Turn(gpu,typeless);Move(gpu,typeless);KeepNear(gpu,typeless);KeepEffects(gpu,typeless);Rims(gpu,typeless);Sharpness(gpu,typeless);DrawnAreas(gpu,typeless);Lay(gpu,typeless);return 0;
 }catch(const std::exception& e){std::fprintf(stderr,"%s\n",e.what());return 1;}}
