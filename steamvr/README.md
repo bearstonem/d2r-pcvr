@@ -846,8 +846,8 @@ the level and the share of the pixels it was drawn at, so each level's frame
 rate can be read from one run, and with the draws into an eye's picture that
 were not clipped; `corners marked 0 times` there means the game's
 depth clear was not seen and only the rectangle was culled. The `cull_once 10 s`
-line ends with the models drawn a frame both ways: one frame in 31 is culled by
-the wide projection to count them.
+line compares models during a profile capture only. One frame in 31 then uses
+the wide projection. Ordinary play keeps the narrower view every frame.
 
 `[render] defer_gpu_wait=1` is set by the installer; a missing key means 0, and
 VR Settings > Graphics > Performance and Frames offer it while it is off (see Eyes drawn per frame above). Image

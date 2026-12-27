@@ -18,6 +18,7 @@
 #include "../steamvr/game_patch_plan.h"
 #include "../steamvr/cull_volume.h"
 #include "../steamvr/foveation.h"
+#include "../steamvr/profile.h"
 
 namespace headskip { int CountModels(bool on); }   // vr/head_skip.cpp
 
@@ -494,7 +495,10 @@ uintptr_t CullKickHook(uintptr_t registry, uintptr_t list, uintptr_t matrix, uin
     const Fn4 call = Original(originalCullKick);
     const auto pass = gamepatch::Pass(passNow.load(std::memory_order_relaxed));
     const bool sharing = cullOn.load(std::memory_order_relaxed) && pass != gamepatch::Pass::Alone, edgeCulling = framevr::foveation::EdgeCulling();
-    if (pass != gamepatch::Pass::Second) { if (edgeCulling) CullSample(); else CullSampleStop(); }
+    if (pass != gamepatch::Pass::Second) {
+        if (edgeCulling && framevr::profile::Active()) CullSample();
+        else if (cullSampling.counting != Sample::None) CullSampleStop();
+    }
     if (!matrix || (!sharing && !edgeCulling)) { cullPair = {}; return call(registry, list, matrix, d); }
     // own: the camera's matrix as it is; mine: narrowed to this eye's drawn area.
     float own[16], point[3];
