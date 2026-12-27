@@ -129,6 +129,10 @@ this input fix does not remove the game's animation/state restrictions.
 Teeth keeps its native fan, centered on the weapon's horizontal direction.
 Ground placements, buffs, summons and corpse-only skills keep native targeting
 (unless VR Settings > Gameplay > Targeting turns the aim rules on; see the Targeting page below).
+A corpse a hand points down at for a corpse skill (Corpse Explosion, Raise Skeleton, Revive,
+Find Item...) is found by its body as drawn, and outlined there. The game keeps a corpse at
+the spot the monster stood on, and the body can lie to one side of it
+(`steamvr/corpse_bodies.h`). A body not seen yet, or still falling, goes by that spot.
 Host tests and native signature/table checks pass; this aim correction still
 needs a headset check with Teeth. Immediate hand-origin **3D** spell flight/contact
 remains pending: missiles still use the native ground plane, animation, effects,
@@ -254,7 +258,10 @@ you died, and the body can lie to one side of it. Point at the middle of the bod
 (within 1.5 cells, in the pick-up reach) and Interact takes the corpse, unless an
 item lies nearer the hand's ray. Standing within 2 cells of the body is enough
 when there is nothing else to interact with, also with Loot pick Off. The game's
-own spot still works. In your own games only (offline or hosted).
+own spot still works. In your own games only (offline or hosted). While Interact
+would take the corpse, its body lights up: brighter, with a faint rose tint and no
+line round it. Nothing lights up while the corpse is out of reach or another
+target comes first.
 
 The pointed item's name shows even where the game would show none: while you
 point at it, the mod holds the game's Show items for that one name and hides the

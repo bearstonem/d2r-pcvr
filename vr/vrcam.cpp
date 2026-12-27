@@ -6315,6 +6315,7 @@ framevr::lootaim::PressWatch g_press;     // the last A press, for its log line 
 std::atomic<float> g_corpseOff{-1.0f};    // how far the hero's own corpse lies off the pointing hand's ray, in cells (-1 not pointed)
 std::atomic<float> g_itemOff{-1.0f};      // and the picked item
 std::atomic<bool> g_corpseTaken{false};   // Corpse's last answer
+std::atomic<ULONGLONG> g_corpseLitSince{0}, g_corpseLitAt{0};   // Interact's target is the hero's own corpse: since, last
 
 template <class T> bool Rd(uintptr_t a, T& out) { return a >= 0x10000 && framevr::ReadMemory(&out, (const void*)a, sizeof(T)); }
 
@@ -6657,6 +6658,20 @@ uintptr_t Corpse(uintptr_t target) {
     g_corpseTaken.store(true);
     return body;
 }
+// Interact's target, by its body or the game's own choice: the hero's own corpse lights up while it is that.
+void LightCorpse(uintptr_t target) {
+    uint32_t h[4] = {};
+    if (!InVr() || !target || !Rd(target, h) || h[0] != 0 || h[3] != framevr::corpsebeam::ModeDead) return;
+    const ULONGLONG now = GetTickCount64();
+    const auto fallen = corpsescan::Latest(now);
+    if (!fallen.found || fallen.id != h[2]) return;
+    if (now - g_corpseLitAt.load() >= 400) g_corpseLitSince.store(now);
+    g_corpseLitAt.store(now);
+}
+float CorpseLight() {
+    const ULONGLONG at = g_corpseLitAt.load(), since = g_corpseLitSince.load(), now = GetTickCount64();
+    return at ? framevr::corpsebeam::GlowLevel(now > since ? now - since : 0, now > at ? now - at : 0) : 0.0f;
+}
 // A dropped item (unit type 4), not an NPC, object or monster.
 bool IsItem(uintptr_t unit) {
     uint32_t type = 0;
@@ -6828,6 +6843,7 @@ uintptr_t HookInteractTarget(uintptr_t mgr, uint32_t player) {
         if (f) r = body;
         lootaimvr::Publish(0, false, false);
     } else lootaimvr::Publish(pick ? pick : t, tooFar, pick != 0);
+    lootaimvr::LightCorpse(t);
 #endif
     g_interactTarget.store(t);
     g_interactTargetAt.store(GetTickCount64());
@@ -12200,6 +12216,15 @@ bool CorpseBeamWanted() {
            vrsettings::Read().values[framevr::settings::CorpseBeam] > .5f;
 }
 
+// The hero's own corpse lit up (same pass): while Interact would take it.
+bool CorpseLightWanted() {
+#ifdef D2RVR_NATIVE_OPENXR
+    return g_enabled.load() && g_inWorld.load() && !gamestate::MenuOpen() && lootaimvr::CorpseLight() > 0;
+#else
+    return false;
+#endif
+}
+
 // Teleport's arc (D2R_TeleportArc.fxh; teleport_arc.h): while the Sorceress aims Teleport with the controller.
 bool TeleportArcWanted() {
     return g_enabled.load() && g_inWorld.load() && !gamestate::MenuOpen() &&
@@ -12453,7 +12478,7 @@ void OnFinishEffects(reshade::api::effect_runtime* rt, reshade::api::command_lis
     // Off while a menu is open: the fog lies over the whole picture, the
     // inventory and trade panels included, and darkened them.
     const bool campfireNight = g_campfire.load() && !g_frontend3d.load() && !g_set.campfireEffects.load() && g_set.campfireNight.load() && FogWanted();
-    const bool want = campfireNight || CampfireSky() || !(g_campfire.load() && !g_set.campfireEffects.load()) && (FogWanted() || g_skyPalette.load() >= 0 || g_arcaneSky.load() || CeilWanted() || HudWanted() || StampWanted() || hud::PictureWanted() || TableKeyWanted() || PhantomWanted() || BoneAxesWanted() || ShieldDebugWanted() || OutlineWanted() || RingWanted() || BeamWanted() || CorpseBeamWanted() || HeroLightWanted() || ImmunityWanted() || TeleportArcWanted());
+    const bool want = campfireNight || CampfireSky() || !(g_campfire.load() && !g_set.campfireEffects.load()) && (FogWanted() || g_skyPalette.load() >= 0 || g_arcaneSky.load() || CeilWanted() || HudWanted() || StampWanted() || hud::PictureWanted() || TableKeyWanted() || PhantomWanted() || BoneAxesWanted() || ShieldDebugWanted() || OutlineWanted() || RingWanted() || BeamWanted() || CorpseBeamWanted() || CorpseLightWanted() || HeroLightWanted() || ImmunityWanted() || TeleportArcWanted());
     // The toolbar and the map are taken out of the game's picture to be drawn
     // back at their own size only while this effect runs, and is new enough to.
     {
@@ -12804,7 +12829,7 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
         // the eyes go by turns, a frame each - every other picture had no depth, and no night).
         const bool campfireNight=g_campfire.load()&&!g_frontend3d.load()&&!g_set.campfireEffects.load()&&g_set.campfireNight.load()&&FogWanted();
         const bool ownDepth=g_enabled.load()&&g_inWorld.load()&&(framevr::Active()||campfireNight||CampfireSky())&&
-            (FogWanted()||g_set.skyOn.load()||g_arcaneSky.load()||CeilWanted()||TableKeyWanted()||OutlineWanted()||RingWanted()||BeamWanted()||CorpseBeamWanted()||ImmunityWanted());
+            (FogWanted()||g_set.skyOn.load()||g_arcaneSky.load()||CeilWanted()||TableKeyWanted()||OutlineWanted()||RingWanted()||BeamWanted()||CorpseBeamWanted()||CorpseLightWanted()||ImmunityWanted());
         const bool turnDepth=g_enabled.load()&&g_inWorld.load()&&framevr::Active()&&(framevr::TurnDepthWanted()||framevr::IceArmorDepthWanted()||framevr::WeaponBloodDepthWanted());
         framevr::scenedepth::Bind(rt,cl,ownDepth,turnDepth,stereoreplay::RightEffects(),s);
         SetBool(rt,"OwnDepth",ownDepth);
@@ -13417,9 +13442,8 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
         const bool outlineBody=corpseId&&corpse.id==corpseId;
         float bodyPos[4]{};
         if(outlineBody) {
-            const float shear=sv[0].hero[1]*framevr::coordinates::GroundShear;
-            bodyPos[0]=corpse.x*2.f+shear-sv[0].hero[0];
-            bodyPos[2]=corpse.y*2.f+shear-sv[0].hero[2];
+            const auto ground=targetlock::CorpseGround(corpse,sv[0].hero[1]);
+            bodyPos[0]=ground.x-sv[0].hero[0];bodyPos[1]=ground.y-sv[0].hero[1];bodyPos[2]=ground.z-sv[0].hero[2];
             bodyPos[3]=TargetOutlineStrength()*.85f;
             const float upm=std::max(1.f,ScaleHeight())/UserEyeHeightM();
             const float shape[3]={.78f*upm,.015f*upm,.52f*upm};
@@ -13430,6 +13454,25 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
         SetBool(rt, "RingOn", rings);
         SetBool(rt, "BeamOn", beams);
         SetBool(rt, "CorpseBeamOn", fallen.found);
+        bool corpseLit = false;
+        {   // the hero's own corpse, lit while Interact would take it: from its head over its hips to as far beyond
+            namespace cb = framevr::corpsebeam;
+            const auto own = view && CorpseLightWanted() ? corpsescan::Latest(GetTickCount64()) : cb::Spot{};
+            float middle[3], head[3], floor = 0;
+            if (own.found && skel::CorpseBody(own.id, middle, head, &floor)) {
+                corpseLit = true;
+                const float upm = std::max(1.0f, ScaleHeight()) / UserEyeHeightM();
+                const float* const hero = sv[0].hero;
+                const float a[4] = {head[0] - hero[0], 0.0f, head[2] - hero[2], cb::GlowStrength * lootaimvr::CorpseLight()};
+                const float b[4] = {2 * middle[0] - head[0] - hero[0], 0.0f, 2 * middle[2] - head[2] - hero[2], cb::GlowRadiusM * upm};
+                const float shape[3] = {floor - hero[1], cb::GlowLowM * upm, cb::GlowHighM * upm};
+                SetFloats(rt, "BodyGlowA", a, 4);
+                SetFloats(rt, "BodyGlowB", b, 4);
+                SetFloats(rt, "BodyGlowShape", shape, 3);
+                SetFloats(rt, "BodyGlowCol", cb::GlowColour, 3);
+            }
+        }
+        SetBool(rt, "BodyGlowOn", corpseLit);
         const auto immunity = monsterimmunity::Latest(GetTickCount64());
         const bool immunityOn = ImmunityWanted() && view && immunity.count > 0;
         SetBool(rt, "ImmunityOn", immunityOn);
@@ -13473,7 +13516,7 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
             SetFloats(rt, "ArcShape", arcShape, 4);
         }
         float mob[2][4] = {};
-        if (count > 0 || outlineBody || rings || beams || fallen.found || immunityOn) {
+        if (count > 0 || outlineBody || rings || beams || fallen.found || corpseLit || immunityOn) {
             for (int e = 0; e < 2; ++e) {
                 const SkyView& s = sv[e].axes_ok && sv[e].proj_ok ? sv[e] : sv[0];
                 char n[16];

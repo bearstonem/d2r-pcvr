@@ -43,15 +43,15 @@ inline float Apart(const Spot& spot,math::Vec root) {
 // The nearest such body, kept for as long as the corpse is the same one: a corpse out of sight is
 // not posed, and does not move.
 struct Body {
-    Spot spot;bool known=false;uintptr_t self=0;float apart=0;math::Vec middle{};   // world units
+    Spot spot;bool known=false;uintptr_t self=0;float apart=0,floor=0;math::Vec middle{},head{};   // world units; floor: its root's height
     void Want(const Spot& s) {
         if(!s.found||s.id!=spot.id||!spot.found)*this={};
         spot=s;
     }
-    bool Offer(uintptr_t model,math::Vec root,math::Vec hips) {
+    bool Offer(uintptr_t model,math::Vec root,math::Vec hips,math::Vec skull={NAN,NAN,NAN}) {
         const float d=spot.found?Apart(spot,root):BodyReach+1;
         if(!(d<=BodyReach)||!std::isfinite(hips.x+hips.y+hips.z)||(known&&model!=self&&!(d<apart)))return false;
-        known=true;self=model;apart=d;middle=hips;return true;
+        known=true;self=model;apart=d;floor=root.y;middle=hips;head=coordinates::Finite(skull)?skull:hips;return true;
     }
 };
 
@@ -73,6 +73,18 @@ inline bool Taken(const Aim& aim,float reach,bool other,bool was) {
     if(aim.pointed>=0&&aim.pointed<=PointCells*keep&&!(aim.item>=0&&aim.item<=aim.pointed))
         return reach<=0||aim.hero<=reach;
     return !other&&aim.item<0&&aim.hero<=StandCells*keep;
+}
+
+// While Interact would take the corpse, its body lights up, as a thing the game has under the pointer
+// does: its own picture brightened, with a little of a dusty rose, and no line round it. Lit from the
+// head over the hips to as far beyond them, this wide (meters), above the floor's unevenness.
+inline constexpr float GlowRadiusM=.5f,GlowLowM=.04f,GlowHighM=.6f;
+inline constexpr float GlowStrength=.8f;                 // how much brighter
+inline constexpr float GlowColour[3]={1.f,.66f,.76f};
+// Milliseconds since it was first and last the target: fades in, bridges a missed frame, fades out.
+inline float GlowLevel(uint64_t since,uint64_t age) {
+    const float in=since>=150?1.f:float(since)/150,out=age<=200?1.f:age>=400?0.f:float(400-age)/200;
+    return in*out;
 }
 
 // The hero's own corpse nearest the hero. A corpse is a player unit of its own, lying dead, that

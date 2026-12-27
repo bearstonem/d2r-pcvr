@@ -37,9 +37,10 @@ struct Samples {
     std::array<float,4> colour{1,168.f/255,0,0};
     std::array<float,4> view{0,0,-1,0};
     std::array<float,4> corpse{};   // the corpse beam's foot and strength
+    std::array<float,4> body{};     // the lit corpse: its middle's x and z, how much brighter
 };
 static const char* Fixture=R"hlsl(
-struct Samples {float4 beam,colour,view,corpse;};
+struct Samples {float4 beam,colour,view,corpse,body;};
 StructuredBuffer<Samples> samples : register(t0);
 RWStructuredBuffer<float4> output : register(u0);
 static uint fixture;
@@ -52,6 +53,9 @@ static const float BeamFloorTol=0.6, Timer=0;
 #define CorpseBeamPos samples[fixture].corpse
 static const float3 CorpseBeamCol=float3(1,0,1);
 static const float2 CorpseBeamShape=float2(1.68,18.7);
+#define BodyGlowA float4(samples[fixture].body.x-3,0,samples[fixture].body.y,samples[fixture].body.z)
+#define BodyGlowB float4(samples[fixture].body.x+3,0,samples[fixture].body.y,2.1)
+static const float3 BodyGlowShape=float3(-2,0.17,2.5),BodyGlowCol=float3(1,0.66,0.76);
 #define UiMaskOn (samples[fixture].view.w > 0)
 static const bool UiMaskOff=false;
 #define GameLayerSmp 0
@@ -67,7 +71,7 @@ int main(int argc,char** argv) {try {
     if(argc!=2)throw std::runtime_error("expected D2R_DepthFog.fx path");
     const std::string source=fxsource::ReadWithIncludes(argv[1]);   // the effect with its feature headers pasted in (Beams lives in D2R_Targeting.fxh)
     std::string shader=Fixture;
-    for(const char* name:{"void BeamRay(","float3 BeamLight(","float3 Beams(","float3 CorpsePillar("})shader+=Function(source,name);
+    for(const char* name:{"void BeamRay(","float3 BeamLight(","float3 Beams(","float3 CorpsePillar(","float3 BodyGlow("})shader+=Function(source,name);
     shader+=R"hlsl(
         [numthreads(1,1,1)] void main(uint3 id:SV_DispatchThreadID) {
             fixture=id.x;
@@ -76,7 +80,8 @@ int main(int argc,char** argv) {try {
             const float3 dir=float3(v.x,v.y,-1);
             const float ok=v.z>=0?1:0;
             const float3 lit=Beams(float3(0.1,0.1,0.1),uv,0,dir*max(v.z,0),ok);
-            output[id.x]=float4(CorpsePillar(lit,uv,0,dir*max(v.z,0),ok),1);
+            const float3 pillar=CorpsePillar(lit,uv,0,dir*max(v.z,0),ok);
+            output[id.x]=float4(ok>0?BodyGlow(pillar,uv,dir*v.z):pillar,1);
         })hlsl";
     std::vector<Samples> inputs;std::vector<const char*> names;
     const auto add=[&](const char* name,Samples s){inputs.push_back(s);names.push_back(name);};
@@ -102,6 +107,13 @@ int main(int argc,char** argv) {try {
     s={};s.beam[1]=-25;add("17 a loot beam at that height",s);
     s=dead;s.corpse[2]=10;add("18 the corpse behind the eye",s);
     s=dead;s.view={0,0,-1,1};add("19 a label over the corpse beam",s);
+    Samples lit;lit.beam[3]=0;lit.body={0,-10,.8f,0};lit.view={0,-.15f,10,0};   // half a unit above its floor
+    s=lit;add("20 the lit corpse's body",s);
+    s.view={0,-.2f,10,0};add("21 the floor under it",s);
+    s.view={.6f,-.15f,10,0};add("22 something beside it",s);
+    s.view={0,.1f,10,0};add("23 a monster standing over it",s);
+    s.view={0,-.15f,10,1};add("24 a label over it",s);
+    s=lit;s.body[2]=0;add("25 not the target",s);
 
     ComPtr<ID3DBlob> blob,errors;
     const auto hr=D3DCompile(shader.data(),shader.size(),argv[1],nullptr,nullptr,"main","cs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&blob,&errors);
@@ -162,6 +174,9 @@ int main(int argc,char** argv) {try {
     unchanged(14);unchanged(16);unchanged(18);unchanged(19);
     expect(gain(15,0)<.01f&&gain(15,2)<.01f,15,"no light far beside the corpse beam");
     expect(gain(17,0)>.3f,17,"a loot beam still shows where the corpse beam has ended");
+    // The corpse Interact would take: brighter, a little rose.
+    expect(gain(20,0)>.05f&&gain(20,0)<.2f&&gain(20,0)>gain(20,2)&&gain(20,2)>gain(20,1)&&gain(20,1)>.03f,20,"the body lights up");
+    unchanged(21);unchanged(22);unchanged(23);unchanged(24);unchanged(25);
     if(!passed) throw std::runtime_error("loot beam regression");
     std::printf("Production loot beams: %zu views passed (WARP; headset validation separate)\n",inputs.size());
     return 0;

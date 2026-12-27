@@ -185,6 +185,7 @@ void SetRemoteUpperBodies(const RemoteUpperBody* snapshots, size_t count);
 // models posed, from vrcam's update thread, and that body's middle in world units once it was seen.
 void SetCorpse(const framevr::corpsebeam::Spot& corpse);
 bool CorpseMiddle(uint32_t id, float middle[3]);
+bool CorpseBody(uint32_t id, float middle[3], float head[3], float* floor);   // and its head, and the floor it lies on
 #endif
 #ifdef D2RVR_NATIVE_OPENXR
 bool ReadLocalResolved(upperbody::Resolved* out, uint32_t worldEpoch, int classId);

@@ -77,6 +77,12 @@ int main() {
     body.Want({true,21,100,200});assert(!body.known);         // another corpse
     body.Offer(2,root(201,400),Vec{7,0,7});body.Want({});assert(!body.known&&!body.spot.found);
 
+    static_assert(GlowHighM>GlowLowM);
+    assert(GlowLevel(0,0)==0&&GlowLevel(150,0)==1&&GlowLevel(5000,200)==1&&GlowLevel(5000,300)==.5f&&GlowLevel(5000,400)==0);
+    body.Want({true,9,100,200});
+    assert(body.Offer(3,root(200,400),Vec{7,0,7})&&body.head.x==7);   // no head read: the hips
+    assert(body.Offer(3,root(200,400),Vec{7,0,7},Vec{9,0,7})&&body.head.x==9);
+
     assert(Taken({.5f,-1,3},4,false,false)&&Taken({.5f,-1,3},4,true,false));   // pointed at: before any other target
     assert(!Taken({.5f,-1,5},4,false,false)&&Taken({.5f,-1,5},0,false,false)); // past the reach; no limit
     assert(!Taken({.5f,.2f,1},4,false,false)&&Taken({.5f,.8f,3},4,true,false));   // an item nearer the ray, and one farther

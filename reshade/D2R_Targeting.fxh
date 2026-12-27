@@ -484,12 +484,32 @@ float3 Snow(float3 c, float2 uv, int eye, float ok, float3 p)
     }
     return lerp(c, float3(0.8, 0.83, 0.9), cover * 0.85);
 }
+// The hero's own corpse while Interact would take it (corpse_beam.h): the body lights up, as a thing
+// the game has under the pointer does. BodyGlowA, B: the ends of its middle line relative to the hero,
+// A.w how much brighter, B.w how wide; BodyGlowShape: its floor, the lowest and highest height lit.
+uniform bool BodyGlowOn < hidden = true; > = false;
+uniform float4 BodyGlowA < hidden = true; > = float4(0.0, 0.0, 0.0, 0.0);
+uniform float4 BodyGlowB < hidden = true; > = float4(0.0, 0.0, 0.0, 1.0);
+uniform float3 BodyGlowShape < hidden = true; > = float3(0.0, 0.17, 2.5);
+uniform float3 BodyGlowCol < hidden = true; > = float3(1.0, 0.66, 0.76);
+float3 BodyGlow(float3 c, float2 uv, float3 p)
+{
+    const float2 ab = BodyGlowB.xz - BodyGlowA.xz;
+    const float along = saturate(dot(p.xz - BodyGlowA.xz, ab) / max(dot(ab, ab), 1e-4));
+    const float d = length(p.xz - BodyGlowA.xz - ab * along) / max(BodyGlowB.w, 1e-3);
+    const float h = p.y - BodyGlowShape.x;
+    float a = (1.0 - smoothstep(0.6, 1.0, d)) * smoothstep(BodyGlowShape.y * 0.5, BodyGlowShape.y, h)
+            * (1.0 - smoothstep(BodyGlowShape.z * 0.75, BodyGlowShape.z, h)) * BodyGlowA.w;
+    if (UiMaskOn && !UiMaskOff) a *= saturate(tex2Dlod(GameLayerSmp, float4(uv, 0, 0)).a);
+    return saturate(c + (c + 0.05) * BodyGlowCol * a);   // the small share shows it in the dark too
+}
 float3 Outline(float2 uv, int eye)
 {
     float3 c = tex2D(FogColorSmp, uv).rgb;
-    if (!OutlineOn && !RingOn && !BeamOn && !CorpseBeamOn && !TeleOn && !SparkOn && !SnowOn) return c;
+    if (!OutlineOn && !RingOn && !BeamOn && !CorpseBeamOn && !BodyGlowOn && !TeleOn && !SparkOn && !SnowOn) return c;
     float ok;
     const float3 p = OutlineWorld(uv, eye, ok);
+    if (BodyGlowOn && ok > 0.0) c = BodyGlow(c, uv, p);
     if (BeamOn) c = Beams(c, uv, eye, p, ok);   // over the sky as well
     if (CorpseBeamOn) c = CorpsePillar(c, uv, eye, p, ok);
     if (SparkOn) c = Sparks(c, uv, eye, ok, p);   // over the sky as well
