@@ -862,6 +862,17 @@ processing. Effects starts at ReShade's begin-effects event. Without that event
 the first span contains both. The turn includes its depth grids and hole fill.
 Timestamps include queue starvation. Each slot is read only after its existing
 copy fence completes. Busy slots skip samples. Disable for normal play.
+The same switch logs direct triangle lists in tracked world passes (including
+instances), counting indirect and other draws separately. These are submitted
+triangles, before clipping. Every 240 steady XR submission intervals the log
+gives median, p95, p99 and the count above the runtime's application period.
+These are application intervals, not a count of missed headset refreshes.
+
+For a comparison, leave `lens_counts=0`, keep the same pose, scene, resolution
+and foveation, and compare Off, 3 and 4 in both orders. Try the optional
+`[render] experimental_turn_mask=1` separately. It replaces the stepped depth
+clears of each reprojection grid with a single depth draw. The game's own
+depth clear stays batched. Compare the first GPU span of the turned eye.
 
 `[render] defer_gpu_wait=1` is set by the installer; a missing key means 0, and
 VR Settings > Graphics > Performance and Frames offer it while it is off (see Eyes drawn per frame above). Image

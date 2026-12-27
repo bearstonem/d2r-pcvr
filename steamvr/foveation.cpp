@@ -101,6 +101,8 @@ struct State {
     // Edge culling: only an eye's depth is bound; the game's own scissor, and the narrower one in its place.
     bool depthOnly=false,scissorKnown=false,edgeClipped=false;
     uint64_t eyeBuffer=0;
+    uint32_t topology=0;
+    bool measureGeometry=false;
     bool eyeColor=false,eyeColorDepth=false;   // the first color target is an eye's picture, whole or half its size; a depth buffer with it
     bool eyeLight=false;   // eyeColor, in a float format: the game's light before its tone pass
     AreaPixels scissor{},areaRect{};
@@ -428,21 +430,45 @@ Coverage Classify(const State& s){
 }
 // Diagnostic counts do not need a contended atomic on every game draw.
 // At most 255 pending draws per recording thread cross a sample boundary.
-struct PendingCounts {uint32_t shaded=0,full=0,edgeClipped=0,wholeNoDepth=0,wholeOther=0;std::array<uint32_t,CoverageCount> world{};};
+struct PendingCounts {
+    uint32_t shaded=0,full=0,edgeClipped=0,wholeNoDepth=0,wholeOther=0;
+    std::array<uint32_t,CoverageCount> world{};
+    uint64_t triangles=0;
+    uint32_t lists=0,unknown=0;
+};
+std::atomic<uint64_t> triangles{0},lists{0},unknownDraws{0};
+void Topology(command_list* cl,uint32_t count,const dynamic_state* states,const uint32_t* values){
+    if(!profile::LensGpu()||!following.On()||!states||!values)return;
+    for(uint32_t i=0;i<count;++i)
+        if(states[i]==dynamic_state::primitive_topology)Get(cl)->topology=values[i];
+}
 thread_local PendingCounts pending;
-void Count(const State& s){
+void Count(const State& s,uint32_t vertices=0,uint32_t instances=0){
     if(s.hasMask)++pending.shaded;else ++pending.full;
     if(s.edgeClipped)++pending.edgeClipped;
     else if(s.eyeColor&&areaDrawing.load(std::memory_order_relaxed))++(!s.eyeColorDepth||(s.reject&RejectDepth)?pending.wholeNoDepth:pending.wholeOther);
-    if(s.world&&worldDrawing.load(std::memory_order_relaxed))++pending.world[Classify(s)];
+    if(s.world&&worldDrawing.load(std::memory_order_relaxed)){
+        ++pending.world[Classify(s)];
+        if(s.measureGeometry){
+            if(vertices&&instances&&s.topology==uint32_t(primitive_topology::triangle_list)){
+                pending.triangles+=uint64_t(vertices/3)*instances;
+                ++pending.lists;
+            }else ++pending.unknown;
+        }
+    }
     if(pending.shaded+pending.full<256)return;
     shadedDraws.fetch_add(pending.shaded,std::memory_order_relaxed);fullDraws.fetch_add(pending.full,std::memory_order_relaxed);
     edgeClippedDraws.fetch_add(pending.edgeClipped,std::memory_order_relaxed);
     wholeNoDepth.fetch_add(pending.wholeNoDepth,std::memory_order_relaxed);wholeOther.fetch_add(pending.wholeOther,std::memory_order_relaxed);
     for(int i=0;i<CoverageCount;++i)if(pending.world[i])worldDraws[i].fetch_add(pending.world[i],std::memory_order_relaxed);
+    if(pending.lists||pending.unknown){
+        triangles.fetch_add(pending.triangles,std::memory_order_relaxed);
+        lists.fetch_add(pending.lists,std::memory_order_relaxed);
+        unknownDraws.fetch_add(pending.unknown,std::memory_order_relaxed);
+    }
     pending={};
 }
-bool Draw(command_list* cl,uint32_t,uint32_t,uint32_t,uint32_t){
+bool Draw(command_list* cl,uint32_t vertices,uint32_t instances,uint32_t,uint32_t){
     if(!following.On())return false;
     FRAME_PROFILE_SAMPLED(FoveationDraw);
     auto& s=*Get(cl);
@@ -452,10 +478,10 @@ bool Draw(command_list* cl,uint32_t,uint32_t,uint32_t,uint32_t){
     // Bind callbacks only invalidate. Evaluate and set VRS once immediately
     // before the next draw, not again for every bind and every following draw.
     if(s.dirty||s.appliedEpoch!=maskEpoch.load(std::memory_order_relaxed)){AreaScissor(cl,s);Apply(cl,s);}
-    Count(s);
+    Count(s,vertices,instances);
     return false;
 }
-bool DrawIndexed(command_list* cl,uint32_t,uint32_t,uint32_t,int32_t,uint32_t){return Draw(cl,0,0,0,0);}
+bool DrawIndexed(command_list* cl,uint32_t indices,uint32_t instances,uint32_t,int32_t,uint32_t){return Draw(cl,indices,instances,0,0);}
 bool Indirect(command_list* cl,indirect_command type,resource,uint64_t,uint32_t,uint32_t){
     if(type==indirect_command::draw||type==indirect_command::draw_indexed)return Draw(cl,0,0,0,0);
     // Unknown indirect signatures/mesh pipelines cannot be classified safely: no shading rate. ReShade calls every
@@ -467,7 +493,7 @@ bool Indirect(command_list* cl,indirect_command type,resource,uint64_t,uint32_t,
     const auto reject=s.reject;s.reject|=RejectUnknown;Apply(cl,s);Count(s);s.reject=reject;s.dirty=true;return false;
 }
 bool Mesh(command_list* cl,uint32_t,uint32_t,uint32_t){return Indirect(cl,indirect_command::dispatch_mesh,{},0,0,0);}
-void Reset(command_list* cl){auto& s=*Get(cl);s.targets=s.world=s.hasMask=false;s.depthOnly=s.scissorKnown=s.edgeClipped=s.eyeColor=s.eyeColorDepth=s.eyeLight=false;s.reject=RejectUnknown;s.w=s.h=0;s.vp={};s.applied=nullptr;s.cached.Reset();s.epoch=s.appliedEpoch=s.pipeline=s.pipelineEpoch=0;s.dirty=true;s.followed=following.Stamp();}
+void Reset(command_list* cl){auto& s=*Get(cl);s.measureGeometry=profile::LensGpu();s.topology=0;s.targets=s.world=s.hasMask=false;s.depthOnly=s.scissorKnown=s.edgeClipped=s.eyeColor=s.eyeColorDepth=s.eyeLight=false;s.reject=RejectUnknown;s.w=s.h=0;s.vp={};s.applied=nullptr;s.cached.Reset();s.epoch=s.appliedEpoch=s.pipeline=s.pipelineEpoch=0;s.dirty=true;s.followed=following.Stamp();}
 void Destroy(command_list* cl){
     uint64_t ptr=0;cl->get_private_data(reinterpret_cast<const uint8_t*>(&stateId),&ptr);
     cl->set_private_data(reinterpret_cast<const uint8_t*>(&stateId),0);
@@ -483,6 +509,7 @@ void Register(void (*log)(const char*)) {
     reshade::register_event<reshade::addon_event::init_pipeline>(&PipelineCreated);
     reshade::register_event<reshade::addon_event::destroy_pipeline>(&PipelineDestroyed);
     reshade::register_event<reshade::addon_event::bind_pipeline>(&BindPipeline);
+    reshade::register_event<reshade::addon_event::bind_pipeline_states>(&Topology);
     reshade::register_event<reshade::addon_event::bind_render_targets_and_depth_stencil>(&BindTargets);
     reshade::register_event<reshade::addon_event::begin_render_pass>(&BeginPass);
     reshade::register_event<reshade::addon_event::end_render_pass>(&EndPass);
@@ -554,6 +581,13 @@ bool EdgeCullAreaNow(EdgeCullArea& out,bool other){
 }
 void Suspend(command_list* cl){auto& s=*Get(cl);s.targets=s.depthOnly=s.eyeColor=s.eyeColorDepth=s.eyeLight=false;AreaScissor(cl,s);Apply(cl,s);}
 Stats TakeStats(){
+    const auto direct=lists.exchange(0),unknown=unknownDraws.exchange(0),tris=triangles.exchange(0);
+    if(direct||unknown){
+        char line[200];
+        std::snprintf(line,sizeof line,"Frame lens geometry: %llu direct triangle lists submitted, %llu triangles including instances, %llu other or indirect draws omitted",
+            (unsigned long long)direct,(unsigned long long)tris,(unsigned long long)unknown);
+        Say(line);
+    }
     Stats s{shadedDraws.exchange(0),fullDraws.exchange(0),edgeClippedDraws.exchange(0),cornersMarked.exchange(0),wholeNoDepth.exchange(0),wholeOther.exchange(0)};
     for(int i=0;i<CoverageCount;++i)s.world[i]=worldDraws[i].exchange(0);
     return s;
