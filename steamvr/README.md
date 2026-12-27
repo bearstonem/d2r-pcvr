@@ -792,6 +792,17 @@ speed there is to gain at most. All the numbers are one table,
 submitted FOV stay the centered ones. The row shows at once in the world behind
 the open menu; closed without Apply, the saved level is back.
 
+**What it can gain:** the graphics card shades fewer pixels, and the
+game sends it fewer objects, from level 5 fewer still. The frame rate rises only when the graphics
+card is the limit; when the processor is, or the headset's refresh rate is
+already reached, it does not. The share of pixels culled is not the share of time
+saved: shadows and the game's passes over the whole picture cost the same.
+
+**Why it is experimental:** a headset reports only the rectangle its view fits
+in. The round shape seen through the lens is a guess, and it differs by headset
+model, lens distance and face. A level that shows nothing on one can show black
+edges on another; then choose a lower one.
+
 **Streaming or recording: turn it Off.** The game's desktop window shows an
 eye's picture as it was drawn, so the black edges are in it at every level, 1
 too: the lens hides them, a monitor does not. Anything that captures that window
