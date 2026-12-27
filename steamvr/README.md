@@ -828,8 +828,9 @@ show them too.
   planes, so levels 1 to 4 cull the same objects, those outside the headset's
   area, and only 5 to 8, whose sides move in, cull more. Both eyes from one frame
   still share one cull, by a volume that holds both rectangles. Shadow casters
-  are culled by the game apart, against the light, and are not touched. With
-  `[game_patches] cull_once=0` from the start the hook is not there.
+  are culled by the game apart, against the light, and are not touched.
+  Edge culling requests the camera hook independently. With
+  `[game_patches] cull_once=0` each eye still culls separately.
 
 The game's glows drawn without a depth test but blended into the picture's light
 are clipped to the rectangle, not to its round corners. Its passes that fill a

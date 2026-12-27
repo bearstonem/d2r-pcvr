@@ -559,8 +559,9 @@ void ApplyCull() {
     }
     cullPair = {};
     cullRelationOk = false;
-    cullOn.store(true);
+    cullOn.store(cullOnce.wanted.load());
     cullOnce.state = State::Applied;
+    if (!cullOn.load()) return Say("Edge culling: camera hook ready, eyes culled separately");
     Say("cull_once applied: the first eye pass of a pair culls with one volume that holds both eyes' views, and the second, when its own view is "
         "inside that volume, does not cull again (hook at RVA " + Hex(CullKickRva) + "; 12 stretches of the game's code proven first). The first pair "
         "after this line, every other draw, and a second eye outside the volume are culled as the game does");
@@ -569,7 +570,7 @@ void ApplyCull() {
 void RemoveCull() {
     cullOn.store(false);
     cullOnce.state = State::Off;
-    Say("cull_once off: its hook stays in the game's code and passes every call through");
+    Say("Camera culling hook idle");
 }
 
 // --- present_once ----------------------------------------------------------------------------------------------
@@ -1524,8 +1525,12 @@ void EyePass(Pass pass, bool betweenEyes) {
 void KeepPresent() { presentPair.hold = false; }
 
 void BetweenFrames() {
+    // The camera hook has two independent users. Only cull_once may skip the second pass.
+    static bool lastEdges = false;
+    const bool edges = framevr::foveation::EdgeCulling();
+    if (lastEdges != edges) { lastEdges = edges; dirty.store(true); }
     if (presentOn.load(std::memory_order_relaxed)) PresentWatch();
-    if (shadowsOn.load(std::memory_order_relaxed) || cullOn.load(std::memory_order_relaxed) || presentOn.load(std::memory_order_relaxed) ||
+    if (edges || shadowsOn.load(std::memory_order_relaxed) || cullOn.load(std::memory_order_relaxed) || presentOn.load(std::memory_order_relaxed) ||
         endedOn.load(std::memory_order_relaxed)) Tally();
     if (meshGuardOn.load(std::memory_order_relaxed)) SayMeshGuard(GetTickCount64());
     if (popcornSimOn.load(std::memory_order_relaxed) || popcornUpdateOn.load(std::memory_order_relaxed)) SayPopcorn(GetTickCount64());
@@ -1536,7 +1541,13 @@ void BetweenFrames() {
     dirty.store(false);   // before the settings are read: a change after this point is seen on the next frame
     for (const Entry& e : entries) {
         Patch& p = *e.patch;
-        const bool want = p.wanted.load();
+        const bool requested = p.wanted.load();
+        const bool want = requested || (&p == &cullOnce && edges);
+        if (&p == &cullOnce && p.state == State::Applied && cullOn.exchange(requested) != requested) {
+            cullPair = {};
+            cullRelationOk = false;
+            Say(requested ? "Camera culling: share between eyes" : "Camera culling: separate eyes");
+        }
         if (want && p.state == State::Off) { p.looks = 0; p.state = State::Waiting; }
         if (want && p.state == State::Waiting && look) e.apply();
         else if (!want && p.state == State::Applied) e.remove();
