@@ -792,6 +792,12 @@ speed there is to gain at most. All the numbers are one table,
 submitted FOV stay the centered ones. The row shows at once in the world behind
 the open menu; closed without Apply, the saved level is back.
 
+**Streaming or recording: turn it Off.** The game's desktop window shows an
+eye's picture as it was drawn, so the black edges are in it at every level, 1
+too: the lens hides them, a monitor does not. Anything that captures that window
+has them. Recordings and casts made on the headset itself, such as Meta's, can
+show them too.
+
 - **Pixels, the rectangle:** the scissor of the game's depth-tested draws at the
   eye's size and of the depth pass before them (`foveation.cpp` `AreaScissor`).
 - **Pixels, the round corners:** a scissor is one rectangle, so right after the

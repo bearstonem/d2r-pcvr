@@ -939,7 +939,7 @@ inline constexpr Override Overrides[]={
      .warn=DeferWarning,.recommended=1},
     // Frames: Edge culling (edge_culling.h). After Frame generation, whose gray rows' reason stands above the first section.
     {.id="render.experimental_edge_culling",.page=View::Frames,.section="Edge culling",.kind=RowKind::Choice,.label="Experimental edge culling",
-     .help="Leaves the edges of each eye's picture undrawn to save graphics card time. Shows at once. Black edges in view? Choose a lower level.",
+     .help="Leaves picture edges undrawn to save graphics card time. Shows at once. Black edges in view: choose a lower level. Streaming or recording: turn it Off.",
      FRAMEVR_OPTIONS(EdgeCullingOptions),.warnWhen={4.5f,"Cuts into your view: speed test"}},
     // Environment: Sky and dungeons
     {.id="sky.enabled",.page=View::Environment,.section="Sky and dungeons",.kind=RowKind::Toggle,.label="Outdoor sky",
