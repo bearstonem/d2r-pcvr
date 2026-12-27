@@ -416,7 +416,9 @@ NPC choices and story text retain the complete native canvas, using the same
 fitted surface and laser coordinates on all supported controllers. Their
 placement stays fixed when speech ends and choices return. The previous
 widget-based magnified crop was removed because it cut off choices after a
-VR resize; readability and selection still need a headset check.
+VR resize. Setup installs the game's own layouts of the choices and the speech at
+1.5 times their stock size (`install.py`, `npc_dialog_layouts`), so the game draws
+them larger and sharp.
 Inventory/equipment, NPC
 choices and speech, shops, stash, cube, waypoint, skills and character panels
 retain D2R's original artwork, text, prices, grids and tooltips. Inventory and
