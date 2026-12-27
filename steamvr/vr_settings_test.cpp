@@ -973,7 +973,7 @@ int main(int argc,char** argv){
         const auto* row=content::RowOf(ExperimentalEdgeCulling);
         Check(Defaults()[ExperimentalEdgeCulling]==0&&std::wstring(Definitions[ExperimentalEdgeCulling].section)==L"render"&&
               std::wstring(Definitions[ExperimentalEdgeCulling].key)==L"experimental_edge_culling"&&Definitions[ExperimentalEdgeCulling].max==8&&
-              HelpText(ExperimentalEdgeCulling)[0]!=0&&row&&row->page==View::Frames&&row->optionCount==MaxEdgeCullingLevel+1&&
+              HelpText(ExperimentalEdgeCulling)[0]!=0&&row&&row->page==View::Frames&&row->optionCount==framevr::MaxEdgeCullingLevel+1&&
               std::strcmp(row->label,"Experimental edge culling")==0,"Experimental edge culling: Off by default, 0 - 8, a name for every level, on Graphics > Frames");
         Check(Normalize(ExperimentalEdgeCulling,9)==0&&Normalize(ExperimentalEdgeCulling,2.5f)==0&&Normalize(ExperimentalEdgeCulling,-1)==0&&Normalize(ExperimentalEdgeCulling,8)==8,"a level that is none reads Off");
         Model m;Snapshot ready;ready.ready=true;m.Open(ready);layout::Press(m,{Kind::Set,ExperimentalEdgeCulling,0,8},0);
