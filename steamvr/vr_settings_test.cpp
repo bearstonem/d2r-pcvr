@@ -970,7 +970,7 @@ int main(int argc,char** argv){
         }
     }
     {   // Experimental edge culling (edge_culling.h): Off by default, eight levels, on Graphics > Experimental, saved alone
-        for(Key k:{LensBoxes,TurnMask,ShadowView,AdaptiveGrid}){
+        for(Key k:{LensBoxes,TurnMask,ShadowView,AdaptiveGrid,AdaptiveShadows}){
             const auto* opt=content::RowOf(k);
             Check(Defaults()[k]==0&&opt&&opt->kind==content::RowKind::Toggle&&opt->page==View::Experimental&&
                   HelpText(k)[0]&&Normalize(k,2)==0,"experimental optimizations default off and reject invalid values");
@@ -1009,7 +1009,7 @@ int main(int argc,char** argv){
     {   // Left-handed (#307, hand_role.h): Off by default, experimental, a row of its own, saved alone
         Check(Defaults()[LeftHanded]==0&&std::wstring(Definitions[LeftHanded].section)==L"interactions"&&
               std::wstring(Definitions[LeftHanded].key)==L"left_handed"&&Definitions[LeftHanded].min==0&&Definitions[LeftHanded].max==1&&
-              HelpText(LeftHanded)[0]!=0&&LeftHanded<ChangeMask::Bits&&LeftHanded+1==HeldCollisions&&ControllerMenuSize<AllyHealthBars&&AllyHealthBars+1==DetachedMapPlacement&&GroundMapDistance+1==TeleportSkillAiming&&TeleportSkillAiming+1==LootBeamRuneMin&&LootBeamClassWarlock+1==LootBeamPopularNormal&&LootBeamPopularElite+1==GpuCrashReport&&AdvancedStats+1==HitIndicator&&HitIndicator+1==DeathCamera&&DeathCamera+1==DeathDrain&&DeathDrain+1==DeathSpotlight&&DeathSpotlight+1==WeaponBlood&&WeaponBlood+1==AllyBarStyle&&AllyBarStyle+1==AllyBarScope&&AllyBarScope+1==AllyWristScope&&AllyWristScope+1==WristPortraits&&WristPortraits+1==ExperimentalEdgeCulling&&ExperimentalEdgeCulling+1==LensBoxes&&LensBoxes+1==TurnMask&&TurnMask+1==ShadowView&&ShadowView+1==AdaptiveGrid&&AdaptiveGrid==Count-1,
+              HelpText(LeftHanded)[0]!=0&&LeftHanded<ChangeMask::Bits&&LeftHanded+1==HeldCollisions&&ControllerMenuSize<AllyHealthBars&&AllyHealthBars+1==DetachedMapPlacement&&GroundMapDistance+1==TeleportSkillAiming&&TeleportSkillAiming+1==LootBeamRuneMin&&LootBeamClassWarlock+1==LootBeamPopularNormal&&LootBeamPopularElite+1==GpuCrashReport&&AdvancedStats+1==HitIndicator&&HitIndicator+1==DeathCamera&&DeathCamera+1==DeathDrain&&DeathDrain+1==DeathSpotlight&&DeathSpotlight+1==WeaponBlood&&WeaponBlood+1==AllyBarStyle&&AllyBarStyle+1==AllyBarScope&&AllyBarScope+1==AllyWristScope&&AllyWristScope+1==WristPortraits&&WristPortraits+1==ExperimentalEdgeCulling&&ExperimentalEdgeCulling+1==LensBoxes&&LensBoxes+1==TurnMask&&TurnMask+1==ShadowView&&ShadowView+1==AdaptiveGrid&&AdaptiveGrid+1==AdaptiveShadows&&AdaptiveShadows==Count-1,
               "Left-handed: Off by default, [interactions] left_handed Off / On, explained, its own change bit, appended after the haptics (Weapons collide after it)");
         const auto* row=content::RowOf(LeftHanded);
         Check(row&&!row->beside&&row->page==View::Hands&&row->kind==content::RowKind::Toggle&&std::strcmp(row->label,"Left-handed (experimental)")==0&&

@@ -46,6 +46,7 @@ inline const char* WrittenHelpText(int id) {
         case LensBoxes:return "With edge culling on, skip models entirely outside the rounded corners when each eye is culled separately. Apply to test. Turn off if objects disappear.";
         case TurnMask:return "With edge culling on in By turns, draw the depth mask in one pass instead of clearing several rectangles. Apply to test.";
         case AdaptiveGrid:return "By turns keeps the center detailed and uses a coarser grid toward the edges. Apply to compare FPS. Turn off if nearby objects shimmer or distort when you move.";
+        case AdaptiveShadows:return "When standing still with no nearby enemies, By turns can keep sun shadows for one extra frame. Turn off if moving shadows flicker or lag.";
         case ShadowView:return "By turns can skip objects whose shadows cannot reach your view. Works even with edge culling off. Apply to test. Turn off if shadows disappear.";
         case ExperimentalEdgeCulling:return "Leaves out the edges your lenses hide, so the graphics card has less to draw. FPS can rise if the card is the limit. Experimental: headsets report only a rectangle, so the round lens shape is a guess and differs by model. Black edges in view? Choose a lower level. 5 to 8 cut into your view, for speed tests. Streams and desktop videos show black borders at every level, headset recordings can too: turn it Off for them.";
         case Sky:return "Shows the mod's added sky outside. This changes the background above the level; it does not increase terrain or object draw distance.";

@@ -144,6 +144,19 @@ inline CallNop PlanCallNop(const uint8_t* live) noexcept {
 // menu, a loading screen, an eye by turns, a pass drawn inside another): the game runs as it is.
 enum class Pass : uint8_t { Alone, First, Second };
 
+// Only a completed sun draw may supply the next standalone eye. Reuse never
+// refreshes the stamp. The light fit and the actual caster crop must both match.
+struct SunFrame {
+    uint64_t serial=0,session=0,view=0,at=0,casters=0;
+    float light=0,fit[16]{},crop[16]{};
+};
+inline bool SameSun(const SunFrame& a,const SunFrame& b) noexcept {
+    return a.serial && b.serial==a.serial+1 && a.session && a.session==b.session &&
+        a.view && a.view==b.view && b.at>=a.at && b.at-a.at<=25 &&
+        a.casters && a.casters==b.casters && a.light>0 && a.light==b.light &&
+        !std::memcmp(a.fit,b.fit,sizeof a.fit) && !std::memcmp(a.crop,b.crop,sizeof a.crop);
+}
+
 // What the first pass of a pair left for the second.
 struct ShadowPair {
     bool fitted = false;      // the first pass fitted the two views, by the camera's look-at point

@@ -774,6 +774,17 @@ controls default to Off. Apply one change at a time to compare results.
 | Single-draw depth mask | With edge culling on, By turns draws the corner mask once per reprojection grid. |
 | Shadow culling | By turns limits shadow casters even when edge culling is off. |
 | Adaptive reprojection grid | By turns keeps up to four pixels per cell along each central axis, then six and eight toward the edges. |
+| Adaptive shadow updates | By turns can reuse the previous sun shadow for one extra frame when stationary in a quiet area. |
+
+`[game_patches] adaptive_shadow_updates=1` uses the normal `shadows_once`
+hooks. It keeps the game's current light fit, caster cull and collection.
+It can skip only the sun draw, within 25 ms of the previous draw, after a
+recent scan found no hostile monsters. A change to the fit, light level,
+caster crop, draw count or session forces a redraw. Spot lights and the
+negative light still update. Equal draw counts cannot detect all animation,
+so a moving ally's shadow can lag one frame. The ten-second log reports
+actual reuse. Combining this with Shadow culling can reduce reuse when
+the eyes need different parts of the map.
 
 With `[render] adaptive_reprojection_grid=1`, the grid follows the source
 eye's image. Rounded source areas use five bands to avoid submitting cells

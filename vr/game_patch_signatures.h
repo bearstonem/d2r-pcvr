@@ -130,6 +130,7 @@ inline constexpr uint64_t ShadowSpotOffset = 0x570;
 inline constexpr uint64_t ShadowViewSize = 0x290;         // the negative light's view is at passes + this
 inline constexpr uint64_t ShadowViewMatrix = 0xa0;        // a view's cull matrix (4x4 floats), at the view + this
 inline constexpr uint64_t ShadowViewOn = 0x198;           // u8 of a view: it is drawn (ShadowBucketsSig tests both views')
+inline constexpr uint64_t ShadowLightLevel = 0x194;       // float tested after ShadowViewOn in ShadowRenderPassSig
 inline constexpr uint64_t CameraHasLookAt = 0x128;        // u8 of the Camera: the fit goes by the look-at point, not by the visible set
 // The fit (DirectLightShadows::UpdateMatrices) asks that byte twice: for its centre (the look-at point when
 // set; else the middle of the visible set's bounds, which are an eye's own) and for its extent (rays through

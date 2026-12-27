@@ -657,6 +657,7 @@ struct Settings {
     std::atomic<float> calibratedEyeM{0},calibratedArmSpanM{0};
     std::atomic<bool>  dlssPerEye{true};   // [render] dlss_per_eye: real stereo with DLSS - a DLSS instance of its own for each eye
     std::atomic<bool>  pairPerTick{false};  // AFR: both eyes drawn from one game frame (the frame drawn twice), not by turns
+    std::atomic<bool> adaptiveShadows{false};
     std::atomic<float> rightDtMs{0.01f};    // [stereo] right_dt_ms: the frame time the right pass of a pair gets (0 = none)
     std::atomic<bool>  bgFullSpeed{true};   // no Sleep(10) per frame while the game window is not in front
     std::atomic<bool>  gameHeightFog{false};   // [render] game_height_fog: keep the game's own height fog (gamefog::)
@@ -1660,6 +1661,7 @@ void LoadSettings() {
         patches.shadowsOnce = IniB(L"game_patches", L"shadows_once", true);
         patches.cullOnce = IniB(L"game_patches", L"cull_once", true);
         patches.shadowView = IniF(L"game_patches", L"shadow_view", 0)==1.f;
+        g_set.adaptiveShadows.store(IniF(L"game_patches",L"adaptive_shadow_updates",0)==1.f);
         patches.lensBoxes = IniF(L"render", L"experimental_lens_boxes", 0)==1.f;
         patches.lensCounts = IniB(L"debug", L"lens_counts", false);
         patches.presentOnce = IniB(L"game_patches", L"present_once", false);   // off: to be measured (PERFORMANCE.md "One present a pair")
@@ -5135,7 +5137,9 @@ void Tick() {
     // Only the display and the two pet-specific skill queries consume it.
     const bool pets=PetAim();
     // an aimed throw's sigil takes the monster under it (toss.h): the list is kept fresh while the trap is in hand
-    const bool scanWanted=framevr::TossAiming() || wanted || pets || framevr::TCrossWantsTargets();
+    const bool shadowScan=g_set.adaptiveShadows.load(std::memory_order_relaxed)&&g_inWorld.load()&&
+        framevr::StereoRendering()==1&&!gamestate::MenuOpen();
+    const bool scanWanted=framevr::TossAiming() || wanted || pets || framevr::TCrossWantsTargets() || shadowScan;
     static bool toldLegacy = false;   // once a session: the old single outline color still serves a hand
     if (!toldLegacy && vrsettings::LegacyHighlightUsed()) {
         toldLegacy = true;
@@ -8406,12 +8410,13 @@ void WarnGpuWait() {
     told = true;
     Say("Each frame waits for the GPU ([render] defer_gpu_wait=0), about half the frame rate - VR Settings > Graphics > Frames > Defer GPU wait turns it on");
 }
-bool TurnsWanted() {
+bool TurnsWanted(bool& stationary) {
     if (framevr::StereoRendering() != 1) return false;
     bool moved = false, snapped = false;
     const bool seen = TurnSafe(moved, snapped);   // every frame, so a step is seen from the last one
     if (ThirdPerson() || Overhead() || gamestate::MenuOpen() || !framevr::TurnReady()) return false;
     if (!seen || snapped || (moved && !framevr::TurnDepthReady())) { g_movePairs.fetch_add(1); return false; }
+    stationary=!moved;
     return true;
 }
 
@@ -8563,7 +8568,8 @@ uintptr_t HookDrawGameScreen(int a) {
 #ifdef D2RVR_NATIVE_OPENXR
     const bool wanted = !depth && PairWanted();
     if (wanted) WarnGpuWait();
-    const bool turn = wanted && TurnsWanted();
+    bool stationary=false;
+    const bool turn = wanted && TurnsWanted(stationary);
 #else
     const bool turn = false;
 #endif
@@ -8583,6 +8589,12 @@ uintptr_t HookDrawGameScreen(int a) {
         }
 #ifdef D2RVR_NATIVE_OPENXR
         if (turn) {
+            if(stationary && turned && g_set.adaptiveShadows.load(std::memory_order_relaxed)){
+                const auto scan=targetlock::Get();
+                const uint64_t now=GetTickCount64();
+                if(scan.at && now>=scan.at && now-scan.at<=200 && scan.count==0)
+                    gamepatches::QuietShadowTurn(gamestate::LocalPlayer());
+            }
             ++depth;
             const uintptr_t r = DrawTurn(a, turned);
             --depth;

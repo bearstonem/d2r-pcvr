@@ -950,6 +950,8 @@ inline constexpr Override Overrides[]={
      .help="By turns skips shadows outside the view. Works with edge culling off."},
     {.id="render.adaptive_reprojection_grid",.page=View::Experimental,.section="Optimizations",.kind=RowKind::Toggle,.label="Adaptive reprojection grid",
      .help="By turns uses larger cells near the edges of the reconstructed eye."},
+    {.id="game_patches.adaptive_shadow_updates",.page=View::Experimental,.section="Optimizations",.kind=RowKind::Toggle,.label="Adaptive shadow updates",
+     .help="By turns can reuse sun shadows for one extra frame in quiet scenes."},
     // Environment: Sky and dungeons
     {.id="sky.enabled",.page=View::Environment,.section="Sky and dungeons",.kind=RowKind::Toggle,.label="Outdoor sky",
      .help="Adds a sky above outdoor areas. It does not show more of the map."},

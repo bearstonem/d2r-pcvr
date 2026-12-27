@@ -359,7 +359,7 @@ int main(){
               saved.values[Foveation]==2&&Int(path,L"custom",L"keep")==12345,"foveation strength survives reload without changing the mode");
     }
     Check(saved.values[ExperimentalEdgeCulling]==0,"profiles without the key cull no edges");
-    for(Key k:{LensBoxes,TurnMask,ShadowView,AdaptiveGrid}){
+    for(Key k:{LensBoxes,TurnMask,ShadowView,AdaptiveGrid,AdaptiveShadows}){
         Check(saved.values[k]==0,"missing optimization switch defaults off");
         for(int on:{1,0}){
             model.Open(saved);model.Set(k,float(on));request=model.Click({Kind::Apply});

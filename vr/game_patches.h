@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <string>
 // [game_patches]: small changes to the game's own render code, each on for every install (no setting
 // in VR Settings or the shipped d2r_pcvr.ini; [game_patches] <name>=0 written there by hand takes one out, to tell
@@ -67,6 +68,8 @@ void BetweenFrames();
 // is safe: the rest of that draw runs as the game does.
 enum class Pass : unsigned char { Alone, First, Second };
 void EyePass(Pass pass, bool betweenEyes = false);
+// Called only for a stationary By turns frame with a recent quiet monster scan.
+void QuietShadowTurn(uint64_t session);
 // After EyePass(First), before its draw: this first pass presents after all (no second draw follows it).
 void KeepPresent();
 

@@ -260,6 +260,17 @@ static void SelectionWalk() {
 
 // Once per pair: what a second eye pass may keep of the first's shadows.
 static void ShadowPasses() {
+    SunFrame sun{1,5,7,100,12,1.f},next=sun;
+    next.serial=2;next.at=120;
+    assert(SameSun(sun,next));
+    auto changed=next;changed.serial=3;assert(!SameSun(sun,changed));
+    changed=next;changed.at=126;assert(!SameSun(sun,changed));
+    changed=next;changed.session++;assert(!SameSun(sun,changed));
+    changed=next;changed.view++;assert(!SameSun(sun,changed));
+    changed=next;changed.casters++;assert(!SameSun(sun,changed));
+    changed=next;changed.light=0;assert(!SameSun(sun,changed));
+    changed=next;changed.fit[6]=1;assert(!SameSun(sun,changed));
+    changed=next;changed.crop[12]=1;assert(!SameSun(sun,changed));
     ShadowPair pair;
     const uint64_t passes = 0x1000, other = 0x2000;
     // a pair: the first fits, the second keeps
