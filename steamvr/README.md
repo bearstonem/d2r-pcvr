@@ -855,6 +855,13 @@ line compares models during a profile capture or with `[debug] lens_counts=1`
 (also counts corner rejections in By turns). One frame in 31 then uses
 the wide projection. Ordinary play keeps the narrower view every frame.
 
+`[debug] lens_gpu=1` logs GPU queue spans per eye and level, including By turns.
+Read the four times in the order printed. Scene includes the game's own post
+processing. Effects starts at ReShade's begin-effects event. Without that event
+the first span contains both. The turn includes its depth grids and hole fill.
+Timestamps include queue starvation. Each slot is read only after its existing
+copy fence completes. Busy slots skip samples. Disable for normal play.
+
 `[render] defer_gpu_wait=1` is set by the installer; a missing key means 0, and
 VR Settings > Graphics > Performance and Frames offer it while it is off (see Eyes drawn per frame above). Image
 copies and state restoration are submitted on the D3D12 queue bound to OpenXR;

@@ -1664,6 +1664,79 @@ struct GpuProfile {
     unsigned started=0,effects=0,resolved=0,eye=0;
     bool failed=false;
 } gpuProfile;
+// Optional measurements for By turns as well as stereo. Never wait for a
+// sample. A slot belongs to its copy fence until that fence has completed.
+struct LensTimers {
+    struct Slot {
+        ComPtr<ID3D12CommandAllocator> allocator;
+        ComPtr<ID3D12GraphicsCommandList> start;
+        uint64_t pending=0;
+        int level=0;
+        bool split=false;
+    } slots[4]; // drawn L/R, turned L/R
+    ComPtr<ID3D12QueryHeap> heap;
+    ComPtr<ID3D12Resource> data;
+    uint64_t hz=0;
+    int current=-1;
+    bool unavailable=false;
+    static constexpr int stride=5;
+    bool Init(){
+        if(unavailable)return false;
+        if(heap)return true;
+        unavailable=true;
+        D3D12_HEAP_PROPERTIES props{};props.Type=D3D12_HEAP_TYPE_READBACK;
+        D3D12_RESOURCE_DESC desc{};desc.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;
+        desc.Width=4*stride*sizeof(uint64_t);desc.Height=desc.DepthOrArraySize=desc.MipLevels=1;
+        desc.SampleDesc.Count=1;desc.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        D3D12_QUERY_HEAP_DESC q{};q.Type=D3D12_QUERY_HEAP_TYPE_TIMESTAMP;q.Count=4*stride;
+        if(FAILED(queue->GetTimestampFrequency(&hz))||!hz||
+           FAILED(device->CreateCommittedResource(&props,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&data)))||
+           FAILED(device->CreateQueryHeap(&q,IID_PPV_ARGS(&heap))))return false;
+        for(int i=0;i<2;++i){
+            auto& s=slots[i];
+            if(FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&s.allocator)))||
+               FAILED(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,s.allocator.Get(),nullptr,IID_PPV_ARGS(&s.start)))||
+               FAILED(s.start->Close()))return false;
+        }
+        unavailable=false;return true;
+    }
+    void Mark(ID3D12GraphicsCommandList* list,int i,int n){
+        list->EndQuery(heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,i*stride+n);
+    }
+    bool Begin(int i,ID3D12GraphicsCommandList* turn=nullptr){
+        if(!profile::LensGpu()||!fence||!queue||!device||!Init())return false;
+        auto& s=slots[i];
+        if(s.pending){
+            const auto done=fence->GetCompletedValue();
+            if(done==UINT64_MAX||done<s.pending)return false;
+            const size_t offset=i*stride*sizeof(uint64_t);
+            D3D12_RANGE read{offset,offset+stride*sizeof(uint64_t)},empty{0,0};
+            void* p=nullptr;
+            if(FAILED(data->Map(0,&read,&p)))return false;
+            uint64_t t[stride];std::memcpy(t,static_cast<char*>(p)+offset,sizeof t);data->Unmap(0,&empty);
+            if(std::is_sorted(t,t+stride)){
+                const double ms=1000.0/hz;
+                char line[240];
+                std::snprintf(line,sizeof line,"Frame lens GPU: level %d eye %d %s %.3f %.3f %.3f %.3f ms",
+                    s.level,i&1,i>=2?"turn/interface+copy/belt/elements":s.split?"scene/effects/prepare/copy+overlays":"scene+effects/unsplit/prepare/copy+overlays",
+                    (t[1]-t[0])*ms,(t[2]-t[1])*ms,(t[3]-t[2])*ms,(t[4]-t[3])*ms);
+                Say(line);
+            }
+        }
+        s.pending=UINT64_MAX; // abandoned recordings are never recycled without a fence
+        s.level=edgeCullingLevel.load();s.split=false;
+        if(turn){Mark(turn,i,0);return true;}
+        if(FAILED(s.allocator->Reset())||FAILED(s.start->Reset(s.allocator.Get(),nullptr)))return false;
+        Mark(s.start.Get(),i,0);
+        if(FAILED(s.start->Close()))return false;
+        ID3D12CommandList* lists[]={s.start.Get()};queue->ExecuteCommandLists(1,lists);
+        current=i;return true;
+    }
+    void Finish(ID3D12GraphicsCommandList* list,int i){
+        Mark(list,i,4);
+        list->ResolveQueryData(heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,i*stride,stride,data.Get(),i*stride*sizeof(uint64_t));
+    }
+} lensTimers;
 FlatVRAfrEye* afr=nullptr;
 HANDLE afrHandle=nullptr;
 
@@ -1858,6 +1931,12 @@ void StartGpuEye(unsigned eye) {
     ID3D12CommandList* lists[]={p.commands[eye].Get()};queue->ExecuteCommandLists(1,lists);p.started|=1u<<eye;
 }
 void ProfileEffects(reshade::api::effect_runtime* rt,reshade::api::command_list* cl,reshade::api::resource_view,reshade::api::resource_view) {
+    const int i=lensTimers.current;
+    if(i>=0&&pairDrawing&&gameSwapchain&&!lensTimers.slots[i].split&&
+       rt->get_current_back_buffer().handle==gameSwapchain->get_current_back_buffer().handle){
+        lensTimers.Mark(reinterpret_cast<ID3D12GraphicsCommandList*>(cl->get_native()),i,1);
+        lensTimers.slots[i].split=true;
+    }
     auto& p=gpuProfile;
     if(!profile::Active()||!pairDrawing||!(p.started&(1u<<p.eye))||!gameSwapchain||
        rt->get_current_back_buffer().handle!=gameSwapchain->get_current_back_buffer().handle)return;
@@ -9607,7 +9686,9 @@ bool TurnEye(int i) {
     const bool layered=(layerKept[i]||plate||look)&&TurnTarget(image);
     turnWarp.Sharpen(turnsSharp.load());turnWarp.Fill(turnsFill.load());turnWarp.Rims(turnsRims.load());
     const TurnDrawnAreas areas{turnAreas[i],turnAreas[i^1],eyeAreas[i]};
+    const bool timeTurn=lensTimers.Begin(i+2,e.commands.Get());
     const bool turned=turnWarp.Render(device.Get(),e.commands.Get(),turnImages[i].Get(),layered?turnTarget.Get():image,h,i,moving,fromDrawn,&areas);
+    if(timeTurn)lensTimers.Mark(e.commands.Get(),i+2,1);
     if(turnCapture.left>0){auto& c=turnCapture;c.noted=true;c.fromDrawn=fromDrawn;c.moved=moving;c.other=other;c.own=depth;c.turn=h;}
     for(UINT k=0;k<kept;++k)std::swap(b[k].Transition.StateBefore,b[k].Transition.StateAfter);
     e.commands->ResourceBarrier(kept,b);
@@ -9626,12 +9707,14 @@ bool TurnEye(int i) {
         for(auto& x:c)std::swap(x.Transition.StateBefore,x.Transition.StateAfter);
         e.commands->ResourceBarrier(2,c);
     }
+    if(timeTurn)lensTimers.Mark(e.commands.Get(),i+2,2);
     // The belt's potion models, left out of the kept images (Copy), drawn fresh
     // at this eye's pose: moved with the depth behind them they flickered and
     // smeared (owner, 2026-10-19). The eye's copy fence was waited above.
     if(turned&&interactionInput.active&&potionModels.Ready())
         potionModels.Render(e.commands.Get(),image,unsigned(i),{V(now.pose.position),Q(now.pose.orientation)},
             {now.fov.angleLeft,now.fov.angleRight,now.fov.angleDown,now.fov.angleUp},potionScene,eyes[i^1].copied?ArmorSceneDepth(unsigned(i^1)):potions::SceneDepth{});
+    if(timeTurn)lensTimers.Mark(e.commands.Get(),i+2,3);
     // The elemental hands likewise: Copy draws them after the image is kept.
     if(turned&&!panelMode&&!spatialMode&&!settingsModel.open&&interactionInput.active&&
        elements::Current(elementalScene,gamestate::LocalPlayer(),GetTickCount64()))
@@ -9653,9 +9736,11 @@ bool TurnEye(int i) {
        elements::Current(wipeDustScene,gamestate::LocalPlayer(),GetTickCount64()))
         elementalRenderer.Render(e.commands.Get(),image,unsigned(i),{V(now.pose.position),Q(now.pose.orientation)},
             {now.fov.angleLeft,now.fov.angleRight,now.fov.angleDown,now.fov.angleUp},wipeDustScene);
+    if(timeTurn)lensTimers.Finish(e.commands.Get(),i+2);
     if(!Hr(e.commands->Close(),"close turn list")||!turned){failed=true;return false;}
     ID3D12CommandList* lists[]={e.commands.Get()};queue->ExecuteCommandLists(1,lists);
     if(!SignalCopy("signal turn fence")){failed=true;return false;}
+    if(timeTurn)lensTimers.slots[i+2].pending=fenceValue;
     e.copyFence=fenceValue;
     if(moving)++turnCounts.moved;else ++turnCounts.turned;
     if(fromDrawn)++turnCounts.drawn;
@@ -10017,6 +10102,12 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     barriers[0].Transition.pResource=src;barriers[0].Transition.StateBefore=D3D12_RESOURCE_STATE_PRESENT;barriers[0].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE;
     barriers[1].Transition.pResource=dest;barriers[1].Transition.StateBefore=D3D12_RESOURCE_STATE_RENDER_TARGET;barriers[1].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_DEST;
     if(gpu)e.commands->EndQuery(gpuProfile.heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,eye*5+3);
+    const bool timeEye=lensTimers.current==int(eye);
+    lensTimers.current=-1;
+    if(timeEye){
+        if(!lensTimers.slots[eye].split)lensTimers.Mark(e.commands.Get(),eye,1);
+        lensTimers.Mark(e.commands.Get(),eye,2);
+    }
     e.commands->ResourceBarrier(2,barriers);
     // Kept before the game's interface and the belt's potion models go over
     // the picture: neither is in the scene's depth, so by turns the eye not
@@ -10044,6 +10135,7 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
         Say("Frame OpenXR: by turns - the game's interface could not be laid back; from the next frame it stays in the picture");
     }
     if(deathMenuMode)LayDeathPlate(e.commands.Get(),src,int(eye),D3D12_RESOURCE_STATE_COPY_SOURCE);
+    if(timeEye)lensTimers.Mark(e.commands.Get(),eye,3);
     e.commands->CopyResource(dest,src);
     const bool pairLeft=!turnFrame&&mirrorSupported&&eyes[0].acquired&&eyes[0].copied;
     if(eye==1&&mirrorMono&&(pairLeft||(turnFrame&&turnKept[0]))) {
@@ -10103,9 +10195,11 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
         e.commands->ResolveQueryData(gpuProfile.heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,eye*5,5,gpuProfile.readback.Get(),eye*5*sizeof(uint64_t));
         gpuProfile.resolved|=1u<<eye;
     }
+    if(timeEye)lensTimers.Finish(e.commands.Get(),eye);
     if(!Hr(e.commands->Close(),"close copy list"))return false;
     ID3D12CommandList* lists[]={e.commands.Get()};queue->ExecuteCommandLists(1,lists);
     if(!SignalCopy("signal copy fence"))return false;
+    if(timeEye)lensTimers.slots[eye].pending=fenceValue;
     e.copyFence=fenceValue;
     timing.copySubmitMs[eye]+=Milliseconds()-copyStart;
     e.copied=true;return true;
@@ -11423,6 +11517,8 @@ void BeginEye(int eye) {
     if(!Active()){foveation::EndWorld();return;}
     profile::BeginEye(eye&1);
     StartGpuEye(eye&1);
+    lensTimers.current=-1;
+    if(pairDrawing&&render&&valid&&!panelMode&&!replayPair)lensTimers.Begin(eye&1);
     const auto& f=views[eye&1].fov;
     const float l=std::tan(f.angleLeft),r=std::tan(f.angleRight),d=std::tan(f.angleDown),u=std::tan(f.angleUp);
     if(eyeTracking.load()) {
@@ -13369,6 +13465,7 @@ void Shutdown(bool preserveResolution) {
     if(fenceEvent)CloseHandle(fenceEvent);fenceEvent=nullptr;
     fence.Reset();queue.Reset();device.Reset();fenceValue=0;unsignalledCopy=false;
     gpuProfile={};
+    lensTimers={};
     foveation::Shutdown();
     tracking.Close();pad.Close();actions.Close();
     if(afr)UnmapViewOfFile(afr);if(afrHandle)CloseHandle(afrHandle);afr=nullptr;afrHandle=nullptr;gameSwapchain=nullptr;gameSwapchainNative.store(nullptr);

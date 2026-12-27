@@ -8,6 +8,7 @@ thread_local Counters* current=nullptr;
 namespace {
 std::atomic<uint32_t> requested{0};
 std::atomic<bool> gpuEnabled{true};
+std::atomic<bool> lensGpu{false};
 std::atomic<bool> hooksEnabled{true};
 uint32_t sequence=0,remaining=0,frames=0;
 bool active=false;
@@ -21,6 +22,8 @@ const char* names[Count]={"camera-game","camera-sync","view","projection","skele
 double Us(){static const double scale=[](){LARGE_INTEGER f;QueryPerformanceFrequency(&f);return 1e6/f.QuadPart;}();LARGE_INTEGER t;QueryPerformanceCounter(&t);return t.QuadPart*scale;}
 void Request(uint32_t n){static uint32_t last=0;if(n&&n!=last)requested.store(n);last=n;}
 void ConfigureGpu(bool on){gpuEnabled.store(on,std::memory_order_relaxed);}
+void ConfigureLensGpu(bool on){lensGpu.store(on,std::memory_order_relaxed);}
+bool LensGpu(){return lensGpu.load(std::memory_order_relaxed);}
 void ConfigureHooks(bool on){hooksEnabled.store(on,std::memory_order_relaxed);}
 bool GpuEnabled(){return gpuEnabled.load(std::memory_order_relaxed);}
 void BeginPair(){

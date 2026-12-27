@@ -30,6 +30,8 @@ struct Scope {
 static_assert(int(Count)==int(hookmetrics::MemoryRead)); // shared callback prefix
 void Request(uint32_t sequence);
 void ConfigureGpu(bool enabled);
+void ConfigureLensGpu(bool enabled);
+bool LensGpu();
 void ConfigureHooks(bool enabled); // latched at the next requested capture
 bool GpuEnabled();
 void BeginPair();
