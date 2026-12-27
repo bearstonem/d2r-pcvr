@@ -1,6 +1,7 @@
 // [game_patches]: see game_patches.h. Everything here but Configure and the hooks of the once-per-pair patches
 // runs on the draw thread, between frames; those hooks run inside an eye pass and say which thread each is on.
 #include <windows.h>
+#include <intrin.h>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -491,15 +492,60 @@ bool NarrowToArea(const float own[16], bool lookAt, bool other, float out[16]) {
     return cullvolume::Crop(own, lo, hi, out);
 }
 
+// A job copies its camera matrix verbatim. Only that job's call into the box
+// test may use these planes. Never narrow a shared stereo volume or a shadow.
+using BoxFn = unsigned char (*)(const float*,const float*,const float*);
+BoxFn originalBox = nullptr;
+uintptr_t boxCaller = 0;
+std::atomic<bool> lensBoxes{false};
+std::atomic<bool> lensCounts{false};
+struct LensPass {
+    float matrix[16]{};
+    cullvolume::LensPlanes planes;
+    bool active=false;
+} lensPass;
+SRWLOCK lensLock=SRWLOCK_INIT;
+std::atomic<uint64_t> lensGeneration{0};
+std::atomic<uint32_t> cornerDrops{0};
+void PublishLens(const float* matrix) {
+    if(!originalBox)return;
+    framevr::foveation::EdgeCullArea area;
+    LensPass next;
+    if(matrix && lensBoxes.load() && framevr::foveation::EdgeCullAreaNow(area,false) && area.view.corner>0) {
+        std::memcpy(next.matrix,matrix,sizeof next.matrix);
+        next.planes.Set(matrix,area.view.Corner());
+        next.active=true;
+    }
+    AcquireSRWLockExclusive(&lensLock);
+    lensPass=next;
+    lensGeneration.fetch_add(1,std::memory_order_release);
+    ReleaseSRWLockExclusive(&lensLock);
+}
+unsigned char LensBoxHook(const float* matrix,const float* lo,const float* hi) {
+    const auto kept=Original(originalBox)(matrix,lo,hi);
+    if(!kept || reinterpret_cast<uintptr_t>(_ReturnAddress())!=boxCaller)return kept;
+    static thread_local uint64_t seen=0;
+    static thread_local LensPass local;
+    if(seen!=lensGeneration.load(std::memory_order_acquire)) {
+        AcquireSRWLockShared(&lensLock);
+        local=lensPass;
+        seen=lensGeneration.load(std::memory_order_relaxed);
+        ReleaseSRWLockShared(&lensLock);
+    }
+    if(!local.active || std::memcmp(matrix,local.matrix,sizeof local.matrix) || !local.planes.Outside(lo,hi))return kept;
+    if(lensCounts.load(std::memory_order_relaxed))cornerDrops.fetch_add(1,std::memory_order_relaxed);
+    return 0;
+}
+
 uintptr_t CullKickHook(uintptr_t registry, uintptr_t list, uintptr_t matrix, uintptr_t d) {
     const Fn4 call = Original(originalCullKick);
     const auto pass = gamepatch::Pass(passNow.load(std::memory_order_relaxed));
     const bool sharing = cullOn.load(std::memory_order_relaxed) && pass != gamepatch::Pass::Alone, edgeCulling = framevr::foveation::EdgeCulling();
     if (pass != gamepatch::Pass::Second) {
-        if (edgeCulling && framevr::profile::Active()) CullSample();
+        if (edgeCulling && (framevr::profile::Active() || lensCounts.load())) CullSample();
         else if (cullSampling.counting != Sample::None) CullSampleStop();
     }
-    if (!matrix || (!sharing && !edgeCulling)) { cullPair = {}; return call(registry, list, matrix, d); }
+    if (!matrix || (!sharing && !edgeCulling)) { PublishLens(nullptr); cullPair = {}; return call(registry, list, matrix, d); }
     // own: the camera's matrix as it is; mine: narrowed to this eye's drawn area.
     float own[16], point[3];
     alignas(16) float mine[16];
@@ -510,6 +556,7 @@ uintptr_t CullKickHook(uintptr_t registry, uintptr_t list, uintptr_t matrix, uin
     const bool narrow = NarrowToArea(own, lookAt, false, mine);
     if (narrow) ++cullSampling.narrowed; else std::memcpy(mine, own, sizeof mine);
     const uintptr_t used = narrow ? reinterpret_cast<uintptr_t>(mine) : matrix;   // the kick copies it into its jobs
+    PublishLens(narrow && !sharing ? mine : nullptr);
     if (!sharing) { cullPair = {}; return call(registry, list, used, d); }
     if (pass == gamepatch::Pass::First) {
         cullPair = {};
@@ -556,6 +603,12 @@ void ApplyCull() {
         if (!HookIn(CullKickRva, CullKickSig, CullKickHookBytes, &CullKickHook, &originalCullKick))
             return Refuse(cullOnce, "the hook at RVA " + Hex(CullKickRva) + " was refused");
         cullHookIn = true;
+        if(lensBoxes.load()) {
+            boxCaller=d2rsig::Addr(CullJobTestRva)+std::size(CullJobTestSig);
+            // First four complete instructions (3+7+3+4). Refusal leaves the rectangle in place.
+            Say(HookIn(CullBoxRva,CullBoxSig,17,&LensBoxHook,&originalBox)
+                ?"Edge culling: corner box test installed":"Edge culling: box hook refused, using rectangle");
+        }
     }
     cullPair = {};
     cullRelationOk = false;
@@ -812,6 +865,8 @@ void Tally() {
                 snprintf(text, sizeof text, "; experimental_edge_culling: %u passes culled to the drawn area, models not counted%s", s.narrowed,
                          s.noCount ? " (the hook that counts them, [arms] head_skip_draws, is not in)" : "");
             all += text;
+            if(originalBox && lensCounts.load())
+                all += "; corner boxes dropped " + std::to_string(cornerDrops.exchange(0));
         }
         for (int k = 0; k < 2; ++k) { s.models[k] = 0; s.frames[k] = 0; }
         s.narrowed = 0;
@@ -1479,6 +1534,8 @@ std::string Summary() {
 }  // namespace
 
 void Configure(const Wanted& wanted) {
+    lensBoxes.store(wanted.lensBoxes);
+    lensCounts.store(wanted.lensCounts);
     const bool want[] = {wanted.transparentFilter, wanted.profilerAccounting, wanted.drawDebugNames,
                          wanted.selectionWalk, wanted.shadowsOnce, wanted.cullOnce, wanted.presentOnce, wanted.effectListenerGuard,
                          wanted.uploadPoolKeep, wanted.paletteOnce, wanted.particleMeshGuard, wanted.popcornSimOnce,

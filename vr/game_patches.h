@@ -30,6 +30,8 @@ struct Wanted {
     bool selectionWalk = true;       // [game_patches] selection_walk
     bool shadowsOnce = true;         // [game_patches] shadows_once
     bool cullOnce = true;            // [game_patches] cull_once
+    bool lensBoxes = false;          // [render] experimental_lens_boxes
+    bool lensCounts = false;         // [debug] lens_counts, including By turns
     // Off unless the key is written by hand: not measured and not seen in a headset yet (PERFORMANCE.md "One present a pair").
     bool presentOnce = false;        // [game_patches] present_once
     // On for every install: two Frozen Tundra crash reports (2026-11-08, 11-11) ended in the listener it guards.

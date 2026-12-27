@@ -262,6 +262,21 @@ void AreaGeometry() {
 }  // namespace
 
 int main() {
+    const float lens[16]={1,0,0,0,0,1,0,0,0,0,0,-1,0,0,0,0};
+    LensPlanes planes;
+    for(double r:{.35,.55,.75,1.0}) {
+        planes.Set(lens,r);
+        for(int i=0;i<4096;++i) {
+            const double a=i*6.28318530718/4096;
+            const auto edge=[&](double v){return float(std::copysign(1-r,v)+r*v);};
+            const float p[]={edge(std::cos(a)),edge(std::sin(a)),-1};
+            assert(!planes.Outside(p,p));
+        }
+        const float corner[]={.99f,.99f,-1}, center[]={0,0,-1};
+        assert(planes.Outside(corner,corner));
+        assert(!planes.Outside(center,corner));
+        assert(!planes.Outside(corner,center));
+    }
     AreaGeometry();
     Pyramids();
     Volumes();

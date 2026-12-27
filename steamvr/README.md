@@ -824,13 +824,17 @@ show them too.
   interface laid over it keeps to the rectangle.
 - **Objects:** the game tests each object's box against the camera's view times
   projection; the hook of `cull_once` (`vr/game_patches.cpp`) narrows that matrix
-  to the rectangle, a little wider (`cullvolume::Crop`). The test is against flat
+  to the rectangle, a little wider (`cullvolume::Crop`). By default the test is against flat
   planes, so levels 1 to 4 cull the same objects, those outside the headset's
   area, and only 5 to 8, whose sides move in, cull more. Both eyes from one frame
   still share one cull, by a volume that holds both rectangles. Shadow casters
   are culled by the game apart, against the light, and are not touched.
   Edge culling requests the camera hook independently. With
   `[game_patches] cull_once=0` each eye still culls separately.
+  With `[render] experimental_lens_boxes=1` at startup, separate eye culls
+  also test four diagonal planes tangent to the rounded corners with a safety
+  margin. The extra hook only rejects boxes the camera job kept, before
+  gathering. Shared stereo culls retain the full combined rectangle.
 
 The game's glows drawn without a depth test but blended into the picture's light
 are clipped to the rectangle, not to its round corners. Its passes that fill a
@@ -847,7 +851,8 @@ the level and the share of the pixels it was drawn at, so each level's frame
 rate can be read from one run, and with the draws into an eye's picture that
 were not clipped; `corners marked 0 times` there means the game's
 depth clear was not seen and only the rectangle was culled. The `cull_once 10 s`
-line compares models during a profile capture only. One frame in 31 then uses
+line compares models during a profile capture or with `[debug] lens_counts=1`
+(also counts corner rejections in By turns). One frame in 31 then uses
 the wide projection. Ordinary play keeps the narrower view every frame.
 
 `[render] defer_gpu_wait=1` is set by the installer; a missing key means 0, and

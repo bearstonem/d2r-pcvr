@@ -238,4 +238,26 @@ inline bool BoxKept(const float m[16], const float lo[3], const float hi[3]) {
     return anyFront && sides == 0x3F;
 }
 
+// Four tangent planes in addition to the camera's four sides. In the cropped
+// picture the support of a rounded square along (+1,+1) is 2-2r+sqrt(2)r.
+// Pull each plane back to world space once. Keep a little extra for the stepped
+// depth mask and floating point error. A box crossing a plane always survives it.
+struct LensPlanes {
+    double plane[4][4]{};
+    void Set(const float m[16], double r) {
+        const double support=2.0-(2.0-std::sqrt(2.0))*r+0.055;
+        for(int p=0;p<4;++p)for(int j=0;j<4;++j)
+            plane[p][j]=(p&1?1.0:-1.0)*m[4*j]+(p&2?1.0:-1.0)*m[4*j+1]-support*m[4*j+3];
+    }
+    bool Outside(const float* lo,const float* hi) const {
+        for(int i=0;i<3;++i)
+            if(!(lo[i]<=hi[i])||!std::isfinite(lo[i])||!std::isfinite(hi[i]))return false;
+        for(const auto& p:plane) {
+            double d=p[3];
+            for(int i=0;i<3;++i)d+=p[i]*(p[i]<0?hi[i]:lo[i]);
+            if(d>0.01)return true;
+        }
+        return false;
+    }
+};
 }  // namespace cullvolume
