@@ -9685,7 +9685,7 @@ bool TurnEye(int i) {
     const bool look=DeathLookWanted();     // and the death screen's look under it
     const bool layered=(layerKept[i]||plate||look)&&TurnTarget(image);
     turnWarp.Sharpen(turnsSharp.load());turnWarp.Fill(turnsFill.load());turnWarp.Rims(turnsRims.load());
-    const TurnDrawnAreas areas{turnAreas[i],turnAreas[i^1],eyeAreas[i]};
+    const TurnDrawnAreas areas{turnAreas[i],turnAreas[i^1],eyeAreas[i],profile::LensMask()};
     const bool timeTurn=lensTimers.Begin(i+2,e.commands.Get());
     const bool turned=turnWarp.Render(device.Get(),e.commands.Get(),turnImages[i].Get(),layered?turnTarget.Get():image,h,i,moving,fromDrawn,&areas);
     if(timeTurn)lensTimers.Mark(e.commands.Get(),i+2,1);

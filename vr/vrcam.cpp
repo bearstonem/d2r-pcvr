@@ -1214,6 +1214,7 @@ void LoadSettings() {
     billboards::ConfigureBoneArmorHeight(IniF(L"render",L"bone_armor_height",-1));   // missing: default, just above the floor
     framevr::profile::ConfigureGpu(IniB(L"debug",L"profile_gpu",true));
     framevr::profile::ConfigureLensGpu(IniB(L"debug",L"lens_gpu",false));
+    framevr::profile::ConfigureLensMask(IniB(L"render",L"experimental_turn_mask",false));
     framevr::profile::ConfigureHooks(IniB(L"debug",L"profile_hooks",true));
     framevr::ConfigureDeferredWait(IniB(L"render",L"defer_gpu_wait",false));
     framevr::ConfigureSlowFrameLog(IniB(L"debug",L"log_slow_frames",false));   // VR Settings > Graphics > Diagnostics

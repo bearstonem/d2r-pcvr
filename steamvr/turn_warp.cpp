@@ -473,7 +473,25 @@ constexpr UINT GridDescriptors=8,SlotDescriptors=2*GridDescriptors+1,InterfaceDe
 // (RTX 5090 / Ryzen 9 5950X, 2026-10-20). Copied out of the compiler's blobs,
 // which must not outlive d3dcompiler_47. A shader that fails to compile stays
 // failed for the process; its pass is then unavailable as before.
+// A depth-only draw over exactly the same integer rectangles as ClearInParts.
+constexpr char MaskShader[]=R"(
+cbuffer Mask : register(b0) { uint4 bounds; float4 scale; uint4 pairs[12]; };
+uint2 edges(uint row) {
+    uint4 p=pairs[row/2];return (row&1)?p.zw:p.xy;
+}
+float4 VS(uint id:SV_VertexID):SV_Position {
+    uint row=id/24, quadrant=(id/6)%4, v=id%6;
+    uint2 stepAt=edges(row);
+    uint prior=row?edges(max(row,1u)-1).y:(bounds.y|(bounds.w<<16));
+    uint2 x=(quadrant&1)?uint2(stepAt.x>>16,bounds.z):uint2(bounds.x,stepAt.x&65535);
+    uint2 y=(quadrant&2)?uint2(stepAt.y>>16,prior>>16):uint2(prior&65535,stepAt.y&65535);
+    if(x.x>=x.y||y.x>=y.y)return float4(0,0,0,1);
+    float2 at=float2((v==1||v>=4)?x.y:x.x,(v==2||v==3||v==5)?y.y:y.x);
+    return float4(at*scale.xy+float2(-1,1),1,1);
+}
+)";
 struct Compiled {
+    std::vector<uint8_t> mask;
     bool compiler=false;
     std::vector<uint8_t> vs,ps,layer,look,bloodVs,blood,depthVs,depthPs,nearVs,nearReduce,nearSpread,effectsReduce,holeVs,holePs,rimVs,rimPs;
     std::string errors,depthErrors,nearErrors,effectsErrors,holeErrors,rimErrors;   // the first failure's messages of each group
@@ -493,6 +511,7 @@ const Compiled& Shaders() {
                 if(errors&&errors->empty()&&messages)*errors=static_cast<const char*>(messages->GetBufferPointer());
             };
             build(Shader,sizeof(Shader)-1,"turn-warp","VS","vs_5_0",c.vs,&c.errors);
+            build(MaskShader,sizeof(MaskShader)-1,"turn-mask","VS","vs_5_0",c.mask,nullptr);
             build(Shader,sizeof(Shader)-1,"turn-warp","PS","ps_5_0",c.ps,&c.errors);
             build(Shader,sizeof(Shader)-1,"turn-warp","Layer","ps_5_0",c.layer,nullptr);
             build(LookShader,sizeof(LookShader)-1,"death-look","Look","ps_5_0",c.look,nullptr);
@@ -626,6 +645,11 @@ bool TurnWarp::Initialize(ID3D12Device* device,DXGI_FORMAT targetFormat,void (*l
     state.DepthStencilState.DepthEnable=TRUE;state.DepthStencilState.DepthWriteMask=D3D12_DEPTH_WRITE_MASK_ALL;
     state.DepthStencilState.DepthFunc=D3D12_COMPARISON_FUNC_GREATER;state.DSVFormat=DXGI_FORMAT_D32_FLOAT;
     if(FAILED(device->CreateGraphicsPipelineState(&state,IID_PPV_ARGS(&depthPipeline))))return depthFail("no pipeline");
+    if(!shaders.mask.empty()){
+        auto mask=state;mask.VS=Code(shaders.mask);mask.PS={};
+        mask.BlendState.RenderTarget[0].RenderTargetWriteMask=0;
+        if(FAILED(device->CreateGraphicsPipelineState(&mask,IID_PPV_ARGS(&maskPipeline))))maskPipeline.Reset();
+    }
     heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_DSV;heap.NumDescriptors=2;   // this eye's grid's, the drawn eye's
     if(FAILED(device->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&depthHeap))))return depthFail("no depth heap");
     if(log)log("Frame OpenXR: by turns - the eye not drawn can be moved with the scene depth");
@@ -886,7 +910,17 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
         const auto dsv=dsvHandle(k);
         list->OMSetRenderTargets(1,&rtvHandle,FALSE,&dsv);
         list->ClearDepthStencilView(dsv,D3D12_CLEAR_FLAG_DEPTH,0,0,0,nullptr);   // each grid over the last whole
-        ClearInParts(corners.count,[&](int first,int count){list->ClearDepthStencilView(dsv,D3D12_CLEAR_FLAG_DEPTH,1,0,UINT(count),cornerRects.data()+first);});
+        if(areas&&areas->drawMask&&maskPipeline&&corners.count){
+            static_assert(CornerRows==24&&DepthConstants==56);
+            const uint32_t bounds[]={UINT(rect.left),UINT(rect.top),UINT(rect.right),UINT(rect.bottom)};
+            const float scale[]={2.f/t.Width,-2.f/t.Height,0,0};
+            list->SetPipelineState(maskPipeline.Get());
+            list->SetGraphicsRoot32BitConstants(1,4,bounds,0);
+            list->SetGraphicsRoot32BitConstants(1,4,scale,4);
+            list->SetGraphicsRoot32BitConstants(1,48,corners.steps.data(),8);
+            list->DrawInstanced(24*CornerRows,1,0,0);
+            list->SetPipelineState(depthPipeline.Get());
+        }else ClearInParts(corners.count,[&](int first,int count){list->ClearDepthStencilView(dsv,D3D12_CLEAR_FLAG_DEPTH,1,0,UINT(count),cornerRects.data()+first);});
         uint32_t constants[DepthConstants]{};float values[24]{};
         std::memcpy(values,d.move.data(),sizeof(float)*12);
         tangents(d.drawnFov,values+12);tangents(d.nowFov,values+16);

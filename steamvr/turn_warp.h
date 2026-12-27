@@ -154,7 +154,7 @@ inline constexpr std::array<float,9> TurnIdentity{1,0,0, 0,1,0, 0,0,1};
 // [render] experimental_edge_culling: the drawn areas the pictures were drawn with (edge_culling.h). `own`: this eye's older one,
 // `drawn`: the drawn eye's, `view`: this eye's now. Outside its drawn area a picture is the game's
 // void: nothing is taken from there, and nothing outside `view` is written but black.
-struct TurnDrawnAreas {DrawnArea own,drawn,view;};
+struct TurnDrawnAreas {DrawnArea own,drawn,view;bool drawMask=false;};
 
 class TurnWarp {
     struct BloodUpload {
@@ -164,6 +164,7 @@ class TurnWarp {
     std::vector<BloodUpload> bloodBuffers[2];
     Microsoft::WRL::ComPtr<ID3D12RootSignature> root,depthRoot;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> pipeline,depthPipeline,layerPipeline,bloodPipeline;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> maskPipeline;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> sourceHeap,targetHeap,depthHeap;
     Microsoft::WRL::ComPtr<ID3D12Resource> depthTarget;   // this eye's grid's own depth test, the target's size (R32 typeless: read by the next)
     Microsoft::WRL::ComPtr<ID3D12Resource> drawnDepthTarget;   // the drawn eye's grid's
@@ -200,6 +201,7 @@ public:
     bool Initialize(ID3D12Device*,DXGI_FORMAT format,void (*log)(const char*));
     bool Ready() const {return pipeline!=nullptr;}
     bool DepthReady() const {return depthPipeline!=nullptr;}
+    bool MaskReady() const {return maskPipeline!=nullptr;}
     bool NearReady() const {return spreadPipeline!=nullptr;}
     bool EffectsReady() const {return effectsPipeline!=nullptr&&spreadPipeline!=nullptr;}
     // The game's effects layer as the eye `slot` was drawn this frame: its two

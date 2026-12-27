@@ -245,6 +245,12 @@ static void Move(Gpu& gpu,bool typeless) {
     int slot=0;
     {   // a wall 4 units away: all of it 4 px to the left; the edge it leaves keeps the turn alone
         const auto depth=distances([](UINT){return 4.f;});moved.depth=depth.Get();
+        Check(warp.MaskReady(),"turn corner depth pipeline");
+        framevr::TurnDrawnAreas lens{};
+        lens.view={0,10,109,128,128};
+        const auto cleared=gpu.Warp(warp,source.Get(),target.Get(),Identity,slot^=1,&moved,nullptr,&lens);
+        lens.drawMask=true;
+        Check(cleared==gpu.Warp(warp,source.Get(),target.Get(),Identity,slot^=1,&moved,nullptr,&lens),"one depth draw matches corner clears");
         const auto out=gpu.Warp(warp,source.Get(),target.Get(),Identity,slot^=1,&moved);
         expect(out,0,56,4,"a wall 4 units away moves 4 px");
         expect(out,61,64,0,"the edge the wall leaves keeps the turn alone");

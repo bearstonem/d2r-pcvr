@@ -108,7 +108,8 @@ inline constexpr int RectsPerClear=16;
 template<class Clear> void ClearInParts(int count,Clear&& clear) {
     for(int first=0;first<count;first+=RectsPerClear)clear(first,std::min(count-first,RectsPerClear));
 }
-inline CornerRects CornersOf(const DrawnArea& v,float x,float y,float width,float height) {
+using CornerSteps=std::array<uint32_t,2*CornerRows>;
+inline CornerRects CornersOf(const DrawnArea& v,float x,float y,float width,float height,CornerSteps* steps=nullptr) {
     CornerRects out;
     if(v.corner<=0)return out;
     const float left=x+width*float(v.left)/AreaSteps,right=x+width*float(v.right)/AreaSteps;
@@ -121,6 +122,10 @@ inline CornerRects CornersOf(const DrawnArea& v,float x,float y,float width,floa
         const float angle=float(i)/CornerRows*(3.14159265f/2);
         const float deep=ry*(1-std::cos(angle)),wide=rx*(1-std::sin(angle));   // the curve is `wide` in at `deep` down
         const int t=int(std::floor(top+deep)),b=int(std::ceil(bottom-deep)),l=int(std::floor(left+wide)),r=int(std::ceil(right-wide));
+        if(steps){
+            (*steps)[2*i-2]=uint32_t(l)|(uint32_t(r)<<16);
+            (*steps)[2*i-1]=uint32_t(t)|(uint32_t(b)<<16);
+        }
         add(x0,above,l,t);add(r,above,x1,t);add(x0,b,l,below);add(r,b,x1,below);
         above=std::max(above,t);below=std::min(below,b);
     }
@@ -132,6 +137,7 @@ template<class Rect> struct CornerCache {
         DrawnArea area{};
         float x=0,y=0,w=0,h=0;
         std::array<Rect,4*CornerRows> rects{};
+        CornerSteps steps{};
         int count=0;
     } entries[2];
     unsigned next=0;
@@ -140,7 +146,7 @@ template<class Rect> struct CornerCache {
             if(e.area==area&&e.x==x&&e.y==y&&e.w==w&&e.h==h)return e;
         auto& e=entries[next++&1];
         e.area=area;e.x=x;e.y=y;e.w=w;e.h=h;
-        const auto shape=CornersOf(area,x,y,w,h);
+        const auto shape=CornersOf(area,x,y,w,h,&e.steps);
         e.count=shape.count;
         for(int i=0;i<e.count;++i){
             const auto& r=shape.rects[i];
