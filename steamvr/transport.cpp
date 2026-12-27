@@ -1737,6 +1737,33 @@ struct LensTimers {
         list->ResolveQueryData(heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,i*stride,stride,data.Get(),i*stride*sizeof(uint64_t));
     }
 } lensTimers;
+
+// Application submissions, distinct from desktop presents. Never combine
+// different levels, rendering modes, periods or a trip through the menu.
+struct LensPacing {
+    std::array<double,240> intervals{};
+    double previous=0,period=0;
+    unsigned n=0,late=0;
+    int level=-1,mode=-1;
+    void Add(double now,double budget,int at,int rendering,bool playing){
+        if(!playing||budget<=0||at!=level||mode!=rendering||std::abs(period-budget)>.1){
+            previous=0;n=late=0;period=budget;level=at;mode=rendering;
+            if(!playing||budget<=0)return;
+        }
+        const double dt=now-previous;
+        const bool valid=previous>0&&dt>0;
+        previous=now;
+        if(!valid)return;
+        intervals[n++]=dt;
+        if(dt>budget)++late;
+        if(n<intervals.size())return;
+        std::sort(intervals.begin(),intervals.end());
+        char line[240];
+        std::snprintf(line,sizeof line,"Frame lens pacing: level %d mode %d over %u XR submit intervals: median %.3f p95 %.3f p99 %.3f max %.3f ms; %u above %.3f ms",
+            level,mode,n,(intervals[119]+intervals[120])*.5,intervals[227],intervals[237],intervals.back(),late,budget);
+        Say(line);n=late=0;
+    }
+} lensPacing;
 FlatVRAfrEye* afr=nullptr;
 HANDLE afrHandle=nullptr;
 
@@ -12608,6 +12635,10 @@ void EndPair() {
         }
     }
     timing.submitMs=returned-start;timing.layers=count;
+    if(profile::LensGpu())
+        lensPacing.Add(returned,timing.displayPeriodMs,edgeCullingLevel.load(),turn?1:0,
+            render&&valid&&!failed&&!panelMode&&!settingsModel.open&&XR_SUCCEEDED(submitted));
+    else if(lensPacing.previous)lensPacing={};
     timing.pipelines=pipelineCreates.exchange(0);timing.maxPipelineMs=maxPipelineMs.exchange(0);
     lastTiming=timing;frame=false;
 }
@@ -13466,6 +13497,7 @@ void Shutdown(bool preserveResolution) {
     fence.Reset();queue.Reset();device.Reset();fenceValue=0;unsignalledCopy=false;
     gpuProfile={};
     lensTimers={};
+    lensPacing={};
     foveation::Shutdown();
     tracking.Close();pad.Close();actions.Close();
     if(afr)UnmapViewOfFile(afr);if(afrHandle)CloseHandle(afrHandle);afr=nullptr;afrHandle=nullptr;gameSwapchain=nullptr;gameSwapchainNative.store(nullptr);
