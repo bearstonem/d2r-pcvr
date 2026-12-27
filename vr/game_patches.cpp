@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <iterator>
@@ -16,6 +17,9 @@
 #include "d2rcam.h"
 #include "../steamvr/game_patch_plan.h"
 #include "../steamvr/cull_volume.h"
+#include "../steamvr/foveation.h"
+
+namespace headskip { int CountModels(bool on); }   // vr/head_skip.cpp
 
 namespace framevr {
 void* GameSwapchainNative();
@@ -435,15 +439,73 @@ bool cullRelationOk = false;                  // the second eye's matrix in term
 double cullRelation[16] = {};
 std::atomic<uint32_t> cullSkipped{0}, cullOutside{0}, cullNoVolume{0};
 
+// [render] lens_geometry_culling: the game culls objects to the camera's whole projection, the wide symmetric one. This
+// narrows a pass's cull to the eye's lens view, the rectangle its pixels are clipped to (foveation.h LensCullViewNow,
+// cullvolume::Crop), wider by CullMargin: a box culled for it has no pixel inside the scissor. Only the camera's cull:
+// the shadow casters have their own kick (shadows_once) and matrices.
+enum class Sample : uint8_t { None, Whole, Narrow };
+struct CullSampling {                         // draw thread only
+    uint32_t frame = 0;
+    bool whole = false;                       // this frame culls with the whole projection, to count what the lens view culls more
+    Sample counting = Sample::None;           // what the models being counted were culled with
+    uint64_t models[2] = {};                  // drawn in the sampled frames: whole, narrow
+    uint32_t frames[2] = {}, narrowed = 0;
+    bool noCount = false;                     // head_skip's hook is not in
+} cullSampling;
+// One frame in this many. Odd, so by turns the samples take both eyes; the frame two later, of the same eye, is counted
+// to compare.
+constexpr uint32_t CullSampleEvery = 31;
+
+// The first kick of a frame: what the last sampled one drew is taken, and whether this one is counted chosen.
+void CullSample() {
+    CullSampling& s = cullSampling;
+    const uint32_t at = s.frame++ % CullSampleEvery;
+    const Sample next = at == 0 ? Sample::Whole : at == 2 ? Sample::Narrow : Sample::None;
+    s.whole = next == Sample::Whole;
+    if (s.counting == Sample::None && next == Sample::None) return;
+    const int models = headskip::CountModels(next != Sample::None);
+    if (s.counting != Sample::None) {
+        s.noCount = models < 0;
+        if (models >= 0) { const int k = s.counting == Sample::Whole ? 0 : 1; s.models[k] += uint32_t(models); ++s.frames[k]; }
+    }
+    s.counting = next;
+}
+void CullSampleStop() {
+    if (cullSampling.counting != Sample::None) headskip::CountModels(false);
+    cullSampling.counting = Sample::None;
+    cullSampling.whole = false;
+}
+
+// An eye's matrix (this pass's, or the other eye's) narrowed to its lens view; false when it stays whole.
+bool NarrowToLens(const float own[16], bool lookAt, bool other, float out[16]) {
+    framevr::foveation::LensCullView lens;
+    if (!lookAt || cullSampling.whole || !framevr::foveation::LensCullViewNow(lens, other)) return false;
+    // Another camera than the eye's is left alone.
+    double half[2];
+    if (!cullvolume::HalfView(own, half) || std::fabs(half[0] - lens.across) > 0.01 * half[0] || std::fabs(half[1] - lens.high) > 0.01 * half[1]) return false;
+    const auto step = [](int at) { return 2.0 * at / framevr::LensSteps - 1.0; };
+    const double lo[2] = {std::fmax(-1.0, step(lens.view.left) - CullMargin / half[0]), std::fmax(-1.0, -step(lens.view.bottom) - CullMargin / half[1])},
+                 hi[2] = {std::fmin(1.0, step(lens.view.right) + CullMargin / half[0]), std::fmin(1.0, -step(lens.view.top) + CullMargin / half[1])};
+    return cullvolume::Crop(own, lo, hi, out);
+}
+
 uintptr_t CullKickHook(uintptr_t registry, uintptr_t list, uintptr_t matrix, uintptr_t d) {
     const Fn4 call = Original(originalCullKick);
     const auto pass = gamepatch::Pass(passNow.load(std::memory_order_relaxed));
-    if (!cullOn.load(std::memory_order_relaxed) || pass == gamepatch::Pass::Alone || !matrix) { cullPair = {}; return call(registry, list, matrix, d); }
+    const bool sharing = cullOn.load(std::memory_order_relaxed) && pass != gamepatch::Pass::Alone, geometryCulling = framevr::foveation::LensGeometryCulling();
+    if (pass != gamepatch::Pass::Second) { if (geometryCulling) CullSample(); else CullSampleStop(); }
+    if (!matrix || (!sharing && !geometryCulling)) { cullPair = {}; return call(registry, list, matrix, d); }
+    // own: the camera's matrix as it is; mine: narrowed to this eye's lens view.
     float own[16], point[3];
+    alignas(16) float mine[16];
     std::memcpy(own, reinterpret_cast<const void*>(matrix), sizeof own);
     // Without a look-at point the game's shadow fit goes by the visible set's bounds, which a pass that does
     // not cull does not have: such a camera is culled per eye, as the game does.
     const bool lookAt = d2rcam::LookAtNow(point);
+    const bool narrow = NarrowToLens(own, lookAt, false, mine);
+    if (narrow) ++cullSampling.narrowed; else std::memcpy(mine, own, sizeof mine);
+    const uintptr_t used = narrow ? reinterpret_cast<uintptr_t>(mine) : matrix;   // the kick copies it into its jobs
+    if (!sharing) { cullPair = {}; return call(registry, list, used, d); }
     if (pass == gamepatch::Pass::First) {
         cullPair = {};
         cullPair.first = true;
@@ -452,25 +514,26 @@ uintptr_t CullKickHook(uintptr_t registry, uintptr_t list, uintptr_t matrix, uin
             float other[16];
             alignas(16) float both[16];
             cullvolume::Apply(own, cullRelation, other);
-            const cullvolume::Pyramid mine = cullvolume::Decompose(own);
-            if (cullvolume::Combine(mine, cullvolume::Decompose(other), CullMargin, both) && cullvolume::Contains(both, mine)) {
+            NarrowToLens(other, lookAt, true, other);
+            const cullvolume::Pyramid eye = cullvolume::Decompose(mine);
+            if (cullvolume::Combine(eye, cullvolume::Decompose(other), CullMargin, both) && cullvolume::Contains(both, eye)) {
                 std::memcpy(cullPair.volume, both, sizeof both);
                 cullPair.combined = true;
                 return call(registry, list, reinterpret_cast<uintptr_t>(both), d);   // the kick copies it into its jobs
             }
         }
-        return call(registry, list, matrix, d);
+        return call(registry, list, used, d);
     }
     // Second: left out only when this eye's own pyramid is inside the volume the first pass culled with.
     const CullPair pair = cullPair;
     cullPair = {};
     cullRelationOk = pair.first && cullvolume::Relation(pair.left, own, cullRelation);
-    if (pair.combined && lookAt && cullvolume::Contains(pair.volume, cullvolume::Decompose(own))) {
+    if (pair.combined && lookAt && cullvolume::Contains(pair.volume, cullvolume::Decompose(mine))) {
         cullSkipped.fetch_add(1, std::memory_order_relaxed);   // the list stays empty: the game's own test leaves the wait out
         return 0;
     }
     (pair.combined ? cullOutside : cullNoVolume).fetch_add(1, std::memory_order_relaxed);
-    return call(registry, list, matrix, d);
+    return call(registry, list, used, d);
 }
 
 void ApplyCull() {
@@ -726,12 +789,27 @@ void Tally() {
                  "%u fitted and drew their own (no first pass of the pair seen, or a camera without a look-at point)", kept, kicks, collects, draws, own);
         Say(text);
     }
-    if (cullOn.load(std::memory_order_relaxed)) {
+    const bool geometry = cullHookIn && framevr::foveation::LensGeometryCulling();
+    if (cullOn.load(std::memory_order_relaxed) || geometry) {
         const uint32_t skipped = cullSkipped.exchange(0), outside = cullOutside.exchange(0), none = cullNoVolume.exchange(0);
         char text[320];
         snprintf(text, sizeof text, "cull_once 10 s: %u second passes not culled (inside the first's volume), %u culled their own "
                  "(%u outside the volume, %u with no volume from the first pass)", skipped, outside + none, outside, none);
-        Say(text);
+        std::string all = text;
+        CullSampling& s = cullSampling;
+        if (geometry) {
+            const double whole = s.frames[0] ? double(s.models[0]) / s.frames[0] : 0, lens = s.frames[1] ? double(s.models[1]) / s.frames[1] : 0;
+            if (s.frames[0] && s.frames[1])
+                snprintf(text, sizeof text, "; lens_geometry_culling: %u passes culled to the lens view, models drawn a frame %.0f, by the whole "
+                         "projection %.0f: %.0f culled (%u and %u frames counted)", s.narrowed, lens, whole, whole - lens, s.frames[1], s.frames[0]);
+            else
+                snprintf(text, sizeof text, "; lens_geometry_culling: %u passes culled to the lens view, models not counted%s", s.narrowed,
+                         s.noCount ? " (the hook that counts them, [arms] head_skip_draws, is not in)" : "");
+            all += text;
+        } else all += "; lens_geometry_culling off";
+        for (int k = 0; k < 2; ++k) { s.models[k] = 0; s.frames[k] = 0; }
+        s.narrowed = 0;
+        Say(all);
     }
     if (presentOn.load(std::memory_order_relaxed)) {
         const uint32_t held = presentsHeld.exchange(0), made = presentsMade.exchange(0), out = presentWaitsOut.exchange(0), none = presentWaitsNone.exchange(0);

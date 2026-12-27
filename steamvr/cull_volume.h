@@ -152,6 +152,37 @@ inline bool Combine(const Pyramid& a, const Pyramid& b, double margin, float out
     return true;
 }
 
+// Half the view of a cull matrix across and high, as tangents: what tells one camera from another. False when it is
+// no perspective view.
+inline bool HalfView(const float m[16], double out[2]) {
+    if (!m) return false;
+    const double w[3] = {m[3], m[7], m[11]}, ww = detail::Dot(w, w);
+    if (!(ww > 1e-12) || !std::isfinite(ww)) return false;
+    for (int k = 0; k < 2; ++k) {
+        double side[3] = {m[k], m[4 + k], m[8 + k]};
+        const double along = detail::Dot(side, w) / ww;
+        for (int i = 0; i < 3; ++i) side[i] -= along * w[i];
+        const double ss = detail::Dot(side, side);
+        if (!(ss > 1e-12) || !std::isfinite(ss)) return false;
+        out[k] = std::sqrt(ww / ss);
+    }
+    return true;
+}
+
+// The matrix of a rectangle of the picture: from lo to hi across (x) and high (y, up), each -1 to 1 over the whole.
+// Its near plane is the matrix's own. False (out untouched) when the rectangle is empty or not within the picture.
+inline bool Crop(const float m[16], const double lo[2], const double hi[2], float out[16]) {
+    if (!m || !lo || !hi || !out) return false;
+    for (int k = 0; k < 2; ++k) if (!(lo[k] >= -1.0) || !(hi[k] <= 1.0) || !(hi[k] - lo[k] > 0.1)) return false;
+    float r[16];
+    for (int i = 0; i < 16; ++i) { r[i] = m[i]; if (!std::isfinite(m[i])) return false; }
+    for (int k = 0; k < 2; ++k)
+        for (int i = 0; i < 4; ++i)
+            r[i * 4 + k] = float((2.0 * m[i * 4 + k] - (hi[k] + lo[k]) * double(m[i * 4 + 3])) / (hi[k] - lo[k]));
+    for (int i = 0; i < 16; ++i) out[i] = r[i];
+    return true;
+}
+
 // out = inverse(a) * b: what takes a's clip space to b's. For two eyes of one head it does not change as the
 // head moves. False when a cannot be inverted.
 inline bool Relation(const float a[16], const float b[16], double out[16]) {

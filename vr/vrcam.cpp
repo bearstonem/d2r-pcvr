@@ -1219,6 +1219,7 @@ void LoadSettings() {
     // What the next start reads (as gpucrash::Enable reads it below), for Diagnostics' "logging after a restart".
     framevr::gpucrash::NoteSetting(GetPrivateProfileIntW(L"debug",L"gpu_crash_report",0,g_iniPath)!=0);
     framevr::ConfigureSymmetricProjection(IniB(L"render",L"symmetric_projection",true));
+    framevr::ConfigureLensCulling(IniB(L"render",L"lens_pixel_culling",true),IniB(L"render",L"lens_geometry_culling",true));
     framevr::ConfigureSteadyPlaces(IniB(L"render",L"steady_places",true));
     framevr::ConfigureFrameGeneration(IniF(L"render",L"frame_generation",0),IniF(L"render",L"frame_generation_preset",1),IniF(L"render",L"frame_generation_scale",2));
     // A trial, off unless set (steamvr/late_wait.h): with frame generation making frames on SteamVR, the pair's xrWaitFrame after its first eye's draw.
@@ -12717,7 +12718,7 @@ void OnReshadePresent(reshade::api::effect_runtime* rt) {
 #ifdef D2RVR_NATIVE_OPENXR
         const auto f=framevr::foveation::TakeStats();
         if(framevr::foveation::Counting()||f.shadedDraws||f.fullDraws)
-            LogF("Frame foveation: %u reduced-shading draws, %u full-quality draws in sample",f.shadedDraws,f.fullDraws);
+            LogF("Frame foveation: %u reduced-shading draws, %u full-quality draws in sample; %u clipped to the lens view",f.shadedDraws,f.fullDraws,f.lensClippedDraws);
         else LogF("Frame foveation: off; draws not counted");
         namespace fv=framevr::foveation;
         uint64_t worldDraws=0;for(const auto n:f.world)worldDraws+=n;
@@ -12893,6 +12894,13 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
     if (sky) uses |= fxp::Sky;
     SetBool(rt, "ArcaneSkyOn", sky && arcane);
     SetBool(rt, "SkyOverRims", g_set.skyRims.load());
+#ifdef D2RVR_NATIVE_OPENXR
+    for (int e = 0; e < 2; ++e) {   // [render] lens_pixel_culling: the eye's lens view (LensRect0/1)
+        float lens[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+        if (framevr::Active()) framevr::foveation::LensEdgesOf(AfrOn() ? e : eye, lens);
+        SetFloats(rt, e ? "LensRect1" : "LensRect0", lens, 4);
+    }
+#endif
     if (g_campfire.load() && !g_set.campfireEffects.load()) {   // the campfire's night: black fog, nothing else of the sky
         static const float kNight[3] = {0.0f, 0.0f, 0.0f};
         const float start = g_set.campfireNightStart.load();

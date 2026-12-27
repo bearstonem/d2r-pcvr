@@ -59,6 +59,9 @@ std::atomic<int> g_helmCount{0};
 // The window's counts (relaxed; exchanged by Report).
 std::atomic<uint32_t> w_skipped[2] = {}, w_shadow{0}, w_terrain{0}, w_capture{0}, w_unknown{0}, w_leaked{0};
 std::atomic<uint32_t> w_candidates{0}, w_classified{0}, w_heroParts{0}, w_notHero{0};
+// [render] lens_geometry_culling: the models put into the eye views' main lists while asked for (CountModels).
+std::atomic<bool> g_counting{false};
+std::atomic<uint32_t> w_models{0};
 std::atomic<uint64_t> w_armedSeen{0};   // the last ms an armed pass reached Gather
 
 // The decisions and the tracked helms, under g_lock (shared in the render jobs' lookups, short holds).
@@ -169,6 +172,10 @@ void __fastcall HookGather(void* capture, uint32_t entity, void* model, void* tr
 
 uint64_t __fastcall HookAppend(void* a1, void* a2, void* a3, uint32_t entity, void* a5, void* a6, void* a7, void* a8, void* a9, void* a10,
                                uint64_t a11) {
+    if (g_counting.load(std::memory_order_relaxed)) {
+        const uintptr_t base = g_base.load(std::memory_order_relaxed), at = reinterpret_cast<uintptr_t>(_ReturnAddress());
+        if (base && at == base + hk::rva::AppendFromGather[0] + 5) w_models.fetch_add(1, std::memory_order_relaxed);
+    }
     if (g_helmCount.load(std::memory_order_relaxed) > 0) {
         for (const auto& h : g_helm) {
             if (h.load(std::memory_order_relaxed) != entity) continue;
@@ -206,6 +213,14 @@ bool ShadowSitesHold() {
 }  // namespace
 
 namespace headskip {
+// Counts the models the eye views draw, from now or no longer; what was counted since the last call. -1: the hook that
+// counts is not in. The draw thread, between two passes' collections.
+int CountModels(bool on) {
+    const uint32_t n = w_models.exchange(0, std::memory_order_relaxed);
+    g_counting.store(on, std::memory_order_relaxed);
+    return g_tally.load(std::memory_order_relaxed) == 1 ? int(n) : -1;
+}
+
 void Configure(bool on, bool everySecond) {
     static int told = -1;
     g_on.store(on, std::memory_order_relaxed);

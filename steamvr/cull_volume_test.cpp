@@ -220,13 +220,53 @@ void Refusals() {
                 over0[3] = {-500, -500, -500}, over1[3] = {500, 500, 500};
     assert(BoxKept(ahead, in0, in1) && !BoxKept(ahead, out0, out1) && !BoxKept(ahead, back0, back1) && BoxKept(ahead, over0, over1));
 }
+
+// [render] lens_geometry_culling: a view narrowed to a rectangle of its picture. A point is in the narrowed view exactly when
+// it is in the picture and inside the rectangle; a box the narrowed view culls has no point there.
+void LensGeometry() {
+    Rng rng{91};
+    double view[16], proj[16], both[16];
+    float m[16], lens[16];
+    int kept = 0, culled = 0;
+    for (int n = 0; n < 400; ++n) {
+        const double at[3] = {rng.In(-500, 500), rng.In(-20, 20), rng.In(-500, 500)};
+        View(at, rng.In(-3, 3), rng.In(-0.8, 0.8), rng.In(-0.3, 0.3), view);
+        Projection(-1.376, 1.376, -1.428, 1.428, 0.1, proj);
+        Mul(view, proj, both); ToFloat(both, m);
+        double half[2];
+        assert(HalfView(m, half) && std::fabs(half[0] - 1.376) < 1e-3 && std::fabs(half[1] - 1.428) < 1e-3);
+        const double lo[2] = {rng.In(-1, -0.3), rng.In(-1, -0.3)}, hi[2] = {rng.In(0.3, 1), rng.In(0.3, 1)};
+        assert(Crop(m, lo, hi, lens) && Decompose(lens).ok);
+        for (int k = 0; k < 40; ++k) {
+            const double p[3] = {at[0] + rng.In(-60, 60), at[1] + rng.In(-60, 60), at[2] + rng.In(-60, 60)};
+            const float b0[3] = {float(p[0] - 1), float(p[1] - 1), float(p[2] - 1)}, b1[3] = {float(p[0] + 1), float(p[1] + 1), float(p[2] + 1)};
+            double c[4];
+            for (int j = 0; j < 4; ++j) c[j] = p[0] * m[j] + p[1] * m[4 + j] + p[2] * m[8 + j] + m[12 + j];
+            const double e = 1e-3 * std::fabs(c[3]) + 1e-3;
+            const bool inside = c[3] > e && c[0] > lo[0] * c[3] + e && c[0] < hi[0] * c[3] - e && c[1] > lo[1] * c[3] + e && c[1] < hi[1] * c[3] - e &&
+                                c[2] < c[3] - e;
+            if (inside) { assert(Sees(lens, p) && BoxKept(lens, b0, b1)); ++kept; }
+            if (BoxKept(m, b0, b1) && !BoxKept(lens, b0, b1)) { assert(!inside); ++culled; }
+        }
+    }
+    assert(kept > 500 && culled > 100);
+    const double all0[2] = {-1, -1}, all1[2] = {1, 1}, past[2] = {1.1, 1}, none[2] = {-0.95, 1};
+    assert(Crop(m, all0, all1, lens));
+    for (int i = 0; i < 16; ++i) assert(lens[i] == m[i]);
+    lens[0] = 9;
+    assert(!Crop(m, all0, past, lens) && !Crop(m, all0, none, lens) && !Crop(nullptr, all0, all1, lens) && lens[0] == 9);
+    const float zero[16] = {};
+    double half[2];
+    assert(!HalfView(zero, half) && !HalfView(nullptr, half));
+}
 }  // namespace
 
 int main() {
+    LensGeometry();
     Pyramids();
     Volumes();
     Relations();
     Refusals();
-    std::puts("cull volume: a matrix's pyramid, the volume of two eyes (points and boxes either eye keeps), the second eye from the pair before, and refusals passed");
+    std::puts("cull volume: a matrix's pyramid, the volume of two eyes (points and boxes either eye keeps), the second eye from the pair before, a view narrowed to the lens view, and refusals passed");
     return 0;
 }

@@ -2,6 +2,7 @@
 #include "input.h"
 #include "hero_selection.h"
 #include "foveation_math.h"
+#include "lens_view.h"
 #include "../cleanroom/camera/mat4.h"
 #include <cstdio>
 #include <cstdlib>
@@ -158,5 +159,27 @@ int main() {
     expect(!d2rcam::m4::ProjectToPixels(behind,labelView,labelProj,1920,1080,pixel));
     expect(!d2rcam::m4::ProjectToPixels(tooNear,labelView,labelProj,1920,1080,pixel));
     expect(!d2rcam::m4::ProjectToPixels(badPoint,labelView,labelProj,1920,1080,pixel));
+    {   // lens_pixel_culling: a Quest 3-like pair, drawn centred: the lens view is narrower on the inner side and at the top, whole on the outer side and at the bottom
+        using framevr::LensView;using framevr::LensViewOf;
+        const auto rad=[&](float d){return d*pi/180;};
+        const Fov left{rad(-54),rad(40),rad(-55),rad(44)},right{rad(-40),rad(54),rad(-55),rad(44)};
+        const auto drawn=EnclosingSymmetricFov(left,right);
+        const LensView a=LensViewOf(left,drawn),b=LensViewOf(right,drawn);
+        expect(a.left==0&&a.right<framevr::LensSteps&&a.top>0&&a.bottom==framevr::LensSteps);
+        expect(b.right==framevr::LensSteps&&b.left==framevr::LensSteps-a.right&&b.top==a.top&&b.bottom==a.bottom);
+        expect(a.Share()>.70f&&a.Share()<.80f);
+        // Every ray of the headset's view, and the margin, is inside.
+        const float x=(std::tan(left.right+framevr::LensMargin)-std::tan(drawn.left))/(std::tan(drawn.right)-std::tan(drawn.left));
+        const float y=(std::tan(drawn.up)-std::tan(left.up+framevr::LensMargin))/(std::tan(drawn.up)-std::tan(drawn.down));
+        expect(float(a.right)/framevr::LensSteps>=x-1e-4f&&float(a.top)/framevr::LensSteps<=y+1e-4f);
+        expect(LensView::Unpack(a.Pack())==a&&LensView::Unpack(LensView{}.Pack()).Whole());
+        // Drawn as the headset reports it, or nothing usable reported: everything.
+        expect(LensViewOf(left,left).Whole()&&LensViewOf({0,0,0,0},drawn).Whole()&&LensViewOf({NAN,rad(40),rad(-55),rad(44)},drawn).Whole());
+        expect(LensViewOf({rad(54),rad(-40),rad(-55),rad(44)},drawn).Whole());
+        const auto p=framevr::PixelsOf(a,0,0,1536,1536);
+        expect(p.left==0&&p.right==a.right*12&&p.top==a.top*12&&p.bottom==1536);
+        expect(framevr::Common({0,0,1000,1000},p)==framevr::LensPixels{0,p.top,1000,1000});
+        expect(framevr::Common({1500,0,1536,1536},p)==framevr::LensPixels{});
+    }
     std::puts("OpenXR camera math passed");
 }
