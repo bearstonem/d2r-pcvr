@@ -19,10 +19,11 @@ void ConfigureDeferredWait(bool enabled);
 // frame of SlowFrameMs or more, with where its time went; at most a line a second, the rest counted into it.
 void ConfigureSlowFrameLog(bool enabled);
 void ConfigureSymmetricProjection(bool enabled);
-// [render] lens_pixel_culling: pixels clipped to each eye's lens view, the field of view the headset reports plus a margin,
-// not to the wide symmetric projection (lens_view.h). lens_geometry_culling: the game's object culling narrowed the same
-// way (only with the first).
-void ConfigureLensCulling(bool pixels,bool geometry);
+// [render] experimental_edge_culling (edge_culling.h), as drawn now, for the log beside the frame rate: the level (0 Off),
+// the share of both eyes' pixels it culls (0 while a menu's or a movie's picture is drawn whole), and how often the level
+// has changed.
+struct EdgeCullingState {int level=0;float culled=0;uint32_t changes=0;};
+EdgeCullingState EdgeCullingNow();
 // Any thread: the mod's own words on the notice card at the next headset frame (TellPlayer), e.g. a game folder set up
 // by an older Setup (setup_generation.h).
 void QueuePlayerNotice(const char* text);

@@ -358,6 +358,13 @@ int main(){
         Check(saved.values[FoveationStrength]==level&&Int(path,L"render",L"foveation_strength")==level&&
               saved.values[Foveation]==2&&Int(path,L"custom",L"keep")==12345,"foveation strength survives reload without changing the mode");
     }
+    Check(saved.values[ExperimentalEdgeCulling]==0,"profiles without the key cull no edges");
+    for(int level:{8,0}){
+        model.Open(saved);model.Set(ExperimentalEdgeCulling,float(level));request=model.Click({Kind::Apply});
+        Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"save edge culling");
+        saved=vrsettings::Read();
+        Check(saved.values[ExperimentalEdgeCulling]==level&&Int(path,L"render",L"experimental_edge_culling")==level,"the edge culling level survives reload");
+    }
     Check(saved.values[StereoRendering]==1,"profiles without the key go by turns");
     for(int turns:{0,1}){
         model.Open(saved);

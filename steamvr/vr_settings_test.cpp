@@ -969,6 +969,16 @@ int main(int argc,char** argv){
             Check(t.Get()[TCrossCalibrate]==0&&t.Click({Kind::Apply}).changed==(ChangeMask{1}<<TCrossCalibrate),"the switch turns it Off, and Apply saves only it");
         }
     }
+    {   // Experimental edge culling (edge_culling.h): Off by default, eight levels, on Graphics > Frames, saved alone
+        const auto* row=content::RowOf(ExperimentalEdgeCulling);
+        Check(Defaults()[ExperimentalEdgeCulling]==0&&std::wstring(Definitions[ExperimentalEdgeCulling].section)==L"render"&&
+              std::wstring(Definitions[ExperimentalEdgeCulling].key)==L"experimental_edge_culling"&&Definitions[ExperimentalEdgeCulling].max==8&&
+              HelpText(ExperimentalEdgeCulling)[0]!=0&&row&&row->page==View::Frames&&row->optionCount==MaxEdgeCullingLevel+1&&
+              std::strcmp(row->label,"Experimental edge culling")==0,"Experimental edge culling: Off by default, 0 - 8, a name for every level, on Graphics > Frames");
+        Check(Normalize(ExperimentalEdgeCulling,9)==0&&Normalize(ExperimentalEdgeCulling,2.5f)==0&&Normalize(ExperimentalEdgeCulling,-1)==0&&Normalize(ExperimentalEdgeCulling,8)==8,"a level that is none reads Off");
+        Model m;Snapshot ready;ready.ready=true;m.Open(ready);layout::Press(m,{Kind::Set,ExperimentalEdgeCulling,0,8},0);
+        Check(m.Get()[ExperimentalEdgeCulling]==8&&m.Click({Kind::Apply}).changed==(ChangeMask{1}<<ExperimentalEdgeCulling),"level 8, and Apply saves only it");
+    }
     {   // Hit direction glow (hit_indicator.h): On by default, [hud] hit_indicator, explained, its own change bit
         Check(Defaults()[HitIndicator]==1&&std::wstring(Definitions[HitIndicator].section)==L"hud"&&
               std::wstring(Definitions[HitIndicator].key)==L"hit_indicator"&&Definitions[HitIndicator].min==0&&Definitions[HitIndicator].max==1&&
@@ -994,7 +1004,7 @@ int main(int argc,char** argv){
     {   // Left-handed (#307, hand_role.h): Off by default, experimental, a row of its own, saved alone
         Check(Defaults()[LeftHanded]==0&&std::wstring(Definitions[LeftHanded].section)==L"interactions"&&
               std::wstring(Definitions[LeftHanded].key)==L"left_handed"&&Definitions[LeftHanded].min==0&&Definitions[LeftHanded].max==1&&
-              HelpText(LeftHanded)[0]!=0&&LeftHanded<ChangeMask::Bits&&LeftHanded+1==HeldCollisions&&ControllerMenuSize<AllyHealthBars&&AllyHealthBars+1==DetachedMapPlacement&&GroundMapDistance+1==TeleportSkillAiming&&TeleportSkillAiming+1==LootBeamRuneMin&&LootBeamClassWarlock+1==LootBeamPopularNormal&&LootBeamPopularElite+1==GpuCrashReport&&AdvancedStats+1==HitIndicator&&HitIndicator+1==DeathCamera&&DeathCamera+1==DeathDrain&&DeathDrain+1==DeathSpotlight&&DeathSpotlight+1==WeaponBlood&&WeaponBlood+1==AllyBarStyle&&AllyBarStyle+1==AllyBarScope&&AllyBarScope+1==AllyWristScope&&AllyWristScope+1==WristPortraits&&WristPortraits==Count-1,
+              HelpText(LeftHanded)[0]!=0&&LeftHanded<ChangeMask::Bits&&LeftHanded+1==HeldCollisions&&ControllerMenuSize<AllyHealthBars&&AllyHealthBars+1==DetachedMapPlacement&&GroundMapDistance+1==TeleportSkillAiming&&TeleportSkillAiming+1==LootBeamRuneMin&&LootBeamClassWarlock+1==LootBeamPopularNormal&&LootBeamPopularElite+1==GpuCrashReport&&AdvancedStats+1==HitIndicator&&HitIndicator+1==DeathCamera&&DeathCamera+1==DeathDrain&&DeathDrain+1==DeathSpotlight&&DeathSpotlight+1==WeaponBlood&&WeaponBlood+1==AllyBarStyle&&AllyBarStyle+1==AllyBarScope&&AllyBarScope+1==AllyWristScope&&AllyWristScope+1==WristPortraits&&WristPortraits+1==ExperimentalEdgeCulling&&ExperimentalEdgeCulling==Count-1,
               "Left-handed: Off by default, [interactions] left_handed Off / On, explained, its own change bit, appended after the haptics (Weapons collide after it)");
         const auto* row=content::RowOf(LeftHanded);
         Check(row&&!row->beside&&row->page==View::Hands&&row->kind==content::RowKind::Toggle&&std::strcmp(row->label,"Left-handed (experimental)")==0&&

@@ -1,6 +1,6 @@
 #pragma once
 #include "frame_math.h"
-#include "lens_view.h"
+#include "edge_culling.h"
 #include "weapon_surface.h"
 #include <array>
 #include <cmath>
@@ -151,10 +151,10 @@ inline constexpr uint32_t TurnNearBlock=16;
 // light and lightens the label boxes.
 inline constexpr std::array<float,9> TurnIdentity{1,0,0, 0,1,0, 0,0,1};
 
-// [render] lens_pixel_culling: the lens views the pictures were drawn with (lens_view.h). `own`: this eye's older one,
-// `drawn`: the drawn eye's, `view`: this eye's now. Outside its lens view a picture is the game's
+// [render] experimental_edge_culling: the drawn areas the pictures were drawn with (edge_culling.h). `own`: this eye's older one,
+// `drawn`: the drawn eye's, `view`: this eye's now. Outside its drawn area a picture is the game's
 // void: nothing is taken from there, and nothing outside `view` is written but black.
-struct TurnLensViews {LensView own,drawn,view;};
+struct TurnDrawnAreas {DrawnArea own,drawn,view;};
 
 class TurnWarp {
     struct BloodUpload {
@@ -214,7 +214,7 @@ public:
     // With depth (and DepthReady) the eye is moved as well, and with `drawn`
     // the drawn eye's picture laid over it; false only when nothing was drawn.
     bool Render(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12Resource* source,ID3D12Resource* target,
-                const std::array<float,9>& homography,int slot,const TurnDepth* depth=nullptr,const TurnDepth* drawn=nullptr,const TurnLensViews* lens=nullptr);
+                const std::array<float,9>& homography,int slot,const TurnDepth* depth=nullptr,const TurnDepth* drawn=nullptr,const TurnDrawnAreas* areas=nullptr);
     // The pictures, turned, moved and laid over, read Catmull-Rom (the
     // default) or bilinear ([stereo] turns_sharp): from the next pass on.
     void Sharpen(bool on){sharp=on;}
@@ -237,7 +237,7 @@ public:
     // shows; its least covered corner is taken as that backdrop and lifted out,
     // so only what was drawn over it is laid (the death camera's killer plate).
     bool Interface(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12Resource* layer,ID3D12Resource* target,
-                   const std::array<float,9>& homography,int at,bool backdrop=false,const LensView* lens=nullptr);   // lens: only inside that lens view
+                   const std::array<float,9>& homography,int at,bool backdrop=false,const DrawnArea* area=nullptr);   // area: only inside that drawn area
     unsigned Blood(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12Resource*,DXGI_FORMAT,ID3D12Resource*,unsigned,
                const std::vector<weaponblood::Draw>&);
     // The death screen's look (death_look.h) over target (RENDER_TARGET; the

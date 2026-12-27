@@ -135,8 +135,8 @@ struct Gpu {
         });
     }
     // The warp into `target` (RENDER_TARGET), read back.
-    std::vector<uint32_t> Warp(framevr::TurnWarp& warp,ID3D12Resource* source,ID3D12Resource* target,const std::array<float,9>& h,int slot,const framevr::TurnDepth* depth=nullptr,const framevr::TurnDepth* drawn=nullptr,const framevr::TurnLensViews* lens=nullptr) {
-        return Drawn(target,[&]{Check(warp.Render(device.Get(),list.Get(),source,target,h,slot,depth,drawn,lens),"render");});
+    std::vector<uint32_t> Warp(framevr::TurnWarp& warp,ID3D12Resource* source,ID3D12Resource* target,const std::array<float,9>& h,int slot,const framevr::TurnDepth* depth=nullptr,const framevr::TurnDepth* drawn=nullptr,const framevr::TurnDrawnAreas* areas=nullptr) {
+        return Drawn(target,[&]{Check(warp.Render(device.Get(),list.Get(),source,target,h,slot,depth,drawn,areas),"render");});
     }
     // What `draw` recorded into `target` (RENDER_TARGET), read back.
     std::vector<uint32_t> Drawn(ID3D12Resource* target,const std::function<void()>& draw) {
@@ -601,9 +601,9 @@ static void Sharpness(Gpu& gpu,bool typeless) {
     std::printf("Sharper read passed (%s target): more contrast at half a pixel, whole pixels exact, no ring at a step\n",typeless?"typeless":"typed");
 }
 
-// [render] lens_pixel_culling (TurnLensViews): a picture drawn only in its left three quarters, turned. The lens view is written,
-// the rest is black; past the drawn picture's lens view its edge is drawn out, never the void outside it.
-static void LensViews(Gpu& gpu,bool typeless) {
+// [render] experimental_edge_culling (TurnDrawnAreas): a picture drawn only in its left three quarters, turned. The drawn area is written,
+// the rest is black; past the drawn picture's drawn area its edge is drawn out, never the void outside it.
+static void DrawnAreas(Gpu& gpu,bool typeless) {
     framevr::TurnWarp warp;
     Check(warp.Initialize(gpu.device.Get(),DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,nullptr),"pipeline");
     constexpr UINT side=64;
@@ -613,14 +613,31 @@ static void LensViews(Gpu& gpu,bool typeless) {
     std::vector<uint32_t> texels(side*side);
     for(UINT y=0;y<side;++y)for(UINT x=0;x<side;++x)texels[y*side+x]=x<48?grey:beyond;
     gpu.Upload(source.Get(),texels,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    framevr::TurnLensViews lens;lens.own=lens.drawn=lens.view={0,0,96,128};
-    const auto out=gpu.Warp(warp,source.Get(),target.Get(),{1,0,8.f/side, 0,1,0, 0,0,1},0,nullptr,nullptr,&lens);
+    framevr::TurnDrawnAreas areas;areas.own=areas.drawn=areas.view={0,0,96,128};
+    const auto out=gpu.Warp(warp,source.Get(),target.Get(),{1,0,8.f/side, 0,1,0, 0,0,1},0,nullptr,nullptr,&areas);
     bool same=true;
     for(UINT y=0;y<side;++y)for(UINT x=0;x<side;++x)if(!Same(out[y*side+x],x<48?grey:none)) {
-        if(same)std::printf("lens view: pixel %u,%u = %08x\n",x,y,out[y*side+x]);same=false;
+        if(same)std::printf("drawn area: pixel %u,%u = %08x\n",x,y,out[y*side+x]);same=false;
     }
-    Check(same,"only the lens view is written, and nothing is taken from outside the drawn picture's");
-    std::printf("Lens view passed (%s target)\n",typeless?"typeless":"typed");
+    Check(same,"only the drawn area is written, and nothing is taken from outside the drawn picture's");
+    // Its corners all round: the picture outside the ellipse is never taken, and the corners stay black.
+    const auto inside=[](UINT x,UINT y,float reach){const float a=(float(x)+.5f)/32-1,b=(float(y)+.5f)/32-1;return a*a+b*b<=reach*reach;};
+    auto round=gpu.Texture(side,side,DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,D3D12_RESOURCE_FLAG_NONE,D3D12_RESOURCE_STATE_COPY_DEST);
+    for(UINT y=0;y<side;++y)for(UINT x=0;x<side;++x)texels[y*side+x]=inside(x,y,1)?grey:beyond;
+    gpu.Upload(round.Get(),texels,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    areas.own=areas.drawn=areas.view={0,0,128,128,128};
+    const auto turned=gpu.Warp(warp,round.Get(),target.Get(),{1,0,8.f/side, 0,1,0, 0,0,1},1,nullptr,nullptr,&areas);
+    bool kept=true,cut=true;
+    for(UINT y=0;y<side;++y)for(UINT x=0;x<side;++x) {
+        const auto c=turned[y*side+x];
+        if(inside(x,y,1)?!Same(c,grey):!Same(c,grey)&&!Same(c,none)) {
+            if(kept)std::printf("round drawn area: pixel %u,%u = %08x\n",x,y,c);kept=false;
+        }
+        if(!inside(x,y,1.2f)&&!Same(c,none))cut=false;
+    }
+    Check(kept,"round corners: the shape is written whole, from inside the drawn picture's shape alone");
+    Check(cut,"round corners: they are black");
+    std::printf("Drawn area passed (%s target)\n",typeless?"typeless":"typed");
 }
 
 // The game's interface laid back over a picture (TurnWarp::Interface), as the
@@ -674,5 +691,5 @@ static void Lay(Gpu& gpu,bool typeless) {
 
 int main(int argc,char** argv) {try {
     const bool typeless=argc>1&&!std::strcmp(argv[1],"--typeless");
-    Math();Gpu gpu;Precompiled(gpu);Turn(gpu,typeless);Move(gpu,typeless);KeepNear(gpu,typeless);KeepEffects(gpu,typeless);Rims(gpu,typeless);Sharpness(gpu,typeless);LensViews(gpu,typeless);Lay(gpu,typeless);return 0;
+    Math();Gpu gpu;Precompiled(gpu);Turn(gpu,typeless);Move(gpu,typeless);KeepNear(gpu,typeless);KeepEffects(gpu,typeless);Rims(gpu,typeless);Sharpness(gpu,typeless);DrawnAreas(gpu,typeless);Lay(gpu,typeless);return 0;
 }catch(const std::exception& e){std::fprintf(stderr,"%s\n",e.what());return 1;}}

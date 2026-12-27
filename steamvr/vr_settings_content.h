@@ -254,7 +254,7 @@ inline constexpr ContentPage PageTable[]={
     {View::Outlines,"Outlines",Group::Interface,Icon::Targets,"Outline the monster you aim at. Turn it on to pick colors.",true},
     {View::Warnings,"Warnings",Group::Interface,Icon::Survival,"Warnings when your life or mana runs low.",true},
     {View::Performance,"Performance",Group::Graphics,Icon::Performance,"Image detail and how far you see, with the last second's frame times below.",true},
-    {View::Frames,"Frames",Group::Graphics,Icon::Fast,"How each frame is made: the eyes drawn, generated frames and the GPU wait.",true},
+    {View::Frames,"Frames",Group::Graphics,Icon::Fast,"How each frame is made: the eyes drawn, generated frames, the GPU wait and culled edges.",true},
     {View::Environment,"Environment",Group::Graphics,Icon::World,"Extra sights and sound the mod adds to the game world. Far objects: Graphics > Performance.",true},
     {View::Effects,"Effects",Group::Graphics,Icon::Effects,"Visual effects only: buffs and damage absorption remain active.",true},
     // The rail's last page. Not a group of its own: Presets, the groups and Gameplay's 6 pages already fill the rail's 12 rows.
@@ -310,7 +310,7 @@ inline constexpr ContentSection SectionTable[]={
     {View::Outlines,"Monster outline"},
     {View::Warnings,"Low life"},{View::Warnings,"Low mana"},{View::Warnings,"When hit"},
     {View::Performance,"Image"},{View::Performance,"Draw distance"},
-    {View::Frames,"Frame generation"},
+    {View::Frames,"Frame generation"},{View::Frames,"Edge culling"},
     {View::Environment,"Sky and dungeons"},{View::Environment,"Glow and equipment"},
     {View::Effects,"Armor"},{View::Effects,"Auras"},{View::Effects,"Shouts"},
     {View::Diagnostics,"Graphics card"},
@@ -426,6 +426,18 @@ inline constexpr Option FoveationStrengthOptions[]={
     {1,"Medium","A balance of edge detail and speed."},
     {2,"High","The same edge area, coarser."},
     {3,"Maximum","The coarsest edges and a smaller sharp center. The biggest saving."},
+};
+// [render] experimental_edge_culling 0 - 8 (edge_culling.h, EdgeCullingLevels).
+inline constexpr Option EdgeCullingOptions[]={
+    {0,"Off","The whole picture is drawn."},
+    {1,"Level 1","The picture is cut to what your headset shows, its corners a little rounded."},
+    {2,"Level 2","Rounder corners."},
+    {3,"Level 3","Rounder still."},
+    {4,"Level 4","About as round as a lens. Black may show at the edges."},
+    {5,"Level 5","Cuts into your view: black all around it."},
+    {6,"Level 6","A clearly smaller round view."},
+    {7,"Level 7","A small round view, to test the speed only."},
+    {8,"Level 8","A tiny round window, to test the most speed there is to gain."},
 };
 // [render] frame_generation 0 / 1 / 2, frame_generation_preset, frame_generation_scale (frame_generation.h).
 inline constexpr Option FrameGenOptions[]={
@@ -925,6 +937,10 @@ inline constexpr Override Overrides[]={
     {.id="render.defer_gpu_wait",.page=View::Frames,.section="Frame generation",.kind=RowKind::Offer,.label="Defer GPU wait",
      .help="Starts the next frame while the graphics card finishes the last; without it, about half the frame rate. Once on, the menu cannot turn it off.",
      .warn=DeferWarning,.recommended=1},
+    // Frames: Edge culling (edge_culling.h). After Frame generation, whose gray rows' reason stands above the first section.
+    {.id="render.experimental_edge_culling",.page=View::Frames,.section="Edge culling",.kind=RowKind::Choice,.label="Experimental edge culling",
+     .help="Leaves the edges of each eye's picture undrawn to save graphics card time. Shows at once. Black edges in view? Choose a lower level.",
+     FRAMEVR_OPTIONS(EdgeCullingOptions),.warnWhen={4.5f,"Cuts into your view: speed test"}},
     // Environment: Sky and dungeons
     {.id="sky.enabled",.page=View::Environment,.section="Sky and dungeons",.kind=RowKind::Toggle,.label="Outdoor sky",
      .help="Adds a sky above outdoor areas. It does not show more of the map."},

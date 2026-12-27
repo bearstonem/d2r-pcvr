@@ -40,7 +40,7 @@ SamplerState edge : register(s0);
 // TurnHomography's rows: this frame's image coordinates to the drawn image's;
 // filter.x: 1 Catmull-Rom (Sharp), 0 bilinear; filter.y: 1 lift the layer's
 // backdrop out (Interface's backdrop). PS alone: row0.w, row1.w, filter.z, filter.w
-// the left, top, right and bottom of the picture's lens view (TurnLensViews)
+// the left, top, right and bottom of the picture's drawn area (TurnDrawnAreas), row2.w how round its corners are
 cbuffer Turn : register(b0) {float4 row0;float4 row1;float4 row2;float4 filter;};
 )" TURN_SHARP R"(
 float4 Read(float2 uv){return filter.x>0?Sharp(drawn,edge,uv):drawn.SampleLevel(edge,uv,0);}
@@ -53,7 +53,14 @@ float4 PS(Pixel p):SV_Target {
     const float3 at=float3(p.uv,1);
     const float3 h=float3(dot(row0.xyz,at),dot(row1.xyz,at),dot(row2.xyz,at));
     if(h.z<=1e-6)return float4(0,0,0,1);   // behind the drawn eye: nothing it saw
-    return Read(clamp(h.xy/h.z,float2(row0.w,row1.w),filter.zw));   // past its edge: the edge drawn out
+    float2 uv=clamp(h.xy/h.z,float2(row0.w,row1.w),filter.zw);   // past its edge: the edge drawn out
+    if(row2.w>0) {   // and past a round corner, the curve's
+        const float2 middle=(float2(row0.w,row1.w)+filter.zw)*.5,side=(filter.zw-float2(row0.w,row1.w))*.5,from=(uv-middle)/side;
+        const float2 past=max(abs(from)-(1-row2.w),0);
+        const float beyond=length(past)/row2.w;
+        if(beyond>1)uv=middle+sign(from)*side*(1-row2.w+past/beyond);
+    }
+    return Read(uv);
 }
 // The game's interface laid over (Interface): blended as dest * a + rgb.
 float4 Layer(Pixel p):SV_Target {
@@ -196,8 +203,18 @@ cbuffer Move : register(b0) {
                        // z: only within reach of something nearer by this many, 0 everywhere
     float4 nearInfo;   // x, y: the picture's coordinates to the near blocks; z, w: this frame's pixels to them
     float4 effects;    // x, y: the effects' blocks across, down; z: from what level they count, 0 off
-    // depthInfo.w, reach.w, keep.w, effects.w: the left, top, right and bottom of the picture's lens view (TurnLensViews)
+    // depthInfo.w, reach.w, keep.w, effects.w: the left, top, right and bottom of the picture's drawn area
+    // (TurnDrawnAreas); grid.w: how round its corners are, a float's bits
 };
+// Whether a point of the picture lies outside its drawn area.
+bool Undrawn(float2 uv) {
+    const float2 low=float2(depthInfo.w,reach.w),high=float2(keep.w,effects.w);
+    const float corner=asfloat(grid.w);
+    if(any(uv<low)||any(uv>high))return true;
+    if(corner<=0)return false;
+    const float2 past=max(abs(uv-(low+high)*.5)/((high-low)*.5)-(1-corner),0)/corner;
+    return dot(past,past)>1;
+}
 )" TURN_SHARP R"(
 // split: 0 the whole cell; a cell across an edge as two layers, each keeping
 // its own pixels: > 0 the nearer, those nearer than it; < 0 the rest.
@@ -205,10 +222,12 @@ struct Pixel {float4 position:SV_Position;float2 uv:TEXCOORD0;nointerpolation fl
 static const float2 Corner[6]={float2(0,0),float2(1,0),float2(0,1),float2(0,1),float2(1,0),float2(1,1)};
 static const float Ahead=1e-3;   // nearer than this to this frame's eye: cut off
 static const float EdgePixels=2;   // TurnEdgePixels
+// A round corner edge culling marked in the game's depth, the nearest there is (1): nothing is there, the void.
+float4 Marked(float4 d) {return d<1?d:0;}
 // The nearest of the texels round a point (reverse-Z: the largest), so an
 // edge stays with what is in front; the sky (0) far, not infinite.
 float Nearest(float2 uv) {
-    const float4 d4=drawnDepth.GatherRed(edge,uv*depthInfo.yz);
+    const float4 d4=Marked(drawnDepth.GatherRed(edge,uv*depthInfo.yz));
     return max(max(max(d4.x,d4.y),max(d4.z,d4.w)),1e-6);
 }
 // The texel a point of the picture lies in. A cell across an edge sorts each
@@ -218,11 +237,11 @@ float Nearest(float2 uv) {
 // a roof's ridge (turn captures, 2026-10-25).
 float Texel(float2 uv) {
     float w,h;drawnDepth.GetDimensions(w,h);
-    return drawnDepth.Load(int3(min(int2(uv*depthInfo.yz*float2(w,h)),int2(w,h)-1),0));
+    return Marked(drawnDepth.Load(int3(min(int2(uv*depthInfo.yz*float2(w,h)),int2(w,h)-1),0))).x;
 }
 // The farthest and the nearest of them.
 float2 Range(float2 uv) {
-    const float4 d4=drawnDepth.GatherRed(edge,uv*depthInfo.yz);
+    const float4 d4=Marked(drawnDepth.GatherRed(edge,uv*depthInfo.yz));
     return max(float2(min(min(d4.x,d4.y),min(d4.z,d4.w)),max(max(d4.x,d4.y),max(d4.z,d4.w))),1e-6);
 }
 // layer (the instance): 0 every cell; 1 only the farther part of a cell across an edge.
@@ -230,7 +249,7 @@ Pixel VS(uint id:SV_VertexID,uint layer:SV_InstanceID) {
     const uint cell=id/6;
     const float2 at=float2(cell%grid.x,cell/grid.x),size=float2(grid.xy),corner=Corner[id%6];
     const float2 uv=(at+corner)/size;
-    if(any(at/size<float2(depthInfo.w,reach.w))||any((at+1)/size>float2(keep.w,effects.w))) {   // a cell nothing was drawn in: outside the clip volume
+    if(Undrawn(at/size)||Undrawn((at+1)/size)||Undrawn((at+float2(1,0))/size)||Undrawn((at+float2(0,1))/size)) {   // a cell nothing was drawn in: outside the clip volume
         Pixel none;none.position=float4(0,0,0,-1);none.uv=uv;none.split=0;return none;
     }
     float d,split=0;
@@ -304,7 +323,8 @@ float Reduce(float4 position:SV_Position):SV_Target {
     const float2 first=floor(position.xy)*Block;
     float nearest=0;
     [unroll] for(int y=1;y<Block;y+=2)[unroll] for(int x=1;x<Block;x+=2) {
-        const float4 d4=input.GatherRed(edge,(first+float2(x,y))/area.xy*area.zw);
+        float4 d4=input.GatherRed(edge,(first+float2(x,y))/area.xy*area.zw);
+        d4=d4<1?d4:0;   // the nearest there is: a corner edge culling marked, nothing there
         nearest=max(nearest,max(max(d4.x,d4.y),max(d4.z,d4.w)));
     }
     return nearest;
@@ -339,7 +359,7 @@ Texture2D<float> covered : register(t1);    // the drawn eye's grid's depth: 0 w
 Texture2D<float> ownDepth : register(t2);   // this eye's own grid's: 0 where it drew nothing
 // x: how far along the row to look either side, pixels; y: parallax pixels a
 // step in depth; z: within how many it shows what is behind; w: 1 where the drawn
-// eye's picture is clipped to its lens view (TurnLensViews): a strip open to one side is then its edge, no hole
+// eye's picture is clipped to its drawn area (TurnDrawnAreas): a strip open to one side is then its edge, no hole
 cbuffer Holes : register(b0) {float4 holes;};
 float4 VS(uint id:SV_VertexID):SV_Position {
     const float2 uv=float2(id==1?2:0,id==2?2:0);
@@ -353,8 +373,9 @@ float4 PS(float4 position:SV_Position):SV_Target {
     uint width,height;covered.GetDimensions(width,height);
     float left=0,right=0;int2 l=at,r=at;   // the strip's ends: the drawn eye's nearest pixels either side
     for(int k=1;k<=int(holes.x)&&(left<=0||right<=0);++k) {
-        if(left<=0&&at.x-k>=0){const float d=covered.Load(int3(at.x-k,at.y,0));if(d>0){left=d;l=int2(at.x-k,at.y);}}
-        if(right<=0&&at.x+k<int(width)){const float d=covered.Load(int3(at.x+k,at.y,0));if(d>0){right=d;r=int2(at.x+k,at.y);}}
+        // (1: a round corner of the drawn area, no picture there)
+        if(left<=0&&at.x-k>=0){const float d=covered.Load(int3(at.x-k,at.y,0));if(d>0&&d<1){left=d;l=int2(at.x-k,at.y);}}
+        if(right<=0&&at.x+k<int(width)){const float d=covered.Load(int3(at.x+k,at.y,0));if(d>0&&d<1){right=d;r=int2(at.x+k,at.y);}}
     }
     if(left<=0&&right<=0||holes.w>0&&(left<=0||right<=0))discard;
     const bool fromLeft=right<=0||left>0&&left<=right;   // the farther end (reverse-Z: the smaller)
@@ -483,17 +504,19 @@ const Compiled& Shaders() {
     return c;
 }
 D3D12_SHADER_BYTECODE Code(const std::vector<uint8_t>& code){return {code.data(),code.size()};}
-// The scissor for a lens view of a target.
-D3D12_RECT LensRect(const LensView* lens,const D3D12_RESOURCE_DESC& target) {
-    const auto p=PixelsOf(lens?*lens:LensView{},0,0,float(target.Width),float(target.Height));
+// The scissor for a drawn area of a target.
+D3D12_RECT AreaRect(const DrawnArea* areas,const D3D12_RESOURCE_DESC& target) {
+    const auto p=PixelsOf(areas?*areas:DrawnArea{},0,0,float(target.Width),float(target.Height));
     return {p.left,p.top,p.right,p.bottom};
 }
-// Where a picture may be read, image coordinates: its lens view less what a read reaches past a pixel and one cell
-// of the grid. A side at the picture's own edge stays open, `open` past the picture.
-std::array<float,4> LensReadEdges(const LensView& v,const D3D12_RESOURCE_DESC& picture,float open) {
+// Where a picture may be read, image coordinates: its drawn area less what a read reaches past a pixel and one cell
+// of the grid. A side at the picture's own edge stays open, `open` past the picture; with round corners none does, for
+// the curve is measured between the sides.
+std::array<float,4> AreaReadEdges(const DrawnArea& v,const D3D12_RESOURCE_DESC& picture,float open) {
     const float x=float(TurnGridStep)/float(picture.Width),y=float(TurnGridStep)/float(picture.Height);
-    return {v.left>0?float(v.left)/LensSteps+x:-open,v.top>0?float(v.top)/LensSteps+y:-open,
-            v.right<LensSteps?float(v.right)/LensSteps-x:1+open,v.bottom<LensSteps?float(v.bottom)/LensSteps-y:1+open};
+    if(v.corner>0)return {float(v.left)/AreaSteps+x,float(v.top)/AreaSteps+y,float(v.right)/AreaSteps-x,float(v.bottom)/AreaSteps-y};
+    return {v.left>0?float(v.left)/AreaSteps+x:-open,v.top>0?float(v.top)/AreaSteps+y:-open,
+            v.right<AreaSteps?float(v.right)/AreaSteps-x:1+open,v.bottom<AreaSteps?float(v.bottom)/AreaSteps-y:1+open};
 }
 }
 bool TurnWarp::Initialize(ID3D12Device* device,DXGI_FORMAT targetFormat,void (*log)(const char*)) {
@@ -738,7 +761,7 @@ bool TurnWarp::Fits(ID3D12Resource* source,ID3D12Resource* target) const {
     return RenderTargetCompatible(s.Format,format)&&RenderTargetCompatible(t.Format,format)&&s.SampleDesc.Count==1&&t.SampleDesc.Count==1;
 }
 bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D12Resource* source,ID3D12Resource* target,
-                      const std::array<float,9>& homography,int slot,const TurnDepth* depth,const TurnDepth* drawn,const TurnLensViews* lens) {
+                      const std::array<float,9>& homography,int slot,const TurnDepth* depth,const TurnDepth* drawn,const TurnDrawnAreas* areas) {
     if(slot<0||slot>1||!Fits(source,target))return false;
     const auto t=target->GetDesc();
     D3D12_SHADER_RESOURCE_VIEW_DESC srv{};srv.Format=format;srv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;
@@ -757,17 +780,23 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
     float rows[TurnConstants]{};
     for(int r=0;r<3;++r)for(int c=0;c<3;++c)rows[r*4+c]=homography[r*3+c];
     rows[12]=sharp?1.f:0.f;
-    const auto within=LensReadEdges(lens?lens->own:LensView{},t,1e6f);
-    rows[3]=within[0];rows[7]=within[1];rows[14]=within[2];rows[15]=within[3];
+    const auto within=AreaReadEdges(areas?areas->own:DrawnArea{},t,1e6f);
+    rows[3]=within[0];rows[7]=within[1];rows[14]=within[2];rows[15]=within[3];rows[11]=areas?areas->own.Corner():0;
     list->SetGraphicsRoot32BitConstants(1,TurnConstants,rows,0);
     list->OMSetRenderTargets(1,&rtvHandle,FALSE,nullptr);
-    const D3D12_VIEWPORT viewport{0,0,float(t.Width),float(t.Height),0,1};const D3D12_RECT rect=LensRect(lens?&lens->view:nullptr,t);
-    if(lens&&!lens->view.Whole()) {   // a target used again: no older picture outside the lens view written now
+    const D3D12_VIEWPORT viewport{0,0,float(t.Width),float(t.Height),0,1};const D3D12_RECT rect=AreaRect(areas?&areas->view:nullptr,t);
+    if(areas&&!areas->view.Whole()) {   // a target used again: no older picture outside the drawn area written now
         const float black[4]={0,0,0,1};list->ClearRenderTargetView(rtvHandle,black,0,nullptr);
     }
     list->RSSetViewports(1,&viewport);list->RSSetScissorRects(1,&rect);
     list->SetPipelineState(pipeline.Get());
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);list->DrawInstanced(3,1,0,0);
+    // The round corners of this eye's area now: black, and in each grid's depth below the nearest there is, so neither
+    // grid writes there and Fill takes them as covered.
+    const auto corners=CornersOf(areas?areas->view:DrawnArea{},0,0,float(t.Width),float(t.Height));
+    std::array<D3D12_RECT,4*CornerRows> cornerRects{};
+    for(int i=0;i<corners.count;++i){const auto& c=corners.rects[size_t(i)];cornerRects[size_t(i)]={c.left,c.top,c.right,c.bottom};}
+    if(corners.count){const float black[4]={0,0,0,1};list->ClearRenderTargetView(rtvHandle,black,UINT(corners.count),cornerRects.data());}
     const auto usable=[](const TurnDepth* d){return d&&d->depth&&d->nearPlane>0;};
     const bool other=usable(drawn)&&drawn->image&&Fits(drawn->image,target);
     if(!depthPipeline||(!usable(depth)&&!other))return true;
@@ -833,25 +862,27 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
         const auto dsv=dsvHandle(k);
         list->OMSetRenderTargets(1,&rtvHandle,FALSE,&dsv);
         list->ClearDepthStencilView(dsv,D3D12_CLEAR_FLAG_DEPTH,0,0,0,nullptr);   // each grid over the last whole
+        if(corners.count)list->ClearDepthStencilView(dsv,D3D12_CLEAR_FLAG_DEPTH,1,0,UINT(corners.count),cornerRects.data());
         uint32_t constants[DepthConstants]{};float values[24]{};
         std::memcpy(values,d.move.data(),sizeof(float)*12);
         tangents(d.drawnFov,values+12);tangents(d.nowFov,values+16);
         values[20]=d.nearPlane;values[21]=d.scale[0];values[22]=d.scale[1];
-        const auto lensEdges=LensReadEdges(lens?(at?lens->drawn:lens->own):LensView{},t,1);
-        values[23]=lensEdges[0];
+        const auto areaEdges=AreaReadEdges(areas?(at?areas->drawn:areas->own):DrawnArea{},t,1);
+        values[23]=areaEdges[0];
         std::memcpy(constants,values,sizeof values);constants[24]=across;constants[25]=down;constants[26]=sharp?1:0;
+        const float corner=areas?(at?areas->drawn:areas->own).Corner():0;std::memcpy(constants+27,&corner,sizeof corner);
         const bool carries=d.reach[1]>d.reach[0]&&d.reach[0]>0;
         float carried[16]{};
         std::memcpy(carried,carries?d.carry.data():d.move.data(),sizeof(float)*12);
         if(carries){carried[12]=d.reach[0];carried[13]=d.reach[1];}
         if(at)carried[14]=edgeScale(d);
-        carried[15]=lensEdges[1];
+        carried[15]=areaEdges[1];
         std::memcpy(constants+28,carried,sizeof carried);
         // its parallax a step in the depth buffer (near plane / distance = depth * near plane / Ahead)
         const auto blocks=effectsOn?effects[0]->GetDesc():D3D12_RESOURCE_DESC{};
-        const float same[12]={keep?carried[14]*d.nearPlane/Ahead:0,d.keep,nearOnly?d.keepNear:0,lensEdges[2],
+        const float same[12]={keep?carried[14]*d.nearPlane/Ahead:0,d.keep,nearOnly?d.keepNear:0,areaEdges[2],
                               float(t.Width)/TurnNearBlock,float(t.Height)/TurnNearBlock,1.f/TurnNearBlock,1.f/TurnNearBlock,
-                              float(blocks.Width),float(blocks.Height),effectsOn?d.keepEffects:0,lensEdges[3]};
+                              float(blocks.Width),float(blocks.Height),effectsOn?d.keepEffects:0,areaEdges[3]};
         std::memcpy(constants+44,same,sizeof same);
         list->SetGraphicsRoot32BitConstants(1,DepthConstants,constants,0);
         list->DrawInstanced(6*across*down,carried[14]>0?2:1,0,0);   // the drawn eye's: the farther layers too
@@ -978,7 +1009,7 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
             for(int n=3;n<int(GridDescriptors);++n)device->CreateShaderResourceView(nullptr,&single,descriptor(holes+n));
             list->SetGraphicsRootSignature(depthRoot.Get());list->SetPipelineState(holePipeline.Get());
             auto table=sourceGpu;table.ptr+=UINT64(step)*holes;list->SetGraphicsRootDescriptorTable(0,table);
-            const float reach[4]={std::max(16.f,HoleReach*float(t.Width)/4096),edgeScale(*drawn)*drawn->nearPlane/Ahead,TurnEdgePixels,lens&&!lens->drawn.Whole()?1.f:0.f};
+            const float reach[4]={std::max(16.f,HoleReach*float(t.Width)/4096),edgeScale(*drawn)*drawn->nearPlane/Ahead,TurnEdgePixels,areas&&!areas->drawn.Whole()?1.f:0.f};
             list->SetGraphicsRoot32BitConstants(1,4,reach,0);
             list->OMSetRenderTargets(1,&rtvHandle,FALSE,nullptr);
             list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);list->DrawInstanced(3,1,0,0);
@@ -1074,7 +1105,7 @@ unsigned TurnWarp::Blood(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID
 }
 
 bool TurnWarp::Interface(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D12Resource* layer,ID3D12Resource* target,
-                         const std::array<float,9>& homography,int at,bool backdrop,const LensView* lens) {
+                         const std::array<float,9>& homography,int at,bool backdrop,const DrawnArea* areas) {
     if(!layerPipeline||!layer||!target||at<0||at>3)return false;
     const auto l=layer->GetDesc(),t=target->GetDesc();const auto view=UnormView(format);
     if(!RenderTargetCompatible(l.Format,DXGI_FORMAT_R16G16B16A16_FLOAT)||!RenderTargetCompatible(t.Format,view)||
@@ -1096,7 +1127,7 @@ bool TurnWarp::Interface(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID
     rows[12]=sharp?1.f:0.f;rows[13]=backdrop?1.f:0.f;
     list->SetGraphicsRoot32BitConstants(1,TurnConstants,rows,0);
     list->OMSetRenderTargets(1,&rtvHandle,FALSE,nullptr);
-    const D3D12_VIEWPORT viewport{0,0,float(t.Width),float(t.Height),0,1};const D3D12_RECT rect=LensRect(lens,t);
+    const D3D12_VIEWPORT viewport{0,0,float(t.Width),float(t.Height),0,1};const D3D12_RECT rect=AreaRect(areas,t);
     list->RSSetViewports(1,&viewport);list->RSSetScissorRects(1,&rect);
     list->SetPipelineState(layerPipeline.Get());
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);list->DrawInstanced(3,1,0,0);

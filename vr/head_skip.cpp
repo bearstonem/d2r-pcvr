@@ -59,7 +59,7 @@ std::atomic<int> g_helmCount{0};
 // The window's counts (relaxed; exchanged by Report).
 std::atomic<uint32_t> w_skipped[2] = {}, w_shadow{0}, w_terrain{0}, w_capture{0}, w_unknown{0}, w_leaked{0};
 std::atomic<uint32_t> w_candidates{0}, w_classified{0}, w_heroParts{0}, w_notHero{0};
-// [render] lens_geometry_culling: the models put into the eye views' main lists while asked for (CountModels).
+// [render] experimental_edge_culling: the models put into the eye views' main lists while asked for (CountModels).
 std::atomic<bool> g_counting{false};
 std::atomic<uint32_t> w_models{0};
 std::atomic<uint64_t> w_armedSeen{0};   // the last ms an armed pass reached Gather

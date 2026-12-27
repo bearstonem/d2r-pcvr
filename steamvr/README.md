@@ -764,41 +764,64 @@ on Steam Frame, with a softer image; other scenes/headsets remain unverified.
 Set 0 to restore runtime-recommended projections. See the
 [OpenXR projection-view contract](https://registry.khronos.org/OpenXR/specs/1.0/man/html/XrCompositionLayerProjectionView.html).
 
-The game already culls objects and clips pixels, but to the centered projection
-above, which is wider than each lens shows. Two settings narrow both to the
-field of view the runtime reports for each eye, plus four degrees on every side
-for the turn of the head between drawing and showing. It is read each frame, so
-every headset gets its own lens view, and a change of eye distance or of the
-runtime's settings is followed; when the reported values are not usable, the
-game's own culling and clipping stay as they are. The projection and the
-submitted FOV stay the centered ones. Both settings reload live.
+VR Settings > Graphics > Frames > **Experimental edge culling**
+(`[render] experimental_edge_culling`, 0 Off by default, 1 to 8) leaves the edges
+of each eye's picture undrawn. The game culls objects and clips pixels to the
+centered projection above, which is wider than each lens shows. Every level
+first narrows both to the headset's area: the field of view the runtime reports
+for that eye, plus four degrees on every side for the turn of the head between
+drawing and showing. It is read each frame, so every headset gets its own, and a
+change of eye distance is followed; when the reported values are not usable the
+whole picture is drawn. No runtime tells the round shape a lens shows inside
+that rectangle, so the rest is a guess the player sets:
 
-`[render] lens_pixel_culling=1` (the default) clips pixels to the lens view
-(`steamvr/lens_view.h`): the game's depth-tested draws at the eye's size and the
-depth pass before them, by the scissor (`foveation.cpp` `LensScissor`); the fog,
-sky and outline passes of the effect (`LensRect0`, `LensRect1`); and by turns
-the move of the eye not drawn and the interface laid over it. Outside the lens
-view the picture stays as the game cleared it, like its void, so By turns takes
-nothing from there. The game's own passes over the whole picture (light, glow,
-tone) are not clipped, nor are the corners a round lens hides: a scissor is one
-rectangle. Menus, movies and the campfire are drawn whole. The log line
-`Frame lens culling` names each eye's field of view and the pixels culled; with
-0 it names what would be culled.
+| Level | Corners rounded (share of the side) | Sides moved in | Cut from the headset's area |
+| --- | --- | --- | --- |
+| 1 | 35% | 0 | 3% |
+| 2 | 55% | 0 | 6% |
+| 3 | 75% | 0 | 12% |
+| 4 | 100%, an ellipse | 0 | 21% |
+| 5 | 100% | 15% | 43% |
+| 6 | 100% | 30% | 62% |
+| 7 | 100% | 45% | 76% |
+| 8 | 100% | 65% | 90% |
 
-`[render] lens_geometry_culling=1` (the default; only with
-`lens_pixel_culling=1`) culls objects to the lens view. The game tests each
-object's box against the camera's view times projection; the hook of `cull_once`
-(`vr/game_patches.cpp`) narrows that matrix to the scissor's rectangle, a little
-wider (`cullvolume::Crop`), so an object it culls had no pixel inside. Both eyes
-from one frame still share one cull, by a volume that holds both lens views:
-across it is hardly narrower, as each lens view is narrower on the other side,
-so there it mostly culls what is above the view. Shadow casters are culled by
-the game apart, against the light, and are not touched. A camera without a
-look-at point is culled as before, for its shadow fit goes by the visible set.
-The `cull_once 10 s` line ends with the models drawn a frame both ways: one
-frame in 31 is culled by the wide projection to count them. With
-`[game_patches] cull_once=0` from the start the hook is not there and neither is
-this.
+Levels 5 to 8 cut into what the player sees and are there to measure how much
+speed there is to gain at most. All the numbers are one table,
+`EdgeCullingLevels` in `steamvr/edge_culling.h`. The projection and the
+submitted FOV stay the centered ones. The row shows at once in the world behind
+the open menu; closed without Apply, the saved level is back.
+
+- **Pixels, the rectangle:** the scissor of the game's depth-tested draws at the
+  eye's size and of the depth pass before them (`foveation.cpp` `AreaScissor`).
+- **Pixels, the round corners:** a scissor is one rectangle, so right after the
+  game clears an eye's depth, the corners are cleared to the nearest depth there
+  is (`ClearDepth`, at most 96 rectangles in one clear). Every later depth-tested draw
+  fails there before its pixels are shaded. A depth of 1 is read as the void
+  everywhere the mod reads the game's depth.
+- **The mod's own passes:** fog, sky and outline are drawn as that rounded shape
+  (`DrawnArea0/1`, `DrawnCorner0/1` in `D2R_DepthFog.fx`); by turns, so is the move
+  of the eye not drawn, which takes nothing from outside the shape. The
+  interface laid over it keeps to the rectangle.
+- **Objects:** the game tests each object's box against the camera's view times
+  projection; the hook of `cull_once` (`vr/game_patches.cpp`) narrows that matrix
+  to the rectangle, a little wider (`cullvolume::Crop`). The test is against flat
+  planes, so levels 1 to 4 cull the same objects, those outside the headset's
+  area, and only 5 to 8, whose sides move in, cull more. Both eyes from one frame
+  still share one cull, by a volume that holds both rectangles. Shadow casters
+  are culled by the game apart, against the light, and are not touched. With
+  `[game_patches] cull_once=0` from the start the hook is not there.
+
+The game's own passes over the whole picture (light, glow, tone) are not
+culled. Menus, movies and the campfire are drawn whole.
+
+In the log, `Frame edge culling` names the level, each eye's field of view and
+the pixels culled at every change. The ten-second `presents/s` line ends with
+the level and the share of the pixels it was drawn at, so each level's frame
+rate can be read from one run; `corners marked 0 times` there means the game's
+depth clear was not seen and only the rectangle was culled. The `cull_once 10 s`
+line ends with the models drawn a frame both ways: one frame in 31 is culled by
+the wide projection to count them.
 
 `[render] defer_gpu_wait=1` is set by the installer; a missing key means 0, and
 VR Settings > Graphics > Performance and Frames offer it while it is off (see Eyes drawn per frame above). Image

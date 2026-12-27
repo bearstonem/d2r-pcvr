@@ -184,6 +184,7 @@ static const GoldenRow Golden[]={
     {"render.frame_generation_preset",View::Frames,0,content::RowKind::Choice,"NVIDIA flow quality",3,0},
     {"render.frame_generation_scale",View::Frames,0,content::RowKind::Choice,"NVIDIA flow scale",3,0},
     {"render.defer_gpu_wait",View::Frames,0,content::RowKind::Offer,"Defer GPU wait",0,0},
+    {"render.experimental_edge_culling",View::Frames,1,content::RowKind::Choice,"Experimental edge culling",9,0},
     {"sky.enabled",View::Environment,0,content::RowKind::Toggle,"Outdoor sky",0,0},
     {"fog.enabled",View::Environment,0,content::RowKind::Toggle,"Distance fog",0,0},
     {"fog.end",View::Environment,0,content::RowKind::Slider,"Fog distance",0,0},   // main's #366, drawn inside Distance fog's row
@@ -310,7 +311,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==172,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam and weapon stains");
+        Check(tables.rowCount==173,"existing settings, edge culling, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam and weapon stains");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};
@@ -977,7 +978,7 @@ int main(int argc,char** argv){
             Check(RowShown(FrameGeneration,v,{}),"Frame generation never hides");
             Check(RowShown(FrameGenPreset,v,{})==(mode==2.f)&&RowShown(FrameGenScale,v,{})==(mode==2.f),"NVIDIA's rows only with the NVIDIA mode");
             for(Key k:{FrameGeneration,FrameGenPreset,FrameGenScale})Check(RowEnabled(v,k)==(stereo==0.f),"gray by turns, live with Both eyes");
-            Check(L::CountRows(View::Frames,v,{})==(mode==2.f?4:2)+(defer==0.f?1:0),"the control, its rows and the offer's row");
+            Check(L::CountRows(View::Frames,v,{})==(mode==2.f?5:3)+(defer==0.f?1:0),"the control, its rows, the offer's row and edge culling");
             Model x;x.Open(Ready(v));L::Press(x,{Kind::Open,int(View::Frames),-1},0);
             for(int card:{-1,int(FrameGeneration),int(StereoRendering)}){
                 L::LayoutInput in;in.card=card;in.frameGen={framevr::framegen::State::Active,1,1,2,1,1,0,0,0};
@@ -989,6 +990,8 @@ int main(int argc,char** argv){
                 Check(eyes&&gen&&reason&&eyes->rect.y<reason->rect.y&&reason->rect.y<gen->rect.y,"the control, then the line, then the rows");
                 Check(gen&&gen->Has(L::Locked)==(stereo==1.f)&&(stereo==0.f||gen->sub=="Needs Both"),"a gray row says what it needs");
                 Check(!eyes||!eyes->Has(L::Locked),"the control itself is never gray");
+                const auto* edges=FindRole(l,L::Role::Label,ExperimentalEdgeCulling);
+                Check(edges&&gen&&edges->rect.y>gen->rect.y&&!edges->Has(L::Locked),"Experimental edge culling under Frame generation, live in either mode");
                 Check(CountRole(l,L::Role::ReadoutBox)==1&&(defer==0.f)==(FindRole(l,L::Role::Button,DeferGpuWait)!=nullptr),"the readout fits under them, with the offer while it is Off");
             }
         }

@@ -1219,7 +1219,6 @@ void LoadSettings() {
     // What the next start reads (as gpucrash::Enable reads it below), for Diagnostics' "logging after a restart".
     framevr::gpucrash::NoteSetting(GetPrivateProfileIntW(L"debug",L"gpu_crash_report",0,g_iniPath)!=0);
     framevr::ConfigureSymmetricProjection(IniB(L"render",L"symmetric_projection",true));
-    framevr::ConfigureLensCulling(IniB(L"render",L"lens_pixel_culling",true),IniB(L"render",L"lens_geometry_culling",true));
     framevr::ConfigureSteadyPlaces(IniB(L"render",L"steady_places",true));
     framevr::ConfigureFrameGeneration(IniF(L"render",L"frame_generation",0),IniF(L"render",L"frame_generation_preset",1),IniF(L"render",L"frame_generation_scale",2));
     // A trial, off unless set (steamvr/late_wait.h): with frame generation making frames on SteamVR, the pair's xrWaitFrame after its first eye's draw.
@@ -12718,7 +12717,7 @@ void OnReshadePresent(reshade::api::effect_runtime* rt) {
 #ifdef D2RVR_NATIVE_OPENXR
         const auto f=framevr::foveation::TakeStats();
         if(framevr::foveation::Counting()||f.shadedDraws||f.fullDraws)
-            LogF("Frame foveation: %u reduced-shading draws, %u full-quality draws in sample; %u clipped to the lens view",f.shadedDraws,f.fullDraws,f.lensClippedDraws);
+            LogF("Frame foveation: %u reduced-shading draws, %u full-quality draws in sample",f.shadedDraws,f.fullDraws);
         else LogF("Frame foveation: off; draws not counted");
         namespace fv=framevr::foveation;
         uint64_t worldDraws=0;for(const auto n:f.world)worldDraws+=n;
@@ -12730,7 +12729,15 @@ void OnReshadePresent(reshade::api::effect_runtime* rt) {
 #endif
         if (!pairtime::g_drawThread.load()) pairtime::g_drawThread.store(GetCurrentThreadId());
 #ifdef D2RVR_NATIVE_OPENXR
-        LogF("vrcam: %.1f presents/s; thread utilization sampled asynchronously",n*1e6/(t-since));
+        {   // the edge culling level this frame rate was drawn at: each level's rate from one run
+            static uint32_t changes=0;const auto edges=framevr::EdgeCullingNow();
+            char culling[224]="";
+            if(edges.level||edges.changes!=changes)
+                snprintf(culling,sizeof culling,"; edge culling level %d%s, %.1f%% of the pixels culled (%u draws clipped, corners marked %u times)",
+                    edges.level,edges.changes!=changes?" (changed during the sample)":"",100*edges.culled,f.edgeClippedDraws,f.cornersMarked);
+            changes=edges.changes;
+            LogF("vrcam: %.1f presents/s; thread utilization sampled asynchronously%s",n*1e6/(t-since),culling);
+        }
         request=pairtime::threadStats.Submit(pairtime::g_drawThread.load());
 #else
         LogF("vrcam: %.1f presents/s; the game's busiest threads, %% of a core (present thread %lu): %s",
@@ -12895,10 +12902,11 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
     SetBool(rt, "ArcaneSkyOn", sky && arcane);
     SetBool(rt, "SkyOverRims", g_set.skyRims.load());
 #ifdef D2RVR_NATIVE_OPENXR
-    for (int e = 0; e < 2; ++e) {   // [render] lens_pixel_culling: the eye's lens view (LensRect0/1)
-        float lens[4] = {0.0f, 0.0f, 1.0f, 1.0f};
-        if (framevr::Active()) framevr::foveation::LensEdgesOf(AfrOn() ? e : eye, lens);
-        SetFloats(rt, e ? "LensRect1" : "LensRect0", lens, 4);
+    for (int e = 0; e < 2; ++e) {   // [render] experimental_edge_culling: the eye's drawn area (DrawnArea0/1, DrawnCorner0/1)
+        float area[4] = {0.0f, 0.0f, 1.0f, 1.0f}, corner = 0.0f;
+        if (framevr::Active()) framevr::foveation::DrawnAreaOf(AfrOn() ? e : eye, area, corner);
+        SetFloats(rt, e ? "DrawnArea1" : "DrawnArea0", area, 4);
+        SetFloat(rt, e ? "DrawnCorner1" : "DrawnCorner0", corner);
     }
 #endif
     if (g_campfire.load() && !g_set.campfireEffects.load()) {   // the campfire's night: black fog, nothing else of the sky

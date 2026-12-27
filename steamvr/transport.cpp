@@ -281,7 +281,9 @@ std::atomic<bool> lateWaitWanted{false};
 // [render] frame_generation_bridge_log: OFXR Bridge's own flight log, from its next start.
 std::atomic<bool> frameGenBridgeLog{false};
 std::atomic<bool> symmetricProjection{true};
-std::atomic<bool> lensPixelCulling{false};   // ConfigureLensCulling
+std::atomic<int> edgeCullingLevel{0};   // EdgeCullingNow: the level drawn, the share it culls, how often it changed
+std::atomic<float> edgeCullingShare{0};
+std::atomic<uint32_t> edgeCullingChanges{0};
 std::atomic<bool> turnsFromDrawnEye{true};
 std::atomic<int> turnsKeepOwn{3};   // ConfigureTurnsKeepOwn: 0 off, 1 near things only, 2 everywhere, 3 the game's effects, 4 near things and effects
 std::atomic<float> turnsKeepGap{48},turnsKeepReach{96};   // ConfigureTurnsKeepNear: a 4096-wide eye's pixels
@@ -1437,8 +1439,8 @@ std::array<EyeWorld,2> viewWorld{};   // each eye's this frame
 bool keepTurns=false;
 std::array<ComPtr<ID3D12Resource>,2> turnImages;
 std::array<bool,2> turnKept{};
-// [render] lens_pixel_culling: each eye's lens view this frame (LatchLensViews), and that of its kept picture.
-std::array<LensView,2> eyeLens{},turnLens{};
+// [render] experimental_edge_culling: each eye's drawn area this frame (LatchDrawnAreas), and that of its kept picture.
+std::array<DrawnArea,2> eyeAreas{},turnAreas{};
 bool turnImagesFailed=false,turnWarpTried=false;
 DXGI_FORMAT turnFormat=DXGI_FORMAT_UNKNOWN;
 TurnWarp turnWarp;
@@ -9057,32 +9059,39 @@ bool SettleFrame() {
     if(!waited.shouldRender)render=false;   // drawn for nothing: the frame ends without the eyes
     return true;
 }
-// [render] lens_pixel_culling: each eye's lens view, from the field of view the runtime reports for that eye this frame.
+// [render] experimental_edge_culling: each eye's drawn area, from the field of view the runtime reports for that eye this frame.
 // world: the game world fills the eyes; a menu's or a movie's picture is always drawn whole.
-void LatchLensViews(bool world) {
+void LatchDrawnAreas(bool world) {
     const auto fov=[](const XrFovf& f){return math::Fov{f.angleLeft,f.angleRight,f.angleDown,f.angleUp};};
-    const bool on=lensPixelCulling.load();
-    std::array<LensView,2> lens{};
+    // While VR Settings is open its row shows at once in the world behind it, before Apply; closed without Apply, the saved level is back.
+    const bool preview=settingsModel.open&&settingsModel.ready;
+    const int level=EdgeCullingLevelFrom(preview?settingsModel.Get()[settings::ExperimentalEdgeCulling]:vrsettings::Read().values[settings::ExperimentalEdgeCulling]);
+    foveation::SetEdgeCulling(level>0);
+    std::array<DrawnArea,2> areas{};
     for(int i=0;i<2;++i) {
-        if(valid)lens[i]=LensViewOf(fov(allyRuntimeViews[i].fov),fov(views[i].fov));
-        eyeLens[i]=on&&world?lens[i]:LensView{};
+        if(valid)areas[i]=EdgeCulledArea(fov(allyRuntimeViews[i].fov),fov(views[i].fov),level);
+        eyeAreas[i]=world?areas[i]:DrawnArea{};
         const auto& f=views[i].fov;
-        foveation::SetLensView(i,eyeLens[i],(std::tan(f.angleRight)-std::tan(f.angleLeft))/2,(std::tan(f.angleUp)-std::tan(f.angleDown))/2);
+        foveation::SetDrawnArea(i,eyeAreas[i],(std::tan(f.angleRight)-std::tan(f.angleLeft))/2,(std::tan(f.angleUp)-std::tan(f.angleDown))/2);
     }
+    if(edgeCullingLevel.exchange(level)!=level)edgeCullingChanges.fetch_add(1);
+    edgeCullingShare.store(1-(eyeAreas[0].Share()+eyeAreas[1].Share())/2);
     if(!valid)return;
-    // Once, at every switch, and when the headset's field of view changes, at most every 10 s.
-    static bool told=false,toldOn=false;static std::array<LensView,2> toldLens{};static ULONGLONG toldAt=0;
+    // At a level kept for a second, and when the headset's field of view changes, at most every 10 s. Never on: nothing.
+    static int seenLevel=0,toldLevel=0;static std::array<DrawnArea,2> toldAreas{};static ULONGLONG seenAt=0,toldAt=0;
     const auto now=GetTickCount64();
-    if(told&&toldOn==on&&(toldLens==lens||now-toldAt<10000))return;
-    told=true;toldOn=on;toldLens=lens;toldAt=now;
+    if(level!=seenLevel){seenLevel=level;seenAt=now;}
+    if(now-seenAt<1000||(toldLevel==level&&(level==0||toldAreas==areas||now-toldAt<10000)))return;
+    toldLevel=level;toldAreas=areas;toldAt=now;
+    if(!level){Say("Frame edge culling: off ([render] experimental_edge_culling)");return;}
     for(int i=0;i<2;++i) {
         const auto h=fov(allyRuntimeViews[i].fov),d=fov(views[i].fov);
         const auto degrees=[](float a){return a*(180/3.14159265f);};
-        const double all=double(width)*height,culled=all*(1-lens[i].Share());
+        const double all=double(width)*height,culled=all*(1-areas[i].Share());
         char line[400];
-        std::snprintf(line,sizeof line,"Frame lens culling: pixels %s ([render] lens_pixel_culling); %s eye, degrees left right down up: headset reports %.1f %.1f %.1f %.1f, drawn %.1f %.1f %.1f %.1f; %s %.0f of %.0f pixels (%.1f%%)%s",
-            on?"on":"off",i?"right":"left",degrees(h.left),degrees(h.right),degrees(h.down),degrees(h.up),degrees(d.left),degrees(d.right),degrees(d.down),degrees(d.up),
-            on?"culls":"would cull",culled,all,all>0?100*culled/all:0.,PlausibleFov(h)?"":" - not a usable field of view, the whole projection is drawn");
+        std::snprintf(line,sizeof line,"Frame edge culling: level %d of %d ([render] experimental_edge_culling); %s eye, degrees left right down up: headset reports %.1f %.1f %.1f %.1f, drawn %.1f %.1f %.1f %.1f; culls %.0f of %.0f pixels (%.1f%%)%s",
+            level,MaxEdgeCullingLevel,i?"right":"left",degrees(h.left),degrees(h.right),degrees(h.down),degrees(h.up),degrees(d.left),degrees(d.right),degrees(d.down),degrees(d.up),
+            culled,all,all>0?100*culled/all:0.,PlausibleFov(h)?"":" - not a usable field of view, the whole projection is drawn");
         Say(line);
     }
 }
@@ -9208,7 +9217,7 @@ bool Begin(bool pair=false) {
             for(auto& view:views)view.fov={f.left,f.right,f.up,f.down};
         }
         if(replayPair)ReplayRight();
-        LatchLensViews(loaded&&!panelMode&&!spatialMode&&!cinemaMode&&!campfirePointer.load()&&!replayPair);
+        LatchDrawnAreas(loaded&&!panelMode&&!spatialMode&&!cinemaMode&&!campfirePointer.load()&&!replayPair);
         static int lastProjectionMode=-1;
         if(lastProjectionMode!=int(centered)) {
             const auto& f=views[0].fov;char b[192];
@@ -9243,7 +9252,7 @@ bool Begin(bool pair=false) {
         }
         if(panelMode)PlaceMainMenu();
     }
-    if(!valid)LatchLensViews(false);
+    if(!valid)LatchDrawnAreas(false);
     timing.locateMs=Milliseconds()-locateStart;
     const double inputStart=Milliseconds();Input();timing.inputMs=Milliseconds()-inputStart;return true;
 }
@@ -9494,12 +9503,12 @@ bool KeepLayer(ID3D12GraphicsCommandList* list,ID3D12Resource* layer,int eye) {
     return true;
 }
 // The interface over target (in `state`, and left in it): TurnWarp::Interface.
-bool LayInterface(ID3D12GraphicsCommandList* list,ID3D12Resource* layer,ID3D12Resource* target,const std::array<float,9>& homography,int at,D3D12_RESOURCE_STATES state,const LensView* lens=nullptr) {
+bool LayInterface(ID3D12GraphicsCommandList* list,ID3D12Resource* layer,ID3D12Resource* target,const std::array<float,9>& homography,int at,D3D12_RESOURCE_STATES state,const DrawnArea* areas=nullptr) {
     D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     b.Transition={target,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,state,D3D12_RESOURCE_STATE_RENDER_TARGET};
     const bool moved=state!=D3D12_RESOURCE_STATE_RENDER_TARGET;
     if(moved)list->ResourceBarrier(1,&b);
-    const bool laid=turnWarp.Interface(device.Get(),list,layer,target,homography,at,false,lens);
+    const bool laid=turnWarp.Interface(device.Get(),list,layer,target,homography,at,false,areas);
     std::swap(b.Transition.StateBefore,b.Transition.StateAfter);
     if(moved)list->ResourceBarrier(1,&b);
     return laid;
@@ -9596,8 +9605,8 @@ bool TurnEye(int i) {
     const bool look=DeathLookWanted();     // and the death screen's look under it
     const bool layered=(layerKept[i]||plate||look)&&TurnTarget(image);
     turnWarp.Sharpen(turnsSharp.load());turnWarp.Fill(turnsFill.load());turnWarp.Rims(turnsRims.load());
-    const TurnLensViews lens{turnLens[i],turnLens[i^1],eyeLens[i]};
-    const bool turned=turnWarp.Render(device.Get(),e.commands.Get(),turnImages[i].Get(),layered?turnTarget.Get():image,h,i,moving,fromDrawn,&lens);
+    const TurnDrawnAreas areas{turnAreas[i],turnAreas[i^1],eyeAreas[i]};
+    const bool turned=turnWarp.Render(device.Get(),e.commands.Get(),turnImages[i].Get(),layered?turnTarget.Get():image,h,i,moving,fromDrawn,&areas);
     if(turnCapture.left>0){auto& c=turnCapture;c.noted=true;c.fromDrawn=fromDrawn;c.moved=moving;c.other=other;c.own=depth;c.turn=h;}
     for(UINT k=0;k<kept;++k)std::swap(b[k].Transition.StateBefore,b[k].Transition.StateAfter);
     e.commands->ResourceBarrier(kept,b);
@@ -9606,7 +9615,7 @@ bool TurnEye(int i) {
         // each label where this eye last saw it, at its own depth, never moved
         // with the scene behind it or cut along a monster's edge.
         if(look)LayDeathLook(e.commands.Get(),turnTarget.Get(),i,D3D12_RESOURCE_STATE_RENDER_TARGET);
-        if(layerKept[i])LayInterface(e.commands.Get(),turnLayers[i].Get(),turnTarget.Get(),h,i*2,D3D12_RESOURCE_STATE_RENDER_TARGET,&eyeLens[i]);
+        if(layerKept[i])LayInterface(e.commands.Get(),turnLayers[i].Get(),turnTarget.Get(),h,i*2,D3D12_RESOURCE_STATE_RENDER_TARGET,&eyeAreas[i]);
         if(plate)LayDeathPlate(e.commands.Get(),turnTarget.Get(),i,D3D12_RESOURCE_STATE_RENDER_TARGET);
         D3D12_RESOURCE_BARRIER c[2]{};
         for(auto& x:c){x.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;x.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;}
@@ -10019,7 +10028,7 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     if(weaponblood::enabled.load(std::memory_order_relaxed))
         wipeDust.Step(gamestate::LocalPlayer(),GetTickCount64(),wipeDustScene);
     turnKept[eye]=keepTurns&&KeepTurn(e.commands.Get(),src,int(eye),D3D12_RESOURCE_STATE_COPY_SOURCE);
-    turnLens[eye]=eyeLens[eye];
+    turnAreas[eye]=eyeAreas[eye];
     // and where the game's effects were in it (TurnDepth::keepEffects)
     if(keepDepth&&turnDepths[eye].ok)KeepEffects(e.commands.Get(),int(eye));else turnWarp.ForgetEffects(int(eye));
     // The death screen's look, on the world only: under the game's interface and the killer's plate.
@@ -10029,7 +10038,7 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     uint32_t layerWidth=0,layerHeight=0;
     auto* layer=reinterpret_cast<ID3D12Resource*>(hud::TakenInterface(layerWidth,layerHeight));
     layerKept[eye]=layer&&turnKept[eye]&&KeepLayer(e.commands.Get(),layer,int(eye));
-    if(layer&&!LayInterface(e.commands.Get(),layerKept[eye]?turnLayers[eye].Get():layer,src,TurnIdentity,int(eye)*2,D3D12_RESOURCE_STATE_COPY_SOURCE,&eyeLens[eye])) {
+    if(layer&&!LayInterface(e.commands.Get(),layerKept[eye]?turnLayers[eye].Get():layer,src,TurnIdentity,int(eye)*2,D3D12_RESOURCE_STATE_COPY_SOURCE,&eyeAreas[eye])) {
         layersFailed=true;layerKept={};
         Say("Frame OpenXR: by turns - the game's interface could not be laid back; from the next frame it stays in the picture");
     }
@@ -11313,7 +11322,7 @@ void ConfigureSlowFrameLog(bool on) {
                                            :"Frame diagnostics: slow frames no longer logged");
 }
 void ConfigureSymmetricProjection(bool on) {symmetricProjection.store(on);}
-void ConfigureLensCulling(bool pixels,bool geometry) {lensPixelCulling.store(pixels);foveation::SetLensPixelCulling(pixels);foveation::SetLensGeometryCulling(geometry);}
+EdgeCullingState EdgeCullingNow() {return {edgeCullingLevel.load(),edgeCullingShare.load(),edgeCullingChanges.load()};}
 void QueuePlayerNotice(const char* text){std::lock_guard lock(pendingNoticeMutex);pendingNotice=text?text:"";}
 std::atomic<bool> steadyPlaces{true};
 void ConfigureSteadyPlaces(bool on) {
@@ -11419,7 +11428,7 @@ void BeginEye(int eye) {
         if(gazeValid)foveation::BeginEye(eye&1,gazeCenters[eye&1].x,gazeCenters[eye&1].y,true);
         else foveation::EndWorld();
     } else foveation::BeginEye(eye&1,-l/(r-l),u/(u-d));
-    foveation::BeginLensEye(eye&1);
+    foveation::BeginEdgeCulledEye(eye&1);
 }
 void ResetHeight() {
     std::lock_guard lock(mutex);
@@ -13340,7 +13349,7 @@ void Shutdown(bool preserveResolution) {
     for(auto& e:eyes){if(e.chain&&pDestroySwapchain)pDestroySwapchain(e.chain);e={};}
     mirrorSupported=mirrorMono=false;
     stainedWeaponVisible.store(false,std::memory_order_relaxed);
-    turnFrame=keepTurns=keepDepth=false;lastEyes={};viewBase={{{0,0,0,1},{0,0,0,1}}};viewWorld={};turnDepths={};turnCounts={};turnImages={};turnKept={};eyeLens={};turnLens={};turnImagesFailed=turnWarpTried=false;turnWarp={};
+    turnFrame=keepTurns=keepDepth=false;lastEyes={};viewBase={{{0,0,0,1},{0,0,0,1}}};viewWorld={};turnDepths={};turnCounts={};turnImages={};turnKept={};eyeAreas={};turnAreas={};turnImagesFailed=turnWarpTried=false;turnWarp={};
     turnLayers={};layerKept={};turnTarget.Reset();layersFailed=false;deathPlate.Reset();plateWarp={};plateWarpTried=false;plateFollow={};deathLookCopy={};deathCorpseOk=false;placesKept={};placesKeptCount=0;
     turnCapture.left=0;turnCapture.buffer.Reset();turnCapture.size=0;turnCapture.list.Reset();turnCapture.allocator.Reset();
     for(auto& s:handSpaces){if(s&&pDestroySpace)pDestroySpace(s);s=XR_NULL_HANDLE;}

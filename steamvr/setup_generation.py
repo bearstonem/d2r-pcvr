@@ -7,7 +7,7 @@ Bump it, in both files, whenever Setup installs or changes anything the DLL alon
 """
 
 CURRENT = 7
-NEEDS = 'Native wrist and overhead ally health bar artwork, and the fog and sky shader with lens pixel culling'
+NEEDS = 'Native wrist and overhead ally health bar artwork, and the fog and sky shader with edge culling'
 KEY = 'setup_generation'
 
 
