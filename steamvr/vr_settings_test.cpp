@@ -969,7 +969,7 @@ int main(int argc,char** argv){
             Check(t.Get()[TCrossCalibrate]==0&&t.Click({Kind::Apply}).changed==(ChangeMask{1}<<TCrossCalibrate),"the switch turns it Off, and Apply saves only it");
         }
     }
-    {   // Experimental edge culling (edge_culling.h): Off by default, eight levels, on Graphics > Experiments, saved alone
+    {   // Experimental edge culling (edge_culling.h): Off by default, eight levels, on Graphics > Optimization, saved alone
         for(Key k:{LensBoxes,TurnMask,ShadowView,AdaptiveGrid,AdaptiveShadows}){
             const auto* opt=content::RowOf(k);
             Check(Defaults()[k]==0&&opt&&opt->kind==content::RowKind::Toggle&&opt->page==View::Experimental&&
@@ -979,7 +979,7 @@ int main(int argc,char** argv){
         Check(Defaults()[ExperimentalEdgeCulling]==0&&std::wstring(Definitions[ExperimentalEdgeCulling].section)==L"render"&&
               std::wstring(Definitions[ExperimentalEdgeCulling].key)==L"experimental_edge_culling"&&Definitions[ExperimentalEdgeCulling].max==8&&
               HelpText(ExperimentalEdgeCulling)[0]!=0&&row&&row->page==View::Experimental&&row->optionCount==framevr::MaxEdgeCullingLevel+1&&
-              std::strcmp(row->label,"Experimental edge culling")==0,"Experimental edge culling: Off by default, 0 - 8, a name for every level, on Graphics > Experiments");
+              std::strcmp(row->label,"Experimental edge culling")==0,"Experimental edge culling: Off by default, 0 - 8, a name for every level, on Graphics > Optimization");
         Check(Normalize(ExperimentalEdgeCulling,9)==0&&Normalize(ExperimentalEdgeCulling,2.5f)==0&&Normalize(ExperimentalEdgeCulling,-1)==0&&Normalize(ExperimentalEdgeCulling,8)==8,"a level that is none reads Off");
         Model m;Snapshot ready;ready.ready=true;m.Open(ready);layout::Press(m,{Kind::Set,ExperimentalEdgeCulling,0,8},0);
         Check(m.Get()[ExperimentalEdgeCulling]==8&&m.Click({Kind::Apply}).changed==(ChangeMask{1}<<ExperimentalEdgeCulling),"level 8, and Apply saves only it");

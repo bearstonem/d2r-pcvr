@@ -375,7 +375,7 @@ inline constexpr std::array<Definition,Count> Definitions{{
     {"Overhead bars for","Choose allies above their heads",L"hud",L"ally_bar_scope",3,0,3,1},
     {"Wrist bars for","Choose allies beside the wrist map",L"hud",L"ally_wrist_scope",0,0,3,1},
     {"Wrist portraits","Group wrist bars by native portrait",L"hud",L"wrist_portraits",1,0,1,1},
-    // Edge culling (edge_culling.h): 0 Off, 1 to 8 how much of each picture's edges is not drawn. VR Settings > Graphics > Experiments.
+    // Edge culling (edge_culling.h): 0 Off, 1 to 8 how much of each picture's edges is not drawn. VR Settings > Graphics > Optimization.
     {"Experimental edge culling","Leaves the edges of the picture undrawn; high levels cut into the view",L"render",L"experimental_edge_culling",0,0,float(MaxEdgeCullingLevel),1},
     {"Corner mesh culling","Skip models outside the rounded view",L"render",L"experimental_lens_boxes",0,0,1,1},
     {"Single-draw depth mask","Draw the corner mask in one pass",L"render",L"experimental_turn_mask",0,0,1,1},

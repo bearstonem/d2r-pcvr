@@ -325,7 +325,7 @@ int main(int argc,char** argv){
             {content::Group::Comfort,"Comfort",{"Moving","Body"}},
             {content::Group::Controls,"Controls",{"Hands","Vibration"}},
             {content::Group::Interface,"Interface",{"Wrist","Menus","Labels","Loot beams","Outlines","Warnings"}},
-            {content::Group::Graphics,"Graphics",{"Performance","Frames","Experiments","Environment","Effects","Diagnostics"}}};
+            {content::Group::Graphics,"Graphics",{"Performance","Frames","Optimization","Environment","Effects","Diagnostics"}}};
         Check(std::size(content::GroupTable)==rail.size(),"five groups");
         for(size_t g=0;g<rail.size()&&g<std::size(content::GroupTable);++g){
             Check(content::GroupTable[g].id==rail[g].group&&std::string(content::GroupTable[g].name)==rail[g].name,std::string("group in order: ")+rail[g].name);
@@ -987,7 +987,7 @@ int main(int argc,char** argv){
             Model experiment;experiment.Open(Ready(v));L::Press(experiment,{Kind::Open,int(View::Experimental),-1},0);
             const auto page=L::Build(experiment,{},{});CheckLayout(page,"experimental graphics");
             const auto* fps=FindRole(page,L::Role::ReadoutBox);
-            Check(fps&&CountRole(page,L::Role::ReadoutBox)==1,"one FPS box on Experimental");
+            Check(fps&&CountRole(page,L::Role::ReadoutBox)==1,"one FPS box on Optimization");
             for(Key k:{ExperimentalEdgeCulling,LensBoxes,TurnMask,ShadowView,AdaptiveGrid,AdaptiveShadows}){
                 const auto* label=FindRole(page,L::Role::Label,k);
                 Check(label&&fps&&!label->Has(L::Locked)&&label->rect.y+label->rect.h<=fps->rect.y,"experimental controls above the FPS box");
@@ -1003,7 +1003,7 @@ int main(int argc,char** argv){
                 Check(eyes&&gen&&reason&&eyes->rect.y<reason->rect.y&&reason->rect.y<gen->rect.y,"the control, then the line, then the rows");
                 Check(gen&&gen->Has(L::Locked)==(stereo==1.f)&&(stereo==0.f||gen->sub=="Needs Both"),"a gray row says what it needs");
                 Check(!eyes||!eyes->Has(L::Locked),"the control itself is never gray");
-                Check(!FindRole(l,L::Role::Label,ExperimentalEdgeCulling),"edge culling moved to Experimental");
+                Check(!FindRole(l,L::Role::Label,ExperimentalEdgeCulling),"edge culling moved to Optimization");
                 Check(CountRole(l,L::Role::ReadoutBox)==1&&(defer==0.f)==(FindRole(l,L::Role::Button,DeferGpuWait)!=nullptr),"the readout fits under them, with the offer while it is Off");
             }
         }
