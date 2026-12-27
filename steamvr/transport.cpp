@@ -1441,7 +1441,6 @@ std::array<ComPtr<ID3D12Resource>,2> turnImages;
 std::array<bool,2> turnKept{};
 // [render] experimental_edge_culling: each eye's drawn area this frame (LatchDrawnAreas), and that of its kept picture.
 std::array<DrawnArea,2> eyeAreas{},turnAreas{};
-ComPtr<ID3D12DescriptorHeap> outsideView;   // BlackOutside
 bool turnImagesFailed=false,turnWarpTried=false;
 DXGI_FORMAT turnFormat=DXGI_FORMAT_UNKNOWN;
 TurnWarp turnWarp;
@@ -9998,31 +9997,6 @@ bool LayDeathPlate(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int ey
     if(laid&&!told){told=true;Say("Frame death camera: the killer's plate laid over each eye at its head (first frame)");}
     return laid;
 }
-// An eye's finished world (a copy source, and left one) made black outside its drawn area. The game's passes without a depth
-// test cannot be clipped as they are drawn (foveation.cpp AreaScissor): its glow round a flame lay there over the black.
-void BlackOutside(ID3D12GraphicsCommandList* list,ID3D12Resource* picture,const DrawnArea& area) {
-    if(area.Whole())return;
-    const auto desc=picture->GetDesc();const auto view=UnormView(turnFormat);
-    if(!RenderTargetCompatible(desc.Format,view)||desc.SampleDesc.Count!=1)return;
-    if(!outsideView) {
-        D3D12_DESCRIPTOR_HEAP_DESC heap{};heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_RTV;heap.NumDescriptors=1;
-        if(FAILED(device->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&outsideView))))return;
-    }
-    const auto target=outsideView->GetCPUDescriptorHandleForHeapStart();
-    D3D12_RENDER_TARGET_VIEW_DESC rtv{};rtv.Format=view;rtv.ViewDimension=D3D12_RTV_DIMENSION_TEXTURE2D;
-    device->CreateRenderTargetView(picture,&rtv,target);
-    const auto outside=OutsideOf(area,int(desc.Width),int(desc.Height));
-    std::array<D3D12_RECT,std::tuple_size<decltype(outside.rects)>::value> rects{};
-    for(int i=0;i<outside.count;++i){const auto& r=outside.rects[size_t(i)];rects[size_t(i)]={r.left,r.top,r.right,r.bottom};}
-    D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    b.Transition={picture,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_RENDER_TARGET};
-    list->ResourceBarrier(1,&b);
-    ClearInParts(outside.count,[&](int first,int count) {
-        const float black[4]={0,0,0,1};list->ClearRenderTargetView(target,black,UINT(count),rects.data()+first);
-    });
-    std::swap(b.Transition.StateBefore,b.Transition.StateAfter);
-    list->ResourceBarrier(1,&b);
-}
 bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     // The runtime orders images on our bound D3D12 queue. Our allocator has a
     // separate lifetime: never reset it until its own previous copy completed.
@@ -10052,7 +10026,6 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     stainedWeaponVisible.store(blood,std::memory_order_relaxed);
     turnDepths[eye].ok=((keepDepth&&keepTurns)||IceArmorDepthWanted()||blood)&&KeepDepth(e.commands.Get(),int(eye));
     if(blood)PaintBlades(e.commands.Get(),src,eye);
-    BlackOutside(e.commands.Get(),src,eyeAreas[eye]);
     if(weaponblood::enabled.load(std::memory_order_relaxed))
         wipeDust.Step(gamestate::LocalPlayer(),GetTickCount64(),wipeDustScene);
     turnKept[eye]=keepTurns&&KeepTurn(e.commands.Get(),src,int(eye),D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -13378,7 +13351,7 @@ void Shutdown(bool preserveResolution) {
     for(auto& e:eyes){if(e.chain&&pDestroySwapchain)pDestroySwapchain(e.chain);e={};}
     mirrorSupported=mirrorMono=false;
     stainedWeaponVisible.store(false,std::memory_order_relaxed);
-    turnFrame=keepTurns=keepDepth=false;lastEyes={};viewBase={{{0,0,0,1},{0,0,0,1}}};viewWorld={};turnDepths={};turnCounts={};turnImages={};turnKept={};eyeAreas={};turnAreas={};outsideView.Reset();turnImagesFailed=turnWarpTried=false;turnWarp={};
+    turnFrame=keepTurns=keepDepth=false;lastEyes={};viewBase={{{0,0,0,1},{0,0,0,1}}};viewWorld={};turnDepths={};turnCounts={};turnImages={};turnKept={};eyeAreas={};turnAreas={};turnImagesFailed=turnWarpTried=false;turnWarp={};
     turnLayers={};layerKept={};turnTarget.Reset();layersFailed=false;deathPlate.Reset();plateWarp={};plateWarpTried=false;plateFollow={};deathLookCopy={};deathCorpseOk=false;placesKept={};placesKeptCount=0;
     turnCapture.left=0;turnCapture.buffer.Reset();turnCapture.size=0;turnCapture.list.Reset();turnCapture.allocator.Reset();
     for(auto& s:handSpaces){if(s&&pDestroySpace)pDestroySpace(s);s=XR_NULL_HANDLE;}

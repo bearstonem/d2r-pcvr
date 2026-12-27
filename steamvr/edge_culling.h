@@ -126,16 +126,4 @@ inline CornerRects CornersOf(const DrawnArea& v,float x,float y,float width,floa
     }
     return out;
 }
-// All of a picture that size outside the drawn area, as rectangles to clear: beside its rectangle, then the round corners.
-struct OutsideRects {std::array<AreaPixels,4+4*CornerRows> rects{};int count=0;};
-inline OutsideRects OutsideOf(const DrawnArea& v,int width,int height) {
-    OutsideRects out;
-    const auto add=[&](const AreaPixels& r){if(r.left<r.right&&r.top<r.bottom)out.rects[size_t(out.count++)]=r;};
-    const auto in=PixelsOf(v,0,0,float(width),float(height));
-    add({0,0,width,in.top});add({0,in.bottom,width,height});
-    add({0,in.top,in.left,in.bottom});add({in.right,in.top,width,in.bottom});
-    const auto corners=CornersOf(v,0,0,float(width),float(height));
-    for(int i=0;i<corners.count;++i)add(corners.rects[size_t(i)]);
-    return out;
-}
 }

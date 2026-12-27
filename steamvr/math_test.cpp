@@ -212,19 +212,10 @@ int main() {
             int cleared=0;   // every rectangle once, in order, never more in a clear than a driver takes
             framevr::ClearInParts(corners.count,[&](int first,int count){expect(first==cleared&&count>0&&count<=framevr::RectsPerClear);cleared+=count;});
             expect(cleared==corners.count);
-            // All outside the area: the corners and what is beside the rectangle, none twice.
-            const auto all=framevr::OutsideOf(v,512,512);long long black=0;
-            for(int i=0;i<all.count;++i) {
-                const auto& r=all.rects[size_t(i)];
-                expect(r.left>=0&&r.top>=0&&r.right<=512&&r.bottom<=512&&r.left<r.right&&r.top<r.bottom);
-                black+=(long long)(r.right-r.left)*(r.bottom-r.top);
-                for(int j=0;j<i;++j)expect(framevr::Common(r,all.rects[size_t(j)])==framevr::AreaPixels{});
-            }
-            expect(black==512ll*512-(long long)(box.right-box.left)*(box.bottom-box.top)+marked);
             const float outside=rx*2*ry*2*(1-pi/4)*c*c;
             expect(wrong==0&&float(marked)>outside*.8f&&float(marked)<=outside);
         }
-        expect(framevr::CornersOf(a,0,0,512,512).count==0&&framevr::OutsideOf(DrawnArea{},512,512).count==0);
+        expect(framevr::CornersOf(a,0,0,512,512).count==0);
     }
     std::puts("OpenXR camera math passed");
 }
