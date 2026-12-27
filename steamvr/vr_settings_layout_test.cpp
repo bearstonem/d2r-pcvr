@@ -325,7 +325,7 @@ int main(int argc,char** argv){
             {content::Group::Comfort,"Comfort",{"Moving","Body"}},
             {content::Group::Controls,"Controls",{"Hands","Vibration"}},
             {content::Group::Interface,"Interface",{"Wrist","Menus","Labels","Loot beams","Outlines","Warnings"}},
-            {content::Group::Graphics,"Graphics",{"Performance","Frames","Experimental","Environment","Effects","Diagnostics"}}};
+            {content::Group::Graphics,"Graphics",{"Performance","Frames","Experiments","Environment","Effects","Diagnostics"}}};
         Check(std::size(content::GroupTable)==rail.size(),"five groups");
         for(size_t g=0;g<rail.size()&&g<std::size(content::GroupTable);++g){
             Check(content::GroupTable[g].id==rail[g].group&&std::string(content::GroupTable[g].name)==rail[g].name,std::string("group in order: ")+rail[g].name);

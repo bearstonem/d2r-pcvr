@@ -255,7 +255,7 @@ inline constexpr ContentPage PageTable[]={
     {View::Warnings,"Warnings",Group::Interface,Icon::Survival,"Warnings when your life or mana runs low.",true},
     {View::Performance,"Performance",Group::Graphics,Icon::Performance,"Image detail and how far you see, with the last second's frame times below.",true},
     {View::Frames,"Frames",Group::Graphics,Icon::Fast,"How each frame is made: the eyes drawn, generated frames and the GPU wait.",true},
-    {View::Experimental,"Experimental",Group::Graphics,Icon::Performance,"Try one change at a time. Apply and compare frame times from the same spot.",true},
+    {View::Experimental,"Experiments",Group::Graphics,Icon::Performance,"Try one change at a time. Apply and compare frame times from the same spot.",true},
     {View::Environment,"Environment",Group::Graphics,Icon::World,"Extra sights and sound the mod adds to the game world. Far objects: Graphics > Performance.",true},
     {View::Effects,"Effects",Group::Graphics,Icon::Effects,"Visual effects only: buffs and damage absorption remain active.",true},
     // The rail's last page. Not a group of its own: Presets, the groups and Gameplay's 6 pages already fill the rail's 12 rows.

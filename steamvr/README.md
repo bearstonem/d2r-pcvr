@@ -243,7 +243,7 @@ mod's own game settings, `Saved Games\Diablo II Resurrected\mods\<mod>\Settings.
 which the game keeps apart from the unmodded game's
 `Saved Games\Diablo II Resurrected\Settings.json`.
 
-Graphics > Performance, Frames and Experimental show the settings and below them
+Graphics > Performance, Frames and Experiments show the settings and below them
 the last second's frames as the render thread measured them: frames per
 second, the game's drawing (one eye by turns, both with Both eyes), its update,
 the mod's own work and the wait for the headset. It says whether the CPU's part
@@ -764,7 +764,7 @@ on Steam Frame, with a softer image; other scenes/headsets remain unverified.
 Set 0 to restore runtime-recommended projections. See the
 [OpenXR projection-view contract](https://registry.khronos.org/OpenXR/specs/1.0/man/html/XrCompositionLayerProjectionView.html).
 
-VR Settings > Graphics > Experimental has the same FPS box as Frames. All
+VR Settings > Graphics > Experiments has the same FPS box as Frames. All
 controls default to Off. Apply one change at a time to compare results.
 
 | Control | When it works |
