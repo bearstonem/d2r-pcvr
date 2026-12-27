@@ -1659,6 +1659,7 @@ void LoadSettings() {
         patches.selectionWalk = IniB(L"game_patches", L"selection_walk", true);
         patches.shadowsOnce = IniB(L"game_patches", L"shadows_once", true);
         patches.cullOnce = IniB(L"game_patches", L"cull_once", true);
+        patches.shadowView = IniB(L"game_patches", L"shadow_view", false);   // by turns: only the casters this eye's picture can show a shadow of
         patches.lensBoxes = IniB(L"render", L"experimental_lens_boxes", false);
         patches.lensCounts = IniB(L"debug", L"lens_counts", false);
         patches.presentOnce = IniB(L"game_patches", L"present_once", false);   // off: to be measured (PERFORMANCE.md "One present a pair")

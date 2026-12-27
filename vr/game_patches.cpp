@@ -18,6 +18,7 @@
 #include "d2rcam.h"
 #include "../steamvr/game_patch_plan.h"
 #include "../steamvr/cull_volume.h"
+#include "../steamvr/shadow_view.h"
 #include "../steamvr/foveation.h"
 #include "../steamvr/profile.h"
 
@@ -320,6 +321,35 @@ bool HookIn(uint64_t rva, const uint16_t (&sig)[N], uint32_t bytes, Fn detour, F
     return bytes <= N && d2rsig::Hook(rva, expected, bytes, reinterpret_cast<void*>(detour), reinterpret_cast<void**>(original));
 }
 
+// --- shadow_view -----------------------------------------------------------------------------------------------
+// An eye drawn on its own (by turns) has a shadow map of its own each time, with every caster all round the hero in
+// it. In the hooks of cull_once and shadows_once: the main cull says what this pass's picture shows, the shadow
+// update which views were fitted, and the casters' cull then gets the sun's matrix with its sides moved in to what
+// the picture can show a shadow on (steamvr/shadow_view.h). A pair's map serves both eyes and stays the game's.
+Patch shadowView{"shadow_view"};
+std::atomic<bool> shadowViewOn{false};
+constexpr double ShadowViewAround = 16;       // world units round the eye whose casters all stay (a metre is 2 to 8)
+struct ShadowViewPass {                       // draw thread only; this pass's own, cleared where the next begins
+    bool seen = false;                        // the main cull ran: its matrix is in `eye`
+    uintptr_t passes = 0;                     // the shadow passes object the game has just fitted
+    float eye[16] = {};
+} shadowViewPass;
+
+// The cull matrix to use for the casters: false = the game's own.
+bool ShadowViewCrop(uintptr_t matrix, float out[16]) {
+    const ShadowViewPass& now = shadowViewPass;
+    if (!shadowViewOn.load(std::memory_order_relaxed) || !now.seen || !now.passes || !matrix ||
+        gamepatch::Pass(passNow.load(std::memory_order_relaxed)) != gamepatch::Pass::Alone) return false;
+    float sun[16], fitted[16], other[16];
+    std::memcpy(sun, reinterpret_cast<const void*>(matrix), sizeof sun);
+    std::memcpy(fitted, reinterpret_cast<const void*>(now.passes + ShadowViewMatrix), sizeof fitted);
+    if (std::memcmp(sun, fitted, sizeof sun)) return false;   // not the view the game fitted in this pass
+    const uintptr_t second = now.passes + ShadowViewSize;
+    const bool two = *reinterpret_cast<const uint8_t*>(second + ShadowViewOn) != 0;
+    if (two) std::memcpy(other, reinterpret_cast<const void*>(second + ShadowViewMatrix), sizeof other);
+    return shadowview::Crop(sun, two ? other : nullptr, now.eye, ShadowViewAround, out);
+}
+
 // --- shadows_once ----------------------------------------------------------------------------------------------
 Patch shadows{"shadows_once"};
 std::atomic<bool> shadowsOn{false};           // applied and wanted
@@ -350,12 +380,18 @@ uintptr_t ShadowUpdateHook(uintptr_t passes, uintptr_t settings, uintptr_t conte
         return 0;
     }
     if (on && pass == gamepatch::Pass::Second) shadowsOwnPasses.fetch_add(1, std::memory_order_relaxed);
+    shadowViewPass.passes = passes;
     return call(passes, settings, context, registry, camera, bounds);
 }
 
 uintptr_t ShadowKickHook(uintptr_t registry, uintptr_t list, uintptr_t matrix, uintptr_t d) {
     const Fn4 call = Original(originalShadowKick);
-    if (!shadowsKept.load(std::memory_order_acquire)) return call(registry, list, matrix, d);
+    if (!shadowsKept.load(std::memory_order_acquire)) {
+        alignas(16) float crop[16];
+        const bool cropped = ShadowViewCrop(matrix, crop);
+        shadowViewPass = {};
+        return call(registry, list, cropped ? reinterpret_cast<uintptr_t>(crop) : matrix, d);   // copied into the jobs, as the main cull's is
+    }
     shadowKicksOut.fetch_add(1, std::memory_order_relaxed);   // the list stays empty: the game's own test leaves the wait out
     return 0;
 }
@@ -540,6 +576,11 @@ unsigned char LensBoxHook(const float* matrix,const float* lo,const float* hi) {
 uintptr_t CullKickHook(uintptr_t registry, uintptr_t list, uintptr_t matrix, uintptr_t d) {
     const Fn4 call = Original(originalCullKick);
     const auto pass = gamepatch::Pass(passNow.load(std::memory_order_relaxed));
+    shadowViewPass = {};
+    if (matrix && pass == gamepatch::Pass::Alone && shadowViewOn.load(std::memory_order_relaxed)) {
+        std::memcpy(shadowViewPass.eye, reinterpret_cast<const void*>(matrix), sizeof shadowViewPass.eye);
+        shadowViewPass.seen = true;
+    }
     const bool sharing = cullOn.load(std::memory_order_relaxed) && pass != gamepatch::Pass::Alone, edgeCulling = framevr::foveation::EdgeCulling();
     if (pass != gamepatch::Pass::Second) {
         if (edgeCulling && (framevr::profile::Active() || lensCounts.load())) CullSample();
@@ -554,6 +595,8 @@ uintptr_t CullKickHook(uintptr_t registry, uintptr_t list, uintptr_t matrix, uin
     // not cull does not have: such a camera is culled per eye, as the game does.
     const bool lookAt = d2rcam::LookAtNow(point);
     const bool narrow = NarrowToArea(own, lookAt, false, mine);
+    // Narrow the receivers, never test a caster against the lens itself.
+    if(narrow && shadowViewPass.seen)std::memcpy(shadowViewPass.eye,mine,sizeof mine);
     if (narrow) ++cullSampling.narrowed; else std::memcpy(mine, own, sizeof mine);
     const uintptr_t used = narrow ? reinterpret_cast<uintptr_t>(mine) : matrix;   // the kick copies it into its jobs
     PublishLens(narrow && !sharing ? mine : nullptr);
@@ -624,6 +667,24 @@ void RemoveCull() {
     cullOn.store(false);
     cullOnce.state = State::Off;
     Say("Camera culling hook idle");
+}
+
+// --- shadow_view, in and out: it is part of the two patches' hooks above -----------------------------------------
+void ApplyShadowView() {
+    if (!shadowHooksIn || !cullHookIn) {
+        if (shadows.state == State::Waiting || cullOnce.state == State::Waiting) return;   // still looked for: again later
+        return Refuse(shadowView, "it needs the hooks of shadows_once and cull_once");
+    }
+    shadowViewPass = {};
+    shadowViewOn.store(true);
+    shadowView.state = State::Applied;
+    Say("shadow_view applied: an eye drawn on its own leaves out the shadow casters whose shadow cannot fall in its picture; the shadow map, its fit and a pair's casters stay the game's");
+}
+
+void RemoveShadowView() {
+    shadowViewOn.store(false);
+    shadowView.state = State::Off;
+    Say("shadow_view off: every caster round the hero is drawn into the shadow map again");
 }
 
 // --- present_once ----------------------------------------------------------------------------------------------
@@ -1509,6 +1570,7 @@ const Entry entries[] = {
     {&selection, &ApplySelection, &RemoveSelection},
     {&shadows, &ApplyShadows, &RemoveShadows},
     {&cullOnce, &ApplyCull, &RemoveCull},
+    {&shadowView, &ApplyShadowView, &RemoveShadowView},   // after the two whose hooks it is in
     {&presentOnce, &ApplyPresent, &RemovePresent},
     {&ended, &ApplyEnded, &RemoveEnded},
     {&poolKeep, &ApplyPoolKeep, &RemovePoolKeep},
@@ -1537,7 +1599,7 @@ void Configure(const Wanted& wanted) {
     lensBoxes.store(wanted.lensBoxes);
     lensCounts.store(wanted.lensCounts);
     const bool want[] = {wanted.transparentFilter, wanted.profilerAccounting, wanted.drawDebugNames,
-                         wanted.selectionWalk, wanted.shadowsOnce, wanted.cullOnce, wanted.presentOnce, wanted.effectListenerGuard,
+                         wanted.selectionWalk, wanted.shadowsOnce, wanted.cullOnce, wanted.shadowView, wanted.presentOnce, wanted.effectListenerGuard,
                          wanted.uploadPoolKeep, wanted.paletteOnce, wanted.particleMeshGuard, wanted.popcornSimOnce,
                          wanted.popcornUpdateOnce};
     static_assert(std::size(want) == std::size(entries), "one wish per patch, in the entries' order");
@@ -1573,6 +1635,7 @@ void EyePass(Pass pass, bool betweenEyes) {
     if (pass == Pass::First) {
         shadowPair = {};
         cullPair = {};
+        shadowViewPass = {};
         if (paletteOn.load(std::memory_order_relaxed)) SayPalettes(GetTickCount64());
     }
     presentThread.store(GetCurrentThreadId(), std::memory_order_relaxed);

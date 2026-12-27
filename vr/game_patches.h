@@ -6,6 +6,7 @@
 // game_patch_signatures.h, what it writes in steamvr/game_patch_plan.h). Three more, on for every install
 // in the same way (PERFORMANCE.md "Once per pair"): selection_walk is a patch like
 // the others; shadows_once and cull_once are hooks that act in the second eye pass of a pair (EyePass below).
+// shadow_view works in those two's hooks, in a draw that stands alone (PERFORMANCE.md "shadow_view").
 // present_once (off unless written by hand; PERFORMANCE.md "One present a pair") holds back the first pass's desktop Present.
 // effect_listener_guard is no render change but a guard against a crash in the game's own effect code: a hook that
 // does not call the game's effect-ended listener for a handle that holds no effect (game_patch_signatures.h).
@@ -30,6 +31,8 @@ struct Wanted {
     bool selectionWalk = true;       // [game_patches] selection_walk
     bool shadowsOnce = true;         // [game_patches] shadows_once
     bool cullOnce = true;            // [game_patches] cull_once
+    // An eye drawn on its own (by turns): casters whose shadow cannot fall in its picture are left out of the sun's shadow map.
+    bool shadowView = false;          // [game_patches] shadow_view
     bool lensBoxes = false;          // [render] experimental_lens_boxes
     bool lensCounts = false;         // [debug] lens_counts, including By turns
     // Off unless the key is written by hand: not measured and not seen in a headset yet (PERFORMANCE.md "One present a pair").

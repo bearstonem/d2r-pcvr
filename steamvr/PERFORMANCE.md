@@ -931,6 +931,35 @@ while on `cull_once 10 s: N second passes not culled (inside the first's
 volume), M culled their own (A outside the volume, B with no volume from the
 first pass)`. A stays 0 unless the eyes' relation changes from pair to pair.
 
+### shadow_view: by turns, only the shadows the picture can show
+
+By turns each frame draws one eye, so `shadows_once` has no second pass to save
+and every frame fits, culls and draws a shadow map of its own. The game keeps
+every caster inside that map, all round the hero, although an eye sees about a
+quarter to a half of the ground the map covers.
+
+A caster and the place its shadow falls on have the same x and y in the sun's
+view; they differ only along the light. So `steamvr/shadow_view.h` takes the
+part of the map's box that is inside the eye's pyramid, finds the rectangle
+round it in the sun's x and y, adds a margin (2% of the map's width a side) and
+everything within 16 units of the eye, and gives the casters' cull the sun's
+matrix with its sides moved in to that rectangle. The rectangle never reaches
+past the map's own sides. The map, its fit, its resolution and the shading are
+not changed. The negative light's casters come from the same cull, so what that
+view needs is worked out in its own space and added.
+
+It is done in the hooks of `cull_once` (this pass's own matrix) and
+`shadows_once` (the fitted views, and the casters' cull), and needs both in the
+game's code. The game's matrix is used as it is in a pair (its map serves both
+eyes), when the sun's view is not a parallel one, when the matrix is not the one
+fitted in the same pass, and when the rectangle is more than 90% of the map.
+
+With edge culling the receiver pyramid uses the widened lens rectangle.
+The caster itself can still lie outside that rectangle. Keep the 16-unit
+neighbourhood and both lights. Area alone does not predict time saved.
+
+Opt in with `[game_patches] shadow_view=1`. Look for `shadow_view applied`.
+
 ### Measuring them
 
 `[debug] draw_sampler_watch` lists game functions, by the RVA of their start,
