@@ -12731,10 +12731,10 @@ void OnReshadePresent(reshade::api::effect_runtime* rt) {
 #ifdef D2RVR_NATIVE_OPENXR
         {   // the edge culling level this frame rate was drawn at: each level's rate from one run
             static uint32_t changes=0;const auto edges=framevr::EdgeCullingNow();
-            char culling[224]="";
+            char culling[320]="";
             if(edges.level||edges.changes!=changes)
-                snprintf(culling,sizeof culling,"; edge culling level %d%s, %.1f%% of the pixels culled (%u draws clipped, corners marked %u times)",
-                    edges.level,edges.changes!=changes?" (changed during the sample)":"",100*edges.culled,f.edgeClippedDraws,f.cornersMarked);
+                snprintf(culling,sizeof culling,"; edge culling level %d%s, %.1f%% of the pixels culled (%u draws clipped, not clipped: %u without a depth test, %u others; corners marked %u times)",
+                    edges.level,edges.changes!=changes?" (changed during the sample)":"",100*edges.culled,f.edgeClippedDraws,f.wholeNoDepth,f.wholeOther,f.cornersMarked);
             changes=edges.changes;
             LogF("vrcam: %.1f presents/s; thread utilization sampled asynchronously%s",n*1e6/(t-since),culling);
         }

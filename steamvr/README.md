@@ -810,7 +810,9 @@ has them. Recordings and casts made on the headset itself, such as Meta's, can
 show them too.
 
 - **Pixels, the rectangle:** the scissor of the game's depth-tested draws at the
-  eye's size and of the depth pass before them (`foveation.cpp` `AreaScissor`).
+  eye's size or half of it and of the depth pass before them (`foveation.cpp`
+  `AreaScissor`), those drawn from a list on the graphics card
+  (`ExecuteIndirect`) too.
 - **Pixels, the round corners:** a scissor is one rectangle, so right after the
   game clears an eye's depth, the corners are cleared to the nearest depth there
   is (`ClearDepth`, at most 96 rectangles, 16 to a clear). Every later depth-tested draw
@@ -830,12 +832,14 @@ show them too.
   `[game_patches] cull_once=0` from the start the hook is not there.
 
 The game's own passes over the whole picture (light, glow, tone) are not
-culled. Menus, movies and the campfire are drawn whole.
+culled. What the graphics card draws from its own lists is clipped, not left out:
+its shapes outside the area are still worked out, though not shaded. Menus, movies and the campfire are drawn whole.
 
 In the log, `Frame edge culling` names the level, each eye's field of view and
 the pixels culled at every change. The ten-second `presents/s` line ends with
 the level and the share of the pixels it was drawn at, so each level's frame
-rate can be read from one run; `corners marked 0 times` there means the game's
+rate can be read from one run, and with the draws into an eye's picture that
+were not clipped; `corners marked 0 times` there means the game's
 depth clear was not seen and only the rectangle was culled. The `cull_once 10 s`
 line ends with the models drawn a frame both ways: one frame in 31 is culled by
 the wide projection to count them.

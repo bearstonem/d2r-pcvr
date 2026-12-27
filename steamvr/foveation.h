@@ -34,7 +34,9 @@ bool Available();
 // Draws into a full-size colour + depth target pair during eye rendering,
 // by the first reason they stayed at full quality.
 enum Coverage {Covered,TargetMismatch,UnknownPipeline,NoPixelShader,NoDepthTest,Blended,Multisample,ViewportOther,CoverageCount};
-struct Stats {uint32_t shadedDraws=0,fullDraws=0,edgeClippedDraws=0,cornersMarked=0;uint32_t world[CoverageCount]{};};
+// wholeNoDepth, wholeOther: with edge culling, draws into an eye's picture (or one of half its size) not clipped: without
+// a depth test, and for any other reason.
+struct Stats {uint32_t shadedDraws=0,fullDraws=0,edgeClippedDraws=0,cornersMarked=0,wholeNoDepth=0,wholeOther=0;uint32_t world[CoverageCount]{};};
 Stats TakeStats();
 // False while foveation and edge culling are off: its draw callbacks return early and count nothing.
 bool Counting();
