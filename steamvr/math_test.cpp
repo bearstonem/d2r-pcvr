@@ -209,6 +209,9 @@ int main() {
                     if(px*px+py*py<1)++wrong;
                 }
             }
+            int cleared=0;   // every rectangle once, in order, never more in a clear than a driver takes
+            framevr::ClearInParts(corners.count,[&](int first,int count){expect(first==cleared&&count>0&&count<=framevr::RectsPerClear);cleared+=count;});
+            expect(cleared==corners.count);
             const float outside=rx*2*ry*2*(1-pi/4)*c*c;
             expect(wrong==0&&float(marked)>outside*.8f&&float(marked)<=outside);
         }

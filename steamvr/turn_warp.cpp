@@ -796,7 +796,9 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
     const auto corners=CornersOf(areas?areas->view:DrawnArea{},0,0,float(t.Width),float(t.Height));
     std::array<D3D12_RECT,4*CornerRows> cornerRects{};
     for(int i=0;i<corners.count;++i){const auto& c=corners.rects[size_t(i)];cornerRects[size_t(i)]={c.left,c.top,c.right,c.bottom};}
-    if(corners.count){const float black[4]={0,0,0,1};list->ClearRenderTargetView(rtvHandle,black,UINT(corners.count),cornerRects.data());}
+    ClearInParts(corners.count,[&](int first,int count) {
+        const float black[4]={0,0,0,1};list->ClearRenderTargetView(rtvHandle,black,UINT(count),cornerRects.data()+first);
+    });
     const auto usable=[](const TurnDepth* d){return d&&d->depth&&d->nearPlane>0;};
     const bool other=usable(drawn)&&drawn->image&&Fits(drawn->image,target);
     if(!depthPipeline||(!usable(depth)&&!other))return true;
@@ -862,7 +864,7 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
         const auto dsv=dsvHandle(k);
         list->OMSetRenderTargets(1,&rtvHandle,FALSE,&dsv);
         list->ClearDepthStencilView(dsv,D3D12_CLEAR_FLAG_DEPTH,0,0,0,nullptr);   // each grid over the last whole
-        if(corners.count)list->ClearDepthStencilView(dsv,D3D12_CLEAR_FLAG_DEPTH,1,0,UINT(corners.count),cornerRects.data());
+        ClearInParts(corners.count,[&](int first,int count){list->ClearDepthStencilView(dsv,D3D12_CLEAR_FLAG_DEPTH,1,0,UINT(count),cornerRects.data()+first);});
         uint32_t constants[DepthConstants]{};float values[24]{};
         std::memcpy(values,d.move.data(),sizeof(float)*12);
         tangents(d.drawnFov,values+12);tangents(d.nowFov,values+16);

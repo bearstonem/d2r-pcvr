@@ -813,7 +813,7 @@ show them too.
   eye's size and of the depth pass before them (`foveation.cpp` `AreaScissor`).
 - **Pixels, the round corners:** a scissor is one rectangle, so right after the
   game clears an eye's depth, the corners are cleared to the nearest depth there
-  is (`ClearDepth`, at most 96 rectangles in one clear). Every later depth-tested draw
+  is (`ClearDepth`, at most 96 rectangles, 16 to a clear). Every later depth-tested draw
   fails there before its pixels are shaded. A depth of 1 is read as the void
   everywhere the mod reads the game's depth.
 - **The mod's own passes:** fog, sky and outline are drawn as that rounded shape

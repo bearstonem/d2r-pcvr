@@ -363,7 +363,7 @@ void Scissors(command_list* cl,uint32_t first,uint32_t count,const rect* rects){
 // The round corners of the drawn area. A scissor is one rectangle, so they are marked in the depth buffer instead: right
 // after the game clears an eye's depth to the far end (0, its depth is reversed), the corners are cleared to the near end
 // (1). Every depth-tested draw then fails there before its pixels are shaded: the depth pass, the picture's passes and
-// the effects over them. One clear of a few dozen rectangles, no draw and no state of the game's list changed.
+// the effects over them. A few clears of a few rectangles each (ClearInParts), no draw and no state of the game's list changed.
 bool ClearDepth(command_list* cl,resource_view dsv,const float* depth,const uint8_t* stencil,uint32_t count,const rect*){
     if(!edgeCulling.load(std::memory_order_relaxed)||!areaDrawing.load(std::memory_order_relaxed)||!depth||*depth!=0||count||!dsv.handle)return false;
     const auto area=DrawnArea::Unpack(drawnAreas[areaEye.load(std::memory_order_relaxed)&1].load(std::memory_order_relaxed));
@@ -382,7 +382,7 @@ bool ClearDepth(command_list* cl,resource_view dsv,const float* depth,const uint
     auto* list=reinterpret_cast<ID3D12GraphicsCommandList*>(cl->get_native());
     const D3D12_CPU_DESCRIPTOR_HANDLE view{SIZE_T(dsv.handle)};
     list->ClearDepthStencilView(view,stencil?D3D12_CLEAR_FLAG_DEPTH|D3D12_CLEAR_FLAG_STENCIL:D3D12_CLEAR_FLAG_DEPTH,0,stencil?*stencil:UINT8(0),0,nullptr);
-    list->ClearDepthStencilView(view,D3D12_CLEAR_FLAG_DEPTH,1,0,UINT(corners.count),marks.data());
+    ClearInParts(corners.count,[&](int first,int count){list->ClearDepthStencilView(view,D3D12_CLEAR_FLAG_DEPTH,1,0,UINT(count),marks.data()+first);});
     cornersMarked.fetch_add(1,std::memory_order_relaxed);
     return true;
 }

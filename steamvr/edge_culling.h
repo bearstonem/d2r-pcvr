@@ -96,10 +96,18 @@ inline AreaPixels Common(const AreaPixels& a,const AreaPixels& b) {
     const AreaPixels c{std::max(a.left,b.left),std::max(a.top,b.top),std::min(a.right,b.right),std::min(a.bottom,b.bottom)};
     return c.left<c.right&&c.top<c.bottom?c:AreaPixels{};
 }
-// What the round corners cut off that rectangle, as rectangles for one clear: each corner in CornerRows rows, a row as wide
+// What the round corners cut off that rectangle, as rectangles to clear: each corner in CornerRows rows, a row as wide
 // as the curve leaves outside it over its whole height, so no pixel inside the curve is ever in one.
 inline constexpr int CornerRows=24;
 struct CornerRects {std::array<AreaPixels,4*CornerRows> rects{};int count=0;};
+// At most this many rectangles in one D3D12 clear. NVIDIA's driver (32.0.16.2147, 2026-12-27) copies a clear's rectangles
+// into arrays of fixed size on its stack: 64 in one ClearRenderTargetView overran them and ended the process. The crash
+// dump shows room for 39 at the most.
+inline constexpr int RectsPerClear=16;
+// clear(first, count) for each part of that many rectangles.
+template<class Clear> void ClearInParts(int count,Clear&& clear) {
+    for(int first=0;first<count;first+=RectsPerClear)clear(first,std::min(count-first,RectsPerClear));
+}
 inline CornerRects CornersOf(const DrawnArea& v,float x,float y,float width,float height) {
     CornerRects out;
     if(v.corner<=0)return out;
