@@ -646,12 +646,6 @@ void ApplyCull() {
         if (!HookIn(CullKickRva, CullKickSig, CullKickHookBytes, &CullKickHook, &originalCullKick))
             return Refuse(cullOnce, "the hook at RVA " + Hex(CullKickRva) + " was refused");
         cullHookIn = true;
-        if(lensBoxes.load()) {
-            boxCaller=d2rsig::Addr(CullJobTestRva)+std::size(CullJobTestSig);
-            // First four complete instructions (3+7+3+4). Refusal leaves the rectangle in place.
-            Say(HookIn(CullBoxRva,CullBoxSig,17,&LensBoxHook,&originalBox)
-                ?"Edge culling: corner box test installed":"Edge culling: box hook refused, using rectangle");
-        }
     }
     cullPair = {};
     cullRelationOk = false;
@@ -1596,7 +1590,7 @@ std::string Summary() {
 }  // namespace
 
 void Configure(const Wanted& wanted) {
-    lensBoxes.store(wanted.lensBoxes);
+    if(lensBoxes.exchange(wanted.lensBoxes)!=wanted.lensBoxes)dirty.store(true);
     lensCounts.store(wanted.lensCounts);
     const bool want[] = {wanted.transparentFilter, wanted.profilerAccounting, wanted.drawDebugNames,
                          wanted.selectionWalk, wanted.shadowsOnce, wanted.cullOnce, wanted.shadowView, wanted.presentOnce, wanted.effectListenerGuard,
@@ -1674,6 +1668,16 @@ void BetweenFrames() {
         else if (!want && p.state == State::Waiting) p.state = State::Off;
         if (firstFrame && !want) Say(std::string(p.key) + " off ([game_patches] " + p.key + "=0)");
         if (p.state == State::Waiting) waiting = true;
+    }
+    // Apply can enable this long after the camera hook was installed. Install
+    // once at the same safe boundary. PublishLens gates subsequent eye passes.
+    static bool boxAttempted=false;
+    if(cullHookIn && edges && lensBoxes.load() && !boxAttempted){
+        boxAttempted=true;
+        boxCaller=d2rsig::Addr(CullJobTestRva)+std::size(CullJobTestSig);
+        // First four complete instructions (3+7+3+4). Refusal keeps the rectangle.
+        Say(HookIn(CullBoxRva,CullBoxSig,17,&LensBoxHook,&originalBox)
+            ?"Edge culling: corner box test installed":"Edge culling: box hook refused, using rectangle");
     }
     if (firstFrame) {
         firstFrame = false;

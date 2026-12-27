@@ -1214,7 +1214,7 @@ void LoadSettings() {
     billboards::ConfigureBoneArmorHeight(IniF(L"render",L"bone_armor_height",-1));   // missing: default, just above the floor
     framevr::profile::ConfigureGpu(IniB(L"debug",L"profile_gpu",true));
     framevr::profile::ConfigureLensGpu(IniB(L"debug",L"lens_gpu",false));
-    framevr::profile::ConfigureLensMask(IniB(L"render",L"experimental_turn_mask",false));
+    framevr::profile::ConfigureLensMask(IniF(L"render",L"experimental_turn_mask",0)==1.f);
     framevr::profile::ConfigureHooks(IniB(L"debug",L"profile_hooks",true));
     framevr::ConfigureDeferredWait(IniB(L"render",L"defer_gpu_wait",false));
     framevr::ConfigureSlowFrameLog(IniB(L"debug",L"log_slow_frames",false));   // VR Settings > Graphics > Diagnostics
@@ -1659,8 +1659,8 @@ void LoadSettings() {
         patches.selectionWalk = IniB(L"game_patches", L"selection_walk", true);
         patches.shadowsOnce = IniB(L"game_patches", L"shadows_once", true);
         patches.cullOnce = IniB(L"game_patches", L"cull_once", true);
-        patches.shadowView = IniB(L"game_patches", L"shadow_view", false);   // by turns: only the casters this eye's picture can show a shadow of
-        patches.lensBoxes = IniB(L"render", L"experimental_lens_boxes", false);
+        patches.shadowView = IniF(L"game_patches", L"shadow_view", 0)==1.f;
+        patches.lensBoxes = IniF(L"render", L"experimental_lens_boxes", 0)==1.f;
         patches.lensCounts = IniB(L"debug", L"lens_counts", false);
         patches.presentOnce = IniB(L"game_patches", L"present_once", false);   // off: to be measured (PERFORMANCE.md "One present a pair")
         patches.effectListenerGuard = IniB(L"game_patches", L"effect_listener_guard", true);   // a crash guard, not a render change (game_patches.h)

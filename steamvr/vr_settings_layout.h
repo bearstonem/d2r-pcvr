@@ -345,7 +345,7 @@ inline bool RowVisible(const content::ContentRow& r,const Values& values,const C
     return RowShown(r.key,values,context)&&content::ForCharacter(r,context);
 }
 // The pages with the frame times under their rows.
-inline bool HasReadout(View v){return v==View::Performance||v==View::Frames;}
+inline bool HasReadout(View v){return v==View::Performance||v==View::Frames||v==View::Experimental;}
 // Diagnostics: no frame times (Log slow frames writes to its log instead); always a box with whether the GPU crash
 // report and Log slow frames are logging now (2 lines), and under them the advanced stats while Show advanced stats is
 // ticked (up to 6 more lines; the draft's value: a tick shows at once, before Apply; never drawn in the game).

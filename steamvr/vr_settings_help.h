@@ -43,6 +43,9 @@ inline const char* WrittenHelpText(int id) {
         case BeltForward:return "Moves the potion belt forward from your estimated torso. Increase it if the belt is too close to your body; decrease it if you have to reach too far.";
         case Foveation:return "Shades the edges of the view at reduced quality to save GPU time. Foveation strength sets how much.";
         case FoveationStrength:return "How much detail foveated rendering removes at the edges. Stronger levels save more GPU time. Available when Foveated rendering is Fixed or Eye tracked.";
+        case LensBoxes:return "With edge culling on, skip models entirely outside the rounded corners when each eye is culled separately. Apply to test. Turn off if objects disappear.";
+        case TurnMask:return "With edge culling on in By turns, draw the depth mask in one pass instead of clearing several rectangles. Apply to test.";
+        case ShadowView:return "By turns can skip objects whose shadows cannot reach your view. Works even with edge culling off. Apply to test. Turn off if shadows disappear.";
         case ExperimentalEdgeCulling:return "Leaves out the edges your lenses hide, so the graphics card has less to draw. FPS can rise if the card is the limit. Experimental: headsets report only a rectangle, so the round lens shape is a guess and differs by model. Black edges in view? Choose a lower level. 5 to 8 cut into your view, for speed tests. Streams and desktop videos show black borders at every level, headset recordings can too: turn it Off for them.";
         case Sky:return "Shows the mod's added sky outside. This changes the background above the level; it does not increase terrain or object draw distance.";
         case Fog:return "Adds distance fog to outdoor scenery. Turning it Off can make distant scenery clearer. Indoor added fog is disabled by default to avoid artifacts through transparent effects.";

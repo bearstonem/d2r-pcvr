@@ -6,7 +6,7 @@
 #include <cstdint>
 
 namespace framevr {
-// [render] experimental_edge_culling (VR Settings > Graphics > Frames): the edges of each eye's picture are not drawn.
+// [render] experimental_edge_culling (VR Settings > Graphics > Experimental): the edges of each eye's picture are not drawn.
 // 0 Off, 1 to 8. With symmetric_projection the picture is centred and as wide as the wider of the two sides, and the game
 // culls and clips to that. Every level first narrows it to the headset's area: the rectangle inside the field of view the
 // headset reports for that eye, plus a margin (OpenXR gives it for every headset, each frame: no table of models). Then:

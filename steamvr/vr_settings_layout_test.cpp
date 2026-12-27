@@ -184,7 +184,10 @@ static const GoldenRow Golden[]={
     {"render.frame_generation_preset",View::Frames,0,content::RowKind::Choice,"NVIDIA flow quality",3,0},
     {"render.frame_generation_scale",View::Frames,0,content::RowKind::Choice,"NVIDIA flow scale",3,0},
     {"render.defer_gpu_wait",View::Frames,0,content::RowKind::Offer,"Defer GPU wait",0,0},
-    {"render.experimental_edge_culling",View::Frames,1,content::RowKind::Choice,"Experimental edge culling",9,0},
+    {"render.experimental_edge_culling",View::Experimental,0,content::RowKind::Choice,"Experimental edge culling",9,0},
+    {"render.experimental_lens_boxes",View::Experimental,1,content::RowKind::Toggle,"Corner mesh culling",0,0},
+    {"render.experimental_turn_mask",View::Experimental,1,content::RowKind::Toggle,"Single-draw depth mask",0,0},
+    {"game_patches.shadow_view",View::Experimental,1,content::RowKind::Toggle,"Shadow culling",0,0},
     {"sky.enabled",View::Environment,0,content::RowKind::Toggle,"Outdoor sky",0,0},
     {"fog.enabled",View::Environment,0,content::RowKind::Toggle,"Distance fog",0,0},
     {"fog.end",View::Environment,0,content::RowKind::Slider,"Fog distance",0,0},   // main's #366, drawn inside Distance fog's row
@@ -311,7 +314,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==173,"existing settings, edge culling, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam and weapon stains");
+        Check(tables.rowCount==176,"existing settings, edge culling, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam and weapon stains");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};
@@ -320,7 +323,7 @@ int main(int argc,char** argv){
             {content::Group::Comfort,"Comfort",{"Moving","Body"}},
             {content::Group::Controls,"Controls",{"Hands","Vibration"}},
             {content::Group::Interface,"Interface",{"Wrist","Menus","Labels","Loot beams","Outlines","Warnings"}},
-            {content::Group::Graphics,"Graphics",{"Performance","Frames","Environment","Effects","Diagnostics"}}};
+            {content::Group::Graphics,"Graphics",{"Performance","Frames","Experimental","Environment","Effects","Diagnostics"}}};
         Check(std::size(content::GroupTable)==rail.size(),"five groups");
         for(size_t g=0;g<rail.size()&&g<std::size(content::GroupTable);++g){
             Check(content::GroupTable[g].id==rail[g].group&&std::string(content::GroupTable[g].name)==rail[g].name,std::string("group in order: ")+rail[g].name);
@@ -340,7 +343,7 @@ int main(int argc,char** argv){
         Check(besideOf(AimWithEyes)==AimFollowsView,"Eyes beside Aim with your view");
         Check(L::FilterOf(LootBeamBrightness).count==4,"Loot beams with its 4 filter switches");
         int readouts=0;for(int v=0;v<int(View::Count);++v)if(L::HasReadout(View(v)))++readouts;
-        Check(readouts==2&&L::HasReadout(View::Performance)&&L::HasReadout(View::Frames),"the frame times on Performance and Frames, nowhere else");
+        Check(readouts==3&&L::HasReadout(View::Performance)&&L::HasReadout(View::Frames)&&L::HasReadout(View::Experimental),"three graphics pages show frame times");
         {   // Diagnostics: never the frame times (Log slow frames writes to its log); always the logs' state box, menu only
             Values v=Defaults();
             Check(!L::HasReadout(View::Diagnostics,v)&&L::ShowsStats(View::Diagnostics,v),"Diagnostics shows the logs' state by default, no frame times");
@@ -978,7 +981,15 @@ int main(int argc,char** argv){
             Check(RowShown(FrameGeneration,v,{}),"Frame generation never hides");
             Check(RowShown(FrameGenPreset,v,{})==(mode==2.f)&&RowShown(FrameGenScale,v,{})==(mode==2.f),"NVIDIA's rows only with the NVIDIA mode");
             for(Key k:{FrameGeneration,FrameGenPreset,FrameGenScale})Check(RowEnabled(v,k)==(stereo==0.f),"gray by turns, live with Both eyes");
-            Check(L::CountRows(View::Frames,v,{})==(mode==2.f?5:3)+(defer==0.f?1:0),"the control, its rows, the offer's row and edge culling");
+            Check(L::CountRows(View::Frames,v,{})==(mode==2.f?4:2)+(defer==0.f?1:0),"the control, its rows and the offer");
+            Model experiment;experiment.Open(Ready(v));L::Press(experiment,{Kind::Open,int(View::Experimental),-1},0);
+            const auto page=L::Build(experiment,{},{});CheckLayout(page,"experimental graphics");
+            const auto* fps=FindRole(page,L::Role::ReadoutBox);
+            Check(fps&&CountRole(page,L::Role::ReadoutBox)==1,"one FPS box on Experimental");
+            for(Key k:{ExperimentalEdgeCulling,LensBoxes,TurnMask,ShadowView}){
+                const auto* label=FindRole(page,L::Role::Label,k);
+                Check(label&&fps&&!label->Has(L::Locked)&&label->rect.y+label->rect.h<=fps->rect.y,"experimental controls above the FPS box");
+            }
             Model x;x.Open(Ready(v));L::Press(x,{Kind::Open,int(View::Frames),-1},0);
             for(int card:{-1,int(FrameGeneration),int(StereoRendering)}){
                 L::LayoutInput in;in.card=card;in.frameGen={framevr::framegen::State::Active,1,1,2,1,1,0,0,0};
@@ -990,8 +1001,7 @@ int main(int argc,char** argv){
                 Check(eyes&&gen&&reason&&eyes->rect.y<reason->rect.y&&reason->rect.y<gen->rect.y,"the control, then the line, then the rows");
                 Check(gen&&gen->Has(L::Locked)==(stereo==1.f)&&(stereo==0.f||gen->sub=="Needs Both"),"a gray row says what it needs");
                 Check(!eyes||!eyes->Has(L::Locked),"the control itself is never gray");
-                const auto* edges=FindRole(l,L::Role::Label,ExperimentalEdgeCulling);
-                Check(edges&&gen&&edges->rect.y>gen->rect.y&&!edges->Has(L::Locked),"Experimental edge culling under Frame generation, live in either mode");
+                Check(!FindRole(l,L::Role::Label,ExperimentalEdgeCulling),"edge culling moved to Experimental");
                 Check(CountRole(l,L::Role::ReadoutBox)==1&&(defer==0.f)==(FindRole(l,L::Role::Button,DeferGpuWait)!=nullptr),"the readout fits under them, with the offer while it is Off");
             }
         }

@@ -243,7 +243,7 @@ mod's own game settings, `Saved Games\Diablo II Resurrected\mods\<mod>\Settings.
 which the game keeps apart from the unmodded game's
 `Saved Games\Diablo II Resurrected\Settings.json`.
 
-Graphics > Performance and Graphics > Frames hold the settings that change the frame rate, and under them
+Graphics > Performance, Frames and Experimental show the settings and below them
 the last second's frames as the render thread measured them: frames per
 second, the game's drawing (one eye by turns, both with Both eyes), its update,
 the mod's own work and the wait for the headset. It says whether the CPU's part
@@ -764,7 +764,17 @@ on Steam Frame, with a softer image; other scenes/headsets remain unverified.
 Set 0 to restore runtime-recommended projections. See the
 [OpenXR projection-view contract](https://registry.khronos.org/OpenXR/specs/1.0/man/html/XrCompositionLayerProjectionView.html).
 
-VR Settings > Graphics > Frames > **Experimental edge culling**
+VR Settings > Graphics > Experimental has the same FPS box as Frames. All
+four controls default to Off. Apply one change at a time to compare results.
+
+| Control | When it works |
+| --- | --- |
+| Experimental edge culling | Levels 1–8 preview the area drawn for each eye. |
+| Corner mesh culling | With edge culling on, separate eye culls skip whole models outside rounded corners. |
+| Single-draw depth mask | With edge culling on, By turns draws the corner mask once per reprojection grid. |
+| Shadow culling | By turns limits shadow casters even when edge culling is off. |
+
+**Experimental edge culling**
 (`[render] experimental_edge_culling`, 0 Off by default, 1 to 8) leaves the edges
 of each eye's picture undrawn. The game culls objects and clips pixels to the
 centered projection above, which is wider than each lens shows. Every level
@@ -832,7 +842,7 @@ show them too.
   uses the eye rectangle to limit shadow receivers in By turns.
   Edge culling requests the camera hook independently. With
   `[game_patches] cull_once=0` each eye still culls separately.
-  With `[render] experimental_lens_boxes=1` at startup, separate eye culls
+  With `[render] experimental_lens_boxes=1`, separate eye culls
   also test four diagonal planes tangent to the rounded corners with a safety
   margin. The extra hook only rejects boxes the camera job kept, before
   gathering. Shared stereo culls retain the full combined rectangle.

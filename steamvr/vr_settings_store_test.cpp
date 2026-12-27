@@ -359,6 +359,16 @@ int main(){
               saved.values[Foveation]==2&&Int(path,L"custom",L"keep")==12345,"foveation strength survives reload without changing the mode");
     }
     Check(saved.values[ExperimentalEdgeCulling]==0,"profiles without the key cull no edges");
+    for(Key k:{LensBoxes,TurnMask,ShadowView}){
+        Check(saved.values[k]==0,"missing optimization switch defaults off");
+        for(int on:{1,0}){
+            model.Open(saved);model.Set(k,float(on));request=model.Click({Kind::Apply});
+            Check(request.changed==(ChangeMask{1}<<k)&&vrsettings::Submit(request)&&vrsettings::Poll(name),"save only one optimization");
+            saved=vrsettings::Read();
+            Check(saved.values[k]==on&&Int(path,Definitions[k].section,Definitions[k].key)==on&&
+                  saved.values[ExperimentalEdgeCulling]==0,"optimization survives reload without changing the level");
+        }
+    }
     for(int level:{8,0}){
         model.Open(saved);model.Set(ExperimentalEdgeCulling,float(level));request=model.Click({Kind::Apply});
         Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"save edge culling");
