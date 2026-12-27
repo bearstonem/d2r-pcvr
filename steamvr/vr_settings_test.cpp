@@ -997,7 +997,7 @@ int main(int argc,char** argv){
               Defaults()[CorpseBeam]==1&&CorpseBeam<ChangeMask::Bits&&HelpText(CorpseBeam)[0]!=0,"[loot] corpse_beam: On or Off, On by default, explained, its own change bit");
         const auto* row=content::RowOf(CorpseBeam);
         Check(row&&!row->beside&&!row->inFilter&&row->page==View::LootBeams&&row->kind==content::RowKind::Toggle&&
-              std::strcmp(row->label,"Corpse beam")==0&&row->classes==content::AllClasses,"a row of its own on Loot beams, every class");
+              std::strcmp(row->label,"Corpse beam")==0&&row->classes==content::AllClasses,"a row of its own on Beams, every class");
         Model t;Snapshot ready;ready.ready=true;t.Open(ready);layout::Press(t,{Kind::Set,CorpseBeam,0,0},0);
         Check(t.Get()[CorpseBeam]==0&&t.Click({Kind::Apply}).changed==(ChangeMask{1}<<CorpseBeam),"the switch turns it Off, and Apply saves only it");
     }

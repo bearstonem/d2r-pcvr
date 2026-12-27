@@ -319,7 +319,7 @@ int main(int argc,char** argv){
             {content::Group::Gameplay,"Gameplay",{"Combat","Targeting","Shield","Monsters","Physics","Voice"}},
             {content::Group::Comfort,"Comfort",{"Moving","Body"}},
             {content::Group::Controls,"Controls",{"Hands","Vibration"}},
-            {content::Group::Interface,"Interface",{"Wrist","Menus","Labels","Loot beams","Outlines","Warnings"}},
+            {content::Group::Interface,"Interface",{"Wrist","Menus","Labels","Beams","Outlines","Warnings"}},
             {content::Group::Graphics,"Graphics",{"Performance","Frames","Environment","Effects","Diagnostics"}}};
         Check(std::size(content::GroupTable)==rail.size(),"five groups");
         for(size_t g=0;g<rail.size()&&g<std::size(content::GroupTable);++g){
@@ -339,7 +339,7 @@ int main(int argc,char** argv){
         Check(L::CountRows(View::Combat,Defaults(),{})==8,"Combat holds 8 rows at the title screen, every class's");
         Check(besideOf(AimWithEyes)==AimFollowsView,"Eyes beside Aim with your view");
         Check(L::FilterOf(LootBeamBrightness).count==4,"Loot beams with its 4 filter switches");
-        Check(L::CountRows(View::LootBeams,Defaults(),{})==7,"Loot beams holds 7 rows, the corpse beam's last");
+        Check(L::CountRows(View::LootBeams,Defaults(),{})==7,"Beams holds 7 rows, the corpse beam's last");
         int readouts=0;for(int v=0;v<int(View::Count);++v)if(L::HasReadout(View(v)))++readouts;
         Check(readouts==2&&L::HasReadout(View::Performance)&&L::HasReadout(View::Frames),"the frame times on Performance and Frames, nowhere else");
         {   // Diagnostics: never the frame times (Log slow frames writes to its log); always the logs' state box, menu only

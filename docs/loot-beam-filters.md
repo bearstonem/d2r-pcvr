@@ -1,6 +1,6 @@
 # Loot beam filters
 
-In VR Settings > Interface > Loot beams:
+In VR Settings > Interface > Beams:
 
 - **Loot beams**: overall brightness and unique, set, rare and rune filters.
 - **Magic finds**: independent blue jewel, small charm, large charm and grand charm switches; blue beams.

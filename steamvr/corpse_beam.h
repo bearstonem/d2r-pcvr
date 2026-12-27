@@ -7,7 +7,7 @@
 // The corpse beam: a small, faint pillar of light over your own corpse, so the spot where your
 // gear lies stands out in a room full of monsters, until you pick the corpse up. In the color of
 // the game map's corpse marker, and a third of a loot beam's height (loot_beams.h). VR Settings >
-// Interface > Loot beams > Corpse beam ([loot] corpse_beam), On by default. vr/corpse_beam.cpp finds
+// Interface > Beams > Corpse beam ([loot] corpse_beam), On by default. vr/corpse_beam.cpp finds
 // the corpse, vr/skeletons.cpp where its body is drawn, D2R_Targeting.fxh draws the beam. This header
 // holds the rules.
 namespace framevr::corpsebeam {
