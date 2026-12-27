@@ -41,12 +41,22 @@ SamplerState edge : register(s0);
 // filter.x: 1 Catmull-Rom (Sharp), 0 bilinear; filter.y: 1 lift the layer's
 // backdrop out (Interface's backdrop). PS alone: row0.w, row1.w, filter.z, filter.w
 // the left, top, right and bottom of the picture's drawn area (TurnDrawnAreas), row2.w how round its corners are
-cbuffer Turn : register(b0) {float4 row0;float4 row1;float4 row2;float4 filter;};
+cbuffer Turn : register(b0) {float4 row0;float4 row1;float4 row2;float4 filter;float4 lens;float4 cut;};
 )" TURN_SHARP R"(
 float4 Read(float2 uv){return filter.x>0?Sharp(drawn,edge,uv):drawn.SampleLevel(edge,uv,0);}
 struct Pixel {float4 position:SV_Position;float2 uv:TEXCOORD0;};
 Pixel VS(uint id:SV_VertexID) {
     Pixel p;p.uv=float2(id==1?2:0,id==2?2:0);
+    // The turn alone starts at vertex 3. Three bands form a conservative
+    // octagon around the stepped mask. Keep the original full-image UVs.
+    if(id>=3) {
+        uint band=(id-3)/6, v=(id-3)%6;
+        uint row=band+((v==2||v==3||v==5)?1:0);
+        float inset=(row==0||row==3)?cut.x:0;
+        float x=(v==1||v==4||v==5)?lens.z-inset:lens.x+inset;
+        float y=row==0?lens.y:row==1?lens.y+cut.y:row==2?lens.w-cut.y:lens.w;
+        p.uv=float2(x,y);
+    }
     p.position=float4(p.uv.x*2-1,1-p.uv.y*2,0,1);return p;
 }
 float4 PS(Pixel p):SV_Target {
@@ -782,6 +792,17 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
     rows[12]=sharp?1.f:0.f;
     const auto within=AreaReadEdges(areas?areas->own:DrawnArea{},t,1e6f);
     rows[3]=within[0];rows[7]=within[1];rows[14]=within[2];rows[15]=within[3];rows[11]=areas?areas->own.Corner():0;
+    static_assert(TurnConstants>=24);
+    const bool rounded=areas&&areas->view.corner>0&&t.Width>=64&&t.Height>=64;
+    if(rounded){
+        const auto bounds=AreaRect(&areas->view,t);
+        rows[16]=float(bounds.left)/t.Width;rows[17]=float(bounds.top)/t.Height;
+        rows[18]=float(bounds.right)/t.Width;rows[19]=float(bounds.bottom)/t.Height;
+        // Stay outside the 24-step staircase, allowing two pixels of rounding.
+        const float fraction=.23f*areas->view.Corner();
+        rows[20]=std::max(0.f,(rows[18]-rows[16])*fraction-2.f/t.Width);
+        rows[21]=std::max(0.f,(rows[19]-rows[17])*fraction-2.f/t.Height);
+    }
     list->SetGraphicsRoot32BitConstants(1,TurnConstants,rows,0);
     list->OMSetRenderTargets(1,&rtvHandle,FALSE,nullptr);
     const D3D12_VIEWPORT viewport{0,0,float(t.Width),float(t.Height),0,1};const D3D12_RECT rect=AreaRect(areas?&areas->view:nullptr,t);
@@ -790,7 +811,8 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
     }
     list->RSSetViewports(1,&viewport);list->RSSetScissorRects(1,&rect);
     list->SetPipelineState(pipeline.Get());
-    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);list->DrawInstanced(3,1,0,0);
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    list->DrawInstanced(rounded?18:3,1,rounded?3:0,0);
     // The round corners of this eye's area now: black, and in each grid's depth below the nearest there is, so neither
     // grid writes there and Fill takes them as covered.
     static thread_local CornerCache<D3D12_RECT> cache;
