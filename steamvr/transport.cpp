@@ -1176,6 +1176,11 @@ ULONGLONG motionAt=0;
 // Loot pick's pointing hand (LootHandRay): why the motion layer is off (lootaim::Gate bits), the skill wheel, the aim poses' age.
 uint32_t lootGate=0;bool lootWheel=false;ULONGLONG handAimAt=0;
 bool motionHeadTracked=false;
+// The head pose agrees with the frame before's: after a stall one can be hundreds of metres off, and what is
+// placed once from it (the menu scene's camera, the calibration prompt) stays there.
+bool headSettled=false,headSeen=false;math::Vec headSeenAt{};
+// The menu scene's board as last placed: the way the head faced then (room space). The scene is turned to match it.
+bool campfireBoardPlaced=false;float campfireBoardHeading=0;
 bool gazeExtension=false,gazeSupported=false,gazeReady=false,gazeValid=false;
 XrAction gazeAction=XR_NULL_HANDLE;
 XrSpace gazeSpace=XR_NULL_HANDLE;
@@ -6159,7 +6164,7 @@ void Input() {
     // Back at the menus there is no hero: the next one in a world is a load. An act change keeps its hero, so
     // it asks nothing. Seated play with a measurement stored is left alone: the prompt asks you to stand.
     if(calibrationPrompted&&!bodyCalibration.Active()&&!(inWorld&&inWorld())&&!gamestate::LocalPlayer())calibrationPrompted=false;
-    if(!calibrationPrompted&&!settingsModel.open&&!panelMode&&!spatialMode&&inWorld&&inWorld()&&gamestate::LocalPlayer()){
+    if(!calibrationPrompted&&headSettled&&!settingsModel.open&&!panelMode&&!spatialMode&&inWorld&&inWorld()&&gamestate::LocalPlayer()){
         const auto config=vrsettings::Read();
         if(config.ready&&config.result!=settings::Result::Saving){
             calibrationPrompted=true;
@@ -9080,7 +9085,7 @@ bool Begin(bool pair=false) {
         frameDisplayTime=frameState.predictedDisplayTime;
     }
     lateWait.Posed(waitStart);
-    frame=true;render=frameState.shouldRender;valid=false;motionHeadTracked=false;compassFrame=false;
+    frame=true;render=frameState.shouldRender;valid=false;motionHeadTracked=headSettled=false;compassFrame=false;
     bowRenderTime=GetTickCount64();
     const bool loaded=inWorld&&inWorld();
     if(loaded||campfirePointer.load())startupPanel=false;
@@ -9164,6 +9169,11 @@ bool Begin(bool pair=false) {
         allyRuntimeViews=views; // before symmetric projection or replay overrides
         const auto trackedHead=XR_SPACE_LOCATION_POSITION_TRACKED_BIT|XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
         motionHeadTracked=(hs.locationFlags&trackedHead)==trackedHead;
+        {
+            const auto at=V(head.position),step=at-headSeenAt;
+            headSettled=motionHeadTracked&&headSeen&&math::Dot(step,step)<1.f&&math::Dot(at,at)<2500.f;   // within 1 m, and 50 m of the room
+            headSeenAt=at;headSeen=true;
+        }
         // Latch once per pair: camera matrices, foveation and xrEndFrame must
         // all describe the same frustum, including a live settings change.
         // LocateViews refreshes the original runtime FOVs on every frame.
@@ -9184,18 +9194,20 @@ bool Begin(bool pair=false) {
             Say(b);lastProjectionMode=int(centered);
         }
         if(!haveOrigin){origin=V(head.position);haveOrigin=true;}
-        if(worldCalibrationPending&&state==XR_SESSION_STATE_FOCUSED) {
+        if(worldCalibrationPending&&state==XR_SESSION_STATE_FOCUSED&&headSettled) {
             origin=V(head.position);worldCalibrationPending=false;worldRecenter=true;
             Say("Frame OpenXR: loaded game calibrated from current headset position");
         }
         const int distancePreset=int(vrsettings::Read().values[settings::MenuDistance]);
         static int previousDistance=-1;
         if(distancePreset!=previousDistance){workspacePlaced=menuPlaced=false;previousDistance=distancePreset;menuOffset={};npcMenuPull=1;}
-        if(spatialMode&&!journalMode&&!leatherMode&&panels::CanAnchor(workspacePlaced,render,state==XR_SESSION_STATE_FOCUSED,motionHeadTracked)) {
+        if(spatialMode&&!journalMode&&!leatherMode&&panels::CanAnchor(workspacePlaced,render,state==XR_SESSION_STATE_FOCUSED,campfirePointer.load()?headSettled:motionHeadTracked)) {
+            campfireBoardPlaced=false;
             uiBase=panels::AtEyeLevel(V(head.position),Q(head.orientation),panels::MenuDistance(distancePreset));
             if(campfirePointer.load()) {   // the campfire: low before you, between you and the heroes, tilted up to the eyes
                 const float distance=campfireMenuDistance.load(),drop=campfireMenuDrop.load();
                 uiBase=panels::AtEyeLevel(V(head.position),Q(head.orientation),distance);
+                campfireBoardHeading=math::Heading(Q(head.orientation));campfireBoardPlaced=true;
                 uiBase.position.y-=drop;
                 uiBase.orientation=math::Multiply(uiBase.orientation,panels::Pitch(-std::atan2(drop,distance)));
                 menuOffset={};
@@ -13048,6 +13060,12 @@ bool BowPreviewPose(bowflight::Shot& pose,bool& visible) {
     if(!bowflight::Allowed(bowPreviewPose,gate,GetTickCount64()))return false;
     pose=bowPreviewPose;visible=bowPreviewVisible;return true;
 }
+bool HeadSettled() {std::lock_guard lock(mutex);return valid&&headSettled;}
+bool CampfireBoardHeading(float& heading) {
+    std::lock_guard lock(mutex);
+    if(!spatialMode||!workspacePlaced||!campfireBoardPlaced||!campfirePointer.load())return false;
+    heading=campfireBoardHeading;return true;
+}
 bool ViewHeadHeading(float& heading) {
     std::lock_guard lock(mutex);
     if(!Active())return false;
@@ -13314,7 +13332,7 @@ void Shutdown(bool preserveResolution) {
     if(instance&&pDestroyInstance)pDestroyInstance(instance);
     session=XR_NULL_HANDLE;instance=XR_NULL_HANDLE;actionSet=XR_NULL_HANDLE;headSpace=space=XR_NULL_HANDLE;
     hapticActions.Reset();
-    running=frame=valid=render=haveOrigin=menuPlaced=panelMode=false;state=XR_SESSION_STATE_UNKNOWN;gameWindow=nullptr;
+    running=frame=valid=render=haveOrigin=menuPlaced=panelMode=headSettled=headSeen=false;state=XR_SESSION_STATE_UNKNOWN;gameWindow=nullptr;
     waitOwed=lateWaitOn=false;lateWait.Reset();frameDisplayTime=0;lastEndAtMs=0;   // a new session's periods and times are its own
     worldWasLoaded=worldCalibrationPending=worldRecenter=false;
     if(fenceEvent)CloseHandle(fenceEvent);fenceEvent=nullptr;
