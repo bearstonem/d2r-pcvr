@@ -948,6 +948,8 @@ inline constexpr Override Overrides[]={
      .help="By turns draws the corner mask in one pass. Needs edge culling."},
     {.id="game_patches.shadow_view",.page=View::Experimental,.section="Optimizations",.kind=RowKind::Toggle,.label="Shadow culling",
      .help="By turns skips shadows outside the view. Works with edge culling off."},
+    {.id="render.adaptive_reprojection_grid",.page=View::Experimental,.section="Optimizations",.kind=RowKind::Toggle,.label="Adaptive reprojection grid",
+     .help="By turns uses larger cells near the edges of the reconstructed eye."},
     // Environment: Sky and dungeons
     {.id="sky.enabled",.page=View::Environment,.section="Sky and dungeons",.kind=RowKind::Toggle,.label="Outdoor sky",
      .help="Adds a sky above outdoor areas. It does not show more of the map."},

@@ -188,6 +188,7 @@ static const GoldenRow Golden[]={
     {"render.experimental_lens_boxes",View::Experimental,1,content::RowKind::Toggle,"Corner mesh culling",0,0},
     {"render.experimental_turn_mask",View::Experimental,1,content::RowKind::Toggle,"Single-draw depth mask",0,0},
     {"game_patches.shadow_view",View::Experimental,1,content::RowKind::Toggle,"Shadow culling",0,0},
+    {"render.adaptive_reprojection_grid",View::Experimental,1,content::RowKind::Toggle,"Adaptive reprojection grid",0,0},
     {"sky.enabled",View::Environment,0,content::RowKind::Toggle,"Outdoor sky",0,0},
     {"fog.enabled",View::Environment,0,content::RowKind::Toggle,"Distance fog",0,0},
     {"fog.end",View::Environment,0,content::RowKind::Slider,"Fog distance",0,0},   // main's #366, drawn inside Distance fog's row
@@ -314,7 +315,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==176,"existing settings, edge culling, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam and weapon stains");
+        Check(tables.rowCount==177,"existing settings, edge culling, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam and weapon stains");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};
@@ -986,7 +987,7 @@ int main(int argc,char** argv){
             const auto page=L::Build(experiment,{},{});CheckLayout(page,"experimental graphics");
             const auto* fps=FindRole(page,L::Role::ReadoutBox);
             Check(fps&&CountRole(page,L::Role::ReadoutBox)==1,"one FPS box on Experimental");
-            for(Key k:{ExperimentalEdgeCulling,LensBoxes,TurnMask,ShadowView}){
+            for(Key k:{ExperimentalEdgeCulling,LensBoxes,TurnMask,ShadowView,AdaptiveGrid}){
                 const auto* label=FindRole(page,L::Role::Label,k);
                 Check(label&&fps&&!label->Has(L::Locked)&&label->rect.y+label->rect.h<=fps->rect.y,"experimental controls above the FPS box");
             }

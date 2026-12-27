@@ -765,7 +765,7 @@ Set 0 to restore runtime-recommended projections. See the
 [OpenXR projection-view contract](https://registry.khronos.org/OpenXR/specs/1.0/man/html/XrCompositionLayerProjectionView.html).
 
 VR Settings > Graphics > Experimental has the same FPS box as Frames. All
-four controls default to Off. Apply one change at a time to compare results.
+controls default to Off. Apply one change at a time to compare results.
 
 | Control | When it works |
 | --- | --- |
@@ -773,6 +773,12 @@ four controls default to Off. Apply one change at a time to compare results.
 | Corner mesh culling | With edge culling on, separate eye culls skip whole models outside rounded corners. |
 | Single-draw depth mask | With edge culling on, By turns draws the corner mask once per reprojection grid. |
 | Shadow culling | By turns limits shadow casters even when edge culling is off. |
+| Adaptive reprojection grid | By turns keeps up to four pixels per cell along each central axis, then six and eight toward the edges. |
+
+With `[render] adaptive_reprojection_grid=1`, the grid follows the source
+eye's image. Rounded source areas use five bands to avoid submitting cells
+in the far corners. The ordinary grid remains available if the adaptive
+pipeline is unavailable or either dimension is below 256 pixels.
 
 **Experimental edge culling**
 (`[render] experimental_edge_culling`, 0 Off by default, 1 to 8) leaves the edges

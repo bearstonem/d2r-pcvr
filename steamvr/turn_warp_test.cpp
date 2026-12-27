@@ -719,9 +719,11 @@ static void LensBenchmark(Gpu& gpu) {
     Check(gpu.device->CreateQueryHeap(&desc,IID_PPV_ARGS(&heap)),"queries",0);
     UINT64 hz=0;Check(gpu.queue->GetTimestampFrequency(&hz),"frequency",0);
     auto data=gpu.Buffer(16,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
-    for(int level:{3,4}){
+    Check(warp.AdaptiveReady(),"adaptive grid pipeline");
+    for(bool adaptive:{false,true})for(int level:{3,4}){
         const framevr::DrawnArea area{0,14,109,128,level==3?96:128};
         framevr::TurnDrawnAreas lens{area,area,area};
+        lens.adaptiveGrid=adaptive;
         const auto reference=gpu.Warp(warp,source.Get(),target.Get(),framevr::TurnIdentity,0,&moved,nullptr,&lens);
         lens.drawMask=true;
         Check(reference==gpu.Warp(warp,source.Get(),target.Get(),framevr::TurnIdentity,0,&moved,nullptr,&lens),"1536 mask parity");
@@ -743,7 +745,7 @@ static void LensBenchmark(Gpu& gpu) {
         }
         for(int j=0;j<2;++j){
             auto& s=samples[j];std::sort(s.begin(),s.end());
-            std::printf("Level %d %s: %zu turns, median %.4f ms, p95 %.4f ms\n",level,j?"draw":"clears",s.size(),(s[49]+s[50])/2,s[94]);
+            std::printf("Level %d %s grid %s: %zu turns, median %.4f ms, p95 %.4f ms\n",level,adaptive?"adaptive":"fixed",j?"draw":"clears",s.size(),(s[49]+s[50])/2,s[94]);
         }
     }
 }

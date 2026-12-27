@@ -286,6 +286,7 @@ std::atomic<float> edgeCullingShare{0};
 std::atomic<uint32_t> edgeCullingChanges{0};
 std::atomic<bool> turnsFromDrawnEye{true};
 std::atomic<int> turnsKeepOwn{3};   // ConfigureTurnsKeepOwn: 0 off, 1 near things only, 2 everywhere, 3 the game's effects, 4 near things and effects
+bool adaptiveGrid=false; // latched with the other settings before the eye passes
 std::atomic<float> turnsKeepGap{48},turnsKeepReach{96};   // ConfigureTurnsKeepNear: a 4096-wide eye's pixels
 std::atomic<float> turnsEffectsLevel{.02f},turnsEffectsReach{32};   // ConfigureTurnsKeepEffects: the layer's level; a 4096-wide eye's pixels
 std::atomic<bool> turnsSharp{true};   // ConfigureTurnsSharp: the pictures read Catmull-Rom (TurnWarp::Sharpen)
@@ -9172,7 +9173,9 @@ void LatchDrawnAreas(bool world) {
     const auto fov=[](const XrFovf& f){return math::Fov{f.angleLeft,f.angleRight,f.angleDown,f.angleUp};};
     // While VR Settings is open its row shows at once in the world behind it, before Apply; closed without Apply, the saved level is back.
     const bool preview=settingsModel.open&&settingsModel.ready;
-    const int level=EdgeCullingLevelFrom(preview?settingsModel.Get()[settings::ExperimentalEdgeCulling]:vrsettings::Read().values[settings::ExperimentalEdgeCulling]);
+    const auto savedGraphics=vrsettings::Read();
+    adaptiveGrid=world&&savedGraphics.values[settings::AdaptiveGrid]>.5f;
+    const int level=EdgeCullingLevelFrom(preview?settingsModel.Get()[settings::ExperimentalEdgeCulling]:savedGraphics.values[settings::ExperimentalEdgeCulling]);
     foveation::SetEdgeCulling(level>0);
     std::array<DrawnArea,2> areas{};
     for(int i=0;i<2;++i) {
@@ -9712,7 +9715,8 @@ bool TurnEye(int i) {
     const bool look=DeathLookWanted();     // and the death screen's look under it
     const bool layered=(layerKept[i]||plate||look)&&TurnTarget(image);
     turnWarp.Sharpen(turnsSharp.load());turnWarp.Fill(turnsFill.load());turnWarp.Rims(turnsRims.load());
-    const TurnDrawnAreas areas{turnAreas[i],turnAreas[i^1],eyeAreas[i],profile::LensMask()};
+    const TurnDrawnAreas areas{turnAreas[i],turnAreas[i^1],eyeAreas[i],profile::LensMask(),
+        adaptiveGrid};
     const bool timeTurn=lensTimers.Begin(i+2,e.commands.Get());
     const bool turned=turnWarp.Render(device.Get(),e.commands.Get(),turnImages[i].Get(),layered?turnTarget.Get():image,h,i,moving,fromDrawn,&areas);
     if(timeTurn)lensTimers.Mark(e.commands.Get(),i+2,1);
