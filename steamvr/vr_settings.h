@@ -327,7 +327,7 @@ inline constexpr std::array<Definition,Count> Definitions{{
     {"Detached map", "Where the map goes when released away from the wrist",L"interactions",L"detached_map_placement",0,0,1,1},
     {"Floor map width", "Diameter of the minimap at your feet", L"interactions",L"ground_map_size",100,50,200,5},
     {"Ground map distance", "Distance ahead to the centre of the floor map",L"interactions",L"ground_map_distance_cm",250,150,400,10},
-    {"Movement skill aiming", "Aim Teleport, Leap, Leap Attack, Blade Warp and Whirlwind with the selected grip", L"gameplay",L"teleport_skill_aiming",0,0,2,1},
+    {"Movement skill aiming", "Aim Teleport, Leap, Leap Attack, Blade Warp, Whirlwind and summons with the selected grip", L"gameplay",L"teleport_skill_aiming",0,0,2,1},
     {"High runes start at", "Lowest rune included by the High rune filter",L"loot",L"rune_min",26,1,33,1},
     {"Magic find beams", "Saved separately for each character",L"loot",L"beams_magic_brightness",100,10,100,10},
     {"Blue jewels", "Saved separately for each character",L"loot",L"beams_jewels",0,0,1,1},

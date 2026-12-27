@@ -127,8 +127,8 @@ Legacy aim modes cannot replace that stick or hold stand-still Shift during a
 VR skill cast. The owner reports that casting still stops character movement;
 this input fix does not remove the game's animation/state restrictions.
 Teeth keeps its native fan, centered on the weapon's horizontal direction.
-Ground placements, buffs, summons and corpse-only skills keep native targeting
-(unless VR Settings > Gameplay > Targeting turns the aim rules on; see the Targeting page below).
+Ground placements, buffs and corpse-only skills keep native targeting
+(unless VR Settings > Gameplay > Targeting turns the aim rules on; see the Targeting page below). Summons go where the casting hand points (docs/grip-aim-indicator.md).
 Host tests and native signature/table checks pass; this aim correction still
 needs a headset check with Teeth. Immediate hand-origin **3D** spell flight/contact
 remains pending: missiles still use the native ground plane, animation, effects,
