@@ -832,8 +832,13 @@ show them too.
   `[game_patches] cull_once=0` from the start the hook is not there.
 
 The game's own passes over the whole picture (light, glow, tone) are not
-culled. What the graphics card draws from its own lists is clipped, not left out:
-its shapes outside the area are still worked out, though not shaded. Menus, movies and the campfire are drawn whole.
+culled; what they leave outside the area, as the glow round a torch, is made
+black in the finished picture (`transport.cpp` `BlackOutside`). What the graphics
+card draws from its own lists is clipped, not left out: its shapes outside the
+area are still worked out, though not shaded. The world behind the game's menus
+on their own panel (townsfolk, the leather menu, the quest log) is culled as in
+play, the menu itself never. Flat menus, movies, the death and end screens and
+the campfire are drawn whole.
 
 In the log, `Frame edge culling` names the level, each eye's field of view and
 the pixels culled at every change. The ten-second `presents/s` line ends with

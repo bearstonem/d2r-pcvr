@@ -20,6 +20,8 @@ bool EdgeCulling();
 void SetDrawnArea(int eye,const DrawnArea&,float across,float high);   // across, high: half the projection's view, as tangents
 // An eye's picture begins (after BeginEye or EndWorld, which ends it): the clipping goes on without an eye tracker's gaze too.
 void BeginEdgeCulledEye(int eye);
+// The target the game draws its interface into (0: none known): never clipped, a menu on its panel shows all of it.
+void SetInterfaceLayer(uint64_t resource);
 // The drawn area of the eye pass now begun, for the game's object culling (vr/game_patches.cpp): its rectangle, for objects
 // are culled against flat planes. other: the other eye's. False when it is the whole picture.
 struct EdgeCullArea {DrawnArea view;float across=0,high=0;};

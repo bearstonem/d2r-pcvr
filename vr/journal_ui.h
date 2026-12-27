@@ -41,6 +41,7 @@ void ReadJournalRect(); // UI thread only
 }
 namespace hud {
 bool LayerFound();
+uint64_t InterfaceLayer();   // the target the game draws its interface into; 0 until found
 void UiFrame(bool active,bool workspace,int eye);
 // Hide the native HUDPanel for the entire XR session, including menus/loading.
 // Per-eye gameplay cropping is separate so native menu content is not erased.

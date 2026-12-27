@@ -44,6 +44,7 @@ std::atomic<bool> areaDrawing{false};   // from BeginEdgeCulledEye to EndWorld
 // Where in its target the game last drew an eye's picture (the viewport: x, y, width, height, 16 bits each; 0: not
 // seen yet), and how often the round corners were marked in its depth.
 std::atomic<uint64_t> pictureAt{0};
+std::atomic<uint64_t> interfaceLayer{0};   // SetInterfaceLayer
 std::atomic<uint32_t> cornersMarked{0};
 std::atomic<uint32_t> wholeNoDepth{0},wholeOther{0};   // draws into an eye's picture left at its whole size: Stats
 std::atomic<int> areaEye{0};
@@ -349,6 +350,9 @@ void BindTargets(command_list* cl,uint32_t count,const resource_view* rtvs,resou
         auto* dev=cl->get_device();const auto color=resources::Describe(dev,resources::Resolve(dev,rtvs[0]));
         s.eyeColor=color.type==resource_type::texture_2d&&color.texture.samples==1&&EyeSize(color.texture.width,color.texture.height);
     }
+    if(s.eyeColor)
+        if(const auto layer=interfaceLayer.load(std::memory_order_relaxed);layer&&resources::Resolve(cl->get_device(),rtvs[0]).handle==layer)
+            s.eyeColor=s.eyeColorDepth=false;
     if(s.w!=oldW||s.h!=oldH)s.epoch=0;
     s.dirty=true;
 }
@@ -519,6 +523,7 @@ void BeginEdgeCulledEye(int e){
     if(!worldDrawing.load())following.EyePass();   // BeginEye counted this pass otherwise
     ++areaPasses;areaEye=e&1;++maskEpoch;areaDrawing=true;
 }
+void SetInterfaceLayer(uint64_t resource){interfaceLayer.store(resource,std::memory_order_relaxed);}
 void DrawnAreaOf(int e,float out[4],float& corner){
     const auto v=edgeCulling.load()?DrawnArea::Unpack(drawnAreas[e&1].load()):DrawnArea{};
     const int edges[4]={v.left,v.top,v.right,v.bottom};
