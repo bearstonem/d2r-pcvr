@@ -55,6 +55,26 @@ struct Body {
     }
 };
 
+// Interact (A) takes the corpse by its body too, not only by the unit's place, which is all the
+// game's own answer goes by. Distances in grid cells, below 0 for none.
+struct Aim {
+    float pointed=-1;   // the body's middle from where the pointing hand's ray passes it
+    float item=-1;      // the same for the dropped item pointed at
+    float hero=-1;      // the hero from the body's middle
+};
+inline constexpr float PointCells=1.5f;   // as a dropped item (loot_aim.h)
+inline constexpr float StandCells=2;      // about 1 m
+inline constexpr float KeepFactor=1.3f;   // a corpse taken stays taken this much farther out
+// Pointed at, nearer the ray than any item and within reach (0 = any), it comes before the game's own
+// target. Stood by, it is taken only while there is no other target.
+inline bool Taken(const Aim& aim,float reach,bool other,bool was) {
+    if(!(aim.hero>=0))return false;
+    const float keep=was?KeepFactor:1;
+    if(aim.pointed>=0&&aim.pointed<=PointCells*keep&&!(aim.item>=0&&aim.item<=aim.pointed))
+        return reach<=0||aim.hero<=reach;
+    return !other&&aim.item<0&&aim.hero<=StandCells*keep;
+}
+
 // The hero's own corpse nearest the hero. A corpse is a player unit of its own, lying dead, that
 // keeps its owner's name. With no other living player in the game any corpse is the hero's.
 // Game thread, local server only; read(address,out,bytes) is a checked read, level(unit) its area.

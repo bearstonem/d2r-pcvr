@@ -249,6 +249,13 @@ no item is pointed at, the game's own target is used, including doors, chests,
 waypoints and NPCs. A pointed item comes first: pointing at the loot at a chest's
 foot picks up the loot.
 
+Your own corpse is taken by its body. The game goes by the spot you stood on when
+you died, and the body can lie to one side of it. Point at the middle of the body
+(within 1.5 cells, in the pick-up reach) and Interact takes the corpse, unless an
+item lies nearer the hand's ray. Standing within 2 cells of the body is enough
+when there is nothing else to interact with, also with Loot pick Off. The game's
+own spot still works. In your own games only (offline or hosted).
+
 The pointed item's name shows even where the game would show none: while you
 point at it, the mod holds the game's Show items for that one name and hides the
 others, which come back when you lower the arm. Holding the right stick down

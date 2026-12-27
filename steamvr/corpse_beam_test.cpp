@@ -76,5 +76,13 @@ int main() {
     body.Want(lies);assert(body.known);                       // kept while the corpse is the same
     body.Want({true,21,100,200});assert(!body.known);         // another corpse
     body.Offer(2,root(201,400),Vec{7,0,7});body.Want({});assert(!body.known&&!body.spot.found);
-    std::puts("corpse beam: own corpse, nearest, range, act, friends, death, loops, unreadable memory and the body's middle passed");
+
+    assert(Taken({.5f,-1,3},4,false,false)&&Taken({.5f,-1,3},4,true,false));   // pointed at: before any other target
+    assert(!Taken({.5f,-1,5},4,false,false)&&Taken({.5f,-1,5},0,false,false)); // past the reach; no limit
+    assert(!Taken({.5f,.2f,1},4,false,false)&&Taken({.5f,.8f,3},4,true,false));   // an item nearer the ray, and one farther
+    assert(!Taken({1.8f,-1,3},4,false,false)&&Taken({1.8f,-1,3},4,false,true));   // kept a little farther out
+    assert(Taken({-1,-1,1.5f},4,false,false)&&!Taken({-1,-1,1.5f},4,true,false)); // stood by: only with no other target
+    assert(!Taken({-1,-1,2.5f},4,false,false)&&Taken({-1,-1,2.5f},4,false,true));
+    assert(!Taken({-1,-1,-1},4,false,false)&&!Taken({.1f,-1,NAN},4,false,true));
+    std::puts("corpse beam: own corpse, nearest, range, act, friends, death, loops, unreadable memory and the body's middle and taking it passed");
 }

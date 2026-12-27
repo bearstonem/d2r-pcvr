@@ -5680,7 +5680,7 @@ void AlignAreaEntry(float cameraHeading) {
 }
 
 uintptr_t NearbyEntranceInteraction();
-namespace lootaimvr { uintptr_t Selected(); bool PickInReach(); bool IsItem(uintptr_t unit); }
+namespace lootaimvr { uintptr_t Selected(); bool PickInReach(); bool IsItem(uintptr_t unit); uintptr_t Corpse(uintptr_t target); }
 // 0x18DDE0 (controller manager, skill) is the controller's own target for a
 // skill. A on an item casts Interact (357: the A press at 0x14A6F7 swaps it in
 // when 0x145CB0 says interact) and the cast asks here, where the game's answer
@@ -5702,6 +5702,7 @@ uintptr_t HookSpellControllerTarget(uintptr_t manager,int id) {
             else target=pick;
         }
     }
+    if(id==kInteractSkill)if(const uintptr_t body=lootaimvr::Corpse(target))target=body;   // the hero's own corpse, by its body
     if(id==370&&!lootaimvr::IsItem(target))return 0; // cube pickup never opens doors or talks
     // Interact's common query feeds BOTH the native prompt and its action.
     // Other skills and every target already selected by the game keep priority.
@@ -6311,6 +6312,9 @@ std::atomic<uint32_t> g_glowQuality{0};   // its quality as read (item data +0x0
 std::atomic<bool> g_glowFar{false};       // past the pick-up reach: the out-of-reach look
 std::atomic<ULONGLONG> g_glowAt{0};
 framevr::lootaim::PressWatch g_press;     // the last A press, for its log line (WatchPress)
+std::atomic<float> g_corpseOff{-1.0f};    // how far the hero's own corpse lies off the pointing hand's ray, in cells (-1 not pointed)
+std::atomic<float> g_itemOff{-1.0f};      // and the picked item
+std::atomic<bool> g_corpseTaken{false};   // Corpse's last answer
 
 template <class T> bool Rd(uintptr_t a, T& out) { return a >= 0x10000 && framevr::ReadMemory(&out, (const void*)a, sizeof(T)); }
 
@@ -6547,6 +6551,7 @@ uintptr_t HandItem() {
     if (!On()) {
         g_press.Cancel();
         g_pick.store(0);
+        g_corpseOff.store(-1.0f); g_itemOff.store(-1.0f);
         if (!LootPickOn()) g_lootWantsHero.store(false);   // Off: the facing hook stops looking for the hero for us
         return 0;
     }
@@ -6571,6 +6576,11 @@ uintptr_t HandItem() {
     const uintptr_t was = g_pick.load();
     const auto c = la::Select(items, n, hand, was);
     const uintptr_t pick = c.unit;
+    g_itemOff.store(pick ? c.distance / la::CellUnits : -1.0f);
+    const auto fallen = corpsescan::Latest(GetTickCount64());
+    float middle[3];
+    g_corpseOff.store(hand.valid && fallen.found && skel::CorpseMiddle(fallen.id, middle)
+                          ? la::FloorDistance(hand, {middle[0], middle[1], middle[2]}) / la::CellUnits : -1.0f);
     float cells = -1.0f;
     uint32_t id = 0;
     for (int i = 0; i < n && pick; ++i) if (items[i].unit == pick) { cells = items[i].heroCells; id = g_ids[i]; }
@@ -6619,6 +6629,34 @@ uintptr_t Selected() {
 }
 // Close enough for A to pick it up without walking ([interactions] loot_pick_reach_cells, 0 = any).
 bool PickInReach() { return framevr::lootaim::InReach(g_pickCells.load(), g_set.lootPickReach.load()); }
+// The hero's own corpse when Interact is to take it by its body (corpsebeam::Taken): pointed at, or
+// stood by with no other target. The game itself goes by the unit's place, where the hero died, and
+// still answers there. target: what Interact would take otherwise. The unit is found by a walk of the
+// hero's rooms in this same call, as a picked item is (Handed). 0: leave the target as it is.
+uintptr_t Corpse(uintptr_t target) {
+    namespace cb = framevr::corpsebeam;
+    const bool was = g_corpseTaken.exchange(false);
+    if (!InVr() || framevr::SpellGripsHeld()) return 0;
+    const auto fallen = corpsescan::Latest(GetTickCount64());
+    float middle[3];
+    if (!fallen.found || !skel::CorpseMiddle(fallen.id, middle)) return 0;
+    AcquireSRWLockShared(&g_skyLock); const SkyView s = g_skyView[0]; ReleaseSRWLockShared(&g_skyLock);
+    if (!s.axes_ok) return 0;
+    const cb::Aim aim{g_corpseOff.load(), g_itemOff.load(),
+                      std::hypot(middle[0] - s.hero[0], middle[2] - s.hero[2]) / framevr::lootaim::CellUnits};
+    const float reach = g_set.lootPickReach.load();
+    uintptr_t hero = 0, body = 0;
+    if (!cb::Taken(aim, reach, false, was) || !combat::LocalPlayerUnit(hero) || !SewerInteractionLayoutReady()) return 0;
+    float x = 0, y = 0;
+    framevr::lootaim::Walk(hero, [](uintptr_t at, auto& value) { return Rd(at, value); }, [&](uintptr_t unit, const uint32_t* header) {
+        if (header[0] != 0 || header[2] != fallen.id || header[3] != cb::ModeDead) return true;
+        body = unit;
+        return false;
+    }, x, y);
+    if (!body || !cb::Taken(aim, reach, target && target != body, was)) return 0;
+    g_corpseTaken.store(true);
+    return body;
+}
 // A dropped item (unit type 4), not an NPC, object or monster.
 bool IsItem(uintptr_t unit) {
     uint32_t type = 0;
@@ -6785,7 +6823,11 @@ uintptr_t HookInteractTarget(uintptr_t mgr, uint32_t player) {
         if (lootaimvr::IsItem(t)) t = 0;
         if (f && lootaimvr::IsItem(r)) r = 0;
     } else if (pick) { t = pick; if (f) r = pick; }   // with A only attacking, the game keeps its own answer
-    lootaimvr::Publish(pick ? pick : t, tooFar, pick != 0);
+    if (const uintptr_t body = lootaimvr::Corpse(t)) {
+        t = body;
+        if (f) r = body;
+        lootaimvr::Publish(0, false, false);
+    } else lootaimvr::Publish(pick ? pick : t, tooFar, pick != 0);
 #endif
     g_interactTarget.store(t);
     g_interactTargetAt.store(GetTickCount64());
@@ -12154,7 +12196,8 @@ bool BeamWanted() {
 }
 // The corpse beam (same pass): while the hero's own corpse lies near.
 bool CorpseBeamWanted() {
-    return g_enabled.load() && g_inWorld.load() && !gamestate::MenuOpen() && corpsescan::Latest(GetTickCount64()).found;
+    return g_enabled.load() && g_inWorld.load() && !gamestate::MenuOpen() && corpsescan::Latest(GetTickCount64()).found &&
+           vrsettings::Read().values[framevr::settings::CorpseBeam] > .5f;
 }
 
 // Teleport's arc (D2R_TeleportArc.fxh; teleport_arc.h): while the Sorceress aims Teleport with the controller.
@@ -14083,7 +14126,7 @@ DWORD WINAPI UpdateThread(void*) {
         talkstop::Tick(nowMs);      // how far the hero goes after a conversation opens (log)
 #endif
         lootscan::Tick(nowMs);      // loot beams: the beam-worthy items lying near the hero
-        corpsescan::Tick(nowMs, g_enabled.load() && g_inWorld.load() && vrsettings::Read().values[framevr::settings::CorpseBeam] > .5f);
+        corpsescan::Tick(nowMs, g_enabled.load() && g_inWorld.load());   // the corpse beam and Interact
         skel::SetCorpse(corpsescan::Latest(nowMs));   // and where its body is drawn
         roomstitchvr::Tick(nowMs);  // rooms built to meet the way toward the hero: the hero's room, the hook
         deathcamera::Tick(nowMs,g_enabled.load()&&g_inWorld.load()&&gamestate::DeathMenuOpen());
