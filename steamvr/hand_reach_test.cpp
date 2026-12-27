@@ -190,11 +190,42 @@ static void Tallies() {
     Check(reach::Stretch(NAN,1)==1&&reach::Stretch(1,0)==1&&reach::Stretch(-1,1)==1&&reach::Stretch(10,1)==reach::MostStretch,"bad input never stretches");
 }
 
+// The Warlock's floating weapon: a fifth of the game's distance from the palm, the same way out; nobody else's moves.
+static void WarlockWeapon() {
+    for(int c=0;c<8;++c)Check(reach::WeaponShare(c)==(c==7?.2f:1.f),"only the Warlock's weapon is brought nearer");
+    Check(reach::WeaponShare(-1)==1.f,"an unknown rig's is left alone");
+    // The dagger of the 2026-12-24 log, cm from the grip point in its axes.
+    const V palm{1,2,3},off{-15.1f,13.8f,-.9f},was=held::Add(palm,off);
+    const V now=reach::NearPalm(was,palm,reach::WeaponShare(7));
+    Check(NearV(held::Sub(now,palm),{-3.02f,2.76f,-.18f})&&Near(held::Len(held::Sub(now,palm)),.2f*held::Len(off)),"0.2 of the distance, the same direction");
+    Check(NearV(reach::NearPalm(was,palm,1),was),"a whole share leaves it where the game has it");
+    // Turned in the fist: +Y up along it (a dagger's -Y), +Z to the knuckles; sizes, handedness and origin kept.
+    const V point{0,0,2},along{.1f,3,.6f},up=held::Norm(V{.1f,3,0});
+    for(const float hand:{1.f,-1.f})for(const bool tipDown:{false,true}) {
+        float m[16]={0,0,.5f*hand,0, 2,0,0,0, 0,3,0,0, 7,8,9,1};
+        const auto row=[&](int i){return V{m[i*4],m[i*4+1],m[i*4+2]};};
+        const float before=held::Dot(row(0),held::Cross(row(1),row(2)));
+        reach::TurnInFist(m,point,along,tipDown);
+        Check(NearV(held::Norm(row(1)),held::Scale(up,tipDown?-1.f:1.f))&&NearV(held::Norm(row(2)),{0,0,1}),"the point up out of the fist, the edge to the knuckles");
+        Check(Near(held::Len(row(0)),.5f)&&Near(held::Len(row(1)),2)&&Near(held::Len(row(2)),3)&&NearV(row(3),{7,8,9}),"its size and origin kept");
+        Check(Near(held::Dot(row(0),held::Cross(row(1),row(2))),before,1e-3f),"its handedness kept");
+    }
+    // Hovering off the fingers: a right hand pointing ahead (+z) with its thumb up has its palm to the hero's left (+x).
+    const float hand=.292f;   // wrist -> knuckle on his rig, model units (24 cm)
+    const V wrist{1,2,3},knuckle{1,2,3+hand},thumbUp{.01f,.2f,.03f};
+    const V right=reach::FloatPoint(wrist,knuckle,thumbUp,false),left=reach::FloatPoint(wrist,knuckle,thumbUp,true);
+    const V r=held::Sub(right,wrist),l=held::Sub(left,wrist);
+    Check(r.x>0&&l.x<0&&Near(r.x,-l.x)&&Near(r.y,-l.y)&&Near(r.z,l.z),"out of each hand's palm, the hands mirrored");
+    Check(Near((r.z/hand-.5f)*reach::HandCm,reach::HoverAheadCm,1e-3f),"as far ahead of the palm's middle as asked");
+    Check(Near(held::Len(V{r.x,r.y,0})/hand*reach::HandCm,reach::HoverOutCm,1e-3f),"as far out from the palm as asked");
+}
+
 int main() {
     std::puts("Hand reach, every class at eyes 1.634 m and a 1.314 m span:");
     Classes();
     PalmFollowsTurn();
     Stretching();
     Tallies();
+    WarlockWeapon();
     std::printf("Hand reach: %d checks passed\n",checks);
 }
