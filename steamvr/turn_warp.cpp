@@ -793,9 +793,9 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);list->DrawInstanced(3,1,0,0);
     // The round corners of this eye's area now: black, and in each grid's depth below the nearest there is, so neither
     // grid writes there and Fill takes them as covered.
-    const auto corners=CornersOf(areas?areas->view:DrawnArea{},0,0,float(t.Width),float(t.Height));
-    std::array<D3D12_RECT,4*CornerRows> cornerRects{};
-    for(int i=0;i<corners.count;++i){const auto& c=corners.rects[size_t(i)];cornerRects[size_t(i)]={c.left,c.top,c.right,c.bottom};}
+    static thread_local CornerCache<D3D12_RECT> cache;
+    const auto& corners=cache.Get(areas?areas->view:DrawnArea{},0,0,float(t.Width),float(t.Height));
+    const auto& cornerRects=corners.rects;
     ClearInParts(corners.count,[&](int first,int count) {
         const float black[4]={0,0,0,1};list->ClearRenderTargetView(rtvHandle,black,UINT(count),cornerRects.data()+first);
     });

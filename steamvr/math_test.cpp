@@ -196,6 +196,11 @@ int main() {
             expect(v.left<64&&v.right>64&&w.left<64&&w.right>64);
             // The corners' rectangles: no pixel inside the curve is in one, none twice, and together nearly all that is outside.
             const auto box=framevr::PixelsOf(v,0,0,512,512);const auto corners=framevr::CornersOf(v,0,0,512,512);
+            framevr::CornerCache<framevr::AreaPixels> cache;
+            const auto& cached=cache.Get(v,0,0,512,512);
+            expect(cached.count==corners.count&&cached.rects==corners.rects);
+            cache.Get(v,4,0,256,256);
+            expect(&cached==&cache.Get(v,0,0,512,512));
             const float cx=float(v.left+v.right)*2,cy=float(v.top+v.bottom)*2,rx=float(v.right-v.left)*2,ry=float(v.bottom-v.top)*2,c=v.Corner();
             expect(corners.count>0&&corners.count<=int(corners.rects.size()));
             long long marked=0,wrong=0;

@@ -126,4 +126,27 @@ inline CornerRects CornersOf(const DrawnArea& v,float x,float y,float width,floa
     }
     return out;
 }
+// Two entries for alternating eyes. Each recording thread owns its native rectangles.
+template<class Rect> struct CornerCache {
+    struct Entry {
+        DrawnArea area{};
+        float x=0,y=0,w=0,h=0;
+        std::array<Rect,4*CornerRows> rects{};
+        int count=0;
+    } entries[2];
+    unsigned next=0;
+    const Entry& Get(DrawnArea area,float x,float y,float w,float h) {
+        for(const auto& e:entries)
+            if(e.area==area&&e.x==x&&e.y==y&&e.w==w&&e.h==h)return e;
+        auto& e=entries[next++&1];
+        e.area=area;e.x=x;e.y=y;e.w=w;e.h=h;
+        const auto shape=CornersOf(area,x,y,w,h);
+        e.count=shape.count;
+        for(int i=0;i<e.count;++i){
+            const auto& r=shape.rects[i];
+            e.rects[i]={r.left,r.top,r.right,r.bottom};
+        }
+        return e;
+    }
+};
 }

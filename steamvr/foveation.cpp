@@ -395,10 +395,9 @@ bool ClearDepth(command_list* cl,resource_view dsv,const float* depth,const uint
     if(!buffer.handle||!IsEyeDepth(buffer.handle))return false;
     const auto d=resources::Describe(dev,buffer);
     if(d.texture.width!=screenW||d.texture.height!=screenH)return false;
-    const auto corners=CornersOf(area,float(at&65535),float(at>>16&65535),float(at>>32&65535),float(at>>48));
-    static_assert(sizeof(AreaPixels)==sizeof(D3D12_RECT));
-    std::array<D3D12_RECT,std::tuple_size<decltype(corners.rects)>::value> marks;
-    for(int i=0;i<corners.count;++i){const auto& r=corners.rects[size_t(i)];marks[size_t(i)]={r.left,r.top,r.right,r.bottom};}
+    static thread_local CornerCache<D3D12_RECT> cache;
+    const auto& corners=cache.Get(area,float(at&65535),float(at>>16&65535),float(at>>32&65535),float(at>>48));
+    const auto& marks=corners.rects;
     if(!corners.count)return false;
     // This callback comes before the game's clear: done here, then the corners, and the game's own left out.
     auto* list=reinterpret_cast<ID3D12GraphicsCommandList*>(cl->get_native());
