@@ -991,10 +991,21 @@ int main(int argc,char** argv){
         Check(std::wstring(Definitions[DeathDrain].key)==L"death_drain_pct"&&std::wstring(Definitions[DeathSpotlight].key)==L"death_spotlight_pct",
               "Gray world and Killer spotlight: their ini keys");
     }
+    {   // Kill effects (boss_kill.h): one switch, On by default, also for a settings file from before it
+        const auto& d=Definitions[KillEffects];
+        Check(std::wstring(d.section)==L"gameplay"&&std::wstring(d.key)==L"boss_kill_moment"&&d.defaultValue==1&&d.min==0&&d.max==1&&d.step==1&&
+              Defaults()[KillEffects]==1&&KillEffects<ChangeMask::Bits&&HelpText(KillEffects)[0]!=0,"[gameplay] boss_kill_moment: On or Off, On by default, explained, its own change bit");
+        const auto* row=content::RowOf(KillEffects);
+        Check(row&&row->beside&&row->page==View::Environment&&row->kind==content::RowKind::Toggle&&std::strcmp(row->label,"Kill effects")==0&&row->classes==content::AllClasses,
+              "a switch in the Additional effects row on Environment, every class");
+        Check(Normalize(KillEffects,NAN)==1&&Normalize(KillEffects,7)==1&&Normalize(KillEffects,0)==0,"a malformed value reads On, the default");
+        Model t;Snapshot ready;ready.ready=true;t.Open(ready);layout::Press(t,{Kind::Set,KillEffects,0,0},0);
+        Check(t.Get()[KillEffects]==0&&t.Click({Kind::Apply}).changed==(ChangeMask{1}<<KillEffects),"the switch turns it Off, and Apply saves only it");
+    }
     {   // Left-handed (#307, hand_role.h): Off by default, experimental, a row of its own, saved alone
         Check(Defaults()[LeftHanded]==0&&std::wstring(Definitions[LeftHanded].section)==L"interactions"&&
               std::wstring(Definitions[LeftHanded].key)==L"left_handed"&&Definitions[LeftHanded].min==0&&Definitions[LeftHanded].max==1&&
-              HelpText(LeftHanded)[0]!=0&&LeftHanded<ChangeMask::Bits&&LeftHanded+1==HeldCollisions&&ControllerMenuSize<AllyHealthBars&&AllyHealthBars+1==DetachedMapPlacement&&GroundMapDistance+1==TeleportSkillAiming&&TeleportSkillAiming+1==LootBeamRuneMin&&LootBeamClassWarlock+1==LootBeamPopularNormal&&LootBeamPopularElite+1==GpuCrashReport&&AdvancedStats+1==HitIndicator&&HitIndicator+1==DeathCamera&&DeathCamera+1==DeathDrain&&DeathDrain+1==DeathSpotlight&&DeathSpotlight+1==WeaponBlood&&WeaponBlood+1==AllyBarStyle&&AllyBarStyle+1==AllyBarScope&&AllyBarScope+1==AllyWristScope&&AllyWristScope+1==WristPortraits&&WristPortraits==Count-1,
+              HelpText(LeftHanded)[0]!=0&&LeftHanded<ChangeMask::Bits&&LeftHanded+1==HeldCollisions&&ControllerMenuSize<AllyHealthBars&&AllyHealthBars+1==DetachedMapPlacement&&GroundMapDistance+1==TeleportSkillAiming&&TeleportSkillAiming+1==LootBeamRuneMin&&LootBeamClassWarlock+1==LootBeamPopularNormal&&LootBeamPopularElite+1==GpuCrashReport&&AdvancedStats+1==HitIndicator&&HitIndicator+1==DeathCamera&&DeathCamera+1==DeathDrain&&DeathDrain+1==DeathSpotlight&&DeathSpotlight+1==WeaponBlood&&WeaponBlood+1==AllyBarStyle&&AllyBarStyle+1==AllyBarScope&&AllyBarScope+1==AllyWristScope&&AllyWristScope+1==WristPortraits&&WristPortraits+1==KillEffects&&KillEffects==Count-1,
               "Left-handed: Off by default, [interactions] left_handed Off / On, explained, its own change bit, appended after the haptics (Weapons collide after it)");
         const auto* row=content::RowOf(LeftHanded);
         Check(row&&!row->beside&&row->page==View::Hands&&row->kind==content::RowKind::Toggle&&std::strcmp(row->label,"Left-handed (experimental)")==0&&
