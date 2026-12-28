@@ -13,6 +13,7 @@
 namespace gamestate {uint64_t LocalPlayer();}
 #include "projectiles.h"
 #include "../steamvr/logging.h"
+#include "../steamvr/corpse_bodies.h"
 #include "d2rcam.h"
 #include "monster_bars.h"
 
@@ -131,12 +132,22 @@ void AimPets(uint64_t session,const std::array<PetRay,2>& rays,PetRay groundRay)
     if(groundRay.scale) {
         float best=1.f;
         CorpsePick pick{};
+        std::array<framevr::corpsebodies::Place,framevr::corpsebodies::MaxPlaces> places{};
+        size_t posted=0;
+        auto& bodies=framevr::corpsebodies::Shared();
         if(nearbyAt&&now-nearbyAt<=150)for(unsigned i=0;i<nearby.count;++i) {
-            const float score=CorpseScore(groundRay,nearby.entries[i]);
-            if(score<best){best=score;pick=nearby.entries[i];}
+            auto body=nearby.entries[i];
+            places[posted++]={body.id,body.x,body.y};
+            body.seen=bodies.Find(body.id,now,body.at);   // aimed at as it is drawn
+            const float score=CorpseScore(groundRay,body);
+            if(score<best){best=score;pick=body;}
         }
+        bodies.Want(places.data(),posted,now);
         shownCorpse=pick;shownAt=now;
-    } else shownCorpse={};
+    } else {
+        shownCorpse={};
+        if(framevr::corpsebodies::Shared().Wanted())framevr::corpsebodies::Shared().Want(nullptr,0,now);
+    }
     firstGroundPose=groundRay.scale>0&&!aimingDown.load();
     aimingDown=groundRay.scale>0;
     petSession=session;petRays=rays;corpseRay=groundRay;

@@ -161,6 +161,7 @@ static const GoldenRow Golden[]={
     {"loot.beams_class_druid",View::LootBeams,0,content::RowKind::Toggle,"Druid",0,0},
     {"loot.beams_class_assassin",View::LootBeams,0,content::RowKind::Toggle,"Assassin",0,0},
     {"loot.beams_class_warlock",View::LootBeams,0,content::RowKind::Toggle,"Warlock",0,0},
+    {"loot.corpse_beam",View::LootBeams,0,content::RowKind::Toggle,"Corpse beam",0,0},   // corpse_beam.h
 
     {"gameplay.target_outline_pct",View::Outlines,0,content::RowKind::Slider,"Monster outline",0,1},
     {"gameplay.aim_highlights",View::Outlines,0,content::RowKind::Choice,"Outlines shown",2,0},
@@ -317,7 +318,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==179,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains, the effects quality, the game message panel and its three kinds of lines, the kill effects and the proximity optimization");
+        Check(tables.rowCount==180,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains, the effects quality, the game message panel and its three kinds of lines, the kill effects, the proximity optimization and the corpse beam");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};
@@ -325,7 +326,7 @@ int main(int argc,char** argv){
             {content::Group::Gameplay,"Gameplay",{"Combat","Targeting","Shield","Monsters","Physics","Voice"}},
             {content::Group::Comfort,"Comfort",{"Moving","Body"}},
             {content::Group::Controls,"Controls",{"Hands","Vibration"}},
-            {content::Group::Interface,"Interface",{"Wrist","Menus","Labels","Loot beams","Outlines","Warnings"}},
+            {content::Group::Interface,"Interface",{"Wrist","Menus","Labels","Beams","Outlines","Warnings"}},
             {content::Group::Graphics,"Graphics",{"Performance","Frames","Environment","Effects","Diagnostics"}}};
         Check(std::size(content::GroupTable)==rail.size(),"five groups");
         for(size_t g=0;g<rail.size()&&g<std::size(content::GroupTable);++g){
@@ -361,6 +362,7 @@ int main(int argc,char** argv){
         Check(L::CountRows(View::Combat,Defaults(),{})==8,"Combat holds 8 rows at the title screen, every class's");
         Check(besideOf(AimWithEyes)==AimFollowsView,"Eyes beside Aim with your view");
         Check(L::FilterOf(LootBeamBrightness).count==4,"Loot beams with its 4 filter switches");
+        Check(L::CountRows(View::LootBeams,Defaults(),{})==7,"Beams holds 7 rows, the corpse beam's last");
         int readouts=0;for(int v=0;v<int(View::Count);++v)if(L::HasReadout(View(v)))++readouts;
         Check(readouts==2&&L::HasReadout(View::Performance)&&L::HasReadout(View::Frames),"the frame times on Performance and Frames, nowhere else");
         {   // Diagnostics: never the frame times (Log slow frames writes to its log); always the logs' state box, menu only

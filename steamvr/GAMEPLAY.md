@@ -129,6 +129,10 @@ this input fix does not remove the game's animation/state restrictions.
 Teeth keeps its native fan, centered on the weapon's horizontal direction.
 Ground placements, buffs and corpse-only skills keep native targeting
 (unless VR Settings > Gameplay > Targeting turns the aim rules on; see the Targeting page below). Summons go where the casting hand points (docs/grip-aim-indicator.md).
+A corpse a hand points down at for a corpse skill (Corpse Explosion, Raise Skeleton, Revive,
+Find Item...) is found by its body as drawn, and outlined there. The game keeps a corpse at
+the spot the monster stood on, and the body can lie to one side of it
+(`steamvr/corpse_bodies.h`). A body not seen yet, or still falling, goes by that spot.
 Host tests and native signature/table checks pass; this aim correction still
 needs a headset check with Teeth. Immediate hand-origin **3D** spell flight/contact
 remains pending: missiles still use the native ground plane, animation, effects,
@@ -248,6 +252,16 @@ wheel it does not, and with the map open only while motion controls are on. If
 no item is pointed at, the game's own target is used, including doors, chests,
 waypoints and NPCs. A pointed item comes first: pointing at the loot at a chest's
 foot picks up the loot.
+
+Your own corpse is taken by its body. The game goes by the spot you stood on when
+you died, and the body can lie to one side of it. Point at the middle of the body
+(within 1.5 cells, in the pick-up reach) and Interact takes the corpse, unless an
+item lies nearer the hand's ray. Standing within 2 cells of the body is enough
+when there is nothing else to interact with, also with Loot pick Off. The game's
+own spot still works. In your own games only (offline or hosted). While Interact
+would take the corpse, its body lights up: brighter, with a faint rose tint and no
+line round it. Nothing lights up while the corpse is out of reach or another
+target comes first.
 
 The pointed item's name shows even where the game would show none: while you
 point at it, the mod holds the game's Show items for that one name and hides the
@@ -695,7 +709,7 @@ sets the page's rows back to their defaults, with **Undo reset** for 6 seconds.
 | Interface > Wrist | Life and mana location and tilt, skill cooldowns between the orbs, map and compass location, map view (Isometric, Top-down, Full map or Full top-down), turning the map with you, buffs and companions |
 | Interface > Menus | Menu distance with **Hold menu** beside it (Leather by default: the tabbed menu on a hide in your left hand; Menu only: no hide; Off) and item details delay |
 | Interface > Labels | Loot name size with **Loot pick** beside it and health bars |
-| Interface > Loot beams | Rarity, rune, magic-find and base filters, including tiers and Runewords only |
+| Interface > Beams | Rarity, rune, magic-find and base filters, including tiers and Runewords only, and the **Corpse beam** (On by default) |
 | Interface > Outlines | The aimed monster's outline: its strength, which hands show it, and each hand's outline color (By range or one color, shown as a swatch) |
 | Interface > Warnings | The low life and mana alert, heartbeat, blood on the visor and wiping it, and Arcane Decay's low mana warning with its fade, starting level and strength |
 | Graphics > Performance | Eyes drawn per frame (Both / One by turns, One by turns by default), render resolution (Headset size by default), lower detail at edges (Off / Fixed / Eye tracked) and its edge detail reduction, terrain and scenery distances with **Big objects** beside Scenery distance (600 by default). Under them, the readout: the actual VR source size, a Defer GPU wait button while frames wait for the GPU, warnings while the game's Vertical Sync is on or its anti-aliasing is not FXAA, each second's frame rate and where the frame's time goes, whether the CPU's part fits the headset's frame, and the game's own graphics options |
@@ -2821,7 +2835,7 @@ recoloured.
 - Hidden while a menu is open, like the landing circles, and never drawn over
   item names, labels or chat left in the picture.
 
-**VR Settings > Interface > Loot beams**: its slider sets how bright the beams
+**VR Settings > Interface > Beams > Loot beams**: its slider sets how bright the beams
 are, pillar and floor glow alike, from 10% to 100% (the default). Its **Filter**
 button opens a card of four switches, **Unique**, **Set**, **Rare** and
 **Runes**, all On by default, and the row's line names the ones that are On.
@@ -2839,6 +2853,29 @@ the inventory (see DEVELOPMENT_SCENARIOS.md); drop them.
 | `beams_brightness` | `100` | The VR Settings slider, `10` to `100` (%). |
 | `beams` | `1` | `0` = no loot beams at all (read at start; not in the menu). |
 | `beams_runes` | `1` | 0 = Off, 1 = High (chosen rune through Zod), 2 = All (El through Zod). Choose in Loot beams > Filter. |
+
+## Corpse beam
+
+After you die, a small, faint pillar of light stands over your corpse until you
+pick it up, so it is easy to find among monsters. It has the magenta of the
+corpse marker on the game's map, is 4 m tall (a loot beam is 12 m), has a fifth
+of a loot beam's light and no glow on the floor. With several corpses, the
+nearest one gets it.
+
+Four times a second the game thread looks through the local game's player units
+for your own corpse (`vr/corpse_beam.cpp`, `steamvr/corpse_beam.h`), within 60
+cells and in the same act. That gives the spot you stood on when you died; the
+beam stands on the middle of the body as it is drawn (its hips, read where the
+game poses it in `vr/skeletons.cpp`), or on that spot until the body has been
+posed. The beam is drawn in the loot beams' pass, so walls
+and monsters in front hide it, and it is off while a menu is open.
+
+- Your own corpse only: in a game you host, other players' corpses get none.
+- Local games only (offline, or the game you host). A joined TCP/IP game shows
+  none.
+
+**VR Settings > Interface > Beams > Corpse beam** turns it off
+(`[loot] corpse_beam`, `1` by default, the same for every character).
 
 ## Aim with your eyes
 

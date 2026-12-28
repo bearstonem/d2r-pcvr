@@ -7,6 +7,7 @@
 #include "d2r_vr_build.h"
 #include "upper_body_pose.h"
 #ifdef D2RVR_NATIVE_OPENXR
+#include "../steamvr/corpse_beam.h"
 #include "../steamvr/crossbow_pose.h"
 #include "../steamvr/held_collision.h"
 #include "../steamvr/held_world.h"
@@ -180,6 +181,13 @@ struct RemoteUpperBody {
     float userHeadM = 1.7f, headPitch = 0, headRoll = 0, yawInModel = 0, worldYaw = 0;
 };
 void SetRemoteUpperBodies(const RemoteUpperBody* snapshots, size_t count);
+#ifdef D2RVR_NATIVE_OPENXR
+// The corpse beam (steamvr/corpse_beam.h): the corpse whose drawn body is looked for among the player
+// models posed, from vrcam's update thread, and that body's middle in world units once it was seen.
+void SetCorpse(const framevr::corpsebeam::Spot& corpse);
+bool CorpseMiddle(uint32_t id, float middle[3]);
+bool CorpseBody(uint32_t id, float middle[3], float head[3], float* floor);   // and its head, and the floor it lies on
+#endif
 #ifdef D2RVR_NATIVE_OPENXR
 bool ReadLocalResolved(upperbody::Resolved* out, uint32_t worldEpoch, int classId);
 #endif

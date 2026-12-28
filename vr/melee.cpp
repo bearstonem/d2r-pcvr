@@ -1801,8 +1801,9 @@ targetlock::CorpseList NearbyCorpses(const targetlock::PetRay& ray) {
             if(node.type!=1||node.mode!=12||!node.id||!PathPosition(node.path,p))continue;
             const targetlock::CorpsePick pick{node.id,p.x*.5f,p.z*.5f};
             const float score=targetlock::CorpseScore(ray,pick);
-            // Keep a margin around the ray for hand movement between scans.
-            if(!(score<9.f)||(bodies.count==scores.size()&&score>=scores[worst]))continue;
+            // Keep a margin around the ray for hand movement between scans, and for a body
+            // drawn to one side of its place (corpse_bodies.h).
+            if(!(score<25.f)||(bodies.count==scores.size()&&score>=scores[worst]))continue;
             if(MonsterDataFlags(node.data)&(kMonNpc|kMonInTown))continue;
             if(reinterpret_cast<int(*)(uintptr_t,uintptr_t,int)>(d2rsig::Addr(LineRva))(self,body,0x804))continue;
             const unsigned slot=bodies.count<scores.size()?bodies.count++:worst;

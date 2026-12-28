@@ -22,16 +22,21 @@ struct AllyRoster {
     float heroX=0,heroZ=0;
 };
 AllyRoster Allies(uint64_t session,uint64_t now,const framevr::allyhealth::List& party,int hand,int& pointed,unsigned healthLimit,bool wristAll,bool includeMajor,const framevr::allyhealth::Visibility& view,bool portraits=false);
-struct CorpsePick {uint32_t id=0;float x=0,y=0;};
+// x, y: the unit's place, where the monster died. at: the floor under its body as drawn, once seen
+// (steamvr/corpse_bodies.h), in the world.
+struct CorpsePick {uint32_t id=0;float x=0,y=0;bool seen=false;framevr::math::Vec at{};};
+inline framevr::math::Vec CorpseGround(const CorpsePick& body,float floor) {
+    return body.seen?body.at:framevr::coordinates::RenderGround({2*body.x,0,2*body.y},floor);
+}
 // Only positions and IDs cross threads. Re-score nearby visible bodies with
 // the current hand pose between game updates.
 struct CorpseList {
     std::array<CorpsePick,32> entries{};
     unsigned count=0;
 };
-inline float CorpseScore(const PetRay& ray,CorpsePick body) {
+inline float CorpseScore(const PetRay& ray,const CorpsePick& body) {
     if(!(ray.scale>0&&ray.direction.y<-.04f))return 100.f;
-    const auto delta=(framevr::coordinates::RenderGround({2*body.x,0,2*body.y},ray.floor)-ray.origin)*(1.f/ray.scale);
+    const auto delta=(CorpseGround(body,ray.floor)-ray.origin)*(1.f/ray.scale);
     const auto d=ray.direction;
     // Compare every body to the same floor hit. Per-body ray projections
     // compress depth at shallow angles and can favour a farther corpse.
