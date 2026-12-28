@@ -168,6 +168,8 @@ class TurnWarp {
     Microsoft::WRL::ComPtr<ID3D12PipelineState> maskPipeline;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> restPipeline;   // the turn where this eye's own grid drew nothing
     Microsoft::WRL::ComPtr<ID3D12PipelineState> adaptivePipeline;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> plainDepthPipeline,plainAdaptivePipeline,plainLayerPipeline;   // as they were, without Quick
+    bool quick=false;   // Quick
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> sourceHeap,targetHeap,depthHeap;
     Microsoft::WRL::ComPtr<ID3D12Resource> gridIndices,gridUpload;   // a row of the grids' cells: 16-bit indices, and what they are copied from
     bool gridCopied=false;
@@ -230,6 +232,10 @@ public:
     // The pictures, turned, moved and laid over, read Catmull-Rom (the
     // default) or bilinear ([stereo] turns_sharp): from the next pass on.
     void Sharpen(bool on){sharp=on;}
+    // [render] turn_passes: the same picture with less work: the turn only where this eye's own grid left something,
+    // four vertices a cell, and the interface read in full only where it has something. Off (the default): as before
+    // each of the three. From the next pass on.
+    void Quick(bool on){quick=on;}
     // The strips beside near things the drawn eye's picture did not reach:
     // where this eye's own picture there is something nearer since gone, what
     // is behind beside them instead (the default; [stereo] turns_fill).

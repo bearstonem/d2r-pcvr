@@ -661,7 +661,8 @@ struct Settings {
     std::atomic<float> calibratedEyeM{0},calibratedArmSpanM{0};
     std::atomic<bool>  dlssPerEye{true};   // [render] dlss_per_eye: real stereo with DLSS - a DLSS instance of its own for each eye
     std::atomic<bool>  pairPerTick{false};  // AFR: both eyes drawn from one game frame (the frame drawn twice), not by turns
-    std::atomic<bool> adaptiveShadows{false};
+    std::atomic<bool> adaptiveShadows{false};   // [render] shadow_reuse
+    std::atomic<bool> fogPasses{false};         // [render] fog_passes
     std::atomic<float> rightDtMs{0.01f};    // [stereo] right_dt_ms: the frame time the right pass of a pair gets (0 = none)
     std::atomic<bool>  bgFullSpeed{true};   // no Sleep(10) per frame while the game window is not in front
     std::atomic<bool>  gameHeightFog{false};   // [render] game_height_fog: keep the game's own height fog (gamefog::)
@@ -1214,8 +1215,21 @@ void DrawSamplerSetting(unsigned request, float seconds, const wchar_t* tasks, c
 #endif
 
 void LoadSettings() {
-    // One switch for five savings: the depth mask next, three with the [game_patches] below, the grid in LatchDrawnAreas.
+    // One switch for four savings: the depth mask next, two with the [game_patches] below, the grid in LatchDrawnAreas.
     const bool cullingOptimization=IniF(L"render",L"culling_optimization",0)==1.f;
+    // Each its own switch on VR Settings > Graphics > Optimization; Off runs the code from before it.
+    g_set.fogPasses.store(IniF(L"render",L"fog_passes",0)==1.f);
+    g_set.adaptiveShadows.store(IniF(L"render",L"shadow_reuse",0)==1.f);
+    {   // which of them a stretch of the log was measured with
+        static std::string told;
+        std::string now;
+        for(const wchar_t* key:{L"lens_culling",L"culling_optimization",L"fog_passes",L"turn_passes",L"shadow_reuse"}){
+            if(!now.empty())now+=' ';
+            for(const wchar_t* c=key;*c;++c)now+=char(*c);
+            now+='='+std::to_string(int(IniF(L"render",key,0)));
+        }
+        if(now!=told){told=now;LogF("Optimization page: %s",now.c_str());}
+    }
     #ifdef D2RVR_NATIVE_OPENXR
     framevr::profile::Request(GetPrivateProfileIntW(L"debug",L"profile_capture",0,g_iniPath));
     billboards::ConfigurePortalCenters(IniB(L"debug",L"portal_centers",true));
@@ -1674,7 +1688,6 @@ void LoadSettings() {
         patches.shadowsOnce = IniB(L"game_patches", L"shadows_once", true);
         patches.cullOnce = IniB(L"game_patches", L"cull_once", true);
         patches.shadowView = cullingOptimization;
-        g_set.adaptiveShadows.store(cullingOptimization);
         patches.lensBoxes = cullingOptimization;
         patches.lensCounts = IniB(L"debug", L"lens_counts", false);
         patches.presentOnce = IniB(L"game_patches", L"present_once", false);   // off: to be measured (PERFORMANCE.md "One present a pair")
@@ -12326,10 +12339,10 @@ bool ImmunityWanted() {
 
 // The frame stamp strip (D2R_DepthFog.fx PS_Stamp): whenever the camera turns
 // with the head, so that FlatVR can place its screen at the pose of the frame.
-// Nobody reads it while this plugin draws for the headset itself: not drawn then.
+// Nobody reads it while this plugin draws for the headset itself: not drawn then ([render] fog_passes).
 bool StampWanted() {
 #ifdef D2RVR_NATIVE_OPENXR
-    if (framevr::Active()) return false;
+    if (g_set.fogPasses.load() && framevr::Active()) return false;
 #endif
     return g_enabled.load() && g_afrBlock && g_set.stamps.load() && g_set.stampPixels.load();
 }
@@ -12613,11 +12626,12 @@ void OnFinishEffects(reshade::api::effect_runtime* rt, reshade::api::command_lis
     for (int s = 0; s < fxp::SizeCount; ++s) if (have(fxp::Size(s))) installed |= 1u << s;
     // By turns the game's interface is out of the picture: no mask of it to find. An effect without the Bare size
     // does not know HudMaskOn either and would read an old mask.
+    const bool fewer = g_set.fogPasses.load();   // [render] fog_passes
     bool interfaceOut = false;
 #ifdef D2RVR_NATIVE_OPENXR
-    { uint32_t w = 0, h = 0; interfaceOut = (installed & 1u << fxp::Bare) && hud::TakenInterface(w, h) != 0; }
+    { uint32_t w = 0, h = 0; interfaceOut = fewer && (installed & 1u << fxp::Bare) && hud::TakenInterface(w, h) != 0; }
 #endif
-    const fxp::Size wantedSize = fxp::SizeFor(uses, interfaceOut), size = fxp::Available(wantedSize, installed);
+    const fxp::Size wantedSize = fxp::SizeFor(uses, interfaceOut, fewer), size = fxp::Available(wantedSize, installed);
     // The campfire's night alone: one technique for both eyes (it reads the depth alone).
     const int next = campfireNight ? 0 : AfrOn() && pair ? g_fxEye ^ 1 : 0;
     // the next frame's first: the effect never has none on in between

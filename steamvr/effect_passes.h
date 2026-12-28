@@ -58,8 +58,9 @@ inline constexpr const char* Technique[SizeCount][2] = {
 
 // The smallest size that draws everything in `uses`. interfaceOut: the game's interface was taken out of the picture
 // (by turns, hud::TakenInterface), so there is none in it to find: the sky and the ceiling do without the mask.
-inline constexpr Size SizeFor(uint32_t uses, bool interfaceOut = false) {
-    return (uses & FullUses) ? Full : (uses & MaskUses) && !interfaceOut ? Mask : (uses & LeanUses) ? Lean : (uses & Outlines) ? Marks : Bare;
+// lean ([render] fog_passes): Bare and Marks may be taken; without it Lean is the smallest, as before them.
+inline constexpr Size SizeFor(uint32_t uses, bool interfaceOut = false, bool lean = true) {
+    return (uses & FullUses) ? Full : (uses & MaskUses) && !interfaceOut ? Mask : !lean || (uses & LeanUses) ? Lean : (uses & Outlines) ? Marks : Bare;
 }
 
 // The size to switch on when not every technique is in the installed effect (an older .fx beside a newer plugin has

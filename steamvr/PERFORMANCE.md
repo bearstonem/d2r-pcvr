@@ -1033,7 +1033,7 @@ With lens culling the receiver pyramid uses the widened lens rectangle.
 The caster itself can still lie outside that rectangle. Keep the 16-unit
 neighbourhood and both lights. Area alone does not predict time saved.
 
-It is one of the five parts of `[render] culling_optimization=1` (Off by default). Look for `shadow_view applied`.
+It is one of the four parts of `[render] culling_optimization=1` (Off by default). Look for `shadow_view applied`.
 
 ### Measuring them
 
@@ -2541,6 +2541,11 @@ saved; none has been measured. `[debug] lens_gpu=1` logs the parts these
 change, `Frame lens GPU: ... scene/effects/prepare/copy+overlays` for the eye
 drawn and `... turn/interface+copy/belt/elements` for the one that is not.
 
+Each has a switch on VR Settings > Graphics > Optimization, Off by default, that
+applies at once; Off runs the code from before it: `[render] fog_passes` (smaller
+sizes of the effect), `turn_passes` (the turn after the grid, the empty
+interface, four vertices a cell) and `shadow_reuse`.
+
 ### Smaller sizes of the effect
 
 The headset logs show the sky's size of `D2R_DepthFog.fx` (Mask) outdoors, and
@@ -2599,6 +2604,10 @@ that pass and an indirect draw).
 
 `turn-warp-test --lens-benchmark` covers this eye's own grid.
 
+With `turn_passes=0` the old passes run from pipelines of their own.
+`turn-warp-test` runs every check both ways and compares the two pictures;
+`--lens-benchmark` prints both.
+
 ### Why Adaptive shadow updates never reused a shadow
 
 By turns, the frame after a drawn sun map is always the other eye's. Shadow
@@ -2616,6 +2625,7 @@ old, which left out the slower PCs it is for.
   tenth of a texel at 2048, where it had to be equal to the bit.
 - The serial already says it was the frame before; the age limit is 100 ms now,
   for a hitch.
+- It left Culling optimization for a switch of its own, `[render] shadow_reuse`.
 - The scan for hostile monsters ran all the time in By turns with the switch on.
   It runs only while the hero stands, the only time its answer is used.
 

@@ -74,19 +74,24 @@ float4 PS(Pixel p):SV_Target {
 }
 // The game's interface laid over (Interface): blended as dest * a + rgb. Most of the layer is empty, and most of the
 // rest even: where the four texels round a point are the same, that is what Read gives (Sharp stays within the four),
-// so they are looked at first, and an empty place is left without a blend.
-float4 Layer(Pixel p):SV_Target {
+// so they are looked at first, and an empty place is left without a blend. PlainLayer reads every place in full.
+float4 LayerAt(Pixel p,bool first4) {
     const float3 at=float3(p.uv,1);
     const float3 h=float3(dot(row0.xyz,at),dot(row1.xyz,at),dot(row2.xyz,at));
     const float2 uv=h.xy/max(h.z,1e-6);
     if(h.z<=1e-6||any(uv<0)||any(uv>1))return float4(0,0,0,1);   // none of the layer here: the picture as it is
     float sizeX,sizeY;drawn.GetDimensions(sizeX,sizeY);
-    const int2 last=int2(sizeX,sizeY)-1,first=int2(floor(uv*float2(sizeX,sizeY)-.5));
-    const int2 low=clamp(first,0,last),high=clamp(first+1,0,last);
-    float4 l=drawn.Load(int3(low,0));
-    const float4 l1=drawn.Load(int3(high.x,low.y,0)),l2=drawn.Load(int3(low.x,high.y,0)),l3=drawn.Load(int3(high,0));
-    [branch] if(any(l!=l1)||any(l!=l2)||any(l!=l3))l=Read(uv);
-    else if(filter.y<=0&&all(l==float4(0,0,0,1)))discard;
+    const int2 last=int2(sizeX,sizeY)-1;
+    float4 l;
+    if(first4) {
+        const int2 first=int2(floor(uv*float2(sizeX,sizeY)-.5));
+        const int2 low=clamp(first,0,last),high=clamp(first+1,0,last);
+        l=drawn.Load(int3(low,0));
+        const float4 l1=drawn.Load(int3(high.x,low.y,0)),l2=drawn.Load(int3(low.x,high.y,0)),l3=drawn.Load(int3(high,0));
+        [branch] if(any(l!=l1)||any(l!=l2)||any(l!=l3))l=Read(uv);
+        else if(filter.y<=0&&all(l==float4(0,0,0,1)))discard;
+    }
+    else l=Read(uv);
     if(filter.y>0) {
         // An even backdrop under the layer (the death menu's dim): rgb c, letting
         // t of the picture through. Drawn over it, a pixel of coverage 1-a' gives
@@ -101,6 +106,8 @@ float4 Layer(Pixel p):SV_Target {
     }
     return float4(l.rgb,saturate(l.a));
 }
+float4 Layer(Pixel p):SV_Target {return LayerAt(p,true);}
+float4 PlainLayer(Pixel p):SV_Target {return LayerAt(p,false);}
 )";
 // What shows round the rim of the view (Tint, visor_tint.h): low mana's blue, the
 // guard strain shadow, low life's blood running down and the hit direction glows,
@@ -335,7 +342,7 @@ cbuffer Move : register(b0) {
     float4 effects;    // x, y: the effects' blocks across, down; z: from what level they count, 0 off
     // depthInfo.w, reach.w, keep.w, effects.w: the left, top, right and bottom of the picture's drawn area
     // (TurnDrawnAreas); grid.w: how round its corners are, a float's bits
-    uint2 density;uint firstCell;uint bandRows;
+    uint2 density;uint firstCell;uint band;   // band: its rows (GridVertex), or its cells across (PlainVertex)
 };
 // Whether a point of the picture lies outside its drawn area.
 bool Undrawn(float2 uv) {
@@ -387,13 +394,10 @@ float2 GridUV(float2 index) {
                +.10*saturate((n-innerCells-middleCells)/(halfGrid-innerCells-middleCells));
     return .5+sign(delta)*dist;
 }
-// An instance is one row of cells, the rows of layer 0 before those of layer 1; a cell is four vertices, its corners
-// (x the low bit of the vertex, y the next), and two triangles over them by the index buffer (gridIndices).
-Pixel GridVertex(uint id,uint instance,bool adaptive) {
-    const uint rows=adaptive?bandRows:grid.y;
-    const uint layer=instance/rows;
-    const float2 at=float2(id/4,instance%rows)+(adaptive?float2(firstCell&65535u,firstCell>>16):float2(0,0));
-    const float2 size=float2(grid.xy),corner=float2(id&1,(id>>1)&1);
+// A corner of the cell `at`, of the layer 0 or 1.
+Pixel CellVertex(float2 at,float2 corner,uint layer,bool adaptive) {
+    const float2 size=float2(grid.xy);
+    if(adaptive)at+=float2(firstCell&65535u,firstCell>>16);
     const float2 low=adaptive?GridUV(at):at/size,high=adaptive?GridUV(at+1):(at+1)/size;
     const float2 uv=adaptive?float2(corner.x?high.x:low.x,corner.y?high.y:low.y):(at+corner)/size;
     if(Undrawn(low)||Undrawn(high)||Undrawn(float2(high.x,low.y))||Undrawn(float2(low.x,high.y))) {
@@ -423,6 +427,20 @@ Pixel GridVertex(uint id,uint instance,bool adaptive) {
     o.position=float4(2*(q.x-nowTan.x*w)/(nowTan.y-nowTan.x)-w,w-2*(nowTan.w*w-q.y)/(nowTan.w-nowTan.z),Ahead,w);
     return o;
 }
+// An instance is one row of cells, the rows of layer 0 before those of layer 1; a cell is four vertices, its corners
+// (x the low bit of the vertex, y the next), and two triangles over them by the index buffer (gridIndices).
+Pixel GridVertex(uint id,uint instance,bool adaptive) {
+    const uint rows=adaptive?band:grid.y;
+    return CellVertex(float2(id/4,instance%rows),float2(id&1,(id>>1)&1),instance/rows,adaptive);
+}
+// [render] turn_passes=0: six vertices a cell, an instance a layer, no index buffer. The same triangles in the same order.
+static const float2 Corner[6]={float2(0,0),float2(1,0),float2(0,1),float2(0,1),float2(1,0),float2(1,1)};
+Pixel PlainVertex(uint id,uint layer,bool adaptive) {
+    const uint cell=id/6,across=adaptive?band:grid.x;
+    return CellVertex(float2(cell%across,cell/across),Corner[id%6],layer,adaptive);
+}
+Pixel PlainVS(uint id:SV_VertexID,uint layer:SV_InstanceID){return PlainVertex(id,layer,false);}
+Pixel PlainAdaptiveVS(uint id:SV_VertexID,uint layer:SV_InstanceID){return PlainVertex(id,layer,true);}
 Pixel VS(uint id:SV_VertexID,uint instance:SV_InstanceID){return GridVertex(id,instance,false);}
 Pixel AdaptiveVS(uint id:SV_VertexID,uint instance:SV_InstanceID){return GridVertex(id,instance,true);}
 // Something nearer than this surface by more than keep.z pixels of parallax
@@ -671,7 +689,7 @@ float4 VS(uint id:SV_VertexID):SV_Position {
 }
 )";
 struct Compiled {
-    std::vector<uint8_t> mask,adaptive;
+    std::vector<uint8_t> mask,adaptive,plainLayer,plainVs,plainAdaptive;
     bool compiler=false;
     std::vector<uint8_t> vs,ps,layer,look,tint,tintFade,shock,bloodVs,blood,depthVs,depthPs,nearVs,nearReduce,nearSpread,effectsReduce,holeVs,holePs,rimVs,rimPs;
     std::string errors,depthErrors,nearErrors,effectsErrors,holeErrors,rimErrors;   // the first failure's messages of each group
@@ -694,6 +712,7 @@ const Compiled& Shaders() {
             build(MaskShader,sizeof(MaskShader)-1,"turn-mask","VS","vs_5_0",c.mask,nullptr);
             build(Shader,sizeof(Shader)-1,"turn-warp","PS","ps_5_0",c.ps,&c.errors);
             build(Shader,sizeof(Shader)-1,"turn-warp","Layer","ps_5_0",c.layer,nullptr);
+            build(Shader,sizeof(Shader)-1,"turn-warp","PlainLayer","ps_5_0",c.plainLayer,nullptr);
             build(LookShader,sizeof(LookShader)-1,"death-look","Look","ps_5_0",c.look,nullptr);
             build(TintShader,sizeof(TintShader)-1,"visor-tint","TintPS","ps_5_0",c.tint,nullptr);
             build(TintShader,sizeof(TintShader)-1,"visor-tint","TintFadePS","ps_5_0",c.tintFade,nullptr);
@@ -702,6 +721,8 @@ const Compiled& Shaders() {
             build(BloodShader,sizeof(BloodShader)-1,"weapon-blood","Blood","ps_5_0",c.blood,nullptr);
             build(DepthShader,sizeof(DepthShader)-1,"turn-depth","VS","vs_5_0",c.depthVs,&c.depthErrors);
             build(DepthShader,sizeof(DepthShader)-1,"turn-grid","AdaptiveVS","vs_5_0",c.adaptive,nullptr);
+            build(DepthShader,sizeof(DepthShader)-1,"turn-depth","PlainVS","vs_5_0",c.plainVs,&c.depthErrors);
+            build(DepthShader,sizeof(DepthShader)-1,"turn-grid","PlainAdaptiveVS","vs_5_0",c.plainAdaptive,nullptr);
             build(DepthShader,sizeof(DepthShader)-1,"turn-depth","PS","ps_5_0",c.depthPs,&c.depthErrors);
             build(NearShader,sizeof(NearShader)-1,"turn-near","VS","vs_5_0",c.nearVs,&c.nearErrors);
             build(NearShader,sizeof(NearShader)-1,"turn-near","Reduce","ps_5_0",c.nearReduce,&c.nearErrors);
@@ -794,6 +815,8 @@ bool TurnWarp::Initialize(ID3D12Device* device,DXGI_FORMAT targetFormat,void (*l
         blend.RenderTargetWriteMask=D3D12_COLOR_WRITE_ENABLE_RED|D3D12_COLOR_WRITE_ENABLE_GREEN|D3D12_COLOR_WRITE_ENABLE_BLUE;
         layer.RTVFormats[0]=UnormView(targetFormat);
         if(!shaders.layer.empty()&&FAILED(device->CreateGraphicsPipelineState(&layer,IID_PPV_ARGS(&layerPipeline))))layerPipeline.Reset();
+        layer.PS=Code(shaders.plainLayer);
+        if(shaders.plainLayer.empty()||FAILED(device->CreateGraphicsPipelineState(&layer,IID_PPV_ARGS(&plainLayerPipeline))))layerPipeline.Reset();   // both or neither
         if(!shaders.blood.empty()&&!shaders.bloodVs.empty()){
             const D3D12_INPUT_ELEMENT_DESC vertex{"POSITION",0,DXGI_FORMAT_R32G32B32_FLOAT,0,0,D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0};
             layer.InputLayout={&vertex,1};
@@ -861,12 +884,12 @@ bool TurnWarp::Initialize(ID3D12Device* device,DXGI_FORMAT targetFormat,void (*l
     if(log)log("Frame OpenXR: eyes by turns - the eye not drawn is turned to each frame's head on the GPU");
     // The depth pass is optional: without it By turns draws pairs while the hero moves.
     const auto depthFail=[&](const char* why){
-        depthRoot.Reset();depthPipeline.Reset();depthHeap.Reset();gridIndices.Reset();gridUpload.Reset();
+        depthRoot.Reset();depthPipeline.Reset();plainDepthPipeline.Reset();depthHeap.Reset();gridIndices.Reset();gridUpload.Reset();
         if(log){char b[160];std::snprintf(b,sizeof b,"Frame OpenXR: by turns - moving the eye with the scene depth unavailable (%s)",why);log(b);}
         return true;
     };
     errors.Reset();signature.Reset();
-    if(shaders.depthVs.empty()||shaders.depthPs.empty()){if(log&&!shaders.depthErrors.empty())log(shaders.depthErrors.c_str());return depthFail("shader compile failed");}
+    if(shaders.depthVs.empty()||shaders.plainVs.empty()||shaders.depthPs.empty()){if(log&&!shaders.depthErrors.empty())log(shaders.depthErrors.c_str());return depthFail("shader compile failed");}
     D3D12_DESCRIPTOR_RANGE both{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,GridDescriptors,0,0,0};   // a picture, its depth; this eye's own and its depth; the near blocks; the effects blocks
     D3D12_ROOT_PARAMETER depthParameters[2]{};
     depthParameters[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
@@ -882,6 +905,10 @@ bool TurnWarp::Initialize(ID3D12Device* device,DXGI_FORMAT targetFormat,void (*l
     state.DepthStencilState.DepthEnable=TRUE;state.DepthStencilState.DepthWriteMask=D3D12_DEPTH_WRITE_MASK_ALL;
     state.DepthStencilState.DepthFunc=D3D12_COMPARISON_FUNC_GREATER;state.DSVFormat=DXGI_FORMAT_D32_FLOAT;
     if(FAILED(device->CreateGraphicsPipelineState(&state,IID_PPV_ARGS(&depthPipeline))))return depthFail("no pipeline");
+    {
+        auto plain=state;plain.VS=Code(shaders.plainVs);
+        if(FAILED(device->CreateGraphicsPipelineState(&plain,IID_PPV_ARGS(&plainDepthPipeline))))return depthFail("no pipeline");
+    }
     {   // a row of the grid's cells (GridVertex), copied to the GPU's own memory by the first Render that draws one
         D3D12_HEAP_PROPERTIES memory{};memory.Type=D3D12_HEAP_TYPE_UPLOAD;
         D3D12_RESOURCE_DESC buffer{};buffer.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;buffer.Width=GridIndexBytes;buffer.Height=1;
@@ -905,6 +932,10 @@ bool TurnWarp::Initialize(ID3D12Device* device,DXGI_FORMAT targetFormat,void (*l
     if(!shaders.adaptive.empty()){
         auto adaptive=state;adaptive.VS=Code(shaders.adaptive);
         if(FAILED(device->CreateGraphicsPipelineState(&adaptive,IID_PPV_ARGS(&adaptivePipeline))))adaptivePipeline.Reset();
+    }
+    if(!shaders.plainAdaptive.empty()){
+        auto adaptive=state;adaptive.VS=Code(shaders.plainAdaptive);
+        if(FAILED(device->CreateGraphicsPipelineState(&adaptive,IID_PPV_ARGS(&plainAdaptivePipeline))))plainAdaptivePipeline.Reset();
     }
     if(!shaders.mask.empty()){
         auto mask=state;mask.VS=Code(shaders.mask);mask.PS={};
@@ -1146,17 +1177,26 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
         }
     }
     // This eye's own grid covers nearly all the turn would draw, so with one the turn comes after it, for the void
-    // and the rest it left: each pixel is read (Sharp, nine reads) once, not twice.
-    const bool after=usable(depth)&&restPipeline;
+    // and the rest it left: each pixel is read (Sharp, nine reads) once, not twice. Not quick: first and whole.
+    const bool after=quick&&usable(depth)&&restPipeline;
     if(!after)turn(nullptr);
-    if(!gridCopied) {
+    if(quick&&!gridCopied) {
         list->CopyBufferRegion(gridIndices.Get(),0,gridUpload.Get(),0,GridIndexBytes);   // promoted to COPY_DEST by it
         D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
         b.Transition={gridIndices.Get(),D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_INDEX_BUFFER};
         list->ResourceBarrier(1,&b);gridCopied=true;   // decays after this list; promoted to INDEX_BUFFER by the next
     }
-    const D3D12_INDEX_BUFFER_VIEW indices{gridIndices->GetGPUVirtualAddress(),GridIndexBytes,DXGI_FORMAT_R16_UINT};
-    list->IASetIndexBuffer(&indices);
+    if(quick) {
+        const D3D12_INDEX_BUFFER_VIEW indices{gridIndices->GetGPUVirtualAddress(),GridIndexBytes,DXGI_FORMAT_R16_UINT};
+        list->IASetIndexBuffer(&indices);
+    }
+    ID3D12PipelineState* const evenGrid=quick?depthPipeline.Get():plainDepthPipeline.Get();
+    ID3D12PipelineState* const adaptiveGrid=quick?adaptivePipeline.Get():plainAdaptivePipeline.Get();
+    // `rows` rows of `cells` cells, in each of `layers` layers.
+    const auto drawCells=[&](UINT cells,UINT rows,UINT layers) {
+        if(quick)list->DrawIndexedInstanced(6*cells,rows*layers,0,0,0);
+        else list->DrawInstanced(6*cells*rows,layers,0,0);
+    };
     const auto dsvHandle=[&](int k){auto h=depthHeap->GetCPUDescriptorHandleForHeapStart();h.ptr+=SIZE_T(device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV))*k;return h;};
     const auto tangents=[](const math::Fov& f,float* out){out[0]=std::tan(f.left);out[1]=std::tan(f.right);out[2]=std::tan(f.down);out[3]=std::tan(f.up);};
     const uint32_t across=(uint32_t(t.Width)+TurnGridStep-1)/TurnGridStep,down=(t.Height+TurnGridStep-1)/TurnGridStep;
@@ -1182,7 +1222,7 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
             device->CreateShaderResourceView(effectsOn&&effectsKept[eye]?effects[eye].Get():nullptr,&single,descriptor(at+6+n));
         }
         list->SetGraphicsRootSignature(depthRoot.Get());
-        list->SetPipelineState(depthPipeline.Get());
+        list->SetPipelineState(evenGrid);
         auto table=sourceGpu;table.ptr+=UINT64(step)*at;
         list->SetGraphicsRootDescriptorTable(0,table);
         const auto dsv=dsvHandle(k);
@@ -1197,7 +1237,7 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
             list->SetGraphicsRoot32BitConstants(1,4,scale,4);
             list->SetGraphicsRoot32BitConstants(1,48,corners.steps.data(),8);
             list->DrawInstanced(24*CornerRows,1,0,0);
-            list->SetPipelineState(depthPipeline.Get());
+            list->SetPipelineState(evenGrid);
         }else ClearInParts(corners.count,[&](int first,int count){list->ClearDepthStencilView(dsv,D3D12_CLEAR_FLAG_DEPTH,1,0,UINT(count),cornerRects.data()+first);});
         uint32_t constants[DepthConstants]{};float values[24]{};
         std::memcpy(values,d.move.data(),sizeof(float)*12);
@@ -1221,9 +1261,9 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
                               float(blocks.Width),float(blocks.Height),effectsOn?d.keepEffects:0,areaEdges[3]};
         std::memcpy(constants+44,same,sizeof same);
         const UINT layers=carried[14]>0?2:1;
-        if(!areas||!areas->adaptiveGrid||!adaptivePipeline||t.Width<256||t.Height<256){
+        if(!areas||!areas->adaptiveGrid||!adaptiveGrid||t.Width<256||t.Height<256){
             list->SetGraphicsRoot32BitConstants(1,56,constants,0);
-            list->DrawIndexedInstanced(6*across,down*layers,0,0,0);
+            drawCells(across,down,layers);
             return;
         }
         // Invert GridUV to trim the source rectangle before submission.
@@ -1231,7 +1271,7 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
         const GridAxis x(UINT(t.Width)),y(t.Height);
         constants[24]=2*x.half;constants[25]=2*y.half;
         constants[56]=x.inner|(x.middle<<16);constants[57]=y.inner|(y.middle<<16);
-        list->SetPipelineState(adaptivePipeline.Get());
+        list->SetPipelineState(adaptiveGrid);
         list->SetGraphicsRoot32BitConstants(1,58,constants,0);
         const float left=std::max(0.f,areaEdges[0]),top=std::max(0.f,areaEdges[1]);
         const float right=std::min(1.f,areaEdges[2]),bottom=std::min(1.f,areaEdges[3]);
@@ -1249,9 +1289,9 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
             }
             const UINT start=x.Floor(left+trim),stop=x.Ceil(right-trim);
             if(stop<=start)continue;
-            const UINT band[]={start|(begin<<16),end-begin};
+            const UINT band[]={start|(begin<<16),quick?end-begin:stop-start};
             list->SetGraphicsRoot32BitConstants(1,2,band,58);
-            list->DrawIndexedInstanced(6*(stop-start),(end-begin)*layers,0,0,0);
+            drawCells(stop-start,end-begin,layers);
         }
     };
     // The nearest depth within `reach` target pixels of each block, from
@@ -1554,7 +1594,7 @@ bool TurnWarp::Interface(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID
     list->OMSetRenderTargets(1,&rtvHandle,FALSE,nullptr);
     const D3D12_VIEWPORT viewport{0,0,float(t.Width),float(t.Height),0,1};const D3D12_RECT rect=AreaRect(areas,t);
     list->RSSetViewports(1,&viewport);list->RSSetScissorRects(1,&rect);
-    list->SetPipelineState(layerPipeline.Get());
+    list->SetPipelineState(quick?layerPipeline.Get():plainLayerPipeline.Get());
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);list->DrawInstanced(3,1,0,0);
     return true;
 }

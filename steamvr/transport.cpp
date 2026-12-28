@@ -297,6 +297,7 @@ std::atomic<uint32_t> edgeCullingChanges{0};
 std::atomic<bool> turnsFromDrawnEye{true};
 std::atomic<int> turnsKeepOwn{3};   // ConfigureTurnsKeepOwn: 0 off, 1 near things only, 2 everywhere, 3 the game's effects, 4 near things and effects
 bool adaptiveGrid=false; // latched with the other settings before the eye passes
+bool quickTurn=false;    // [render] turn_passes, latched there too
 std::atomic<float> turnsKeepGap{48},turnsKeepReach{96};   // ConfigureTurnsKeepNear: a 4096-wide eye's pixels
 std::atomic<float> turnsEffectsLevel{.02f},turnsEffectsReach{32};   // ConfigureTurnsKeepEffects: the layer's level; a 4096-wide eye's pixels
 std::atomic<bool> turnsSharp{true};   // ConfigureTurnsSharp: the pictures read Catmull-Rom (TurnWarp::Sharpen)
@@ -9201,6 +9202,8 @@ void LatchDrawnAreas(bool world) {
     const bool preview=settingsModel.open&&settingsModel.ready;
     const auto savedGraphics=vrsettings::Read();
     adaptiveGrid=world&&savedGraphics.values[settings::CullingOptimization]>.5f;
+    quickTurn=savedGraphics.values[settings::TurnPasses]>.5f;
+    turnWarp.Quick(quickTurn);
     const int level=EdgeCullingLevelFrom(preview?settingsModel.Get()[settings::LensCulling]:savedGraphics.values[settings::LensCulling]);
     foveation::SetEdgeCulling(level>0);
     std::array<DrawnArea,2> areas{};
@@ -10302,6 +10305,7 @@ bool LayDeathPlate(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int ey
     t.Transition={target,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,state,D3D12_RESOURCE_STATE_RENDER_TARGET};
     const bool moved=state!=D3D12_RESOURCE_STATE_RENDER_TARGET;
     if(moved)list->ResourceBarrier(1,&t);
+    plateWarp.Quick(quickTurn);
     const bool laid=plateWarp.Interface(device.Get(),list,deathPlate.Get(),target,homography,(eye&1)*2+int(frameSerial&1),true);   // the death dim round it lifted out: the plate alone
     std::swap(t.Transition.StateBefore,t.Transition.StateAfter);
     if(moved)list->ResourceBarrier(1,&t);

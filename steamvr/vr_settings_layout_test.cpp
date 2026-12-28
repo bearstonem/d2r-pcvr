@@ -191,8 +191,11 @@ static const GoldenRow Golden[]={
     {"render.defer_gpu_wait",View::Frames,0,content::RowKind::Offer,"Defer GPU wait",0,0},
     {"render.foveation_see_through",View::Optimization,0,content::RowKind::Choice,"Effects quality",9,0},
     {"render.effects_proximity",View::Optimization,0,content::RowKind::Choice,"Proximity effect optimization",4,0},
+    {"render.fog_passes",View::Optimization,0,content::RowKind::Toggle,"Faster fog and sky",0,0},
     {"render.lens_culling",View::Optimization,1,content::RowKind::Choice,"Lens culling",9,0},
     {"render.culling_optimization",View::Optimization,1,content::RowKind::Toggle,"Culling optimization",0,0},
+    {"render.turn_passes",View::Optimization,1,content::RowKind::Toggle,"Turned eye",0,0},
+    {"render.shadow_reuse",View::Optimization,1,content::RowKind::Toggle,"Shadow reuse",0,0},   // inside Turned eye's row
     {"sky.enabled",View::Environment,0,content::RowKind::Toggle,"Outdoor sky",0,0},
     {"fog.enabled",View::Environment,0,content::RowKind::Toggle,"Distance fog",0,0},
     {"fog.end",View::Environment,0,content::RowKind::Slider,"Fog distance",0,0},   // main's #366, drawn inside Distance fog's row
@@ -320,7 +323,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==182,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains, the effects quality, the game message panel and its three kinds of lines, the kill effects, the proximity optimization, the corpse beam, lens culling and its optimization");
+        Check(tables.rowCount==185,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains, the effects quality, the game message panel and its three kinds of lines, the kill effects, the proximity optimization, the corpse beam, lens culling and its optimization");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};
@@ -342,10 +345,13 @@ int main(int argc,char** argv){
         Check(besideOf(FogDistance)==Fog,"Fog distance beside Distance fog");
         Check(besideOf(SummonShoutVisual)==PlayerShoutVisual,"Friendly shout buffs beside Your shout buffs");
         Check(besideOf(BoneArmorVisual)==IceArmorVisual,"Bone Armor beside Ice Armor");
-        {   // Graphics > Optimization (owner 2026-12-27): four rows of their own, in his order
-            const auto rows=L::RowsOf(View::Optimization,Defaults(),{});const Key order[]={SeeThroughDetail,EffectsProximity,LensCulling,CullingOptimization};
-            Check(rows.count==4,"Optimization: four rows");
-            for(int i=0;i<4&&i<rows.count;++i)Check(rows.keys[size_t(i)]==order[i]&&besideOf(order[i])==-1,"Effects quality, Proximity effect optimization, Lens culling, Culling optimization, each on a row of its own");
+        {   // Graphics > Optimization (owner 2026-12-27): his four rows in his order, and the later switches with them
+            const auto rows=L::RowsOf(View::Optimization,Defaults(),{});
+            const std::vector<Key> order={SeeThroughDetail,EffectsProximity,FogPasses,LensCulling,CullingOptimization,TurnPasses,ShadowReuse};
+            Check(rows.count==int(order.size()),"Optimization: every switch shows");
+            for(int i=0;i<int(order.size())&&i<rows.count;++i)Check(rows.keys[size_t(i)]==order[size_t(i)],"Optimization's rows in order");
+            for(Key k:{SeeThroughDetail,EffectsProximity,FogPasses,LensCulling,CullingOptimization,TurnPasses})Check(besideOf(k)==-1,"a row of its own");
+            Check(besideOf(ShadowReuse)==TurnPasses,"Shadow reuse beside Turned eye");
         }
         Check(besideOf(CeilingTorches)==Ceiling,"Dungeon torchlight beside Dungeon ceilings");
         Check(besideOf(KillEffects)==WeaponBlood,"Kill effects beside Weapon stains (the Environment page is full)");
@@ -1062,7 +1068,7 @@ int main(int argc,char** argv){
             const auto page=L::Build(optimize,{},{});CheckLayout(page,"optimization");
             const auto* fps=FindRole(page,L::Role::ReadoutBox);
             Check(fps&&CountRole(page,L::Role::ReadoutBox)==1,"one FPS box on Optimization");
-            for(Key k:{SeeThroughDetail,EffectsProximity,LensCulling,CullingOptimization}){
+            for(Key k:{SeeThroughDetail,EffectsProximity,FogPasses,LensCulling,CullingOptimization,TurnPasses}){
                 const auto* label=FindRole(page,L::Role::Label,k);
                 Check(label&&fps&&!label->Has(L::Locked)&&label->rect.y+label->rect.h<=fps->rect.y,"its controls above the FPS box");
             }

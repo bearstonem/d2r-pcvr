@@ -779,7 +779,13 @@ change at a time to compare results.
 | Effects quality | How sharp flames, spells, smoke and rain look (`[render] foveation_see_through`). | Medium |
 | Proximity effect optimization | Far effects get less detail, close ones stay sharp: Off, Light, Medium, Heavy (`[render] effects_proximity`). | Light |
 | Lens culling | Leaves the edges your lenses hide undrawn, levels 1 to 8 (`[render] lens_culling`). | Off |
-| Culling optimization | One switch for the five savings below (`[render] culling_optimization`). | Off |
+| Faster fog and sky | Runs only the fog and sky passes something needs (`[render] fog_passes`). | Off |
+| Culling optimization | One switch for the four savings below (`[render] culling_optimization`). | Off |
+| By turns savings: Turned eye | Skips work for the eye not drawn that ends up covered or empty (`[render] turn_passes`). | Off |
+| By turns savings: Shadow reuse | Can keep the sun's shadows one extra frame while you stand still in a quiet area (`[render] shadow_reuse`). | Off |
+
+Every row applies at once, without a restart. Off runs the code as it was before
+that row. The log names the values at each change: `Optimization page: ...`.
 
 `culling_optimization=1` turns these on together:
 
@@ -789,9 +795,8 @@ change at a time to compare results.
 | Single-draw depth mask | With Lens culling on, By turns draws the corner mask once per reprojection grid. |
 | Shadow culling | By turns limits shadow casters even when Lens culling is off. |
 | Adaptive reprojection grid | By turns keeps up to four pixels per cell along each central axis, then six and eight toward the edges. |
-| Adaptive shadow updates | By turns can reuse the previous sun shadow for one extra frame when stationary in a quiet area. |
 
-The adaptive shadow updates use the normal `shadows_once`
+Shadow reuse (called Adaptive shadow updates in the log) uses the normal `shadows_once`
 hooks. It keeps the game's current light fit, caster cull and collection.
 It can skip only the sun draw, of the very next frame, after a recent scan
 found no hostile monsters. The first map is drawn for both eyes' pictures and
