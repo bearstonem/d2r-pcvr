@@ -12450,7 +12450,7 @@ float DeathCameraCeiling(float floor,float standing,float upm) {
 // [render] sky_memory: the effect is built with D2R_SKY_MEMORY 1, so the sky pictures come from skymemory.
 bool g_skyOwn = false;       // on the presenting thread, as the next
 int g_ceilPicture = 0;       // the slot of the ceiling the shader drew last, 0 none since the menu
-bool g_effectsRan = false;   // since the last present: ReShade is not building effects just now, its bindings may be changed
+reshade::api::effect_runtime* g_effectsRan = nullptr;   // the runtime whose effects ran since its last present
 
 // The pictures of each act as the shader's preprocessor definitions; only what
 // differs is set, since every change recompiles the effect. True if it did.
@@ -12585,8 +12585,9 @@ void OnFinishEffects(reshade::api::effect_runtime* rt, reshade::api::command_lis
 #endif
     framevr::gripsurface::readback.End(rt,cl);
     if (const double b = pairtime::g_effBegin.exchange(0.0); b > 0.0) pairtime::g_effSum.store(pairtime::g_effSum.load() + pairtime::UsNow() - b);
-    g_effectsRan = true;
+    g_effectsRan = nullptr;
     if (ApplySkyPictures(rt)) return;   // the effect reloads with the new pictures
+    g_effectsRan = rt;
     for (int s = 0; s < fxp::SizeCount; ++s)
         for (int e = 0; e < 2; ++e)
             if (!g_tech[s][e].handle) g_tech[s][e] = rt->find_technique("D2R_DepthFog.fx", fxp::Technique[s][e]);
@@ -12892,7 +12893,8 @@ void Take(reshade::api::effect_runtime* rt) {
 
 // [render] sky_memory: what should be on the card here (sky_plan.h), handed on once a present.
 void SkyMemoryTick(reshade::api::effect_runtime* rt) {
-    if (!std::exchange(g_effectsRan, false)) return;
+    if (g_effectsRan != rt) return;
+    g_effectsRan = nullptr;
     static skymemory::Pictures wanted;
     if (!g_skyOwn) { skymemory::Tick(rt, false, wanted, skymemory::BandA); return; }
     skyplan::Place at;
@@ -14144,9 +14146,13 @@ void TryRegister() {
 #ifdef D2RVR_NATIVE_OPENXR
     reshade::register_event<reshade::addon_event::reshade_reloaded_effects>(&d2rvr::D3D12Only<&Forget>::Call);
     reshade::register_event<reshade::addon_event::destroy_effect_runtime>(&d2rvr::D3D12Only<&Forget>::Call);   // its effects go with it
+    reshade::register_event<reshade::addon_event::destroy_effect_runtime>(&d2rvr::D3D12Only<&skymemory::RuntimeGone>::Call);
+    reshade::register_event<reshade::addon_event::destroy_device>(&d2rvr::D3D12Only<&skymemory::DeviceGone>::Call);
 #else
     reshade::register_event<reshade::addon_event::reshade_reloaded_effects>(&Forget);
     reshade::register_event<reshade::addon_event::destroy_effect_runtime>(&Forget);
+    reshade::register_event<reshade::addon_event::destroy_effect_runtime>(&skymemory::RuntimeGone);
+    reshade::register_event<reshade::addon_event::destroy_device>(&skymemory::DeviceGone);
 #endif
 #ifdef D2RVR_NATIVE_OPENXR
     reshade::register_event<reshade::addon_event::bind_render_targets_and_depth_stencil>(&d2rvr::D3D12Only<&renderscale::OnBind>::Call);

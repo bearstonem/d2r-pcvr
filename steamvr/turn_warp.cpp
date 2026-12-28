@@ -1088,6 +1088,7 @@ bool TurnWarp::Fits(ID3D12Resource* source,ID3D12Resource* target) const {
 }
 bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D12Resource* source,ID3D12Resource* target,
                       const std::array<float,9>& homography,int slot,const TurnDepth* depth,const TurnDepth* drawn,const TurnDrawnAreas* areas) {
+    const bool indexed=quick;   // one answer for the whole pass: the index buffer is set for the draws that use it
     if(slot<0||slot>1||!Fits(source,target))return false;
     const auto t=target->GetDesc();
     D3D12_SHADER_RESOURCE_VIEW_DESC srv{};srv.Format=format;srv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;
@@ -1178,23 +1179,23 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
     }
     // This eye's own grid covers nearly all the turn would draw, so with one the turn comes after it, for the void
     // and the rest it left: each pixel is read (Sharp, nine reads) once, not twice. Not quick: first and whole.
-    const bool after=quick&&usable(depth)&&restPipeline;
+    const bool after=indexed&&usable(depth)&&restPipeline;
     if(!after)turn(nullptr);
-    if(quick&&!gridCopied) {
+    if(indexed&&!gridCopied) {
         list->CopyBufferRegion(gridIndices.Get(),0,gridUpload.Get(),0,GridIndexBytes);   // promoted to COPY_DEST by it
         D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
         b.Transition={gridIndices.Get(),D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_INDEX_BUFFER};
         list->ResourceBarrier(1,&b);gridCopied=true;   // decays after this list; promoted to INDEX_BUFFER by the next
     }
-    if(quick) {
+    if(indexed) {
         const D3D12_INDEX_BUFFER_VIEW indices{gridIndices->GetGPUVirtualAddress(),GridIndexBytes,DXGI_FORMAT_R16_UINT};
         list->IASetIndexBuffer(&indices);
     }
-    ID3D12PipelineState* const evenGrid=quick?depthPipeline.Get():plainDepthPipeline.Get();
-    ID3D12PipelineState* const adaptiveGrid=quick?adaptivePipeline.Get():plainAdaptivePipeline.Get();
+    ID3D12PipelineState* const evenGrid=indexed?depthPipeline.Get():plainDepthPipeline.Get();
+    ID3D12PipelineState* const adaptiveGrid=indexed?adaptivePipeline.Get():plainAdaptivePipeline.Get();
     // `rows` rows of `cells` cells, in each of `layers` layers.
     const auto drawCells=[&](UINT cells,UINT rows,UINT layers) {
-        if(quick)list->DrawIndexedInstanced(6*cells,rows*layers,0,0,0);
+        if(indexed)list->DrawIndexedInstanced(6*cells,rows*layers,0,0,0);
         else list->DrawInstanced(6*cells*rows,layers,0,0);
     };
     const auto dsvHandle=[&](int k){auto h=depthHeap->GetCPUDescriptorHandleForHeapStart();h.ptr+=SIZE_T(device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV))*k;return h;};
@@ -1289,7 +1290,7 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
             }
             const UINT start=x.Floor(left+trim),stop=x.Ceil(right-trim);
             if(stop<=start)continue;
-            const UINT band[]={start|(begin<<16),quick?end-begin:stop-start};
+            const UINT band[]={start|(begin<<16),indexed?end-begin:stop-start};
             list->SetGraphicsRoot32BitConstants(1,2,band,58);
             drawCells(stop-start,end-begin,layers);
         }

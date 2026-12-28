@@ -31,7 +31,7 @@ constexpr const char* kSemantics[Groups][4] = {
     {"D2R_OWN_CEILING"},   // D2R_CeilingBase.fxh
 };
 constexpr GUID kRgba = {0xf5c7ad2d, 0x6a8d, 0x43dd, {0xa7, 0xa8, 0xa2, 0x99, 0x35, 0x26, 0x1a, 0xe9}};   // 32 bits a pixel, RGBA
-constexpr int kRetirePresents = 16;   // more frames than are ever on their way to the screen
+constexpr int kRetirePresents = 16;   // more frames than are ever on their way to the screen; then the card is waited for (Tick)
 
 struct Texture {
     ComPtr<ID3D12Resource> resource;
@@ -51,16 +51,25 @@ struct Job {
     Group group = BandA;
     Wanted wanted;
     std::array<ComPtr<ID3D12Resource>, 4> made;
-    std::string error;
+    char error[96] = {};
     double ms = 0;
+    HMODULE module = nullptr;   // this DLL, held until the thread has left it
     std::atomic<bool> done{false};
 };
 
 void (*g_log)(const char*) = nullptr;
-Slot g_slots[Groups];
-std::vector<Retired> g_retired;
-std::shared_ptr<Job> g_job;
+// Never destroyed: when the game closes, Direct3D may be gone before this DLL's own objects would be.
+struct State {
+    Slot slots[Groups];
+    std::vector<Retired> retired;
+    std::shared_ptr<Job> job;
+};
+State& g_state = *new State;
+Slot (&g_slots)[Groups] = g_state.slots;
+std::vector<Retired>& g_retired = g_state.retired;
+std::shared_ptr<Job>& g_job = g_state.job;
 device* g_device = nullptr;
+effect_runtime* g_runtime = nullptr;   // the only one whose effects hold these views
 bool g_rebind = false;
 
 template <class... A> void Say(const char* text, A... args) {
@@ -191,14 +200,13 @@ ComPtr<ID3D12Resource> Upload(ID3D12Device* gpu, const Picture& p, const std::ve
         allocator.Detach();
         list.Detach();
         queue.Detach();
+        fence.Detach();
         throw Failure{"copy", hr};
     }
     return texture;
 }
 
-DWORD WINAPI Load(LPVOID argument) {
-    const std::unique_ptr<std::shared_ptr<Job>> own(static_cast<std::shared_ptr<Job>*>(argument));
-    Job& job = **own;
+void Work(Job& job) {
     const ULONGLONG begin = GetTickCount64();
     const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     try {
@@ -209,18 +217,26 @@ DWORD WINAPI Load(LPVOID argument) {
             if (!p.file.empty()) job.made[i] = Upload(job.device.Get(), p, Read(wic.Get(), p));
         }
     } catch (const Failure& f) {
-        char text[96];
-        std::snprintf(text, sizeof text, "%s, 0x%08lx", f.step, static_cast<unsigned long>(f.hr));
-        job.error = text;
-    } catch (const std::exception& e) {
-        job.error = e.what();
+        std::snprintf(job.error, sizeof job.error, "%s, 0x%08lx", f.step, static_cast<unsigned long>(f.hr));
+    } catch (const std::exception& e) {   // no memory left, for one
+        std::snprintf(job.error, sizeof job.error, "error: %s", e.what());
+    } catch (...) {
+        std::snprintf(job.error, sizeof job.error, "unknown error");
     }
-    if (!job.error.empty())
+    if (job.error[0])
         for (auto& made : job.made) made.Reset();
     if (SUCCEEDED(co)) CoUninitialize();
     job.ms = double(GetTickCount64() - begin);
     job.done.store(true, std::memory_order_release);
-    return 0;
+}
+DWORD WINAPI Load(LPVOID argument) {
+    HMODULE module = nullptr;
+    {
+        const std::unique_ptr<std::shared_ptr<Job>> own(static_cast<std::shared_ptr<Job>*>(argument));
+        module = (*own)->module;
+        Work(**own);
+    }
+    FreeLibraryAndExitThread(module, 0);
 }
 
 // ---------------------------------------------------------------- the presenting thread
@@ -240,6 +256,17 @@ bool Drop(effect_runtime* rt, int g) {
     Retire(g);
     Bind(rt, g);   // nothing there now
     return true;
+}
+// ReShade is not building effects now: it lists no techniques while it is, and its own threads change then what a
+// binding would go through. (It starts to on this thread only.)
+bool Settled(effect_runtime* rt) {
+    bool any = false;
+    rt->enumerate_techniques(nullptr, [](effect_runtime*, effect_technique, void* found) { *static_cast<bool*>(found) = true; }, &any);
+    return any;
+}
+bool Any() {
+    for (const Slot& s : g_slots) if (!s.held.Empty()) return true;
+    return false;
 }
 double Megabytes() {
     double bytes = 0;
@@ -288,17 +315,47 @@ bool Failed(int act) {
     return !failed.Empty() && failed.act == act;
 }
 
+void RuntimeGone(effect_runtime* rt) {
+    if (rt != g_runtime) return;
+    // Its effects are gone already. It can come back as the same object (the window's new size) and must not know a view
+    // that is freed by then.
+    for (const auto& group : kSemantics)
+        for (const char* semantic : group) if (semantic) rt->update_texture_bindings(semantic, {}, {});
+    g_runtime = nullptr;
+    g_rebind = true;
+}
+void DeviceGone(device* dev) {
+    if (dev != g_device) return;
+    // Left as they are, not released: nothing says here that the card is done with them, and the game is closing.
+    for (Slot& s : g_slots) for (Texture& t : s.textures) (void)t.resource.Detach();
+    for (Retired& r : g_retired) (void)r.texture.resource.Detach();
+    for (Slot& s : g_slots) s = {};
+    g_retired.clear();
+    g_job.reset();
+    g_device = nullptr;
+    g_runtime = nullptr;
+}
+
 void Tick(effect_runtime* rt, bool on, const Pictures& wanted, Group first) {
     device* const dev = rt->get_device();
     if (dev->get_api() != device_api::d3d12) return;
-    if (dev != g_device) {   // a new device: what the old one had went with it
-        for (Slot& s : g_slots) s = {};
-        g_retired.clear();
-        g_job.reset();
-        g_device = dev;
+    if (g_device && dev != g_device) return;   // DeviceGone and RuntimeGone let go of the one before
+    if (g_runtime && rt != g_runtime) return;
+    if (!on && g_retired.empty() && !Any()) {   // Off, and nothing left of it
+        for (Slot& s : g_slots) s.failed = {};
+        g_job.reset();   // (its thread holds its own share of it until it ends)
+        g_rebind = false;
+        g_device = nullptr;
+        g_runtime = nullptr;
+        return;
     }
+    if (!Settled(rt)) return;
+    g_device = dev;
+    g_runtime = rt;
+    bool idle = false;
     for (size_t i = 0; i < g_retired.size();) {
         if (--g_retired[i].presents > 0) { ++i; continue; }
+        if (!idle) { rt->get_command_queue()->wait_idle(); idle = true; }   // nothing the card has left to do reads it
         if (g_retired[i].texture.view.handle) dev->destroy_resource_view(g_retired[i].texture.view);
         g_retired.erase(g_retired.begin() + ptrdiff_t(i));
     }
@@ -328,10 +385,10 @@ void Tick(effect_runtime* rt, bool on, const Pictures& wanted, Group first) {
         g_job.reset();
         const Wanted& w = wanted[size_t(job->group)];
         if (w.keep || w.Same(job->wanted)) {   // else the player is somewhere else by now
-            if (job->error.empty()) Install(rt, *job);
+            if (!job->error[0]) Install(rt, *job);
             else {
                 g_slots[job->group].failed = job->wanted;
-                Say("vrcam: sky memory: %s could not be loaded (%s)", Name(job->group, job->wanted.act).c_str(), job->error.c_str());
+                Say("vrcam: sky memory: %s could not be loaded (%s)", Name(job->group, job->wanted.act).c_str(), job->error);
             }
         }
     }
@@ -344,10 +401,15 @@ void Tick(effect_runtime* rt, bool on, const Pictures& wanted, Group first) {
         job->device = reinterpret_cast<ID3D12Device*>(dev->get_native());
         job->group = Group(g);
         job->wanted = w;
+        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&Load), &job->module)) {
+            g_slots[g].failed = w;
+            return;
+        }
         auto* share = new std::shared_ptr<Job>(job);
         const HANDLE thread = CreateThread(nullptr, 0, &Load, share, 0, nullptr);
         if (!thread) {
             delete share;
+            FreeLibrary(job->module);
             g_slots[g].failed = w;
             return;
         }

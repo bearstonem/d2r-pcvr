@@ -36,6 +36,8 @@ void SetLogger(void (*log)(const char*));
 // first: the group to load before the others.
 void Tick(reshade::api::effect_runtime* rt, bool on, const Pictures& wanted, Group first);
 void Rebind();                 // the effects were built again, or their runtime is new
+void RuntimeGone(reshade::api::effect_runtime* rt);   // ReShade's destroy_effect_runtime
+void DeviceGone(reshade::api::device* dev);           // ReShade's destroy_device
 bool Loaded(Group group);      // on the card and in the effect
 int Act(Group group);          // the act whose pictures a band group holds (the ceiling: its slot), 0 none
 bool Failed(int act);          // that act's pictures were wanted last and could not be loaded

@@ -2729,7 +2729,10 @@ One thread below normal priority reads the files, one group after another, and
 copies them to the card on a copy queue of its own. The game's queue does not
 wait for that. The pictures before stay until the new ones are on the card, and
 all four of an act change places together between two frames. Freed ones are kept
-for 16 presents more.
+for 16 presents more, and then until the card has nothing left to do. A picture
+that cannot be loaded, for want of memory too, is not tried again there: the last
+sky or the one the shader draws stays. While ReShade builds effects nothing is
+changed.
 
 What is left to see:
 
