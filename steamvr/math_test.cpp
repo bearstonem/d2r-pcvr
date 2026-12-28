@@ -191,7 +191,7 @@ int main() {
         // The levels: Off is the whole picture, 1 to 4 the headset's rectangle with rounder corners, 5 to 8 inside it, each less.
         using framevr::EdgeCulledArea;
         expect(EdgeCulledArea(left,drawn,0).Whole()&&EdgeCulledArea(left,drawn,9).Whole()&&EdgeCulledArea({0,0,0,0},drawn,8).Whole());
-        expect(framevr::MaxEdgeCullingLevel==8&&framevr::EdgeCullingLevelFrom(8)==8&&framevr::EdgeCullingLevelFrom(9)==0&&
+        expect(framevr::MaxEdgeCullingLevel==8&&framevr::EdgeCullingLevelFrom(8)==8&&framevr::EdgeCullingLevelFrom(9)==9&&framevr::EdgeCullingLevelFrom(10)==0&&
                framevr::EdgeCullingLevelFrom(-1)==0&&framevr::EdgeCullingLevelFrom(1.5f)==0&&framevr::EdgeCullingLevelFrom(NAN)==0);
         float share=a.Share();
         for(int level=1;level<=framevr::MaxEdgeCullingLevel;++level) {

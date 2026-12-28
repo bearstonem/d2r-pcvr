@@ -778,7 +778,7 @@ change at a time to compare results.
 | --- | --- | --- |
 | Effects quality | How sharp flames, spells, smoke and rain look (`[render] foveation_see_through`). | Medium |
 | Proximity effect optimization | Far effects get less detail, close ones stay sharp: Off, Light, Medium, Heavy (`[render] effects_proximity`). | Light |
-| Lens culling | Leaves the edges your lenses hide undrawn, levels 1 to 8 (`[render] lens_culling`). | Off |
+| Lens culling | Automatic headset mask or manual levels 1 to 8 (`[render] lens_culling`). | Off |
 | Faster fog and sky | Runs only the fog and sky passes something needs (`[render] fog_passes`). | Off |
 | Faster fog and sky: Memory saver | For graphics cards with little memory: unloads skies not in use, about 500 MB or more less while playing. It does not raise FPS by itself (`[render] sky_memory`). | Off |
 | Culling optimization | One switch for the four savings below (`[render] culling_optimization`). | Off |
@@ -809,15 +809,19 @@ in the far corners. The ordinary grid remains available if the adaptive
 pipeline is unavailable or either dimension is below 256 pixels.
 
 **Lens culling**
-(`[render] lens_culling`, 0 Off by default, 1 to 8) leaves the edges
+(`[render] lens_culling`, 0 Off by default, 9 Automatic, 1 to 8 manual) leaves the edges
 of each eye's picture undrawn. The game culls objects and clips pixels to the
 centered projection above, which is wider than each lens shows. Every level
 first narrows both to the headset's area: the field of view the runtime reports
 for that eye, plus four degrees on every side for the turn of the head between
 drawing and showing. It is read each frame, so every headset gets its own, and a
 change of eye distance is followed; when the reported values are not usable the
-whole picture is drawn. No runtime tells the round shape a lens shows inside
-that rectangle, so the rest is a guess the player sets:
+whole picture is drawn. Automatic fits a rounded rectangle around each eye's OpenXR visible
+mesh with a four-degree guard. The row shows **Headset mask** or **Field of
+view only**. The latter keeps the rectangle without cutting corners when
+either mesh is unavailable, including through Virtual Desktop or a frame
+generation layer. Masks refresh after runtime changes and session restarts.
+A rectangular mask may save nothing. For manual tuning choose a level below:
 
 | Level | Corners rounded (share of the side) | Sides moved in | Cut from the headset's area |
 | --- | --- | --- | --- |

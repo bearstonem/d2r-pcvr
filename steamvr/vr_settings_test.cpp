@@ -1012,10 +1012,10 @@ int main(int argc,char** argv){
               Normalize(CullingOptimization,2)==0&&Normalize(CullingOptimization,1)==1,"Culling optimization: one switch, Off by default, a wrong value reads Off");
         const auto* row=content::RowOf(LensCulling);
         Check(Defaults()[LensCulling]==0&&std::wstring(Definitions[LensCulling].section)==L"render"&&
-              std::wstring(Definitions[LensCulling].key)==L"lens_culling"&&Definitions[LensCulling].max==8&&
-              HelpText(LensCulling)[0]!=0&&row&&row->page==View::Optimization&&row->optionCount==framevr::MaxEdgeCullingLevel+1&&
-              std::strcmp(row->label,"Lens culling")==0,"Lens culling: Off by default, 0 - 8, a name for every level, on Graphics > Optimization");
-        Check(Normalize(LensCulling,9)==0&&Normalize(LensCulling,2.5f)==0&&Normalize(LensCulling,-1)==0&&Normalize(LensCulling,8)==8,"a level that is none reads Off");
+              std::wstring(Definitions[LensCulling].key)==L"lens_culling"&&Definitions[LensCulling].max==9&&
+              HelpText(LensCulling)[0]!=0&&row&&row->page==View::Optimization&&row->optionCount==framevr::AutomaticLens+1&&
+              std::strcmp(row->label,"Lens culling")==0,"Lens culling: Off by default, 0 - 8 plus Automatic, a name for every level, on Graphics > Optimization");
+        Check(Normalize(LensCulling,9)==9&&Normalize(LensCulling,10)==0&&Normalize(LensCulling,2.5f)==0&&Normalize(LensCulling,-1)==0&&Normalize(LensCulling,8)==8,"a level that is none reads Off");
         Model m;Snapshot ready;ready.ready=true;m.Open(ready);layout::Press(m,{Kind::Set,LensCulling,0,8},0);
         Check(m.Get()[LensCulling]==8&&m.Click({Kind::Apply}).changed==(ChangeMask{1}<<LensCulling),"level 8, and Apply saves only it");
         Model n;n.Open(ready);layout::Press(n,{Kind::Set,CullingOptimization,0,1},0);

@@ -9,6 +9,7 @@
 #include <wrl/client.h>
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
+#include "visibility_mask.h"
 #include <openxr/openxr_loader_negotiation.h>
 #include <reshade.hpp>
 #include <xinput.h>
@@ -890,6 +891,7 @@ struct SettingsPicture {
     bool popoverArmed=false;   // an open popover's options take presses (Model::PopoverGuardMs after it opened)
     uint64_t performance=0;settings::GameVideo gameVideo{};framegen::Readout frameGen{};   // the readout pages'
     uint64_t diagnostics=0;   // Diagnostics' advanced stats: their serial, a new one a second while shown
+    bool lensMask=false;
     bool cullingRestart=false;   // LayoutInput::cullingRestart
     bool operator==(const SettingsPicture&)const=default;
 };
@@ -1881,6 +1883,9 @@ float startupU=0,startupV=0;
 bool cinemaMode=false;
 std::atomic<float> cinemaDistance{5.f},cinemaWidth{6.f};   // SetCinemaScreen (cinema_screen.h Screen)
 std::atomic<bool> cinemaCurved{true};                       // [cinema] curved: the screen a part of a cylinder round you
+PFN_xrGetVisibilityMaskKHR getLensMask=nullptr;
+std::array<LensMask,2> lensMasks{};
+bool lensMaskDirty=true,lensMaskReady=false;
 bool cylinderExtension=false;                               // XR_KHR_composition_layer_cylinder enabled on this instance
 XrPosef cinemaCenter{};                                     // the curved screen's axis: the eyes where it was placed, upright
 bool capturedAtPresent=false;                               // this frame taken in Prepare (a cinematic), not AfterEffects
@@ -2445,6 +2450,8 @@ bool LoadFunctions() {
     if(gazeExtension)enabled.push_back(XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME);
     if(frameControllerExtension)enabled.push_back(controllers::FrameExtension);
     if(cylinderExtension)enabled.push_back(XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME);
+    bool maskExtension=supports(XR_KHR_VISIBILITY_MASK_EXTENSION_NAME);
+    if(maskExtension)enabled.push_back(XR_KHR_VISIBILITY_MASK_EXTENSION_NAME); // optional, always last
     XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};
     std::strcpy(ci.applicationInfo.applicationName,"D2R Steam Frame prototype");
     ci.applicationInfo.applicationVersion=1;ci.applicationInfo.apiVersion=XR_API_VERSION_1_0;
@@ -2469,6 +2476,11 @@ bool LoadFunctions() {
     }
     if(frameGenLayer){ci.enabledApiLayerCount=1;ci.enabledApiLayerNames=frameGenLayers;}
     XrResult created=pCreateInstance(&ci,&instance);
+    // Keep the user's bridge when a runtime/layer rejects the optional extension.
+    if(maskExtension&&XR_FAILED(created)){
+        maskExtension=false;--ci.enabledExtensionCount;instance=XR_NULL_HANDLE;
+        created=pCreateInstance(&ci,&instance);
+    }
     if(frameGenLayer&&XR_FAILED(created)) {
         char line[200];std::snprintf(line,sizeof line,"Frame generation: xrCreateInstance with OFXR Bridge failed (%d); starting without it",int(created));Say(line);
         frameGenLayer=false;frameGenStarted=framegen::Start::Failed;instance=XR_NULL_HANDLE;
@@ -2484,6 +2496,9 @@ bool LoadFunctions() {
     if(!Check(created,"create instance")) return false;
 #define LOAD(name) if(!Check(getProc(instance,"xr" #name,reinterpret_cast<PFN_xrVoidFunction*>(&p##name)),"load " #name)) return false;
     XR_FUNCTIONS(LOAD)
+    getLensMask=nullptr;
+    if(maskExtension&&XR_FAILED(getProc(instance,"xrGetVisibilityMaskKHR",reinterpret_cast<PFN_xrVoidFunction*>(&getLensMask))))
+        getLensMask=nullptr;
 #undef LOAD
     // Only the log's haptic binding report uses it (LogHapticOutputs): a runtime without it still starts.
     if(XR_FAILED(getProc(instance,"xrEnumerateBoundSourcesForAction",reinterpret_cast<PFN_xrVoidFunction*>(&pEnumerateBoundSourcesForAction))))
@@ -5478,6 +5493,7 @@ void SettingsPointer(bool grip) {
     wanted.gameVideo=readoutView?game:settings::GameVideo{};
     wanted.frameGen=readoutView?FrameGenNow(now):framegen::Readout{};   // what OFXR Bridge is doing, under the frame times
     wanted.diagnostics=statsView?diagnosticsSerial:0;
+    wanted.lensMask=lensMaskReady;
     wanted.cullingRestart=gamepatches::CullingNeedsRestart();
     if(!(wanted==settingsPainted)&&now>=settingsPaintAt&&!settingsPaintRequest&&settingsPaintGuard.CanRequest()){
         char resolutionStatus[160];resolution::Describe(resolutionStatus,sizeof resolutionStatus,{width,height});
@@ -5486,6 +5502,7 @@ void SettingsPointer(bool grip) {
         in.hover=settingsHover;in.pressed=settingsPressed;in.card=wanted.card;in.cardArmed=wanted.cardArmed;in.nowMs=ms;
         in.monoAudio=monoAudio;in.game=game;in.performance=fresh?performance:settings::PerformanceReadout{};in.frameGen=wanted.frameGen;
         if(statsView)in.diagnostics=diagnosticsLines;
+        in.lensMask=wanted.lensMask;
         in.cullingRestart=wanted.cullingRestart;
         in.runtimeStatus=readoutView?resolutionStatus:descriptions[status];in.detected=detectedControllers;
         settingsPaintRequest=settingsPainter.Submit(std::move(job));
@@ -9118,6 +9135,8 @@ void PlaceMainMenu() {
 void Events() {
     XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
     while(pPollEvent(instance,&event)==XR_SUCCESS) {
+        if(event.type==XR_TYPE_EVENT_DATA_VISIBILITY_MASK_CHANGED_KHR||event.type==XR_TYPE_EVENT_DATA_EVENTS_LOST)
+            lensMaskDirty=true;
         if(event.type==XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED)controllerProfilesDirty=true;
         if(event.type==XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
             const auto& s=*reinterpret_cast<XrEventDataSessionStateChanged*>(&event);
@@ -9210,14 +9229,25 @@ void LatchDrawnAreas(bool world) {
     turnWarp.Quick(quickTurn);
     FreeLookCopies(savedGraphics.values[settings::SkyMemory]>.5f);
     const int level=EdgeCullingLevelFrom(preview?settingsModel.Get()[settings::LensCulling]:savedGraphics.values[settings::LensCulling]);
-    foveation::SetEdgeCulling(level>0);
+    if(level==AutomaticLens&&valid&&running&&lensMaskDirty){
+        lensMaskDirty=false;
+        lensMasks={};
+        lensMaskReady=getLensMask&&lensMasks[0].Read(getLensMask,session,0)&&lensMasks[1].Read(getLensMask,session,1);
+        if(!lensMaskReady)lensMasks={};
+        Say(lensMaskReady?"Frame lens culling: Automatic, both OpenXR visible meshes available":
+                          "Frame lens culling: Automatic, field of view only (no usable stereo mask)");
+    }
     std::array<DrawnArea,2> areas{};
     for(int i=0;i<2;++i) {
-        if(valid)areas[i]=EdgeCulledArea(fov(allyRuntimeViews[i].fov),fov(views[i].fov),level);
+        if(valid){
+            const auto h=fov(allyRuntimeViews[i].fov),d=fov(views[i].fov);
+            areas[i]=level==AutomaticLens?lensMasks[i].Area(h,d):EdgeCulledArea(h,d,level);
+        }
         eyeAreas[i]=world?areas[i]:DrawnArea{};
         const auto& f=views[i].fov;
         foveation::SetDrawnArea(i,eyeAreas[i],(std::tan(f.angleRight)-std::tan(f.angleLeft))/2,(std::tan(f.angleUp)-std::tan(f.angleDown))/2);
     }
+    foveation::SetEdgeCulling(level==AutomaticLens?(!areas[0].Whole()||!areas[1].Whole()):level>0);
     if(edgeCullingLevel.exchange(level)!=level)edgeCullingChanges.fetch_add(1);
     edgeCullingShare.store(1-(eyeAreas[0].Share()+eyeAreas[1].Share())/2);
     if(!valid)return;
@@ -9233,8 +9263,8 @@ void LatchDrawnAreas(bool world) {
         const auto degrees=[](float a){return a*(180/3.14159265f);};
         const double all=double(width)*height,culled=all*(1-areas[i].Share());
         char line[400];
-        std::snprintf(line,sizeof line,"Frame lens culling: level %d of %d ([render] lens_culling); %s eye, degrees left right down up: headset reports %.1f %.1f %.1f %.1f, drawn %.1f %.1f %.1f %.1f; culls %.0f of %.0f pixels (%.1f%%)%s",
-            level,MaxEdgeCullingLevel,i?"right":"left",degrees(h.left),degrees(h.right),degrees(h.down),degrees(h.up),degrees(d.left),degrees(d.right),degrees(d.down),degrees(d.up),
+        std::snprintf(line,sizeof line,"Frame lens culling: %s ([render] lens_culling=%d); %s eye, degrees left right down up: headset reports %.1f %.1f %.1f %.1f, drawn %.1f %.1f %.1f %.1f; culls %.0f of %.0f pixels (%.1f%%)%s",
+            level==AutomaticLens?"Automatic":"manual",level,i?"right":"left",degrees(h.left),degrees(h.right),degrees(h.down),degrees(h.up),degrees(d.left),degrees(d.right),degrees(d.down),degrees(d.up),
             culled,all,all>0?100*culled/all:0.,PlausibleFov(h)?"":" - not a usable field of view, the whole projection is drawn");
         Say(line);
     }
@@ -13704,6 +13734,7 @@ void Shutdown(bool preserveResolution) {
     {std::lock_guard lock(frameGenMutex);frameGenSnapshot=nullptr;frameGenRequest=nullptr;frameGenStart=framegen::Start::NotAsked;frameGenRead=false;}
     runtimeEnumerateImages=nullptr;
     if(instance&&pDestroyInstance)pDestroyInstance(instance);
+    getLensMask=nullptr;lensMasks={};lensMaskDirty=true;lensMaskReady=false;
     session=XR_NULL_HANDLE;instance=XR_NULL_HANDLE;actionSet=XR_NULL_HANDLE;headSpace=space=XR_NULL_HANDLE;
     hapticActions.Reset();
     running=frame=valid=render=haveOrigin=menuPlaced=panelMode=headSettled=headSeen=false;state=XR_SESSION_STATE_UNKNOWN;gameWindow=nullptr;

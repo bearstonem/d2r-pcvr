@@ -432,7 +432,7 @@ inline constexpr Option FoveationStrengthOptions[]={
     {2,"High","The same edge area, coarser."},
     {3,"Maximum","The coarsest edges and a smaller sharp center. The biggest saving."},
 };
-// [render] lens_culling 0 - 8 (edge_culling.h, EdgeCullingLevels).
+// [render] lens_culling 0 - 8, 9 Automatic (edge_culling.h, EdgeCullingLevels).
 inline constexpr Option LensCullingOptions[]={
     {0,"Off","The whole picture is drawn."},
     {1,"Level 1","The picture is cut to what your headset shows, its corners a little rounded."},
@@ -443,6 +443,7 @@ inline constexpr Option LensCullingOptions[]={
     {6,"Level 6","A clearly smaller round view."},
     {7,"Level 7","A small round view, to test the speed only."},
     {8,"Level 8","A tiny round window, to test the most speed there is to gain."},
+    {9,"Automatic","Uses both headset masks if available, otherwise the headset field of view."},
 };
 // [render] small_objects (cull_volume.h SmallShares).
 inline constexpr Option SmallObjectsOptions[]={
@@ -994,7 +995,7 @@ inline constexpr Override Overrides[]={
      .help="Only saves graphics memory, for cards with little of it (4 GB). No extra FPS by itself. Turning it On or Off can freeze the game for up to a minute.",
      .beside=true,.besideLabel="Memory saver"},
     {.id="render.lens_culling",.page=View::Optimization,.section="Culling",.kind=RowKind::Choice,.label="Lens culling",
-     .help="Can raise FPS when the graphics card is the limit. The lens shape is a guess: black edges mean too high. Streams and videos show black borders: turn it Off.",
+     .help="Automatic follows the headset. Manual levels round the corners. Lower the level if black edges appear. Use Off for desktop recording.",
      FRAMEVR_OPTIONS(LensCullingOptions),.warnWhen={4.5f,"Cuts into your view: speed test"}},
     {.id="render.culling_optimization",.page=View::Optimization,.section="Culling",.kind=RowKind::Toggle,.label="Culling optimization",
      .help="Skips what is outside your view and does less work for the eye not drawn. Turning it On needs a game restart. Turn it Off if things vanish or flicker."},

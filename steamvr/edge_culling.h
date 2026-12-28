@@ -7,7 +7,7 @@
 
 namespace framevr {
 // [render] lens_culling (VR Settings > Graphics > Optimization): the edges of each eye's picture are not drawn.
-// 0 Off, 1 to 8. With symmetric_projection the picture is centred and as wide as the wider of the two sides, and the game
+// 0 Off, 1 to 8 manual, 9 Automatic. With symmetric_projection the picture is centred and as wide as the wider of the two sides, and the game
 // culls and clips to that. Every level first narrows it to the headset's area: the rectangle inside the field of view the
 // headset reports for that eye, plus a margin (OpenXR gives it for every headset, each frame: no table of models). Then:
 //   corner  its corners are rounded: 0 square, 1 the whole side is round, an ellipse that touches all four sides
@@ -27,8 +27,9 @@ inline constexpr std::array<EdgeCullingLevel,9> EdgeCullingLevels{{
     {1,.65f},     // 8
 }};
 inline constexpr int MaxEdgeCullingLevel=int(EdgeCullingLevels.size())-1;
+inline constexpr int AutomaticLens=MaxEdgeCullingLevel+1;
 // A saved number that is no level is Off.
-inline int EdgeCullingLevelFrom(float saved) {return saved>=0&&saved<=float(MaxEdgeCullingLevel)&&saved==std::floor(saved)?int(saved):0;}
+inline int EdgeCullingLevelFrom(float saved) {return saved>=0&&saved<=float(AutomaticLens)&&saved==std::floor(saved)?int(saved):0;}
 
 // The drawn area: the part of an eye's picture that is drawn. Its sides are kept in steps of 1 / AreaSteps of the
 // picture, always outward, so a field of view that wavers from frame to frame (eye distance, eye tracking) does not move
