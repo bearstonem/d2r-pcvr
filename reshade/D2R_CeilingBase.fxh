@@ -83,6 +83,15 @@ uniform float CeilLightRadius < hidden = true; > = 25.0;   // world units from t
 #endif
 uniform bool CeilTexOn < hidden = true; > = true;
 uniform float CeilTexSlot < hidden = true; > = 1.0;
+// [render] sky_memory: 1 = one texture without a file. vrcam puts the picture of the area's slot there (vr/sky_memory.cpp);
+// CeilTexOn stays off until it is loaded.
+#ifndef D2R_SKY_MEMORY
+ #define D2R_SKY_MEMORY 0
+#endif
+#if D2R_SKY_MEMORY
+texture2D OwnCeilTex : D2R_OWN_CEILING;
+sampler2D OwnCeilSmp { Texture = OwnCeilTex; AddressU = WRAP; AddressV = WRAP; MipFilter = LINEAR; };
+#else
 texture2D CeilTex1 < source = D2R_CEILING_1; > { Width = 1024; Height = 1024; Format = RGBA8; MipLevels = 11; };
 texture2D CeilTex2 < source = D2R_CEILING_2; > { Width = 1024; Height = 1024; Format = RGBA8; MipLevels = 11; };
 texture2D CeilTex3 < source = D2R_CEILING_3; > { Width = 1024; Height = 1024; Format = RGBA8; MipLevels = 11; };
@@ -99,6 +108,7 @@ sampler2D CeilSmp5 { Texture = CeilTex5; AddressU = WRAP; AddressV = WRAP; MipFi
 sampler2D CeilSmp6 { Texture = CeilTex6; AddressU = WRAP; AddressV = WRAP; MipFilter = LINEAR; };
 sampler2D CeilSmp7 { Texture = CeilTex7; AddressU = WRAP; AddressV = WRAP; MipFilter = LINEAR; };
 sampler2D CeilSmp8 { Texture = CeilTex8; AddressU = WRAP; AddressV = WRAP; MipFilter = LINEAR; };
+#endif   // D2R_SKY_MEMORY
 static const float kCeilTexTiles = 4.0;
 // World units one picture spans - its own per dungeon (vrcam [ceiling] tex_size_<biome>; 0 = 4 tiles):
 // the sewers' brick wanted its own size, the tile grid (the height map) stays (the user, 2026-10-07)
@@ -106,6 +116,9 @@ uniform float CeilTexSize < hidden = true; > = 0.0;
 float TexSpan() { return CeilTexSize > 0.5 ? CeilTexSize : kCeilTexTiles * CeilScale; }
 float3 CeilPic(float2 uv, float lod)
 {
+#if D2R_SKY_MEMORY
+    return tex2Dlod(OwnCeilSmp, float4(uv, 0, lod)).rgb;
+#else
     const int slot = (int)(CeilTexSlot + 0.5);
     if (slot == 2) return tex2Dlod(CeilSmp2, float4(uv, 0, lod)).rgb;
     if (slot == 3) return tex2Dlod(CeilSmp3, float4(uv, 0, lod)).rgb;
@@ -115,6 +128,7 @@ float3 CeilPic(float2 uv, float lod)
     if (slot == 7) return tex2Dlod(CeilSmp7, float4(uv, 0, lod)).rgb;
     if (slot == 8) return tex2Dlod(CeilSmp8, float4(uv, 0, lod)).rgb;
     return tex2Dlod(CeilSmp1, float4(uv, 0, lod)).rgb;
+#endif
 }
 
 // The relief from the picture itself, not noise (the user, 2026-10-07: the sewers' bricks were flat

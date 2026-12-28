@@ -9193,6 +9193,7 @@ bool SettleFrame() {
     if(!waited.shouldRender)render=false;   // drawn for nothing: the frame ends without the eyes
     return true;
 }
+void FreeLookCopies(bool on);
 // [render] lens_culling: each eye's drawn area, from the field of view the runtime reports for that eye this frame.
 // world: the game world fills the eyes, behind its menus on their own panel too; a flat menu's or a movie's picture is
 // always drawn whole.
@@ -9204,6 +9205,7 @@ void LatchDrawnAreas(bool world) {
     adaptiveGrid=world&&savedGraphics.values[settings::CullingOptimization]>.5f;
     quickTurn=savedGraphics.values[settings::TurnPasses]>.5f;
     turnWarp.Quick(quickTurn);
+    FreeLookCopies(savedGraphics.values[settings::SkyMemory]>.5f);
     const int level=EdgeCullingLevelFrom(preview?settingsModel.Get()[settings::LensCulling]:savedGraphics.values[settings::LensCulling]);
     foveation::SetEdgeCulling(level>0);
     std::array<DrawnArea,2> areas{};
@@ -10120,6 +10122,23 @@ bool DeathEyeUv(int eye,math::Vec world,float& u,float& v,float& depth) {
     return true;
 }
 std::array<ComPtr<ID3D12Resource>,2> deathLookCopy;   // each eye's picture, read while the death screen's or a kill's look is drawn over it
+ULONGLONG deathLookUsed=0;   // when one was last drawn from
+// [render] sky_memory: 30 s after the last use both are freed, once the graphics card is past everything sent until then.
+// The next death or kill makes them again, as the first one does. Off: they stay to Shutdown.
+void FreeLookCopies(bool on) {
+    static uint64_t after=0;static bool waiting=false;
+    if(!on||(!deathLookCopy[0]&&!deathLookCopy[1])||GetTickCount64()-deathLookUsed<30000||unsignalledCopy){waiting=false;return;}
+    if(!waiting){waiting=true;after=fenceValue;return;}
+    if(!CopyComplete(after))return;
+    waiting=false;
+    double bytes=0;
+    for(auto& copy:deathLookCopy)if(copy) {
+        const auto d=copy->GetDesc();
+        bytes+=double(d.Width)*d.Height*4;
+        copy.Reset();
+    }
+    char line[160];std::snprintf(line,sizeof line,"Frame memory saver: the death screen's and boss kills' eye copies freed, about %.0f MB",bytes/1048576);Say(line);
+}
 bool DeathLookWanted() {return deathMenuMode&&deathCorpseOk&&deathCorpseUpm>0;}
 // target in `state` (and left so): an eye's picture, UNORM-compatible. The
 // world drained and darkened round the killer's pool.
@@ -10139,7 +10158,7 @@ bool LayDeathLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye
        DeathEyeUv(eye,killer.position+math::Vec{0,deathlook::PoolUpM*upm,0},u,v,depth)){k[2]=1;k[4]=u;k[5]=v;k[6]=deathlook::PoolM*upm/depth;}
     if(!(k[0]>0||k[1]*k[2]>0))return false;
     const auto desc=target->GetDesc();
-    auto& copy=deathLookCopy[eye&1];
+    auto& copy=deathLookCopy[eye&1];deathLookUsed=GetTickCount64();
     if(copy) {
         const auto c=copy->GetDesc();
         if(c.Width!=desc.Width||c.Height!=desc.Height||c.Format!=desc.Format){if(!WaitGpu())return false;copy.Reset();}
@@ -10205,7 +10224,7 @@ bool LayBossLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,
         if(wave.bend>0){q[2]=wave.radiusM*metre;q[3]=wave.widthM*metre;q[6]=wave.bend*q[3];q[7]=wave.bend;}
     }
     const auto desc=target->GetDesc();
-    auto& copy=deathLookCopy[eye&1];
+    auto& copy=deathLookCopy[eye&1];deathLookUsed=GetTickCount64();
     if(copy) {
         const auto c=copy->GetDesc();
         if(c.Width!=desc.Width||c.Height!=desc.Height||c.Format!=desc.Format){if(!WaitGpu())return false;copy.Reset();}

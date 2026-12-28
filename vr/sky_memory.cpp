@@ -28,6 +28,7 @@ constexpr const char* kSemantics[Groups][4] = {
     {"D2R_OWN_SKY_FRONT_3"},
     {"D2R_OWN_SKY_FRONT_4"},
     {"D2R_OWN_SKY_FRONT_5"},
+    {"D2R_OWN_CEILING"},   // D2R_CeilingBase.fxh
 };
 constexpr GUID kRgba = {0xf5c7ad2d, 0x6a8d, 0x43dd, {0xa7, 0xa8, 0xa2, 0x99, 0x35, 0x26, 0x1a, 0xe9}};   // 32 bits a pixel, RGBA
 constexpr int kRetirePresents = 16;   // more frames than are ever on their way to the screen
@@ -251,6 +252,7 @@ double Megabytes() {
 }
 std::string Name(int g, int act) {
     if (g == BandA || g == BandB) return act == 6 ? "act 5's snow" : "act " + std::to_string(act);
+    if (g == Ceiling) return "ceiling picture " + std::to_string(act);
     return g == Campfire ? "the campfire" : "the menu's act " + std::to_string(g - Front1 + 1);
 }
 void Install(effect_runtime* rt, const Job& job) {
@@ -273,7 +275,7 @@ void Install(effect_runtime* rt, const Job& job) {
     g_slots[job.group].held = job.wanted;
     g_slots[job.group].failed = {};
     Bind(rt, job.group);
-    Say("vrcam: sky memory: %s loaded in %.0f ms; %.0f MB of sky pictures on the card", Name(job.group, job.wanted.act).c_str(), job.ms, Megabytes());
+    Say("vrcam: sky memory: %s loaded in %.0f ms; %.0f MB of pictures on the card", Name(job.group, job.wanted.act).c_str(), job.ms, Megabytes());
 }
 }  // namespace
 
@@ -320,7 +322,7 @@ void Tick(effect_runtime* rt, bool on, const Pictures& wanted, Group first) {
         if (!g_slots[g].failed.Same(w)) g_slots[g].failed = {};
         if (w.Empty() && Drop(rt, g)) dropped = true;
     }
-    if (dropped) Say("vrcam: sky memory: pictures not in use freed; %.0f MB of sky pictures on the card", Megabytes());
+    if (dropped) Say("vrcam: sky memory: pictures not in use freed; %.0f MB of pictures on the card", Megabytes());
     if (g_job && g_job->done.load(std::memory_order_acquire)) {
         const std::shared_ptr<Job> job = std::move(g_job);
         g_job.reset();

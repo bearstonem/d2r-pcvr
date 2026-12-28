@@ -14,6 +14,7 @@ struct CeilingIn {
     bool wanted = false;       // [ceiling] enabled, in a world, the area on [ceiling] game_ceiling_biomes with a kind, no menu
     bool heroOk = false;       // the hero's place is known
     bool wallTick = false;     // [ceiling] game_ceiling_wall
+    bool letGo = false;        // [render] sky_memory: the kinds not shown lately are let go during the game
     int kind = -1;             // the area's kind (gameceiling::kKinds), -1 none
     float hero[3]{};           // the hero's feet, world units
     float floorY = 0.0f;       // the area's floor (the lowest the hero stood since it changed; the shader's too)

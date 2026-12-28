@@ -12425,6 +12425,7 @@ void GameCeilingInputs(engineunits::CeilingIn* c) {
     c->wanted = GameCeilWanted();
     c->heroOk = g_eyeOk.load();
     c->wallTick = g_set.gameCeilingWall.load();
+    c->letGo = g_set.skyMemory.load();
     c->kind = g_gameCeilKind.load();
     for (int i = 0; i < 3; ++i) c->hero[i] = g_heroPosNow[i];
     c->floorY = AreaFloor(c->hero[1]);
@@ -12463,6 +12464,7 @@ float DeathCameraCeiling(float floor,float standing,float upm) {
 
 // [render] sky_memory: the effect is built with D2R_SKY_MEMORY 1, so the sky pictures come from skymemory.
 bool g_skyOwn = false;       // on the presenting thread, as the next
+int g_ceilPicture = 0;       // the slot of the ceiling the shader drew last, 0 none since the menu
 bool g_effectsRan = false;   // since the last present: ReShade is not building effects just now, its bindings may be changed
 
 // The pictures of each act as the shader's preprocessor definitions; only what
@@ -12920,18 +12922,21 @@ void SkyMemoryTick(reshade::api::effect_runtime* rt) {
     }
     const bool frontSky = g_set.frontendSky.load(), fireSky = g_set.campfireSky.load() && g_set.campfirePano.load();
     const uint32_t gen = g_skyCfgGen.load();
+    if (at.menu) g_ceilPicture = 0;   // in a game the last one stays: 5 MB, and a door may lead back
+    static int toldCeiling = -1;
     static skyplan::Place toldAt;
     static uint32_t toldGen = 0;
     static int toldMenu = -1;
     const int menu = (frontSky ? 1 : 0) | (fireSky ? 2 : 0);
-    if (at != toldAt || gen != toldGen || menu != toldMenu) {
-        toldAt = at; toldGen = gen; toldMenu = menu;
+    if (at != toldAt || gen != toldGen || menu != toldMenu || g_ceilPicture != toldCeiling) {
+        toldAt = at; toldGen = gen; toldMenu = menu; toldCeiling = g_ceilPicture;
         SkyAct acts[7];
-        std::string fronts[6], fire;
+        std::string fronts[6], fire, ceiling;
         AcquireSRWLockShared(&g_skyCfgLock);
         for (int a = 1; a <= 6; ++a) acts[a] = g_skyAct[a];
         for (int n = 1; n <= 5; ++n) fronts[n] = g_frontPanoFiles[n];
         fire = g_campfirePanoFile;
+        if (g_ceilPicture > 0 && g_ceilPicture <= kCeilSlots && g_ceilSlotOk[g_ceilPicture]) ceiling = g_ceilSlot[g_ceilPicture];
         ReleaseSRWLockShared(&g_skyCfgLock);
         const auto path = [](const std::string& name) {   // as SkyFileExists looks for it
             wchar_t w[1024];
@@ -12969,10 +12974,15 @@ void SkyMemoryTick(reshade::api::effect_runtime* rt) {
         wanted[skymemory::BandB] = band(plan.b);
         wanted[skymemory::Campfire] = pano(have.campfire, firePath, 8192);
         for (int n = 1; n <= 5; ++n) wanted[size_t(skymemory::Front1 + n - 1)] = pano(have.front[n], path(fronts[n]), 4096);
+        skymemory::Wanted stone;   // the game's own ceilings use none of these pictures
+        if (!ceiling.empty()) { stone.act = g_ceilPicture; stone.pictures[0] = {path(ceiling), 1024, 1024, 11}; }
+        wanted[skymemory::Ceiling] = stone;
     }
     // what is in view before the rest
     const skymemory::Group first = at.frontend && at.act >= 2 && at.act <= 5 ? skymemory::Group(skymemory::Front1 + at.act - 1)
-                                 : at.menu && !at.frontend ? skymemory::Campfire : at.act == 6 ? skymemory::BandB : skymemory::BandA;
+                                 : at.menu && !at.frontend ? skymemory::Campfire
+                                 : g_ceilPicture > 0 && skymemory::Act(skymemory::Ceiling) != g_ceilPicture ? skymemory::Ceiling
+                                 : at.act == 6 ? skymemory::BandB : skymemory::BandA;
     skymemory::Tick(rt, true, wanted, first);
 }
 
@@ -13521,6 +13531,7 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
             SetFloat(rt, "CeilBrightness", bright);
             SetFloat(rt, "CeilRelief", relief);
             SetFloat(rt, "CeilTexSlot", (float)slot);
+            if (slot > 0) g_ceilPicture = slot;
             SetFloat(rt, "CeilLightRadius", light * heroScale);   // by his Light Radius (#440)
             SetFloat(rt, "CeilHalo", g_set.ceilHalo.load());
             SetFloat(rt, "CeilWallDist", g_set.ceilWall.load());
@@ -13542,7 +13553,8 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
                 const int steps = g_set.ceilSteps.load();
                 rt->set_uniform_value_int(u, &steps, 1);
             }
-            SetBool(rt, "CeilTexOn", slot > 0);
+            // [render] sky_memory: the shader's own stone until the picture is there
+            SetBool(rt, "CeilTexOn", slot > 0 && (!g_skyOwn || skymemory::Act(skymemory::Ceiling) == slot));
         }
     }
     {   // from above: the labels on the tilted plane

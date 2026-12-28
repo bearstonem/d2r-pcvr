@@ -780,7 +780,7 @@ change at a time to compare results.
 | Proximity effect optimization | Far effects get less detail, close ones stay sharp: Off, Light, Medium, Heavy (`[render] effects_proximity`). | Light |
 | Lens culling | Leaves the edges your lenses hide undrawn, levels 1 to 8 (`[render] lens_culling`). | Off |
 | Faster fog and sky | Runs only the fog and sky passes something needs (`[render] fog_passes`). | Off |
-| Faster fog and sky: Memory saver | For graphics cards with little memory: keeps only the sky pictures in use there, about 500 MB less while playing. It does not raise FPS by itself (`[render] sky_memory`). | Off |
+| Faster fog and sky: Memory saver | For graphics cards with little memory: unloads skies and dungeon ceilings not in use, about 500 MB or more less while playing. It does not raise FPS by itself (`[render] sky_memory`). | Off |
 | Culling optimization | One switch for the four savings below (`[render] culling_optimization`). | Off |
 | Faster checks | Culling optimization's corner check comes before the game's own box test; the same objects are drawn (`[render] culling_checks`). | Off |
 | Small objects | By turns, leaves out objects that look tiny from where you stand: Off, Light, Medium, Strong (`[render] small_objects`). | Off |
