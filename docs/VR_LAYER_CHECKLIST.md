@@ -24,7 +24,7 @@ Read this table from top to bottom. These are conditional producers, so the rows
 | 2 | Wrist map, compass strip, marker, location, companion or buff row, wrist ally HP panel | Navigation budgets two compass quads plus a map if available. Location gets room before companion status, which gets room before wrist HP. Portraits and individual wrist HP each use one quad for the whole roster. |
 | 3 | Right and left skill cues, sewer hint, notice, arrow guides, nock, bow path and endpoint | The bow path comes after the bow guides. |
 | 4 | Campfire pointer, leather and native menu surfaces, caption, menu controls and HUD, keyboard, VR Settings, collection, glyph and pointer | Check the active mode. For example, the caption uses a second crop of the native UI. |
-| 5 | Detached map, chat group, grab hint | The map is moved back to its visual anchor. Chat checks the required group size. The hint uses up to six quads and sheds border strips first. |
+| 5 | Detached map, chat group, game message panel, grab hint | The map is moved back to its visual anchor. Chat checks the required group size. The message panel is one C picture (512 × 340), asked for last of its class: with the vitals and the compass up it goes to a free D or the spare map place, and is left out while those are taken. The hint uses up to six quads and sheds border strips first. |
 | 6 | Up to eight overhead ally bars | Pointed ally first, then in-view allies, then out-of-view allies, with distance breaking ties. Only the first two drawn are candidates for detail. Wrist overlap can force compact strips earlier. |
 
 Two details matter when tracing a live frame.

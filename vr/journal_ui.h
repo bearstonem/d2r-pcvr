@@ -54,6 +54,12 @@ void MenuMapCapture(bool active);
 void ChatFrame(bool active,bool composing=false,bool shown=false,uint64_t session=0);
 bool ChatHistoryReady(uint64_t session);
 uint64_t ChatTexture(uint32_t& width,uint32_t& height);
+// The game's message lines (steamvr/message_panel.h): wanted, their list is drawn into a texture of our own
+// and never into the eyes. Messages: that picture, as UiTexture's (texture 0: none yet), when the list was last
+// drawn with lines in it and when those last changed (GetTickCount64).
+struct MessageLines {uint64_t texture=0,drawnAt=0,changedAt=0;};
+void MessageFrame(bool wanted);
+MessageLines Messages();
 void MapFrame();
 // full (optional): the texture is the game's full map's box (Map view = Full map); gameZoom: the
 // game zoom it was drawn at (0: the game's own).
