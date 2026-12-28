@@ -86,6 +86,36 @@ template<class Read>Snapshot Build(Read read,uint64_t base,uint64_t session,uint
     }
     return result;
 }
+// [debug] effect_census: which particle effects are alive, by asset and count.
+// The same read-only walk as Build without its owners, so effects of no unit
+// (weather, torches, water) are in it too. An effect the game draws without an
+// effect component is not.
+struct CensusRow {char path[160]{};unsigned count=0;};
+inline std::atomic<bool>& CensusWanted(){static std::atomic<bool> wanted{false};return wanted;}
+template<class Read>std::vector<CensusRow> Census(Read read,uint64_t base){
+    std::vector<CensusRow> rows;uint64_t pools[2]{};
+    if(!read(pools,base+0x2677170,sizeof pools)||!pools[0]||pools[1]<pools[0]||
+       (pools[1]-pools[0])%40||(pools[1]-pools[0])/40>4096)return rows;
+    struct Named {uint64_t definition=0;size_t row=0;};std::vector<Named> named;   // a path is read once a definition
+    for(uint64_t slot=pools[0];slot<pools[1];slot+=40){
+        uint64_t pointer=0;Storage s;
+        if(!read(&pointer,slot+32,8)||!Load(read,pointer,s)||s.stride!=48||s.count>4096)continue;
+        for(unsigned i=0;i<s.count;++i){
+            uint64_t component=0,emitter=0,header[10]{};
+            if(!read(&component,s.payload+i*48ull,8)||!component||!read(&emitter,component+16,8)||!emitter||
+               !read(header,emitter,sizeof header)||header[0]!=base+0x1da1118||header[6]!=component||!header[8])continue;
+            auto known=std::find_if(named.begin(),named.end(),[&](const Named& n){return n.definition==header[8];});
+            if(known==named.end()){
+                CensusRow row;
+                if(rows.size()>=256||!billboards::portal::DefinitionPath(read,header[8],base,row.path))continue;
+                rows.push_back(row);named.push_back({header[8],rows.size()-1});known=named.end()-1;
+            }
+            ++rows[known->row].count;
+        }
+    }
+    std::sort(rows.begin(),rows.end(),[](const CensusRow& a,const CensusRow& b){return a.count>b.count;});
+    return rows;
+}
 inline void Publish(Snapshot next){auto& s=Shared();std::lock_guard lock(s.mutex);s.snapshot=std::move(next);}
 template<class Read>bool Hidden(Read read,uint64_t base,uint64_t session,uint64_t now,uint64_t emitter,uint64_t definition,bool chargesReady=false){
     auto& s=Shared();if(!Wanted()||!session)return false;

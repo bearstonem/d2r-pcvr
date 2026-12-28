@@ -69,6 +69,7 @@
 #include "../steamvr/shield_surface.h"
 #include "../steamvr/limb_board.h"
 #include "../steamvr/look_at.h"
+#include "../steamvr/corpse_bodies.h"
 #include "wall_cells.h"
 namespace gamestate {uint32_t ShieldVariant();uint32_t ShieldCode();uint32_t SurfaceCode(int);framevr::dualwield::Equipment MeleeEquipment();uint64_t LocalPlayer();uint32_t HandsKey();uint32_t WeaponSet();uint32_t Flails();}
 namespace gamedraw {bool Now(uint32_t* serial);}   // vrcam: the game draw being posed for (a stereo pair's two passes are one), false outside one
@@ -345,6 +346,7 @@ struct Noted {
     // when last looked up (not a body, re-checked after OtherRecheck; or beyond reach, farUntil).
     // Those entries do not change before then, so the look-up would say the same.
     ULONGLONG headsUntil = 0, bodiesUntil = 0;
+    ULONGLONG corpseUntil = 0;   // and the search for monsters' corpses (corpses::Offer)
     bool bodiesFar = false;   // bodies counts a far body's pose in its ten-second line
     // Where its entity's transform was found last time (ecs::Placement): checked against the
     // storage's packed list before it is used, so one read where the walk took three.
@@ -902,6 +904,7 @@ std::atomic<bool> g_trackHero{false};      // vrcam wants the hero known even wh
 std::atomic<uintptr_t> g_heroSelf{0};      // the hero's SkeletonInstance, last posed
 std::atomic<uint32_t> g_heroGen{0};        // bumped when it changes (a weapon swap rebuilds his model)
 std::atomic<ULONGLONG> g_heroSeen{0};
+std::atomic<ULONGLONG> g_heroStoodAt{0};   // when he last stood at the player's own spot (hero_selection.h TrailingHero)
 
 void NoteHero(uintptr_t self) {
     g_heroSeen.store(GetTickCount64());
@@ -1103,7 +1106,7 @@ void Shared(Posed& p, ULONGLONG now) {
     p.headsOn = g_headsOn; p.bodiesOn = g_bodiesOn;
     memcpy(p.eye, g_eye, sizeof p.eye); p.headsUpm = g_headsUpm;
     memcpy(p.centre, g_centre, sizeof p.centre); p.bodiesUpm = g_bodiesUpm; p.radius = g_radius;
-    if (p.headsOn || p.bodiesOn) if (const KnownBody* found = std::as_const(g_known).Find(p.self, now)) { p.body = *found; p.known = true; }
+    if (p.headsOn || p.bodiesOn || framevr::corpsebodies::Shared().Wanted()) if (const KnownBody* found = std::as_const(g_known).Find(p.self, now)) { p.body = *found; p.known = true; }
     ReleaseSRWLockShared(&g_lock);
 }
 // Found beyond `use`'s reach: not looked at again by it for `wait` ms.
@@ -3695,7 +3698,9 @@ void PoseBody(Posed& posed, const Hero& h, const Input& given, float legHold) {
     // and looking down sees the chest, not a neck.
     // [arms] head_shadow (full body): the head stays whole, so the hero's shadow has one,
     // while the eye views cut it away instead (steamvr/head_shadow.h; not in a shapeshift form).
-    if (in.hideHead && in.headShadow && h.head >= 0)
+    // Only a body put under the neck this pose: the cut clears a head around the eyes, not one left where the
+    // animation has it, ahead of them (a load, a portal). That pose shrinks the head as without the shadow.
+    if (in.hideHead && in.headShadow && h.head >= 0 && trackedNeckApplied)
         in.hideHead = headshadow::HideHead(h.form != 0, reinterpret_cast<const float*>(newW.data()), h.inNeck.data(), n,
                                            in.haveEye ? in.eyeModel : nullptr, upm * 0.01f);
     if (in.hideHead && h.head >= 0) {
@@ -4837,6 +4842,28 @@ void HeldCollide(Input& in,Posed& posed,const Hero& hero) {
 }
 #endif
 
+#ifdef D2RVR_NATIVE_OPENXR
+// ---- Where the hero's corpse lies (steamvr/corpse_beam.h) ----
+std::atomic<bool> g_corpseWanted{false};
+SRWLOCK g_corpseLock = SRWLOCK_INIT;
+framevr::corpsebeam::Body g_corpse;   // g_corpseLock
+// A player model lying down by the corpse's place: its hips as the game posed them, in the world.
+// Read only. Not told apart by g_heroSelf: that may still be the body the hero died in.
+void FindCorpse(Posed& posed, const Hero& h) {
+    if (!g_corpseWanted.load(std::memory_order_relaxed) || h.form || h.head < 0 || size_t(h.head) >= h.bind.size()) return;
+    const int hips = h.pelvis >= 0 ? h.pelvis : h.spine;
+    if (hips < 0 || hips >= h.count) return;
+    uintptr_t matrices = 0; Mat head, middle, place; float position[3]; HeroXform at;
+    if (!Get(posed.worldPose + 4, &matrices) || !Get(matrices + uintptr_t(h.head) * 64, &head) ||
+        !framevr::corpsebeam::Lying(head.m[13], h.bind[h.head].m[13]) || !Get(matrices + uintptr_t(hips) * 64, &middle) ||
+        !ecs::CandidatePosition(posed.self, position, &at) || !PlacementOf(posed, at.entity, place.m)) return;
+    const V3 p = Through(place, Pos(middle)), top = Through(place, Pos(head));
+    AcquireSRWLockExclusive(&g_corpseLock);
+    g_corpse.Offer(posed.self, {place.m[12], place.m[13], place.m[14]}, {p.x, p.y, p.z}, {top.x, top.y, top.z});
+    ReleaseSRWLockExclusive(&g_corpseLock);
+}
+#endif
+
 void Arms(Posed& posed) {
     const uintptr_t self = posed.self;
 
@@ -4903,6 +4930,7 @@ void Arms(Posed& posed) {
 
     if (hero.count <= 0) return;
 #ifdef D2RVR_NATIVE_OPENXR
+    FindCorpse(posed,hero);
     if(PoseRemoteUpper(self,hero,playerPosition))return;
 #endif
 
@@ -4930,8 +4958,11 @@ void Arms(Posed& posed) {
     // Standing at the hero's spot, or under your eyes: stepped away in the room the drawn body stands
     // under you, and past 3 units (about 0.7 m) it was refused and left to the game, the legs back at the
     // room's centre (owner, 2026-11-08: "my legs are staying attached to the center of the room").
-    if(!framevr::LocalStandingBodyInRoom(position[0],position[2],playerPosition[0],playerPosition[2],eyeGroundOk,eyeGround[0],eyeGround[1],
-                                         head[13],hero.bind[stand].m[13])) {
+    const bool atPlayer=framevr::LocalStandingBodyInRoom(position[0],position[2],playerPosition[0],playerPosition[2],eyeGroundOk,eyeGround[0],eyeGround[1],
+                                                         head[13],hero.bind[stand].m[13]);
+    const ULONGLONG stoodAt=g_heroStoodAt.load(),poseAt=GetTickCount64();
+    if(!atPlayer&&!framevr::TrailingHero(!hero.form&&stoodAt&&self==g_heroSelf.load(),poseAt>stoodAt?poseAt-stoodAt:0,
+                                         position[0],position[2],playerPosition[0],playerPosition[2],head[13],hero.bind[stand].m[13])) {
         ++g_neckWhy[WhyNotStanding];
         const float apart=std::hypot(position[0]-playerPosition[0],position[2]-playerPosition[2]);
         for(float was=g_neckApart.load();apart<was&&!g_neckApart.compare_exchange_weak(was,apart);){}
@@ -4994,6 +5025,7 @@ void Arms(Posed& posed) {
 #endif
     NoteHero(self);
 #ifdef D2RVR_NATIVE_OPENXR
+    if(atPlayer)g_heroStoodAt.store(poseAt);   // only a pose at the player's spot renews it: a rig that stays away is let go
     // His transform, for this pose's helpers (HeroOf): the look-up above found it. HeroTransform
     // gives none without the game's base, nor does this.
     posed.heroPlaced = g_gameBase.load() ? 1 : -1;
@@ -5325,6 +5357,42 @@ void Limbs(Posed& posed) {
     ReleaseSRWLockExclusive(&kept->lock);
 }
 }  // namespace bodies
+
+// ---- Where monsters' corpses are drawn (steamvr/corpse_bodies.h) ----
+// Only while a hand aims a corpse skill down with corpses near: each monster body posed by one of
+// them is offered with the middle of its bones, as the buffer is drawn. Read only.
+namespace corpses {
+namespace limbs = framevr::limbs;
+constexpr ULONGLONG Recheck = 500, Again = 80;   // ms: what the instance is; between two reads of one body
+void Offer(Posed& posed) {
+    auto& board = framevr::corpsebodies::Shared();
+    if (!board.Wanted()) return;
+    const ULONGLONG now = GetTickCount64();
+    Noted& note = *posed.note;
+    if (now < note.corpseUntil) return;
+    known::Shared(posed, now);
+    known::Recheck(posed, now, Recheck);
+    const KnownBody& k = posed.body;
+    if (k.kind != limbs::Kind::Monster) { note.corpseUntil = now + known::OtherRecheck; return; }
+    note.corpseUntil = now + Again;
+    float placement[16];
+    if (!k.entity || !PlacementOf(posed, k.entity, placement)) return;
+    const framevr::math::Vec root{placement[12], placement[13], placement[14]};
+    if (!board.Near(root)) return;
+    uintptr_t model = 0, skeleton = 0, matrices = 0; int count = 0;
+    thread_local std::array<float, limbs::MaxBones * 16> bones;
+    if (!bodies::Buffer(posed, model, skeleton, matrices, count) ||
+        !SafeCopy(bones.data(), reinterpret_cast<const void*>(matrices), size_t(count) * 64)) return;
+    framevr::math::Vec sum{};
+    uint64_t pose = 1469598103934665603ull;
+    for (int i = 1; i < count; ++i) {   // not the first: the root, at the unit's place
+        const float* at = bones.data() + size_t(i) * 16 + 12;
+        sum = sum + framevr::math::Vec{at[0], at[1], at[2]};
+        for (int axis = 0; axis < 3; ++axis) { uint32_t bits; memcpy(&bits, at + axis, 4); pose = (pose ^ bits) * 1099511628211ull; }
+    }
+    board.Offer(posed.self, root, limbs::Point(placement, sum * (1.f / float(count - 1))), pose, now);
+}
+}  // namespace corpses
 
 // ---- Heads turn to you (steamvr/look_at.h, [gameplay] look_at_you) ----
 // Every pose of a monster, mercenary, summon or townsperson near the player has its neck and
@@ -5952,6 +6020,24 @@ bool ReadLocalResolved(upperbody::Resolved*out,uint32_t worldEpoch,int classId){
     ReleaseSRWLockShared(&g_resolvedLock);return valid;
 }
 #endif
+#ifdef D2RVR_NATIVE_OPENXR
+void SetCorpse(const framevr::corpsebeam::Spot& corpse) {
+    AcquireSRWLockExclusive(&g_corpseLock); g_corpse.Want(corpse); ReleaseSRWLockExclusive(&g_corpseLock);
+    g_corpseWanted.store(corpse.found, std::memory_order_relaxed);
+}
+bool CorpseBody(uint32_t id, float middle[3], float head[3], float* floor) {
+    AcquireSRWLockShared(&g_corpseLock); const auto body = g_corpse; ReleaseSRWLockShared(&g_corpseLock);
+    if (!body.known || body.spot.id != id) return false;
+    middle[0] = body.middle.x; middle[1] = body.middle.y; middle[2] = body.middle.z;
+    head[0] = body.head.x; head[1] = body.head.y; head[2] = body.head.z;
+    *floor = body.floor;
+    return true;
+}
+bool CorpseMiddle(uint32_t id, float middle[3]) {
+    float head[3], floor;
+    return CorpseBody(id, middle, head, &floor);
+}
+#endif
 void SetRemoteUpperBodies(const RemoteUpperBody* snapshots, size_t count) {
     std::vector<RemoteUpperBody> fresh;
     if (snapshots && count) {
@@ -6013,6 +6099,7 @@ void __cdecl Hook(uintptr_t self, float a, float b, bool c) {
     const bool looked = looks::Turn(posed, turned);
     bodies::Limbs(posed);
     if (looked) looks::Finish(posed, turned);
+    corpses::Offer(posed);   // last: the pose as it is drawn
 #endif
     if (GetTickCount64() < g_dumpUntil.load()) {
         AcquireSRWLockExclusive(&g_lock);

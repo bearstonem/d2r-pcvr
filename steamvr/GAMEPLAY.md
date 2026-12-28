@@ -129,6 +129,10 @@ this input fix does not remove the game's animation/state restrictions.
 Teeth keeps its native fan, centered on the weapon's horizontal direction.
 Ground placements, buffs and corpse-only skills keep native targeting
 (unless VR Settings > Gameplay > Targeting turns the aim rules on; see the Targeting page below). Summons go where the casting hand points (docs/grip-aim-indicator.md).
+A corpse a hand points down at for a corpse skill (Corpse Explosion, Raise Skeleton, Revive,
+Find Item...) is found by its body as drawn, and outlined there. The game keeps a corpse at
+the spot the monster stood on, and the body can lie to one side of it
+(`steamvr/corpse_bodies.h`). A body not seen yet, or still falling, goes by that spot.
 Host tests and native signature/table checks pass; this aim correction still
 needs a headset check with Teeth. Immediate hand-origin **3D** spell flight/contact
 remains pending: missiles still use the native ground plane, animation, effects,
@@ -248,6 +252,16 @@ wheel it does not, and with the map open only while motion controls are on. If
 no item is pointed at, the game's own target is used, including doors, chests,
 waypoints and NPCs. A pointed item comes first: pointing at the loot at a chest's
 foot picks up the loot.
+
+Your own corpse is taken by its body. The game goes by the spot you stood on when
+you died, and the body can lie to one side of it. Point at the middle of the body
+(within 1.5 cells, in the pick-up reach) and Interact takes the corpse, unless an
+item lies nearer the hand's ray. Standing within 2 cells of the body is enough
+when there is nothing else to interact with, also with Loot pick Off. The game's
+own spot still works. In your own games only (offline or hosted). While Interact
+would take the corpse, its body lights up: brighter, with a faint rose tint and no
+line round it. Nothing lights up while the corpse is out of reach or another
+target comes first.
 
 The pointed item's name shows even where the game would show none: while you
 point at it, the mod holds the game's Show items for that one name and hides the
@@ -383,6 +397,28 @@ other menu panels remain available; desktop/legacy camera HUD preferences
 still apply outside active headset gameplay. Labels and tooltips outside the
 toolbar strip remain visible. Verify both eyes and the game's different UI
 safe-area sizes when testing this fix in a headset.
+
+The game's message lines (chat, terror zone changes, "Diablo Invades
+Sanctuary" and whatever else it prints in that list) are not drawn at the
+left edge of your eyes. They show on a small dark panel with a bronze rim,
+below the middle of your view and to the left, which stays with your head,
+fades in and out and is only as big as its lines. A line stays as long as
+the game keeps it, and the newest at least 8 seconds. The panel is hidden
+under menus, VR Settings and the wrist chat. Its place and times are the
+constants at the top of `message_panel.h`.
+**VR Settings > Interface > Menus > Message panel** (`[hud]
+message_panel`, On by default) turns it off; the lines then show where the
+game draws them. **Configure**, beside that switch, opens a card that chooses
+what the panel shows, for every character: **Chat** (`message_chat`, On: what
+players write, whispers too), **Game info** (`message_game_info`, On: terror
+zones, Diablo's invasion, players coming and going and every line nothing else
+claims) and **Hero quotes** (`message_quotes`, Off: what your character says
+of places, quests and dead bosses). Your character's short refusals ("I can't",
+"Not in town", "Not enough mana") are spoken but never shown. A change counts
+for new lines. `message_lines.h` tells the kinds apart: refusals and quotes by
+the game's string keys, so in every game language, bare or behind the speaker
+the game names ("Sorceress says: Not in town."), and chat by its form (a
+name, a colon, the words; the game's whisper and shout forms).
 
 Quest updates and level-ups no longer hang in front of your eyes. In the
 headset the game's notification box ("Quest has been updated", "You've
@@ -673,7 +709,7 @@ sets the page's rows back to their defaults, with **Undo reset** for 6 seconds.
 | Interface > Wrist | Life and mana location and tilt, skill cooldowns between the orbs, map and compass location, map view (Isometric, Top-down, Full map or Full top-down), turning the map with you, buffs and companions |
 | Interface > Menus | Menu distance with **Hold menu** beside it (Leather by default: the tabbed menu on a hide in your left hand; Menu only: no hide; Off) and item details delay |
 | Interface > Labels | Loot name size with **Loot pick** beside it and health bars |
-| Interface > Loot beams | Rarity, rune, magic-find and base filters, including tiers and Runewords only |
+| Interface > Beams | Rarity, rune, magic-find and base filters, including tiers and Runewords only, and the **Corpse beam** (On by default) |
 | Interface > Outlines | The aimed monster's outline: its strength, which hands show it, and each hand's outline color (By range or one color, shown as a swatch) |
 | Interface > Warnings | The low life and mana alert, heartbeat, blood on the visor and wiping it, and Arcane Decay's low mana warning with its fade, starting level and strength |
 | Graphics > Performance | Eyes drawn per frame (Both / One by turns, One by turns by default), render resolution (Headset size by default), lower detail at edges (Off / Fixed / Eye tracked) and its edge detail reduction, terrain and scenery distances with **Big objects** beside Scenery distance (600 by default). Under them, the readout: the actual VR source size, a Defer GPU wait button while frames wait for the GPU, warnings while the game's Vertical Sync is on or its anti-aliasing is not FXAA, each second's frame rate and where the frame's time goes, whether the CPU's part fits the headset's frame, and the game's own graphics options |
@@ -817,8 +853,8 @@ monster's flags.
 a lub (0.30 strength for 45 ms at the first step, to 0.80 for 60 ms below 10% life) and a
 softer dub (0.20 / 35 ms to 0.55 / 45 ms) about a third of a beat later, at the sound's own
 tempo (77.5 beats a minute at the first step with the default start, 115 below 10%). It starts
-at **Heartbeat starts at** (60% when that is Off), winds down as the sound does, and wiping
-the visor quiets both. It stops at once in a menu, VR Settings or body calibration and when
+at **Heartbeat starts at** (60% when that is Off), winds down as the sound does, and
+beats on after the visor is wiped. It stops at once in a menu, VR Settings or body calibration and when
 you die. **Low life and mana alerts** and **Overall vibration** scale it; a weaker beat
 never cuts a landed melee tap short. The sound keeps its own clock, so the two share a tempo but
 are not locked beat for beat. The log's `Frame haptics heartbeat: started ...` and `stopped
@@ -2278,10 +2314,9 @@ instead of a random one. Classic keeps the native roll.
   every 10 % lost, louder and faster, to full loudness and `low_life_heart_bpm_max`
   (115) below 10 %: a 50 % start gives five steps, at 50, 40, 30, 20 and 10 %. The
   tempo runs from `low_life_heart_bpm_min` (70); loudness starts at 12 % of full and
-  rises with each step. Applied live. Wiping the visor clean (the last splat) fades
-  the heartbeat out while still hurt; the next hit (the blood visor's own hit size)
-  brings it straight back at its step, and healing to silence clears the wipe. A
-  partial wipe leaves it beating. The beat itself keeps
+  rises with each step. Applied live. Wiping the visor does not quiet it: you
+  are still hurt, and the blood is back 5 to 10 seconds after the last stroke, or at
+  the next hit. The beat itself keeps
   its natural speed and pitch; only the time between beats shortens. A heal winds it
   down no faster than `low_life_heart_fade_ms` (4000) from full: quieter and slower beat
   by beat, then silent; so does death or a loading screen. Loudness is
@@ -2800,7 +2835,7 @@ recoloured.
 - Hidden while a menu is open, like the landing circles, and never drawn over
   item names, labels or chat left in the picture.
 
-**VR Settings > Interface > Loot beams**: its slider sets how bright the beams
+**VR Settings > Interface > Beams > Loot beams**: its slider sets how bright the beams
 are, pillar and floor glow alike, from 10% to 100% (the default). Its **Filter**
 button opens a card of four switches, **Unique**, **Set**, **Rare** and
 **Runes**, all On by default, and the row's line names the ones that are On.
@@ -2818,6 +2853,29 @@ the inventory (see DEVELOPMENT_SCENARIOS.md); drop them.
 | `beams_brightness` | `100` | The VR Settings slider, `10` to `100` (%). |
 | `beams` | `1` | `0` = no loot beams at all (read at start; not in the menu). |
 | `beams_runes` | `1` | 0 = Off, 1 = High (chosen rune through Zod), 2 = All (El through Zod). Choose in Loot beams > Filter. |
+
+## Corpse beam
+
+After you die, a small, faint pillar of light stands over your corpse until you
+pick it up, so it is easy to find among monsters. It has the magenta of the
+corpse marker on the game's map, is 4 m tall (a loot beam is 12 m), has a fifth
+of a loot beam's light and no glow on the floor. With several corpses, the
+nearest one gets it.
+
+Four times a second the game thread looks through the local game's player units
+for your own corpse (`vr/corpse_beam.cpp`, `steamvr/corpse_beam.h`), within 60
+cells and in the same act. That gives the spot you stood on when you died; the
+beam stands on the middle of the body as it is drawn (its hips, read where the
+game poses it in `vr/skeletons.cpp`), or on that spot until the body has been
+posed. The beam is drawn in the loot beams' pass, so walls
+and monsters in front hide it, and it is off while a menu is open.
+
+- Your own corpse only: in a game you host, other players' corpses get none.
+- Local games only (offline, or the game you host). A joined TCP/IP game shows
+  none.
+
+**VR Settings > Interface > Beams > Corpse beam** turns it off
+(`[loot] corpse_beam`, `1` by default, the same for every character).
 
 ## Aim with your eyes
 

@@ -31,6 +31,7 @@ static_assert(int(Count)==int(hookmetrics::MemoryRead)); // shared callback pref
 void Request(uint32_t sequence);
 void ConfigureGpu(bool enabled);
 void ConfigureHooks(bool enabled); // latched at the next requested capture
+void ConfigureSlow(bool enabled); // [debug] profile_slow: a capture by itself when the game turns slow; off by default
 bool GpuEnabled();
 void BeginPair();
 void SkipPair();

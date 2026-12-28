@@ -173,10 +173,10 @@ static void Precompiled(Gpu& gpu) {
     framevr::TurnWarp first;
     const bool built=first.Initialize(gpu.device.Get(),DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,nullptr);
     worker.join();
-    Check(warmed&&built&&first.DepthReady()&&first.NearReady()&&first.EffectsReady()&&first.InterfaceReady()&&first.RimReady(),"every pass is built beside a running compile");
+    Check(warmed&&built&&first.DepthReady()&&first.NearReady()&&first.EffectsReady()&&first.InterfaceReady()&&first.RimReady()&&first.TintReady()&&first.FadeReady(),"every pass is built beside a running compile");
     framevr::TurnWarp next;
     Check(next.Initialize(gpu.device.Get(),DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,nullptr)&&next.DepthReady()&&next.NearReady()&&
-          next.EffectsReady()&&next.InterfaceReady()&&next.RimReady(),"a later session builds every pass from the compiled code");
+          next.EffectsReady()&&next.InterfaceReady()&&next.RimReady()&&next.TintReady()&&next.FadeReady(),"a later session builds every pass from the compiled code");
 }
 // The pass on the GPU: an 8x8 picture, the target typed or typeless as the runtime's may be.
 static void Turn(Gpu& gpu,bool typeless) {

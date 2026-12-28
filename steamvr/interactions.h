@@ -707,6 +707,9 @@ inline bool NavigationWanted(const Input& in,const Output& out,uint64_t now) {
 inline bool MapWanted(const Input& in,const Output& out,uint64_t now) {
     return MenuMapWanted(in,out,now)||NavigationWanted(in,out,now);
 }
+// Two frames further apart than this are a real pause: held items drop and the wheel closes. The same as the hand
+// controls' (hand_controls.h LongestStep): at .15 a single slow frame closed a wheel those kept open (2026-12-22).
+constexpr double LongestStep=.75;
 class Engine {
     bool developer=false;
     int devPage=0;
@@ -949,7 +952,7 @@ public:
         const bool fresh=Fresh(in.snapshot,in.session,now);
         const double dt=in.time-lastTime;
         if(!in.active||!in.tracked[0]||!in.tracked[1]||!std::isfinite(in.time)||
-           !Valid(in.head)||!Valid(in.hand[0])||!Valid(in.hand[1])||!primed||session!=in.session||epoch!=in.epoch||dt<=0||dt>.15) {
+           !Valid(in.head)||!Valid(in.hand[0])||!Valid(in.hand[1])||!primed||session!=in.session||epoch!=in.epoch||dt<=0||dt>LongestStep) {
             Reset();primed=in.active&&in.tracked[0]&&in.tracked[1]&&Valid(in.head)&&Valid(in.hand[0])&&Valid(in.hand[1])&&std::isfinite(in.time);
             // A new game (a new non-zero session; the counter only grows) starts every hand's menu over.
             // A 0 (leaving, the title, character select) or a blip back to the same value keeps them.

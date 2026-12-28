@@ -5,7 +5,7 @@
 
 // The low-life heartbeat, felt: a "lub-dub" in both controllers that quickens
 // and strengthens as life drops. Value-only. The transport gives it the same
-// level (heartbeat.h LifeLevel / Hush / Level: 0 above Interface > Warnings >
+// level (heartbeat.h LifeLevel / Level: 0 above Interface > Warnings >
 // Heartbeat starts at, one step per 10 % of life below it, 1 under 10 %) and
 // tempo (heartbeat::Bpm) as the audible beat, so the two agree on when the heart
 // is working and how hard; the audio keeps its own clock, so the two are in

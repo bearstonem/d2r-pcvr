@@ -457,3 +457,63 @@ float3 Sky(float3 dir)
     return c * SkyBrightness;
 }
 
+// Lower detail at edges (VR Settings > Graphics > Performance), as the world's meshes have it: past the same ellipse one
+// sky colour covers a block of 2 x 2 or 4 x 4 pixels. The fog pass writes the whole picture, so it cannot be shaded
+// coarsely itself without coarsening the scenery's edges: PS_SkyEdge paints the blocks' colours first, and SkyAt takes
+// them for the sky's pixels only. Set by vrcam per eye, both present as the camera's are (see the top of this file):
+// the center in the picture (0..1, y down), the full-quality radius (1 = half the picture), the block's side (0 = off).
+uniform float4 SkyEdge0 < hidden = true; > = float4(0.5, 0.5, 8.0, 0.0);
+uniform float4 SkyEdge1 < hidden = true; > = float4(0.5, 0.5, 8.0, 0.0);
+// One texel per block, from the top left; the 4 x 4 blocks fill a quarter of it. a: 1 = painted, 0 = SkyAt paints its own.
+texture2D SkyEdgeTex { Width = (BUFFER_WIDTH + 1) / 2; Height = (BUFFER_HEIGHT + 1) / 2; Format = RGB10A2; };
+sampler2D SkyEdgeSmp { Texture = SkyEdgeTex; MinFilter = POINT; MagFilter = POINT; };
+
+// Two triangles over the blocks, or none without a sky or with full quality everywhere. The ray is worked out here, for
+// its eye, so that both eyes share one pixel shader: the whole sky is inlined in it (seconds of ReShade's build).
+void SkyEdgeVertex(uint id, int eye, out float4 pos, out float2 uv, out float3 ray, out float3 edge)
+{
+    const float4 at = eye == 0 ? SkyEdge0 : SkyEdge1;
+    const float4 sp = eye == 0 ? SkyProj0 : SkyProj1;
+    pos = float4(0.0, 0.0, 0.0, 1.0);
+    uv = float2(0.0, 0.0);
+    ray = float3(0.0, 0.0, -1.0);
+    edge = at.xyz;
+    if (SkyOn && at.w > 1.5) {
+        const float2 size = float2(BUFFER_WIDTH, BUFFER_HEIGHT);
+        const float2 corner = float2((id == 1 || id == 2 || id == 4) ? 1.0 : 0.0, (id == 2 || id == 4 || id == 5) ? 1.0 : 0.0);
+        const float2 texel = corner * ceil(size / at.w);
+        const float2 share = texel / floor((size + 1.0) * 0.5);
+        pos = float4(share.x * 2.0 - 1.0, 1.0 - share.y * 2.0, 0.0, 1.0);
+        uv = texel * at.w / size;
+        const float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+        const float3 v = float3((ndc.x + sp.z) / sp.x, (ndc.y + sp.w) / sp.y, -1.0);
+        ray = eye == 0 ? v.x * CamRight0 + v.y * CamUp0 + v.z * CamBack0
+                       : v.x * CamRight1 + v.y * CamUp1 + v.z * CamBack1;
+    }
+}
+void VS_SkyEdge(in uint id : SV_VertexID, out float4 pos : SV_Position, out float2 uv : TEXCOORD0, out float3 ray : TEXCOORD1, out float3 edge : TEXCOORD2)
+{
+    SkyEdgeVertex(id, 0, pos, uv, ray, edge);
+}
+void VS_SkyEdgeR(in uint id : SV_VertexID, out float4 pos : SV_Position, out float2 uv : TEXCOORD0, out float3 ray : TEXCOORD1, out float3 edge : TEXCOORD2)
+{
+    SkyEdgeVertex(id, 1, pos, uv, ray, edge);
+}
+float4 PS_SkyEdge(float4 pos : SV_Position, float2 uv : TEXCOORD0, float3 ray : TEXCOORD1, float3 edge : TEXCOORD2) : SV_Target
+{
+    float4 c = float4(0.0, 0.0, 0.0, 0.0);
+    const float2 off = (uv - edge.xy) * 2.0;
+    // Scenery in the block's middle: no sky is painted for it, and what sky its other pixels have is painted in SkyAt.
+    [branch] if (dot(off, off) > edge.z * edge.z && DepthAt(UpsideDown ? float2(uv.x, 1.0 - uv.y) : uv).x <= 1e-6)
+        c = float4(saturate(Sky(normalize(ray))), 1.0);
+    return c;
+}
+// The sky at a pixel of the picture: its block's colour where there is one, else its own.
+float3 SkyAt(float2 pixel, float3 dir, int eye)
+{
+    const float block = eye == 0 ? SkyEdge0.w : SkyEdge1.w;
+    float4 c = float4(0.0, 0.0, 0.0, 0.0);
+    [branch] if (block > 1.5) c = tex2Dfetch(SkyEdgeSmp, int2(floor(pixel / block)));
+    [branch] if (c.a < 0.5) c.rgb = Sky(dir);
+    return c.rgb;
+}

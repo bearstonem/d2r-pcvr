@@ -16,7 +16,22 @@ struct Api{
 inline int First(const Box* b){return b[6].available?6:(b[4].available||b[5].available?4:0);}
 inline int End(const Box* b){return First(b)==0?4:First(b)==4?6:7;}
 inline int Pick(const Box* b,float x,float y){for(int i=First(b);i<End(b);++i){auto& v=b[i];if(v.available&&x>=v.x&&y>=v.y&&x<v.x+v.w&&y<v.y+v.h)return i;}return -1;}
-inline int Active(const Box* b){for(int i=First(b);i<End(b);++i)if(b[i].available&&b[i].focused)return i;return -1;}
+// D2RLoader's Multiplayer window has 7 text boxes, spread over different pages and pop-ups.
+// The names[] list in Scan() shows which they are.
+// The player can only have one of them selected at a time. This returns its index in that list,
+// or -1 if none is selected.
+//
+// Don't use First() and End() here to check fewer boxes. An earlier version did, and the VR keyboard
+// never appeared. First() guesses which page or pop-up is open from which boxes are visible. But
+// D2RLoader can say a box is visible even though the pop-up it belongs to is closed. First() then
+// picks that closed pop-up, and the box the player really selected is never checked.
+inline int Active(const Box* b)
+{
+	for(int i=6;i>=0;--i)
+		if(b[i].available&&b[i].focused)
+			return i;
+	return -1;
+}
 inline int Scan(C c,const WidgetService* svc,int x,int y){Api a(svc);if(!a.ready()||!svc->findWidget||!svc->findPanel)return -1;
  constexpr const char* names[]={"HostGameNameInput","HostPasswordInput","HostDescriptionInput","SearchInput","DirectJoinAddressInput","DirectJoinPasswordInput","JoinPasswordInput"};
  constexpr const char* overlays[]={"HostGameNameDisabledOverlay","HostPasswordDisabledOverlay","HostDescriptionDisabledOverlay"};Box boxes[7]{};H panel{};
@@ -24,7 +39,12 @@ inline int Scan(C c,const WidgetService* svc,int x,int y){Api a(svc);if(!a.ready
  for(int i=0;i<7;++i){H h{};State st{};Rect r{};if(svc->findWidget(c,panel,names[i],&h)!=R::Success||a.state(c,h,&st)!=R::Success||!st.visible||!st.enabled||a.rect(c,h,&r)!=R::Success||!(r.w>0&&r.h>0))continue;
  if(i<3){H cover{};State s{};if(svc->findWidget(c,panel,overlays[i],&cover)==R::Success&&a.state(c,cover,&s)==R::Success&&s.visible)continue;}
  boxes[i]={true,st.focused,r.x,r.y,r.w,r.h,h};}
- if(x<0)return Active(boxes);int i=Pick(boxes,float(x),float(y));if(i<0)return -1;State after{};auto h=boxes[i].handle;
+ if(x<0)return Active(boxes);int i=Pick(boxes,float(x),float(y));
+ // Pick() found no text box where the player clicked. Either they clicked something else, or they did
+ // click a text box and Pick() missed it, because it uses First() (see the comment at Active()).
+ // Return the box that is selected, if any. Otherwise the VR keyboard would disappear for a moment.
+ if(i<0)return Active(boxes);
+ State after{};auto h=boxes[i].handle;
  return a.focus(c,h)==R::Success&&a.state(c,h,&after)==R::Success&&after.visible&&after.enabled&&after.focused?i:-1;
 }
 }

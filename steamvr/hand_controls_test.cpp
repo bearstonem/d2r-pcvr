@@ -51,6 +51,11 @@ int main(){
     {
         Sim s;s.in.click[1]=true;s.Step();s.in.click[1]=false;s.Step();s.in.layout++;s.Step();assert(s.out.wheel==1&&s.out.slot==-1);
     }
+    for(const double frame:{.105,.3,.55}){   // At 8, 3 and 2 fps every step is a slow one: the wheel still opens, and stays.
+        Sim s;const auto slow=[&]{s.in.time+=frame;s.Step();};
+        s.in.click[1]=true;slow();assert(s.out.wheel==1);s.in.click[1]=false;for(int i=0;i<4;++i)slow();assert(s.out.wheel==1);
+    }
+    static_assert(skills::LongestStep==interaction::LongestStep,"the shorter of the two closes the wheel");
     // The same five wedge centers map to the same logical hand buttons.
     for(int h=0;h<2;++h)for(int b=0;b<5;++b){
         const float angle=b*2*interaction::Pi/5;

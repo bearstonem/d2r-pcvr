@@ -613,9 +613,10 @@ int main(){
     Check(savedAlly[AllyBarStyle]==1&&savedAlly[AllyHealthBars]==2&&savedAlly[AllyBarScope]==2&&savedAlly[AllyWristScope]==1&&savedAlly[WristPortraits]==0,"character ally preferences restored");
     Check(vrsettings::Read().values[LootBeamJewels]==1&&vrsettings::Read().values[LootBeamSmallCharms]==1&&vrsettings::Read().values[LootBeamShields]==1,"first character restored");
     Check(vrsettings::Read().values[LootBeamPopularNormal]==0&&vrsettings::Read().values[LootBeamPopularExceptional]==0&&vrsettings::Read().values[LootBeamPopularElite]==1&&vrsettings::Read().values[LootBeamPopular]==1&&vrsettings::Read().values[LootBeamClass]==1&&vrsettings::Read().values[LootBeamClassNecromancer]==1&&vrsettings::Read().values[LootBeamClassDruid]==1&&vrsettings::Read().values[LootBeamRunewordOnly]==1&&vrsettings::Read().values[LootBeamNormal]==0&&vrsettings::Read().values[LootBeamExceptional]==0&&vrsettings::Read().values[LootBeamElite]==1,"new character filters restored");
-    model.Open(vrsettings::Read());model.Set(GpuCrashReport,1);model.Set(LogSlowFrames,1);model.Set(AdvancedStats,1);
+    model.Open(vrsettings::Read());model.Set(GpuCrashReport,1);model.Set(LogSlowFrames,1);model.Set(AdvancedStats,1);model.Set(CorpseBeam,0);
     request=model.Click({Kind::Apply});Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"diagnostics save with a character selected");
     Check(Int(path,L"debug",L"gpu_crash_report")==1&&Int(path,L"debug",L"log_slow_frames")==1&&Int(path,L"debug",L"advanced_stats")==1,"diagnostics save to [debug], where the plugin reads them");
+    Check(Int(path,L"loot",L"corpse_beam")==0&&Int(path,L"loot.character.2.4.42617262",L"corpse_beam")==-999&&vrsettings::Read().values[CorpseBeam]==0,"the corpse beam saves once for every character");
     Check(Int(path,L"loot.character.2.4.42617262",L"log_slow_frames")==-999&&Int(path,L"loot.character.2.4.42617262",L"beams_jewels")==1,"diagnostics not saved per character; character filters stay per character");
     vrsettings::SelectLootCharacter("",-1,0);vrsettings::Poll(name);
     model.Open(vrsettings::Read());model.Click({Kind::Change,Motion,-1});request=model.Click({Kind::Apply});

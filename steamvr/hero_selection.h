@@ -17,4 +17,15 @@ inline bool LocalStandingBodyInRoom(float modelX,float modelZ,float playerX,floa
     return LocalStandingBody(modelX,modelZ,playerX,playerZ,posedHeadHeight,standingHeadHeight)||
            (eyeOk&&LocalStandingBody(modelX,modelZ,eyeX,eyeZ,posedHeadHeight,standingHeadHeight));
 }
+// The very rig that stood at the player's spot a moment ago (sinceMs) is still the hero's when a hitch leaves that
+// spot, published every 10 ms, behind a running or teleporting hero. Refused, that one pose was the game's own: the
+// whole head in front of the eyes for a frame (owner, 2026-12-22; 3.1-6.1 units apart in the log). A fallen one never is.
+constexpr float TrailingHeroUnits=12;
+constexpr unsigned long long TrailingHeroMs=500;
+inline bool TrailingHero(bool sameRig,unsigned long long sinceMs,float modelX,float modelZ,float playerX,float playerZ,
+                         float posedHeadHeight,float standingHeadHeight) {
+    return sameRig&&sinceMs<=TrailingHeroMs&&std::isfinite(modelX)&&std::isfinite(modelZ)&&
+           std::hypot(modelX-playerX,modelZ-playerZ)<=TrailingHeroUnits&&
+           LocalStandingBody(modelX,modelZ,modelX,modelZ,posedHeadHeight,standingHeadHeight);
+}
 }
