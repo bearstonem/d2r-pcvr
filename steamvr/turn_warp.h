@@ -169,6 +169,8 @@ class TurnWarp {
     Microsoft::WRL::ComPtr<ID3D12PipelineState> restPipeline;   // the turn where this eye's own grid drew nothing
     Microsoft::WRL::ComPtr<ID3D12PipelineState> adaptivePipeline;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> sourceHeap,targetHeap,depthHeap;
+    Microsoft::WRL::ComPtr<ID3D12Resource> gridIndices,gridUpload;   // a row of the grids' cells: 16-bit indices, and what they are copied from
+    bool gridCopied=false;
     Microsoft::WRL::ComPtr<ID3D12Resource> depthTarget;   // this eye's grid's own depth test, the target's size (R32 typeless: read by the next)
     Microsoft::WRL::ComPtr<ID3D12Resource> drawnDepthTarget;   // the drawn eye's grid's
     Microsoft::WRL::ComPtr<ID3D12Resource> ownTurned;   // the target as this eye's grid left it (TurnDepth::keep)

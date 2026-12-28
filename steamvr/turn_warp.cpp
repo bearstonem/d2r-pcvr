@@ -335,7 +335,7 @@ cbuffer Move : register(b0) {
     float4 effects;    // x, y: the effects' blocks across, down; z: from what level they count, 0 off
     // depthInfo.w, reach.w, keep.w, effects.w: the left, top, right and bottom of the picture's drawn area
     // (TurnDrawnAreas); grid.w: how round its corners are, a float's bits
-    uint2 density;uint firstCell;uint bandWidth;
+    uint2 density;uint firstCell;uint bandRows;
 };
 // Whether a point of the picture lies outside its drawn area.
 bool Undrawn(float2 uv) {
@@ -350,7 +350,6 @@ bool Undrawn(float2 uv) {
 // split: 0 the whole cell; a cell across an edge as two layers, each keeping
 // its own pixels: > 0 the nearer, those nearer than it; < 0 the rest.
 struct Pixel {float4 position:SV_Position;float2 uv:TEXCOORD0;nointerpolation float split:TEXCOORD1;};
-static const float2 Corner[6]={float2(0,0),float2(1,0),float2(0,1),float2(0,1),float2(1,0),float2(1,1)};
 static const float Ahead=1e-3;   // nearer than this to this frame's eye: cut off
 static const float EdgePixels=2;   // TurnEdgePixels
 // A round corner edge culling marked in the game's depth, the nearest there is (1): nothing is there, the void.
@@ -388,11 +387,13 @@ float2 GridUV(float2 index) {
                +.10*saturate((n-innerCells-middleCells)/(halfGrid-innerCells-middleCells));
     return .5+sign(delta)*dist;
 }
-Pixel GridVertex(uint id,uint layer,bool adaptive) {
-    const uint cell=id/6;
-    const uint stride=adaptive?bandWidth:grid.x;
-    const float2 at=float2(cell%stride,cell/stride)+(adaptive?float2(firstCell&65535u,firstCell>>16):float2(0,0));
-    const float2 size=float2(grid.xy),corner=Corner[id%6];
+// An instance is one row of cells, the rows of layer 0 before those of layer 1; a cell is four vertices, its corners
+// (x the low bit of the vertex, y the next), and two triangles over them by the index buffer (gridIndices).
+Pixel GridVertex(uint id,uint instance,bool adaptive) {
+    const uint rows=adaptive?bandRows:grid.y;
+    const uint layer=instance/rows;
+    const float2 at=float2(id/4,instance%rows)+(adaptive?float2(firstCell&65535u,firstCell>>16):float2(0,0));
+    const float2 size=float2(grid.xy),corner=float2(id&1,(id>>1)&1);
     const float2 low=adaptive?GridUV(at):at/size,high=adaptive?GridUV(at+1):(at+1)/size;
     const float2 uv=adaptive?float2(corner.x?high.x:low.x,corner.y?high.y:low.y):(at+corner)/size;
     if(Undrawn(low)||Undrawn(high)||Undrawn(float2(high.x,low.y))||Undrawn(float2(low.x,high.y))) {
@@ -422,8 +423,8 @@ Pixel GridVertex(uint id,uint layer,bool adaptive) {
     o.position=float4(2*(q.x-nowTan.x*w)/(nowTan.y-nowTan.x)-w,w-2*(nowTan.w*w-q.y)/(nowTan.w-nowTan.z),Ahead,w);
     return o;
 }
-Pixel VS(uint id:SV_VertexID,uint layer:SV_InstanceID){return GridVertex(id,layer,false);}
-Pixel AdaptiveVS(uint id:SV_VertexID,uint layer:SV_InstanceID){return GridVertex(id,layer,true);}
+Pixel VS(uint id:SV_VertexID,uint instance:SV_InstanceID){return GridVertex(id,instance,false);}
+Pixel AdaptiveVS(uint id:SV_VertexID,uint instance:SV_InstanceID){return GridVertex(id,instance,true);}
 // Something nearer than this surface by more than keep.z pixels of parallax
 // within reach: as the drawn eye saw it round here (where its glow was
 // left), or as this eye did (where its glow belongs).
@@ -451,6 +452,10 @@ float4 PS(Pixel p):SV_Target {
 }
 )";
 constexpr UINT DepthConstants=60;
+// The most cells a row of the grid can have: the widest texture there is, and four vertices each in 16 bits.
+constexpr UINT GridCells=D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION/TurnGridStep;
+static_assert(GridCells*4<=65536);
+constexpr UINT GridIndexBytes=GridCells*6*sizeof(uint16_t);
 // TurnDepth::keepNear: the nearest depth in each block (Reduce), then the
 // nearest within reach of each block (Spread, across then down).
 constexpr char NearShader[]=R"(
@@ -856,7 +861,7 @@ bool TurnWarp::Initialize(ID3D12Device* device,DXGI_FORMAT targetFormat,void (*l
     if(log)log("Frame OpenXR: eyes by turns - the eye not drawn is turned to each frame's head on the GPU");
     // The depth pass is optional: without it By turns draws pairs while the hero moves.
     const auto depthFail=[&](const char* why){
-        depthRoot.Reset();depthPipeline.Reset();depthHeap.Reset();
+        depthRoot.Reset();depthPipeline.Reset();depthHeap.Reset();gridIndices.Reset();gridUpload.Reset();
         if(log){char b[160];std::snprintf(b,sizeof b,"Frame OpenXR: by turns - moving the eye with the scene depth unavailable (%s)",why);log(b);}
         return true;
     };
@@ -877,6 +882,20 @@ bool TurnWarp::Initialize(ID3D12Device* device,DXGI_FORMAT targetFormat,void (*l
     state.DepthStencilState.DepthEnable=TRUE;state.DepthStencilState.DepthWriteMask=D3D12_DEPTH_WRITE_MASK_ALL;
     state.DepthStencilState.DepthFunc=D3D12_COMPARISON_FUNC_GREATER;state.DSVFormat=DXGI_FORMAT_D32_FLOAT;
     if(FAILED(device->CreateGraphicsPipelineState(&state,IID_PPV_ARGS(&depthPipeline))))return depthFail("no pipeline");
+    {   // a row of the grid's cells (GridVertex), copied to the GPU's own memory by the first Render that draws one
+        D3D12_HEAP_PROPERTIES memory{};memory.Type=D3D12_HEAP_TYPE_UPLOAD;
+        D3D12_RESOURCE_DESC buffer{};buffer.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;buffer.Width=GridIndexBytes;buffer.Height=1;
+        buffer.DepthOrArraySize=buffer.MipLevels=1;buffer.SampleDesc.Count=1;buffer.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        void* mapped=nullptr;const D3D12_RANGE none{0,0};
+        if(FAILED(device->CreateCommittedResource(&memory,D3D12_HEAP_FLAG_NONE,&buffer,D3D12_RESOURCE_STATE_GENERIC_READ,nullptr,IID_PPV_ARGS(&gridUpload)))||
+           FAILED(gridUpload->Map(0,&none,&mapped)))return depthFail("no grid indices");
+        auto* index=static_cast<uint16_t*>(mapped);
+        for(UINT cell=0;cell<GridCells;++cell)for(const UINT corner:{0u,1u,2u,2u,1u,3u})*index++=uint16_t(cell*4+corner);
+        gridUpload->Unmap(0,nullptr);
+        memory.Type=D3D12_HEAP_TYPE_DEFAULT;
+        if(FAILED(device->CreateCommittedResource(&memory,D3D12_HEAP_FLAG_NONE,&buffer,D3D12_RESOURCE_STATE_COMMON,nullptr,IID_PPV_ARGS(&gridIndices))))return depthFail("no grid indices");
+        gridCopied=false;
+    }
     {   // the turn where this eye's own grid drew nothing (Render): optional, without it the turn goes first and whole
         auto rest=state;rest.pRootSignature=root.Get();rest.VS=Code(shaders.vs);rest.PS=Code(shaders.ps);
         rest.DepthStencilState.DepthWriteMask=D3D12_DEPTH_WRITE_MASK_ZERO;
@@ -1130,6 +1149,14 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
     // and the rest it left: each pixel is read (Sharp, nine reads) once, not twice.
     const bool after=usable(depth)&&restPipeline;
     if(!after)turn(nullptr);
+    if(!gridCopied) {
+        list->CopyBufferRegion(gridIndices.Get(),0,gridUpload.Get(),0,GridIndexBytes);   // promoted to COPY_DEST by it
+        D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        b.Transition={gridIndices.Get(),D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_INDEX_BUFFER};
+        list->ResourceBarrier(1,&b);gridCopied=true;   // decays after this list; promoted to INDEX_BUFFER by the next
+    }
+    const D3D12_INDEX_BUFFER_VIEW indices{gridIndices->GetGPUVirtualAddress(),GridIndexBytes,DXGI_FORMAT_R16_UINT};
+    list->IASetIndexBuffer(&indices);
     const auto dsvHandle=[&](int k){auto h=depthHeap->GetCPUDescriptorHandleForHeapStart();h.ptr+=SIZE_T(device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV))*k;return h;};
     const auto tangents=[](const math::Fov& f,float* out){out[0]=std::tan(f.left);out[1]=std::tan(f.right);out[2]=std::tan(f.down);out[3]=std::tan(f.up);};
     const uint32_t across=(uint32_t(t.Width)+TurnGridStep-1)/TurnGridStep,down=(t.Height+TurnGridStep-1)/TurnGridStep;
@@ -1196,7 +1223,7 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
         const UINT layers=carried[14]>0?2:1;
         if(!areas||!areas->adaptiveGrid||!adaptivePipeline||t.Width<256||t.Height<256){
             list->SetGraphicsRoot32BitConstants(1,56,constants,0);
-            list->DrawInstanced(6*across*down,layers,0,0);
+            list->DrawIndexedInstanced(6*across,down*layers,0,0,0);
             return;
         }
         // Invert GridUV to trim the source rectangle before submission.
@@ -1222,9 +1249,9 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
             }
             const UINT start=x.Floor(left+trim),stop=x.Ceil(right-trim);
             if(stop<=start)continue;
-            const UINT band[]={start|(begin<<16),stop-start};
+            const UINT band[]={start|(begin<<16),end-begin};
             list->SetGraphicsRoot32BitConstants(1,2,band,58);
-            list->DrawInstanced(6*(stop-start)*(end-begin),layers,0,0);
+            list->DrawIndexedInstanced(6*(stop-start),(end-begin)*layers,0,0,0);
         }
     };
     // The nearest depth within `reach` target pixels of each block, from

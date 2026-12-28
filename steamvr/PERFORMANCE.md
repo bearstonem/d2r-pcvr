@@ -2581,3 +2581,19 @@ from a 16-bit float layer, nine reads a pixel. Nearly all of it is empty. The
 four texels round the point are read first now; where they are the same, that is
 the answer (the sharp read never leaves the range of those four), and where they
 are empty nothing is blended. Text and icons read as before.
+
+### Four vertices a cell
+
+Each cell of the two grids was six vertices, and in the drawn eye's grid each
+vertex reads the depth in five places for its whole cell. A cell is four
+vertices now, with an index buffer of one row that every row of the grid reuses
+(an instance is a row). A third of the vertex work goes; the triangles and what
+each vertex computes are the same. The cells stay separate: neighbours do not
+share vertices, for a cell across an edge is drawn as two layers.
+
+Looked at and left: a compute pass that works out each cell once (another
+target, a barrier and a wait before the draw, for what the vertices read in one
+gather each), and drawing the second layer only where a cell has an edge (needs
+that pass and an indirect draw).
+
+`turn-warp-test --lens-benchmark` covers this eye's own grid.
