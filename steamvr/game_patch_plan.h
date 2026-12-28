@@ -2,8 +2,6 @@
 // [game_patches]: small changes to the game's own render code (vr/game_patches.cpp, steamvr/PERFORMANCE.md
 // "Render task patches"). What can be worked out without the game is here, and tested (game_patch_plan_test.cpp):
 // does the code at a place look as this mod knows it, and the bytes a patch writes for given addresses.
-#include "shadow_view.h"
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -145,26 +143,6 @@ inline CallNop PlanCallNop(const uint8_t* live) noexcept {
 // depend on the eye can be done in the first pass and kept for the second. Alone is every other draw (a
 // menu, a loading screen, an eye by turns, a pass drawn inside another): the game runs as it is.
 enum class Pass : uint8_t { Alone, First, Second };
-
-// Only a completed sun draw may supply the next standalone eye, and only that one: reuse never refreshes the stamp.
-// The eyes draw in turn, so the next is the other eye. It asks for other casters (shadowview::Crop goes by the
-// picture), so neither the crop nor the number of casters can be compared: the map has to have been drawn for at
-// least the part the eye asks for. The light's view has to be the same to a small part of a texel.
-struct SunFrame {
-    uint64_t serial=0,session=0,view=0,at=0,casters=0;
-    float light=0,fit[16]{};
-    shadowview::Rect area;   // the part of the map its casters were culled for
-};
-inline constexpr double SunSlack=1e-4;     // of a map 2 wide: a tenth of a texel at 2048
-inline constexpr uint64_t SunOldest=100;   // ms: a hitch, not a slow frame. The serial says it was the frame before
-inline bool SunHeld(const SunFrame& a,const SunFrame& b) noexcept {   // the light stood still from one draw to the next
-    return a.serial && b.serial==a.serial+1 && a.view && a.view==b.view && shadowview::Moved(a.fit,b.fit)<=SunSlack;
-}
-inline bool SameSun(const SunFrame& a,const SunFrame& b) noexcept {
-    return SunHeld(a,b) && a.session && a.session==b.session && b.at>=a.at && b.at-a.at<=SunOldest &&
-        a.casters && b.casters && a.light>0 && b.light>0 && std::fabs(a.light-b.light)<=.02f*a.light &&
-        shadowview::Covers(a.area,b.area);
-}
 
 // What the first pass of a pair left for the second.
 struct ShadowPair {

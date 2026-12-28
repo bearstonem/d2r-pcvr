@@ -139,49 +139,10 @@ void Refusals() {
     Light(at, Turned(0, 1.5), 60, 80, sun);
     assert(!Crop(sun, nullptr, eye, 4, out));
 }
-// One map for two turns of the eyes: drawn for both pictures and a little more, it has what the next eye asks for.
-void Shared() {
-    Rng rng{20261228};
-    int held = 0, narrow = 0, tried = 0;
-    for (int n = 0; n < 400; ++n) {
-        const double hero[3] = {rng.In(-3000, 3000), rng.In(-20, 40), rng.In(-3000, 3000)};
-        const double yaw = rng.In(-3.1, 3.1), pitch = rng.In(-0.6, 0.6), half = rng.In(35, 90);
-        const double left[3] = {hero[0], hero[1] + 6, hero[2]}, right[3] = {hero[0] + 0.3 * std::cos(yaw), hero[1] + 6, hero[2] - 0.3 * std::sin(yaw)};
-        float eye[16], other[16], next[16], sun[16], drawn[16], need[16];
-        Eye(left, Turned(yaw, pitch), -1.4, 1.0, -1.2, 1.2, eye);
-        Eye(left, Turned(yaw, pitch), -1.0, 1.4, -1.2, 1.2, other);                     // the other's drawn area, from this eye
-        Eye(right, Turned(yaw + 0.01, pitch - 0.01), -1.0, 1.4, -1.2, 1.2, next);       // where it is a frame later
-        Light(hero, Turned(rng.In(-3.1, 3.1), rng.In(0.5, 1.4)), half, 100, sun);
-        Rect both = Whole, own = Whole, asked = Whole;
-        Crop(sun, nullptr, eye, 16, drawn, &both, other, 0.06);
-        Crop(sun, nullptr, eye, 16, drawn, &own);
-        if (!Crop(sun, nullptr, next, 16, need, &asked)) continue;
-        ++tried;
-        assert(Covers(both, own));
-        held += Covers(both, asked);
-        narrow += Covers(own, asked);
-    }
-    assert(tried > 60 && held > tried * 3 / 4 && narrow < held);
-    assert(Covers(Whole, Whole) && !Covers(Whole, Rect{}) && !Covers(Rect{}, Whole));
-    assert(!Covers(Rect{{-1, -1}, {0.5, 1}}, Whole));
-
-    const double at[3] = {1200, 5, -900}, step[3] = {1200.5, 5, -900};
-    float sun[16], same[16], moved[16], turned[16];
-    Light(at, Turned(0.2, 0.9), 60, 80, sun);
-    std::memcpy(same, sun, sizeof same);
-    assert(Moved(sun, same) < 1e-6);
-    Light(step, Turned(0.2, 0.9), 60, 80, moved);
-    assert(Moved(sun, moved) > 1e-3);
-    Light(at, Turned(0.21, 0.9), 60, 80, turned);
-    assert(Moved(sun, turned) > 1e-3);
-    same[0] = NAN;
-    assert(!(Moved(sun, same) < 1));
-}
 }  // namespace
 
 int main() {
     Casters();
-    Shared();
     Refusals();
     std::puts("shadow view: every caster whose shadow can fall in the picture kept, others left out, and refusals passed");
     return 0;

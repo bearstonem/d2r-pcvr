@@ -70,8 +70,6 @@ void BetweenFrames();
 // is safe: the rest of that draw runs as the game does.
 enum class Pass : unsigned char { Alone, First, Second };
 void EyePass(Pass pass, bool betweenEyes = false);
-// Called only for a stationary By turns frame with a recent quiet monster scan.
-void QuietShadowTurn(uint64_t session);
 // After EyePass(First), before its draw: this first pass presents after all (no second draw follows it).
 void KeepPresent();
 

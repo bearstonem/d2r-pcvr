@@ -8,7 +8,6 @@
 #include <cstdio>
 #include <cstring>
 #include <iterator>
-#include <mutex>
 #include <string>
 #include <vector>
 #include "game_patches.h"
@@ -22,7 +21,6 @@
 #include "../steamvr/shadow_view.h"
 #include "../steamvr/foveation.h"
 #include "../steamvr/profile.h"
-#include "../steamvr/native_lock.h"
 
 namespace headskip { int CountModels(bool on); }   // vr/head_skip.cpp
 
@@ -335,13 +333,10 @@ struct ShadowViewPass {                       // draw thread only; this pass's o
     bool seen = false;                        // the main cull ran: its matrix is in `eye`
     uintptr_t passes = 0;                     // the shadow passes object the game has just fitted
     float eye[16] = {};
-    bool two = false;                         // `next`: the picture the other eye draws after this one, about here
-    float next[16] = {};
 } shadowViewPass;
 
-// The cull matrix to use for the casters: false = the game's own. pad: over 0, the map is to serve the other eye's
-// next picture too, from up to that much farther on. area: the part of the map it holds.
-bool ShadowViewCrop(uintptr_t matrix, float out[16], double pad = 0, shadowview::Rect* area = nullptr) {
+// The cull matrix to use for the casters: false = the game's own.
+bool ShadowViewCrop(uintptr_t matrix, float out[16]) {
     const ShadowViewPass& now = shadowViewPass;
     if (!shadowViewOn.load(std::memory_order_relaxed) || !now.seen || !now.passes || !matrix ||
         gamepatch::Pass(passNow.load(std::memory_order_relaxed)) != gamepatch::Pass::Alone) return false;
@@ -352,7 +347,7 @@ bool ShadowViewCrop(uintptr_t matrix, float out[16], double pad = 0, shadowview:
     const uintptr_t second = now.passes + ShadowViewSize;
     const bool two = *reinterpret_cast<const uint8_t*>(second + ShadowViewOn) != 0;
     if (two) std::memcpy(other, reinterpret_cast<const void*>(second + ShadowViewMatrix), sizeof other);
-    return shadowview::Crop(sun, two ? other : nullptr, now.eye, ShadowViewAround, out, area, pad > 0 && now.two ? now.next : nullptr, pad);
+    return shadowview::Crop(sun, two ? other : nullptr, now.eye, ShadowViewAround, out);
 }
 
 // --- shadows_once ----------------------------------------------------------------------------------------------
@@ -370,53 +365,6 @@ uintptr_t shadowBucketName[2] = {};
 bool shadowHooksIn = false;
 std::atomic<uint32_t> shadowsKeptPasses{0}, shadowsOwnPasses{0}, shadowCollectsOut{0}, shadowDrawsOut{0}, shadowKicksOut{0};
 
-// Standalone By turns draws only. The existing verified hooks run in order:
-// fit, kick, collect, render. Do not retain game pointers for dereferencing in
-// another frame. No locks are held while calling into the renderer.
-struct SunHistory {
-    framevr::NativeMutex lock;
-    gamepatch::SunFrame current{},previous{};
-    uintptr_t frame=0;
-    bool kicked=false;
-    bool held=false;   // the light stood still between the last two draws: worth drawing the next map for both eyes
-    std::atomic<uint64_t> serial{0};
-    std::atomic<bool> watching{false};
-    std::atomic<uint32_t> compared{0},reused{0};
-} sunHistory;
-
-// The map drawn for two turns is wider by this on each side: the eyes' distance, and the head's turn in a frame.
-constexpr double SunPad = 0.06;
-
-bool KeepSun(uintptr_t view,uintptr_t frame,uintptr_t camera,uintptr_t flag,uintptr_t bucket,
-             gamepatch::SunFrame& drawn) {
-    auto& h=sunHistory;
-    if(uint32_t(flag)!=0x2000 || !h.watching.load(std::memory_order_acquire))return false;
-    std::lock_guard lock(h.lock);
-    // At most one attempt per pass. An unexpected second draw invalidates it.
-    const auto now=h.current;
-    h.current={};
-    const auto prior=h.previous;
-    h.previous={};
-    if(!view||view!=now.view||!camera||!bucket||!frame||frame!=h.frame||!h.kicked||!now.casters||
-       !*reinterpret_cast<const uint8_t*>(view+ShadowViewOn))return false;
-    auto candidate=now;
-    candidate.at=GetTickCount64();
-    std::memcpy(&candidate.light,reinterpret_cast<const void*>(view+ShadowLightLevel),sizeof(float));
-    std::memcpy(candidate.fit,reinterpret_cast<const void*>(view+ShadowViewMatrix),sizeof candidate.fit);
-    if(!std::isfinite(candidate.light)||candidate.light<=0)return false;
-    for(int i=0;i<16;++i)if(!std::isfinite(candidate.fit[i]))return false;
-    if(prior.serial){
-        h.held=gamepatch::SunHeld(prior,candidate);
-        h.compared.fetch_add(1,std::memory_order_relaxed);
-    }
-    if(gamepatch::SameSun(prior,candidate)){
-        h.reused.fetch_add(1,std::memory_order_relaxed);
-        return true;
-    }
-    drawn=candidate;
-    return false;
-}
-
 uintptr_t ShadowUpdateHook(uintptr_t passes, uintptr_t settings, uintptr_t context, uintptr_t registry, uintptr_t camera, uintptr_t bounds) {
     const Fn6 call = Original(originalShadowUpdate);
     const bool on = shadowsOn.load(std::memory_order_relaxed);
@@ -432,12 +380,6 @@ uintptr_t ShadowUpdateHook(uintptr_t passes, uintptr_t settings, uintptr_t conte
         return 0;
     }
     if (on && pass == gamepatch::Pass::Second) shadowsOwnPasses.fetch_add(1, std::memory_order_relaxed);
-    if(sunHistory.watching.load(std::memory_order_acquire)){
-        std::lock_guard lock(sunHistory.lock);
-        if(pass!=gamepatch::Pass::Alone||!on||!camera||!passes||sunHistory.current.view||
-           !*reinterpret_cast<const uint8_t*>(camera+CameraHasLookAt))sunHistory.current={};
-        else sunHistory.current.view=passes;
-    }
     shadowViewPass.passes = passes;
     return call(passes, settings, context, registry, camera, bounds);
 }
@@ -446,22 +388,7 @@ uintptr_t ShadowKickHook(uintptr_t registry, uintptr_t list, uintptr_t matrix, u
     const Fn4 call = Original(originalShadowKick);
     if (!shadowsKept.load(std::memory_order_acquire)) {
         alignas(16) float crop[16];
-        double pad = 0;
-        if(sunHistory.watching.load(std::memory_order_acquire)){   // no map to take over in this pass, and the next may take this one
-            std::lock_guard lock(sunHistory.lock);
-            if(sunHistory.held && sunHistory.previous.serial+1!=sunHistory.current.serial)pad=SunPad;
-        }
-        shadowview::Rect area = shadowview::Whole;
-        const bool cropped = ShadowViewCrop(matrix, crop, pad, &area);
-        if(sunHistory.watching.load(std::memory_order_acquire)){
-            std::lock_guard lock(sunHistory.lock);
-            auto& current=sunHistory.current;
-            if(!matrix||!current.view||sunHistory.kicked)current={};
-            else {
-                current.area=area;   // whole when it was not cropped
-                sunHistory.kicked=true;
-            }
-        }
+        const bool cropped = ShadowViewCrop(matrix, crop);
         shadowViewPass = {};
         return call(registry, list, cropped ? reinterpret_cast<uintptr_t>(crop) : matrix, d);   // copied into the jobs, as the main cull's is
     }
@@ -471,18 +398,7 @@ uintptr_t ShadowKickHook(uintptr_t registry, uintptr_t list, uintptr_t matrix, u
 
 uintptr_t ShadowCollectHook(uintptr_t passes, uintptr_t settings, uintptr_t frame, uintptr_t d) {
     const Fn4 call = Original(originalShadowCollect);
-    if (!shadowsKept.load(std::memory_order_acquire) || passes != keptPasses.load(std::memory_order_relaxed) || !frame) {
-        const auto result=call(passes,settings,frame,d);
-        if(frame && sunHistory.watching.load(std::memory_order_acquire)){
-            const auto bucket=shadowBucket(frame,shadowBucketName[0],0,0);
-            std::lock_guard lock(sunHistory.lock);
-            if(bucket && passes==sunHistory.current.view && !sunHistory.frame){
-                sunHistory.frame=frame;
-                std::memcpy(&sunHistory.current.casters,reinterpret_cast<const void*>(bucket+ShadowBucketCount),sizeof(uint64_t));
-            }else sunHistory.current={};
-        }
-        return result;
-    }
+    if (!shadowsKept.load(std::memory_order_acquire) || passes != keptPasses.load(std::memory_order_relaxed) || !frame) return call(passes, settings, frame, d);
     // What the game does first, and all it does when both views are off: the two buckets, emptied.
     for (const uintptr_t name : shadowBucketName)
         if (const uintptr_t bucket = shadowBucket(frame, name, 0, 0)) *reinterpret_cast<uint64_t*>(bucket + ShadowBucketCount) = 0;
@@ -499,16 +415,7 @@ uintptr_t ShadowRenderHook(uintptr_t view, uintptr_t frame, uintptr_t camera, ui
             return 0;
         }
     }
-    if(!sunHistory.watching.load(std::memory_order_acquire)||uint32_t(flag)!=0x2000)
-        return call(view, frame, camera, flag, bucket);
-    gamepatch::SunFrame drawn{};
-    if(KeepSun(view,frame,camera,flag,bucket,drawn))return 0;
-    const auto result=call(view,frame,camera,flag,bucket);
-    if(drawn.serial){
-        std::lock_guard lock(sunHistory.lock);
-        if(sunHistory.serial==drawn.serial)sunHistory.previous=drawn;
-    }
-    return result;
+    return call(view, frame, camera, flag, bucket);
 }
 
 void ApplyShadows() {
@@ -713,13 +620,7 @@ uintptr_t CullKickHook(uintptr_t registry, uintptr_t list, uintptr_t matrix, uin
     const bool lookAt = d2rcam::LookAtNow(point);
     const bool narrow = NarrowToArea(own, lookAt, false, mine);
     // Narrow the receivers, never test a caster against the lens itself.
-    if(narrow && shadowViewPass.seen) {
-        std::memcpy(shadowViewPass.eye,mine,sizeof mine);
-        if(sunHistory.watching.load(std::memory_order_acquire)) {   // the other eye's drawn area, or all of it
-            if(!NarrowToArea(own,lookAt,true,shadowViewPass.next))std::memcpy(shadowViewPass.next,own,sizeof own);
-            shadowViewPass.two=true;
-        }
-    }
+    if(narrow && shadowViewPass.seen)std::memcpy(shadowViewPass.eye,mine,sizeof mine);
     if (narrow) ++cullSampling.narrowed; else std::memcpy(mine, own, sizeof mine);
     const uintptr_t used = narrow ? reinterpret_cast<uintptr_t>(mine) : matrix;   // the kick copies it into its jobs
     float across = 0, high = 0;
@@ -1022,8 +923,6 @@ void Tally() {
     if (now - last < 10000) return;
     last = now;
     if (shadowsOn.load(std::memory_order_relaxed)) {
-        const auto compared=sunHistory.compared.exchange(0),reused=sunHistory.reused.exchange(0);
-        if(compared)Say("Adaptive shadow updates 10 s: reused "+std::to_string(reused)+" of "+std::to_string(compared)+" eligible sun draws");
         const uint32_t kept = shadowsKeptPasses.exchange(0), own = shadowsOwnPasses.exchange(0), kicks = shadowKicksOut.exchange(0),
                        collects = shadowCollectsOut.exchange(0), draws = shadowDrawsOut.exchange(0);
         char text[320];
@@ -1749,20 +1648,7 @@ void Configure(const Wanted& wanted) {
     if (changed) dirty.store(true);
 }
 
-void QuietShadowTurn(uint64_t session) {
-    if(!session||!shadowsOn.load()||!shadowHooksIn)return;
-    std::lock_guard lock(sunHistory.lock);
-    sunHistory.current={};
-    sunHistory.current.serial=sunHistory.serial.load();
-    sunHistory.current.session=session;
-    sunHistory.kicked=false;
-    sunHistory.frame=0;
-    sunHistory.watching.store(true,std::memory_order_release);
-}
-
 void EyePass(Pass pass, bool betweenEyes) {
-    sunHistory.watching.store(false,std::memory_order_release);
-    ++sunHistory.serial;
     // The idle boundary after the left eye is not another game frame.
     // A real standalone draw still invalidates both caches.
     if (pass != Pass::Second && !betweenEyes) {

@@ -664,7 +664,6 @@ struct Settings {
     std::atomic<float> calibratedEyeM{0},calibratedArmSpanM{0};
     std::atomic<bool>  dlssPerEye{true};   // [render] dlss_per_eye: real stereo with DLSS - a DLSS instance of its own for each eye
     std::atomic<bool>  pairPerTick{false};  // AFR: both eyes drawn from one game frame (the frame drawn twice), not by turns
-    std::atomic<bool> adaptiveShadows{false};   // [render] shadow_reuse
     std::atomic<bool> fogPasses{false};         // [render] fog_passes
     std::atomic<bool> skyMemory{false};         // [render] sky_memory
     std::atomic<float> rightDtMs{0.01f};    // [stereo] right_dt_ms: the frame time the right pass of a pair gets (0 = none)
@@ -674,7 +673,6 @@ struct Settings {
     std::atomic<float> uiShift{0.0f};       // AFR: the HUD moved apart per eye in the shader, % of the half screen; more = nearer
     std::atomic<float> hudTop{0.70f};       // the HUD is looked for below this height (0 top .. 1 bottom)
 } g_set;
-std::atomic<ULONGLONG> g_turnStillAt{0};   // when By turns last drew with the hero standing, Adaptive shadow updates on (ms)
 // [stereo] replay_*: Stereo rendering: Replay's settings (LoadSettings), handed over at TryRegister.
 stereoreplay::Settings g_replaySettings;
 
@@ -1223,12 +1221,11 @@ void LoadSettings() {
     const bool cullingOptimization=IniF(L"render",L"culling_optimization",0)==1.f;
     // Each its own switch on VR Settings > Graphics > Optimization; Off runs the code from before it.
     g_set.fogPasses.store(IniF(L"render",L"fog_passes",0)==1.f);
-    g_set.adaptiveShadows.store(IniF(L"render",L"shadow_reuse",0)==1.f);
     if(const bool own=IniF(L"render",L"sky_memory",0)==1.f;g_set.skyMemory.exchange(own)!=own)g_skyCfgGen.fetch_add(1);   // the effect is built again (ApplySkyPictures)
     {   // which of them a stretch of the log was measured with
         static std::string told;
         std::string now;
-        for(const wchar_t* key:{L"lens_culling",L"culling_optimization",L"fog_passes",L"turn_passes",L"shadow_reuse",L"culling_checks",L"small_objects",L"sky_memory"}){
+        for(const wchar_t* key:{L"lens_culling",L"culling_optimization",L"fog_passes",L"turn_passes",L"culling_checks",L"small_objects",L"sky_memory"}){
             if(!now.empty())now+=' ';
             for(const wchar_t* c=key;*c;++c)now+=char(*c);
             now+='='+std::to_string(int(IniF(L"render",key,0)));
@@ -5191,10 +5188,8 @@ void Tick() {
     // Keep the pick through button-down while the game resolves the skill.
     // Only the display and the two pet-specific skill queries consume it.
     const bool pets=PetAim();
-    // Adaptive shadow updates ask for it only while the hero stands: moving, no shadow is taken over and no scan is needed.
-    const bool shadowScan=GetTickCount64()-g_turnStillAt.load(std::memory_order_relaxed)<250;
     // an aimed throw's sigil takes the monster under it (toss.h): the list is kept fresh while the trap is in hand
-    const bool scanWanted=framevr::TossAiming() || wanted || pets || framevr::TCrossWantsTargets() || shadowScan;
+    const bool scanWanted=framevr::TossAiming() || wanted || pets || framevr::TCrossWantsTargets();
     static bool toldLegacy = false;   // once a session: the old single outline color still serves a hand
     if (!toldLegacy && vrsettings::LegacyHighlightUsed()) {
         toldLegacy = true;
@@ -8554,13 +8549,12 @@ void WarnGpuWait() {
     told = true;
     Say("Each frame waits for the GPU ([render] defer_gpu_wait=0), about half the frame rate - VR Settings > Graphics > Frames > Defer GPU wait turns it on");
 }
-bool TurnsWanted(bool& stationary) {
+bool TurnsWanted() {
     if (framevr::StereoRendering() != 1) return false;
     bool moved = false, snapped = false;
     const bool seen = TurnSafe(moved, snapped);   // every frame, so a step is seen from the last one
     if (ThirdPerson() || Overhead() || gamestate::MenuOpen() || !framevr::TurnReady()) return false;
     if (!seen || snapped || (moved && !framevr::TurnDepthReady())) { g_movePairs.fetch_add(1); return false; }
-    stationary=!moved;
     return true;
 }
 
@@ -8712,8 +8706,7 @@ uintptr_t HookDrawGameScreen(int a) {
 #ifdef D2RVR_NATIVE_OPENXR
     const bool wanted = !depth && PairWanted();
     if (wanted) WarnGpuWait();
-    bool stationary=false;
-    const bool turn = wanted && TurnsWanted(stationary);
+    const bool turn = wanted && TurnsWanted();
 #else
     const bool turn = false;
 #endif
@@ -8733,13 +8726,6 @@ uintptr_t HookDrawGameScreen(int a) {
         }
 #ifdef D2RVR_NATIVE_OPENXR
         if (turn) {
-            if(stationary && turned && g_set.adaptiveShadows.load(std::memory_order_relaxed)){
-                const auto scan=targetlock::Get();
-                const uint64_t now=GetTickCount64();
-                g_turnStillAt.store(now,std::memory_order_relaxed);
-                if(scan.at && now>=scan.at && now-scan.at<=200 && scan.count==0)
-                    gamepatches::QuietShadowTurn(gamestate::LocalPlayer());
-            }
             ++depth;
             const uintptr_t r = DrawTurn(a, turned);
             --depth;

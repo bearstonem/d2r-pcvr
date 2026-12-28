@@ -1004,13 +1004,8 @@ inline constexpr Override Overrides[]={
     {.id="render.small_objects",.page=View::Optimization,.section="Culling",.kind=RowKind::Choice,.label="Small objects",
      .help="One by turns only: tiny far objects are not drawn. You may miss small things until you come closer, and see them pop in.",
      FRAMEVR_OPTIONS(SmallObjectsOptions)},
-    // One row, two named switches: the page has room for seven rows over its FPS box.
     {.id="render.turn_passes",.page=View::Optimization,.section="Culling",.kind=RowKind::Toggle,.label="Turned eye",
-     .help="One by turns only: skips work for the eye not drawn that ends up covered or empty. The picture should look the same.",
-     .rowLabel="By turns savings"},
-    {.id="render.shadow_reuse",.page=View::Optimization,.section="Culling",.kind=RowKind::Toggle,.label="Shadow reuse",
-     .help="One by turns only: keeps the sun's shadows one extra frame while you stand still with no enemies near.",
-     .beside=true,.besideLabel="Shadow reuse"},
+     .help="One by turns only: skips work for the eye not drawn that ends up covered or empty. The picture should look the same."},
     // Environment: Sky and dungeons
     {.id="sky.enabled",.page=View::Environment,.section="Sky and dungeons",.kind=RowKind::Toggle,.label="Outdoor sky",
      .help="Adds a sky above outdoor areas. It does not show more of the map."},

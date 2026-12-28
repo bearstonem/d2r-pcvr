@@ -2543,8 +2543,8 @@ drawn and `... turn/interface+copy/belt/elements` for the one that is not.
 
 Each has a switch on VR Settings > Graphics > Optimization, Off by default, that
 applies at once; Off runs the code from before it: `[render] fog_passes` (smaller
-sizes of the effect), `turn_passes` (the turn after the grid, the empty
-interface, four vertices a cell) and `shadow_reuse`.
+sizes of the effect) and `turn_passes` (the turn after the grid, the empty
+interface, four vertices a cell).
 
 ### Smaller sizes of the effect
 
@@ -2608,33 +2608,15 @@ With `turn_passes=0` the old passes run from pipelines of their own.
 `turn-warp-test` runs every check both ways and compares the two pictures;
 `--lens-benchmark` prints both.
 
-### Why Adaptive shadow updates never reused a shadow
+### Shadow reuse, taken out
 
-By turns, the frame after a drawn sun map is always the other eye's. Shadow
-culling cuts the casters to what the drawn eye's picture can show, so the two
-eyes never had the same caster matrix or the same number of casters, and the
-reuse asked for both to be equal. With both parts behind one switch it could
-not happen. Nor could it below 40 FPS: the draw before had to be at most 25 ms
-old, which left out the slower PCs it is for.
-
-- The map is now drawn for both eyes' pictures and 3% of the map more on each
-  side, once the light has been seen to stand still. The next eye takes it over
-  when the part it needs lies inside that (`shadowview::Covers`), whatever the
-  number of casters.
-- The light's view may differ by 1e-4 of a map 2 wide (`shadowview::Moved`), a
-  tenth of a texel at 2048, where it had to be equal to the bit.
-- The serial already says it was the frame before; the age limit is 100 ms now,
-  for a hitch.
-- It left Culling optimization for a switch of its own, `[render] shadow_reuse`.
-- The scan for hostile monsters ran all the time in By turns with the switch on.
-  It runs only while the hero stands, the only time its answer is used.
-
-What to expect: every other frame still draws its map, and that map now has a
-few more casters. The average frame gets shorter, the longest do not, so this
-helps the frame rate where the runtime evens frames out and does little for a
-steady 72. It works only while standing with no hostile monster about. The log
-says `Adaptive shadow updates 10 s: reused N of M`. The draw after a reuse has
-nothing to compare with and is not counted, so N close to M is full success.
+Keeping the sun's shadow map for one frame more in By turns never happened in the
+measured builds: the two eyes never asked for the same casters. A version that
+would have reused it was written and taken out before it ran. It leaves out one of
+the game's own draws after its casters were collected, and shows a map drawn in an
+earlier frame. What the game does with those casters, and whether it made the map
+anew in between, the mod cannot see, so a crash could not be ruled out.
+(`shadows_once` is another thing: there the second eye collects nothing either.)
 
 ## At the game's cull step, December 28
 
@@ -2692,7 +2674,6 @@ Give each about 30 seconds, for the ten-second lines to belong to one state.
 | --- | --- |
 | `fog_passes` | `[debug] lens_gpu=1`: `effects`; `Frame effects:` names the passes |
 | `turn_passes` | `[debug] lens_gpu=1`: `turn` and `interface+copy`; `turn-warp-test --lens-benchmark` |
-| `shadow_reuse` | `Adaptive shadow updates 10 s`; `scene`, whose average falls and its longest does not |
 | `culling_checks` | the page's CPU time; `cull-volume-test --benchmark` |
 | `small_objects` | `[debug] lens_counts=1` for the count, then 0; CPU time and `scene` |
 

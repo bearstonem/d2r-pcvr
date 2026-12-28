@@ -784,8 +784,7 @@ change at a time to compare results.
 | Culling optimization | One switch for the four savings below (`[render] culling_optimization`). | Off |
 | Faster checks | Culling optimization's corner check comes before the game's own box test; the same objects are drawn (`[render] culling_checks`). | Off |
 | Small objects | By turns, leaves out objects that look tiny from where you stand: Off, Light, Medium, Strong (`[render] small_objects`). | Off |
-| By turns savings: Turned eye | Skips work for the eye not drawn that ends up covered or empty (`[render] turn_passes`). | Off |
-| By turns savings: Shadow reuse | Can keep the sun's shadows one extra frame while you stand still in a quiet area (`[render] shadow_reuse`). | Off |
+| Turned eye | Skips work for the eye not drawn that ends up covered or empty (`[render] turn_passes`). | Off |
 
 Every row applies at once, without a restart; Memory saver builds the fog and
 sky effect again, and the first time the game can stand still for up to a minute. Off runs the code as it was before
@@ -799,18 +798,6 @@ that row. The log names the values at each change: `Optimization page: ...`.
 | Single-draw depth mask | With Lens culling on, By turns draws the corner mask once per reprojection grid. |
 | Shadow culling | By turns limits shadow casters even when Lens culling is off. |
 | Adaptive reprojection grid | By turns keeps up to four pixels per cell along each central axis, then six and eight toward the edges. |
-
-Shadow reuse (called Adaptive shadow updates in the log) uses the normal `shadows_once`
-hooks. It keeps the game's current light fit, caster cull and collection.
-It can skip only the sun draw, of the very next frame, after a recent scan
-found no hostile monsters. The first map is drawn for both eyes' pictures and
-a little more, so the other eye finds every caster it needs in it. A light
-that moved by more than a small part of a shadow texel, a view past what the
-map was drawn for, a new light level or session forces a redraw. Spot lights
-and the negative light still update. Animation is not looked for, so a moving
-ally's shadow can lag one frame. Every other frame still draws its shadow
-map: the average frame gets shorter, the longest ones do not. The ten-second
-log reports actual reuse.
 
 The adaptive grid follows the source
 eye's image. Rounded source areas use five bands to avoid submitting cells

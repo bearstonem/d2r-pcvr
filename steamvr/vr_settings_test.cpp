@@ -1022,7 +1022,7 @@ int main(int argc,char** argv){
         Check(n.Get()[CullingOptimization]==1&&n.Click({Kind::Apply}).changed==(ChangeMask{1}<<CullingOptimization),"the switch, and Apply saves only it");
         // The later switches: each Off by default, on the same page, saved alone.
         struct Later {Key key;const wchar_t* ini;};
-        for(const auto& s:{Later{FogPasses,L"fog_passes"},Later{TurnPasses,L"turn_passes"},Later{ShadowReuse,L"shadow_reuse"},Later{CullingChecks,L"culling_checks"},Later{SkyMemory,L"sky_memory"}}){
+        for(const auto& s:{Later{FogPasses,L"fog_passes"},Later{TurnPasses,L"turn_passes"},Later{CullingChecks,L"culling_checks"},Later{SkyMemory,L"sky_memory"}}){
             const auto* its=content::RowOf(s.key);
             Check(Defaults()[s.key]==0&&std::wstring(Definitions[s.key].section)==L"render"&&std::wstring(Definitions[s.key].key)==s.ini&&
                   HelpText(s.key)[0]!=0&&its&&its->page==View::Optimization&&its->kind==content::RowKind::Toggle&&
