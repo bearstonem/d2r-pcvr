@@ -18,7 +18,7 @@
 //   setting off the menu. Table order is page order; .section is a title from
 //   SectionTable.
 // - At most 8 rows a page can show (title screen: every class row), 3 sections.
-// - Labels <= 26 characters (Skills go to the aimed monster: main's own 30),
+// - Labels <= 26 characters (Skills go to the aimed monster: main's own 30; Proximity effect optimization: 29),
 //   help <= 160, warn <= 56, option labels <= 14, sentence case, American
 //   spelling, one vocabulary across pages.
 // - Every help sentence is true of the code (vr_settings_help.h holds the long
@@ -1609,10 +1609,10 @@ constexpr int SectionOf(View v,const char* title){
     int n=0;for(const auto& s:SectionTable)if(s.page==v){if(!title||SameText(s.title,title))return n;++n;}
     return -1;
 }
-// Lengths: labels 26 (the one long main label 30), help and hints 160, warn 56, option names 14.
+// Lengths: labels 26 (two long ones 30, each alone on its row), help and hints 160, warn 56, option names 14.
 constexpr bool TextsFit(){
     for(const auto& r:Overrides){
-        if(r.label&&(!Length(r.label)||Length(r.label)>(SameText(r.id,"gameplay.spell_lock")?30u:26u)))return false;
+        if(r.label&&(!Length(r.label)||Length(r.label)>(SameText(r.id,"gameplay.spell_lock")||SameText(r.id,"render.effects_proximity")?30u:26u)))return false;
         if(r.rowLabel&&(!Length(r.rowLabel)||Length(r.rowLabel)>26))return false;
         if(r.help&&(!Length(r.help)||Length(r.help)>160))return false;
         if(r.warn&&Length(r.warn)>56)return false;

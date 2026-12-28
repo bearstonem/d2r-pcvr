@@ -202,7 +202,7 @@
 #include "gpu_crash_report.h"            // Diagnostics: graphics memory and the GPU crash report's state
 #include "slow_frame_log.h"              // Log slow frames: d2r-slow-frames.log, its own file
 #include "../cleanroom/pools/pools.h"    // Diagnostics: the game's renderer and entity pools in use
-namespace gamepatches { std::string UploadPoolsLine(); }   // vr/game_patches.cpp: the upload pools' last 10 s
+namespace gamepatches { std::string UploadPoolsLine(); bool CullingNeedsRestart(); }   // vr/game_patches.h: the upload pools' last 10 s; what waits for the next start
 
 namespace gamestate {bool CinemaPlaying();}
 namespace gamedraw {bool Now(uint32_t* serial);}   // vrcam: inside the game's draw of the world; false outside one
