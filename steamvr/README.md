@@ -819,8 +819,7 @@ change of eye distance is followed; when the reported values are not usable the
 whole picture is drawn. Automatic fits a rounded rectangle around each eye's OpenXR visible
 mesh with a four-degree guard. The row shows **Headset mask** or **Field of
 view only**. The latter keeps the rectangle without cutting corners when
-either mesh is unavailable, including through Virtual Desktop or a frame
-generation layer. Masks refresh after runtime changes and session restarts.
+the runtime gives no usable mesh for both eyes. Masks refresh after runtime changes and session restarts.
 A rectangular mask may save nothing. For manual tuning choose a level below:
 
 | Level | Corners rounded (share of the side) | Sides moved in | Cut from the headset's area |

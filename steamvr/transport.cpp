@@ -9237,6 +9237,8 @@ void LatchDrawnAreas(bool world) {
         Say(lensMaskReady?"Frame lens culling: Automatic, both OpenXR visible meshes available":
                           "Frame lens culling: Automatic, field of view only (no usable stereo mask)");
     }
+    // On at every level, Automatic too: a frame without tracking must not switch the following of the game's lists off and on.
+    foveation::SetEdgeCulling(level>0);
     std::array<DrawnArea,2> areas{};
     for(int i=0;i<2;++i) {
         if(valid){
@@ -9247,7 +9249,6 @@ void LatchDrawnAreas(bool world) {
         const auto& f=views[i].fov;
         foveation::SetDrawnArea(i,eyeAreas[i],(std::tan(f.angleRight)-std::tan(f.angleLeft))/2,(std::tan(f.angleUp)-std::tan(f.angleDown))/2);
     }
-    foveation::SetEdgeCulling(level==AutomaticLens?(!areas[0].Whole()||!areas[1].Whole()):level>0);
     if(edgeCullingLevel.exchange(level)!=level)edgeCullingChanges.fetch_add(1);
     edgeCullingShare.store(1-(eyeAreas[0].Share()+eyeAreas[1].Share())/2);
     if(!valid)return;

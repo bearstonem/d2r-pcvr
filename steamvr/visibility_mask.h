@@ -1,6 +1,9 @@
 #pragma once
 #include "edge_culling.h"
 #include <openxr/openxr.h>
+#include <cstdint>
+#include <exception>
+#include <utility>
 #include <vector>
 
 namespace framevr {
@@ -10,7 +13,11 @@ struct LensMask {
     std::vector<XrVector2f> rays;
     math::Fov previous{};
     DrawnArea rect{},fit{};
+    // False, and nothing kept from it, for a mesh that is missing or broken, or when there is no memory for it.
     bool Read(PFN_xrGetVisibilityMaskKHR query,XrSession session,unsigned eye){
+        try{return query&&ReadMesh(query,session,eye);}catch(const std::exception&){return false;}
+    }
+    bool ReadMesh(PFN_xrGetVisibilityMaskKHR query,XrSession session,unsigned eye){
         XrVisibilityMaskKHR mask{XR_TYPE_VISIBILITY_MASK_KHR};
         const auto read=[&]{return query(session,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,eye,
                                          XR_VISIBILITY_MASK_TYPE_VISIBLE_TRIANGLE_MESH_KHR,&mask)==XR_SUCCESS;};

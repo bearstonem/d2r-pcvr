@@ -1018,6 +1018,9 @@ int main(int argc,char** argv){
         Check(Normalize(LensCulling,9)==9&&Normalize(LensCulling,10)==0&&Normalize(LensCulling,2.5f)==0&&Normalize(LensCulling,-1)==0&&Normalize(LensCulling,8)==8,"a level that is none reads Off");
         Model m;Snapshot ready;ready.ready=true;m.Open(ready);layout::Press(m,{Kind::Set,LensCulling,0,8},0);
         Check(m.Get()[LensCulling]==8&&m.Click({Kind::Apply}).changed==(ChangeMask{1}<<LensCulling),"level 8, and Apply saves only it");
+        Model walk;walk.Open(ready);layout::Press(walk,{Kind::Change,LensCulling,1},0);
+        Check(walk.Get()[LensCulling]==framevr::AutomaticLens,"the first step from Off is Automatic, not a level that cuts");
+        layout::Press(walk,{Kind::Change,LensCulling,1},0);Check(walk.Get()[LensCulling]==1,"then level 1");
         Model n;n.Open(ready);layout::Press(n,{Kind::Set,CullingOptimization,0,1},0);
         Check(n.Get()[CullingOptimization]==1&&n.Click({Kind::Apply}).changed==(ChangeMask{1}<<CullingOptimization),"the switch, and Apply saves only it");
         // The later switches: each Off by default, on the same page, saved alone.
