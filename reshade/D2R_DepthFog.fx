@@ -206,6 +206,7 @@ technique D2R_DepthFog <
     pass { ComputeShader = CS_ClearHeights<8, 8>; DispatchSizeX = 8; DispatchSizeY = 8; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_Peaks; RenderTarget = PeakTex; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_DomeSeeds; RenderTarget = DomeSeedTex; }
+    pass { VertexShader = VS_SkyEdge; PixelShader = PS_SkyEdge; VertexCount = 6; RenderTarget = SkyEdgeTex; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_DepthFog; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_GripTrace; RenderTarget = GripHitTex; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_Outline; }
@@ -244,6 +245,7 @@ technique D2R_DepthFog_Mask <
     pass { ComputeShader = CS_ClearHeights<8, 8>; DispatchSizeX = 8; DispatchSizeY = 8; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_Peaks; RenderTarget = PeakTex; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_DomeSeeds; RenderTarget = DomeSeedTex; }
+    pass { VertexShader = VS_SkyEdge; PixelShader = PS_SkyEdge; VertexCount = 6; RenderTarget = SkyEdgeTex; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_DepthFog; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_GripTrace; RenderTarget = GripHitTex; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_Outline; }
@@ -276,6 +278,7 @@ technique D2R_DepthFog_Lean <
     pass { ComputeShader = CS_ClearHeights<8, 8>; DispatchSizeX = 8; DispatchSizeY = 8; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_Peaks; RenderTarget = PeakTex; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_DomeSeeds; RenderTarget = DomeSeedTex; }
+    pass { VertexShader = VS_SkyEdge; PixelShader = PS_SkyEdge; VertexCount = 6; RenderTarget = SkyEdgeTex; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_DepthFog; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_GripTrace; RenderTarget = GripHitTex; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_Outline; }
@@ -308,6 +311,7 @@ technique D2R_DepthFog_R <
     pass { ComputeShader = CS_ClearHeights<8, 8>; DispatchSizeX = 8; DispatchSizeY = 8; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_Peaks; RenderTarget = PeakTex; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_DomeSeeds; RenderTarget = DomeSeedTex; }
+    pass { VertexShader = VS_SkyEdgeR; PixelShader = PS_SkyEdge; VertexCount = 6; RenderTarget = SkyEdgeTex; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_DepthFogR; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_GripTraceR; RenderTarget = GripHitTex; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_OutlineR; }
@@ -346,6 +350,7 @@ technique D2R_DepthFog_Mask_R <
     pass { ComputeShader = CS_ClearHeights<8, 8>; DispatchSizeX = 8; DispatchSizeY = 8; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_Peaks; RenderTarget = PeakTex; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_DomeSeeds; RenderTarget = DomeSeedTex; }
+    pass { VertexShader = VS_SkyEdgeR; PixelShader = PS_SkyEdge; VertexCount = 6; RenderTarget = SkyEdgeTex; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_DepthFogR; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_GripTraceR; RenderTarget = GripHitTex; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_OutlineR; }
@@ -378,6 +383,7 @@ technique D2R_DepthFog_Lean_R <
     pass { ComputeShader = CS_ClearHeights<8, 8>; DispatchSizeX = 8; DispatchSizeY = 8; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_Peaks; RenderTarget = PeakTex; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_DomeSeeds; RenderTarget = DomeSeedTex; }
+    pass { VertexShader = VS_SkyEdgeR; PixelShader = PS_SkyEdge; VertexCount = 6; RenderTarget = SkyEdgeTex; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_DepthFogR; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_GripTraceR; RenderTarget = GripHitTex; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_OutlineR; }

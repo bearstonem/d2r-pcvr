@@ -92,7 +92,7 @@ This is a PCVR mod: the game runs on your Windows PC and streams to the headset.
 - [Sorceress elemental hand effects](docs/elemental_hands.md): her hands show flames, sparks or frost from their trigger spell.
 - Optional experimental frame generation under **VR Settings > Graphics > Frames > Frame generation**, through
   [OFXR Bridge](https://github.com/tig3rmast3r/OFXR-Bridge) by tig3rmast3r, which
-  Setup downloads on native Windows. Off by default; turning it on restarts the VR session
+  Setup downloads on native Windows. Off by default; turning it on or off restarts the VR session
   for a moment, without restarting the game.
 - Free-swing melee, including with a wheel skill selected, aimed spells, bows and physical javelin, throwing knife and axe throws.
 - Belt potions you can grab and drink, plus wrist health, mana, level and experience progress.

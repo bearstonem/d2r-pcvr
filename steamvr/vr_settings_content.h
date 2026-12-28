@@ -315,7 +315,7 @@ inline constexpr ContentSection SectionTable[]={
     {View::Performance,"Image"},{View::Performance,"Draw distance"},
     {View::Frames,"Frame generation"},
     {View::Environment,"Sky and dungeons"},{View::Environment,"Glow and equipment"},
-    {View::Effects,"Armor"},{View::Effects,"Auras"},{View::Effects,"Shouts"},
+    {View::Effects,"Fire, spells and weather"},{View::Effects,"Armor"},{View::Effects,"Auras and shouts"},
     {View::Diagnostics,"Graphics card"},
 };
 
@@ -430,6 +430,25 @@ inline constexpr Option FoveationStrengthOptions[]={
     {2,"High","The same edge area, coarser."},
     {3,"Maximum","The coarsest edges and a smaller sharp center. The biggest saving."},
 };
+// [render] foveation_see_through (foveation_math.h SeeThroughRings).
+inline constexpr Option SeeThroughOptions[]={
+    {0,"Full","Every flame, spell and raindrop fully sharp. The slowest."},
+    {1,"Very high","Only the outer rim of the view a little softer."},
+    {2,"High","The edges of the view a little softer."},
+    {3,"Medium-high","Soft edges, blocky only at the outer rim."},
+    {4,"Medium","Blocky toward the edges, fully sharp in the center."},
+    {5,"Medium-low","A smaller sharp center."},
+    {6,"Low","Only the very middle stays sharp."},
+    {7,"Very low","Soft even in the middle."},
+    {8,"Max speed","Big pixels everywhere. The fastest."},
+};
+// [render] effects_proximity; the distances are foveation_math.h FarEffects.
+inline constexpr Option EffectsProximityOptions[]={
+    {0,"Off","Effects keep their quality at any distance."},
+    {1,"Light","Lowers effect quality based on distance: a little from 8 m away, much more from 16 m. Closer effects stay sharp."},
+    {2,"Medium","Lowers effect quality based on distance: a little from 5 m away, much more from 10 m. Closer effects stay sharp."},
+    {3,"Heavy","Lowers effect quality based on distance: a little from 3 m away, much more from 6 m. Closer effects stay sharp."},
+};
 // [render] frame_generation 0 / 1 / 2, frame_generation_preset, frame_generation_scale (frame_generation.h).
 inline constexpr Option FrameGenOptions[]={
     {0,"Off","No generated frames: the headset shows the frames the game draws."},
@@ -475,7 +494,6 @@ inline constexpr Option PsychicWardOptions[]={{0,"Off","Hide your Psychic Ward v
 inline constexpr Option ShoutVisualOptions[]={{0,"Off","Hide recognized shout buff visuals on this recipient; bonuses stay active."},{1,"On","Show the original shout buff visuals."}};
 inline constexpr Option IceArmorOptions[]={{0,"Off","Hide your native ice armor and icicles; protection remains active."},{1,"Original","Show the original ice armor effect."},{2,"Icicles","Show the forearm icicles instead of your original effect."}};
 inline constexpr Option CycloneArmorOptions[]={{0,"Off","Hide your original Cyclone Armor visual; absorption remains active."},{1,"Original","Show the original Cyclone Armor visual."},{2,"White mist","Soft white wisps circle your forearms, fading near your face."}};
-inline constexpr Option BoneArmorOptions[]={{0,"Off","Hide your native Bone Armor orbit and the forearm bones."},{1,"Bones","Show forearm bones instead of your native orbit."}};
 inline constexpr Override Overrides[]={
     // Combat: Melee
     {.id="gameplay.motion_controls",.page=View::Combat,.section="Melee",.kind=RowKind::Toggle,.label="Motion combat",
@@ -868,12 +886,12 @@ inline constexpr Override Overrides[]={
      .help="Both controllers beat like a heart while the heartbeat sounds, faster and harder as life drops. Vibration > Low life and mana alerts sets its strength.",
      .beside=true,.besideLabel="Felt"},
     {.id="hud.blood_visor",.page=View::Warnings,.section="Low life",.kind=RowKind::Toggle,.label="Blood on visor",
-     .help="Blood splashes the edges of your view as life drops below 60%, 40% and 20%. Healing back up fades it."},
+     .help="Blood runs down the edges of your view once life drops below 60%, more with every bit you lose."},
     {.id="hud.blood_wipe",.page=View::Warnings,.section="Low life",.kind=RowKind::Toggle,.label="Wipe blood by hand",
-     .help="Wave a hand side to side in front of your face, trigger released, to wipe the blood away. It does not heal you."},
+     .help="Wave a hand side to side in front of your face, trigger released, to wipe the blood away. While you are hurt it returns after 5 to 10 seconds."},
     // Warnings: Low mana
     {.id="hud.arcane_decay",.page=View::Warnings,.section="Low mana",.kind=RowKind::Toggle,.label="Arcane Decay",
-     .help="A subtle spectral vignette when mana is low, warning of magical depletion without obscuring your view."},
+     .help="A subtle blue tint around your view when mana is low. With low life too, it keeps to the lower half."},
     {.id="hud.arcane_fade",.page=View::Warnings,.section="Low mana",.kind=RowKind::Toggle,.label="Fade animation",
      .help="Smoothly fade the arcane vignette in and out as mana changes.",
      .beside=true,.besideLabel="Fade"},
@@ -917,8 +935,8 @@ inline constexpr Override Overrides[]={
     // NVIDIA's quality and scale show while NVIDIA is chosen. Its status: the row's sub line and card
     // (hooks). Defer GPU wait is drawn as a button in the readout of both Graphics pages (Page()).
     {.id="render.frame_generation",.page=View::Frames,.section="Frame generation",.label="Frame generation",
-     .help="Experimental (OFXR Bridge by tig3rmast3r): makes every other frame. Needs Both above; on: a moment of black. With Virtual Desktop, set its SSW to Disabled.",
-     .warn="Experimental: on reloads VR",FRAMEVR_OPTIONS(FrameGenOptions)},
+     .help="Experimental (OFXR Bridge by tig3rmast3r): makes every other frame. Needs Both above; on/off: a moment of black. With Virtual Desktop, set its SSW to Disabled.",
+     .warn="Experimental: reloads VR",FRAMEVR_OPTIONS(FrameGenOptions)},
     {.id="render.frame_generation_preset",.page=View::Frames,.section="Frame generation",.label="NVIDIA flow quality",
      .help="How carefully NVIDIA's optical flow looks for the motion between two frames. Medium is the suggested start. Changes apply while you play.",
      FRAMEVR_OPTIONS(FrameGenPresetOptions)},
@@ -973,15 +991,23 @@ inline constexpr Override Overrides[]={
      .help="The world grays and a wave bends it as a boss, super unique, herald or unique falls. Bosses add heartbeats and a rumble.",
      .beside=true,.besideLabel="Kill effects"},
     // Graphics > Effects. Unknown recipients and enemy auras remain visible.
+    // Shown in the world at once while the menu is open (foveation::PreviewSeeThrough). Performance has no room for an 8th row.
+    {.id="render.foveation_see_through",.page=View::Effects,.section="Fire, spells and weather",.kind=RowKind::Choice,.label="Effects quality",
+     .help="How sharp flames, spells, smoke and rain look. Lower is faster.",
+     FRAMEVR_OPTIONS(SeeThroughOptions)},
+    {.id="render.effects_proximity",.page=View::Effects,.section="Fire, spells and weather",.kind=RowKind::Choice,.label="Optimization",
+     .help="Lowers effect quality based on distance: the farther a flame, spell or smoke is, the less detail it gets. Close ones stay sharp.",
+     FRAMEVR_OPTIONS(EffectsProximityOptions)},
     {.id="render.ice_armor_visual",.page=View::Effects,.section="Armor",.label="Ice Armor",.help="Choose your armor visuals. Protection stays active in every mode.",FRAMEVR_OPTIONS(IceArmorOptions)},
+    // The right half of Ice Armor's row: the page's 8 rows are taken.
+    {.id="render.bone_armor_visual",.page=View::Effects,.section="Armor",.kind=RowKind::Toggle,.label="Bone Armor",.help="On: forearm bones instead of the native orbit. Off: neither is shown. Damage absorption is unchanged.",.beside=true},
     {.id="render.cyclone_armor_visual",.page=View::Effects,.section="Armor",.label="Cyclone Armor",.help="Show original wind, replace it with white mist around your forearms, or hide it. Damage absorption is unchanged.",FRAMEVR_OPTIONS(CycloneArmorOptions)},
     {.id="render.psychic_ward_mode",.page=View::Effects,.section="Armor",.label="Psychic Ward",.help="Show the original ward, replace it with purple mist around both hands, or hide it. Protection is unchanged. Other units keep their effects.",FRAMEVR_OPTIONS(PsychicWardOptions)},
-    {.id="render.bone_armor_visual",.page=View::Effects,.section="Armor",.label="Bone Armor",.help="Hide or show your forearm bones. Damage absorption is unchanged.",FRAMEVR_OPTIONS(BoneArmorOptions)},
     {.id="render.assassin_charges_visual",.page=View::Effects,.section="Armor",.label="Assassin charges",.help="Tiger, Cobra, Fire, Thunder, Ice and Phoenix charges. Orbs shows native 1/2/3 counts. Unknown counts keep original visuals.",FRAMEVR_OPTIONS(AssassinChargeOptions)},
-    {.id="render.player_aura_visual",.page=View::Effects,.section="Auras",.kind=RowKind::Choice,.label="Your auras",.help="Show or hide recognized persistent aura visuals on your character. Enemy auras, curses and unknown effects remain visible; gameplay is unchanged.",FRAMEVR_OPTIONS(AuraVisualOptions)},
-    {.id="render.summon_aura_visual",.page=View::Effects,.section="Auras",.kind=RowKind::Toggle,.label="Friendly auras",.help="Aura visuals on your summons and mercenary. Enemy and unknown recipients remain visible; gameplay is unchanged.",.beside=true,.besideLabel="Friendly"},
-    {.id="render.player_shout_visual",.page=View::Effects,.section="Shouts",.kind=RowKind::Choice,.label="Your shout buffs",.help="Shout, Battle Orders and Battle Command visuals on you. Independent of auras. Bonuses stay active; enemy and unknown effects stay visible.",FRAMEVR_OPTIONS(ShoutVisualOptions)},
-    {.id="render.summon_shout_visual",.page=View::Effects,.section="Shouts",.kind=RowKind::Choice,.label="Friendly shout buffs",.help="Shout, Battle Orders and Battle Command visuals on your summons and mercenary. Independent of auras; bonuses stay active.",FRAMEVR_OPTIONS(ShoutVisualOptions)},
+    {.id="render.player_aura_visual",.page=View::Effects,.section="Auras and shouts",.kind=RowKind::Choice,.label="Your auras",.help="Show or hide recognized persistent aura visuals on your character. Enemy auras, curses and unknown effects remain visible; gameplay is unchanged.",FRAMEVR_OPTIONS(AuraVisualOptions)},
+    {.id="render.summon_aura_visual",.page=View::Effects,.section="Auras and shouts",.kind=RowKind::Toggle,.label="Friendly auras",.help="Aura visuals on your summons and mercenary. Enemy and unknown recipients remain visible; gameplay is unchanged.",.beside=true,.besideLabel="Friendly"},
+    {.id="render.player_shout_visual",.page=View::Effects,.section="Auras and shouts",.kind=RowKind::Choice,.label="Your shout buffs",.help="Shout, Battle Orders and Battle Command visuals on you. Independent of auras. Bonuses stay active; enemy and unknown effects stay visible.",FRAMEVR_OPTIONS(ShoutVisualOptions)},
+    {.id="render.summon_shout_visual",.page=View::Effects,.section="Auras and shouts",.kind=RowKind::Toggle,.label="Friendly shout buffs",.help="Shout, Battle Orders and Battle Command visuals on your summons and mercenary. Independent of auras; bonuses stay active.",.beside=true,.besideLabel="Friendly"},
     // Graphics > Diagnostics: three switches, each off by default (owner, 2026-12-11: diagnostics on a page of their own).
     {.id="debug.gpu_crash_report",.page=View::Diagnostics,.section="Graphics card",.kind=RowKind::Toggle,.label="GPU crash report",
      .help="For crashes after a short freeze: logs what the graphics card was drawing to d2r-gpu-crash.log. Costs a few % of GPU. Takes effect after a restart.",

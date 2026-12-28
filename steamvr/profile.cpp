@@ -9,6 +9,7 @@ namespace {
 std::atomic<uint32_t> requested{0};
 std::atomic<bool> gpuEnabled{true};
 std::atomic<bool> hooksEnabled{true};
+std::atomic<bool> slowEnabled{false};
 uint32_t sequence=0,remaining=0,frames=0;
 bool active=false;
 bool captureHooks=false;
@@ -18,17 +19,44 @@ uint64_t hookGeneration=0;
 const char* names[Count]={"camera-game","camera-sync","view","projection","skeleton-game","skeleton-mod",
     "vrs-pipeline","vrs-targets","vrs-draw","hud-bind","depth-bind","fx-setup","fx-finish"};
 }
+// [debug] profile_slow=1 only (a developer's tool, off by default, so players' games never measure or log this):
+// a capture of its own when the game turns slow: SlowPairs pairs in a row averaging over SlowMs, at most one
+// each SlowEverySeconds. The requested capture is over in the first seconds of play, and a drop to 10 fps two
+// seconds after it (2026-12-22) left no GPU times to say what was slow.
+constexpr double SlowMs=70,PauseMs=500,SlowEverySeconds=60;
+constexpr uint32_t SlowPairs=30,SlowCapture=120,SlowSequence=900000;
+static bool TurnedSlow(){
+    if(!slowEnabled.load(std::memory_order_relaxed))return false;
+    static double last=0,sum=0,captured=-1e18;static uint32_t pairs=0;
+    const double now=Us()/1000,took=now-last;last=now;
+    if(remaining||took>PauseMs){pairs=0;sum=0;return false;}   // a capture running, or a loading screen
+    sum+=took;if(++pairs<SlowPairs)return false;
+    const bool slow=sum/pairs>SlowMs&&now-captured>SlowEverySeconds*1000;
+    if(slow){
+        captured=now;char line[160];
+        std::snprintf(line,sizeof line,"Frame profile: %u pairs averaged %.1f ms, capturing %u with GPU times",pairs,sum/pairs,SlowCapture);
+        logging::Write(line);
+    }
+    pairs=0;sum=0;return slow;
+}
 double Us(){static const double scale=[](){LARGE_INTEGER f;QueryPerformanceFrequency(&f);return 1e6/f.QuadPart;}();LARGE_INTEGER t;QueryPerformanceCounter(&t);return t.QuadPart*scale;}
 void Request(uint32_t n){static uint32_t last=0;if(n&&n!=last)requested.store(n);last=n;}
 void ConfigureGpu(bool on){gpuEnabled.store(on,std::memory_order_relaxed);}
 void ConfigureHooks(bool on){hooksEnabled.store(on,std::memory_order_relaxed);}
+void ConfigureSlow(bool on){slowEnabled.store(on,std::memory_order_relaxed);}
 bool GpuEnabled(){return gpuEnabled.load(std::memory_order_relaxed);}
 void BeginPair(){
+    const bool slow=TurnedSlow();
     if(const auto next=requested.exchange(0)){
         sequence=next;remaining=360;frames=0;totals[0]={};totals[1]={};captureHooks=hooksEnabled.load();
         hookmetrics::Stop();hookBaseline=captureHooks?hookmetrics::Start(++hookGeneration):hookmetrics::Read();
         logging::Write(captureHooks?"Frame profile: start 360 gameplay pairs; main eye scopes plus all-thread inclusive hook counters, high-frequency callbacks sampled 1/64; worker times overlap and GPU spans include queue starvation":
             "Frame profile: start 360 gameplay pairs; all-thread hook counters disabled for baseline timing comparison");
+    }
+    else if(slow){   // no hook counters: they would add to what is measured
+        static uint32_t serial=0;
+        sequence=SlowSequence+ ++serial;remaining=SlowCapture;frames=0;totals[0]={};totals[1]={};captureHooks=false;
+        hookmetrics::Stop();hookBaseline=hookmetrics::Read();
     }
     else if(remaining&&captureHooks&&!hookmetrics::epoch.load())hookmetrics::epoch.store(++hookGeneration);
     active=remaining>0;current=nullptr;eyes[0]={};eyes[1]={};

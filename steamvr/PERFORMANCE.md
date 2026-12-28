@@ -1,5 +1,80 @@
 # VR performance investigations
 
+## See-through draws at the edges, December 22
+
+**Played on the tester's PC** (RTX 2070 SUPER, 2048x2048 an eye, Virtual Desktop at
+72 Hz), real frames a second over 10 seconds: Sewers 24-30, Lut Gholein 20-27,
+Rogue Encampment 21-25, Blood Moor 18-23. Before, the tester saw 11-15; that is not
+from a log of the same spots. Drawing both eyes in Lut Gholein took 18.6 ms on Full
+and 13.8 ms on Max speed. At another spot there, and in Stony Field, the level alone
+did not change the frame rate.
+
+What led here: on the tester's PC, Lut Gholein took about
+45 ms of GPU time for both eyes in one session (rain seen there) and about
+30 ms in a later one, at matching spots with the same settings. The number of
+see-through draws did not follow the difference, so the suspicion is what each
+one costs in pixels. That rain is the cause is not proven.
+
+Fixed and eye-tracked foveation left every blended draw at full quality across
+the whole eye, so rain, smoke and fire paid the full price where the solid
+world was already at 2x2 or 4x4. Blended, depth-tested, single-sample draws now
+take a rate image of their own: `[render] foveation_see_through`, VR Settings >
+Graphics > Effects > Effects quality (Full to Max speed). It is a ladder of its
+own, whatever the solid world's rate (`SeeThroughRings`, foveation_math.h):
+0 full quality, 1 and 2 2x2 edges, 3 2x2 then 4x4, 4 4x4 edges (default),
+5 and 6 a smaller sharp centre, 7 2x2 in the centre too, 8 4x4 everywhere. It
+is read live, and shown before Apply while VR Settings is open. Draws with
+alpha to coverage or logic operations stay at full quality. It works with Lower
+detail at edges off as well: then only see-through draws take a rate.
+
+**Optimization** (`[render] effects_proximity`, the row under Effects quality;
+Light by default). Effects far away take 2x2 pixels at least from a first
+distance and 4x4 from a second: Light 8 and 16 m, Medium 5 and 10 m, Heavy 3
+and 6 m (`FarEffects`, foveation_math.h). Closer ones keep Effects quality, and
+nothing is ever left out. The game batches effects into shared draws, so the
+distance of a single draw is not known. The see-through rate image is made
+coarser in places instead: only in the tiles a far effect fills and no known
+closer one touches (`SoftenFar`). The places come from the effect components
+(`vr/near_effects.h`), read on the game thread every 200 ms, carried on along
+their flight in between and put in each eye's picture every pass. Their sizes
+are not known: a close one is taken large, a far one small. What has no
+component, such as an effect made since the last read, is softened where it
+crosses a far one. An effect softens 10% farther out than it sharpens, so it
+does not flicker. An effect's pixels fall with the square of its distance, so
+far ones are the cheap ones: this can only save where many stand far off in the
+sharp centre, and with Max speed nothing is left to lower. On Off nothing is
+read, and the rate image is the plain one.
+
+Nothing covers the whole view as a picture any more, at any effects quality:
+low life's blood, Arcane Decay's low mana blue, the guard strain shadow and the
+hit direction glows are one triangle an eye over its own picture (`visor_tint.h`,
+`TurnWarp::Tint`), no texture, no upload, no headset layer, and nothing at all
+while none shows. As pictures the first three were each a head-locked quad over
+the whole view; the owner measured almost half the speed lost with the blood or
+the mana one showing, with frame generation on and Max speed (2026-12-22). Where
+that time went is not measured. The shader's blood cost about 0.3 ms an eye
+(GPU timer) before it grew with every bit of life lost. A pixel looks at one column of each set
+of runs, and leaves early where there is none. The pool's noise is worked out only near
+the rim and the finger streaks' only while a wipe shows. Counted in the shader's hashes a pixel, at most: 20 before;
+now 12 inside and 20 at the rim. Log: `Frame visor tint: ... drawn`.
+
+Below 15% life the whole picture loses color, in the same pass (`TintFadePS`). Color cannot
+be taken out by blending, so the eye is put together in a texture instead of its headset
+image (`FadeCanvas`: the game's picture, then the hands' elements, wards and belt potions)
+and the pass draws it into the image, faded, with the blood over it. No picture is copied
+twice for it; the pass then covers every pixel and reads one texel. Above 15% the eye goes
+straight into its image as before. The texture, one eye's size and shared by both eyes, is
+made the first time it is needed.
+
+Log: `see-through at the edge rate N` at the end of the `Frame foveation
+coverage` line, and `blended` in the same line falling by as much. To look for
+in the headset: blocky rain, smoke, fire or world labels toward the edges.
+
+`[debug] effect_census=1` writes the particle effects alive every ten seconds
+(`Frame effects: N x <asset>`), to find which effect rain is. It only reads,
+on the game thread, and is off by default. Effects the game draws without an
+effect component are not in it.
+
 ## Between the eye passes, and the mod's own hooks, December 3
 
 The in-plugin draw sampler only looks inside an eye pass. To see the rest, an
@@ -2417,7 +2492,7 @@ take work out of them; none changes what is drawn in VR:
   DisabledAddons=Generic Depth` in the installed ReShade.ini). It watched every
   draw call for a depth buffer the VR picture does not read. Updates keep the
   player's ReShade.ini; `[render] reshade_depth=1` turns it back on.
-- With Lower detail at edges off, the foveation draw, bind, target and viewport
+- With Lower detail at edges off and Effects quality on Full, the foveation draw, bind, target and viewport
   callbacks return after one load (`steamvr/foveation_switch.h`). The log then
   says `Frame foveation: off; draws not counted` instead of counting draws.
   Switched on while playing, a command list is followed from its next reset.

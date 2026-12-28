@@ -259,7 +259,7 @@ between two the game draws. On native Windows, Setup downloads its pinned
 0.5.0 release (build v1301; the SHA-256 is in `install.py`) and installs the
 layer's folder (the layer and the DLLs it loads), its licenses, a layer manifest
 and `ofxr_bridge.ini` in `mods\D2R-PCVR\d2rloader\plugins\ofxr`. Its tray program
-is not installed and nothing is registered: while the setting is on, the mod
+is not installed and nothing is registered: while the setting is on with Both eyes drawn, the mod
 adds that folder to `XR_API_LAYER_PATH` for its own process and names the layer
 in `xrCreateInstance` (`steamvr/frame_generation.h`). Before that it writes the
 layer's own settings into `plugins\ofxr\profile` and points the layer there
@@ -268,19 +268,20 @@ swapchains of its own per eye, and the panels go through it), optical flow at
 2X with the backend, quality and scale chosen here, and its meter off.
 `[render] frame_generation_bridge_log=1` turns its own flight log on (written
 beside the layer). Its own keys (F10 menu, F6 FPS counter) stay; a change made
-in its menu lasts the session. Turning it on or off takes a
-restart; Off while it is loaded asks it to step aside at once. FidelityFX runs
+in its menu lasts the session. Turning it on or off
+restarts the VR session, a moment of black, not the game. FidelityFX runs
 on any graphics card; NVIDIA uses the optical flow hardware of RTX and GTX 1660
 cards, with its quality (Slow, Medium, Fast) and scale (100%, 75%, 50%) as
 **NVIDIA flow quality** and **NVIDIA flow scale** under it while NVIDIA is
 chosen, sent to the loaded layer live through its
 control API. The Frame generation row ("Now: active") and its help card, and the log,
-say whether it is off, waiting for a restart, active, bypassed or failed. While it runs it doubles the frame time the game
+say whether it is off, loading, active, bypassed or failed. While it runs it doubles the frame time the game
 is given, so the game draws every other headset frame (45 of 90) and the
 bridge makes the rest: Both then shows each eye half its frames for real,
 One by turns only a quarter (22 a second, where One by turns alone ran 83-89 frames on
-the owner's PC). So it runs with Both only: on One by turns the loaded bridge is
-asked to step aside, and Both brings it back, both live. On VR Settings > Graphics > Frames
+the owner's PC). So it runs with Both only: on One by turns the bridge is not
+loaded at all, as even paused it copies the eyes' images and holds the frame's wait, and
+switching between the two with the setting on restarts the VR session. On VR Settings > Graphics > Frames
 its rows gray at once on One by turns, before Apply, with a line above them saying why.
 Eyes drawn per frame sits on top of that page too, the same setting as on Performance. The bridge takes over every color swapchain whose images are listed
 through it (three more swapchains and an optical flow pipeline each); with the
@@ -398,6 +399,12 @@ writes. Earlier builds required depth writes, so only the first pass was
 reduced and foveation had no visible or GPU effect. Unsupported devices/command
 lists fall back to full quality. Immutable masks are uploaded once per viewport;
 routine draws do not upload or wait for them.
+
+The added sky follows the same center, radius and rate. It is painted by the
+fog effect's full-picture pass, where a rate image would also coarsen the
+scenery's edges, so a small pass before it paints one sky color per 2x2 or 4x4
+block of the periphery (`PS_SkyEdge` in `reshade/D2R_Sky.fxh`) and the fog pass
+reads those for sky pixels only. Fog and scenery keep their own detail.
 
 VR Settings > Graphics > Performance > **Edge detail reduction** (available when **Lower detail at edges**
 is Fixed or Eye tracked) chooses how much detail is reduced:
