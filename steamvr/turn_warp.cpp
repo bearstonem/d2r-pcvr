@@ -871,6 +871,12 @@ bool TurnWarp::Initialize(ID3D12Device* device,DXGI_FORMAT targetFormat,void (*l
     state.DepthStencilState.DepthEnable=TRUE;state.DepthStencilState.DepthWriteMask=D3D12_DEPTH_WRITE_MASK_ALL;
     state.DepthStencilState.DepthFunc=D3D12_COMPARISON_FUNC_GREATER;state.DSVFormat=DXGI_FORMAT_D32_FLOAT;
     if(FAILED(device->CreateGraphicsPipelineState(&state,IID_PPV_ARGS(&depthPipeline))))return depthFail("no pipeline");
+    {   // the turn where this eye's own grid drew nothing (Render): optional, without it the turn goes first and whole
+        auto rest=state;rest.pRootSignature=root.Get();rest.VS=Code(shaders.vs);rest.PS=Code(shaders.ps);
+        rest.DepthStencilState.DepthWriteMask=D3D12_DEPTH_WRITE_MASK_ZERO;
+        rest.DepthStencilState.DepthFunc=D3D12_COMPARISON_FUNC_GREATER_EQUAL;   // its depth is 0: only where the grid's is still 0
+        if(FAILED(device->CreateGraphicsPipelineState(&rest,IID_PPV_ARGS(&restPipeline))))restPipeline.Reset();
+    }
     if(!shaders.adaptive.empty()){
         auto adaptive=state;adaptive.VS=Code(shaders.adaptive);
         if(FAILED(device->CreateGraphicsPipelineState(&adaptive,IID_PPV_ARGS(&adaptivePipeline))))adaptivePipeline.Reset();
@@ -1038,9 +1044,7 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
     D3D12_RENDER_TARGET_VIEW_DESC rtv{};rtv.Format=format;rtv.ViewDimension=D3D12_RTV_DIMENSION_TEXTURE2D;
     const auto rtvHandle=targetHeap->GetCPUDescriptorHandleForHeapStart();
     device->CreateRenderTargetView(target,&rtv,rtvHandle);
-    list->SetGraphicsRootSignature(root.Get());
     ID3D12DescriptorHeap* heaps[]={sourceHeap.Get()};list->SetDescriptorHeaps(1,heaps);
-    list->SetGraphicsRootDescriptorTable(0,sourceGpu);
     float rows[TurnConstants]{};
     for(int r=0;r<3;++r)for(int c=0;c<3;++c)rows[r*4+c]=homography[r*3+c];
     rows[12]=sharp?1.f:0.f;
@@ -1057,31 +1061,38 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
         rows[20]=std::max(0.f,(rows[18]-rows[16])*fraction-2.f/t.Width);
         rows[21]=std::max(0.f,(rows[19]-rows[17])*fraction-2.f/t.Height);
     }
-    list->SetGraphicsRoot32BitConstants(1,TurnConstants,rows,0);
-    list->OMSetRenderTargets(1,&rtvHandle,FALSE,nullptr);
     const D3D12_VIEWPORT viewport{0,0,float(t.Width),float(t.Height),0,1};const D3D12_RECT rect=AreaRect(areas?&areas->view:nullptr,t);
     if(areas&&!areas->view.Whole()) {   // a target used again: no older picture outside the drawn area written now
         const float black[4]={0,0,0,1};list->ClearRenderTargetView(rtvHandle,black,0,nullptr);
     }
     list->RSSetViewports(1,&viewport);list->RSSetScissorRects(1,&rect);
-    list->SetPipelineState(pipeline.Get());
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    list->DrawInstanced(rounded?18:3,1,rounded?3:0,0);
     // The round corners of this eye's area now: black, and in each grid's depth below the nearest there is, so neither
     // grid writes there and Fill takes them as covered.
     static thread_local CornerCache<D3D12_RECT> cache;
     const auto& corners=cache.Get(areas?areas->view:DrawnArea{},0,0,float(t.Width),float(t.Height));
     const auto& cornerRects=corners.rects;
-    ClearInParts(corners.count,[&](int first,int count) {
-        const float black[4]={0,0,0,1};list->ClearRenderTargetView(rtvHandle,black,UINT(count),cornerRects.data()+first);
-    });
+    // The turn. rest: that eye's own grid's depth, for only what the grid left (its corners are already as the
+    // clear left them: black, and past that depth); null: the whole area, before any grid.
+    const auto turn=[&](const D3D12_CPU_DESCRIPTOR_HANDLE* rest) {
+        list->SetGraphicsRootSignature(root.Get());
+        list->SetGraphicsRootDescriptorTable(0,sourceGpu);
+        list->SetGraphicsRoot32BitConstants(1,TurnConstants,rows,0);
+        list->OMSetRenderTargets(1,&rtvHandle,FALSE,rest);
+        list->SetPipelineState(rest?restPipeline.Get():pipeline.Get());
+        list->DrawInstanced(rounded?18:3,1,rounded?3:0,0);
+        if(!rest)ClearInParts(corners.count,[&](int first,int count) {
+            const float black[4]={0,0,0,1};list->ClearRenderTargetView(rtvHandle,black,UINT(count),cornerRects.data()+first);
+        });
+        return true;
+    };
     const auto usable=[](const TurnDepth* d){return d&&d->depth&&d->nearPlane>0;};
     const bool other=usable(drawn)&&drawn->image&&Fits(drawn->image,target);
-    if(!depthPipeline||(!usable(depth)&&!other))return true;
-    // The grids over what the turn drew: each its own depth test (this eye's
+    if(!depthPipeline||(!usable(depth)&&!other))return turn(nullptr);
+    // The grids over what the turn draws: each its own depth test (this eye's
     // stays readable for the drawn eye's), and this eye's own picture as its
     // grid left it, for the drawn eye's to keep (TurnDepth::keep).
-    if(depthTarget){const auto d=depthTarget->GetDesc();if(d.Width!=t.Width||d.Height!=t.Height)return true;}   // one size a session
+    if(depthTarget){const auto d=depthTarget->GetDesc();if(d.Width!=t.Width||d.Height!=t.Height)return turn(nullptr);}   // one size a session
     else {
         D3D12_HEAP_PROPERTIES heapProps{};heapProps.Type=D3D12_HEAP_TYPE_DEFAULT;
         D3D12_RESOURCE_DESC d{};d.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;d.Width=t.Width;d.Height=t.Height;
@@ -1091,7 +1102,7 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
         if(FAILED(device->CreateCommittedResource(&heapProps,D3D12_HEAP_FLAG_NONE,&d,D3D12_RESOURCE_STATE_DEPTH_WRITE,&clear,IID_PPV_ARGS(&depthTarget)))||
            FAILED(device->CreateCommittedResource(&heapProps,D3D12_HEAP_FLAG_NONE,&d,D3D12_RESOURCE_STATE_DEPTH_WRITE,&clear,IID_PPV_ARGS(&drawnDepthTarget)))||
            FAILED(device->CreateCommittedResource(&heapProps,D3D12_HEAP_FLAG_NONE,&picture,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,nullptr,IID_PPV_ARGS(&ownTurned)))) {
-            depthTarget.Reset();drawnDepthTarget.Reset();ownTurned.Reset();return true;
+            depthTarget.Reset();drawnDepthTarget.Reset();ownTurned.Reset();return turn(nullptr);
         }
         D3D12_DEPTH_STENCIL_VIEW_DESC dsv{};dsv.Format=DXGI_FORMAT_D32_FLOAT;dsv.ViewDimension=D3D12_DSV_DIMENSION_TEXTURE2D;
         auto handle=depthHeap->GetCPUDescriptorHandleForHeapStart();
@@ -1109,6 +1120,10 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
             }
         }
     }
+    // This eye's own grid covers nearly all the turn would draw, so with one the turn comes after it, for the void
+    // and the rest it left: each pixel is read (Sharp, nine reads) once, not twice.
+    const bool after=usable(depth)&&restPipeline;
+    if(!after)turn(nullptr);
     const auto dsvHandle=[&](int k){auto h=depthHeap->GetCPUDescriptorHandleForHeapStart();h.ptr+=SIZE_T(device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV))*k;return h;};
     const auto tangents=[](const math::Fov& f,float* out){out[0]=std::tan(f.left);out[1]=std::tan(f.right);out[2]=std::tan(f.down);out[3]=std::tan(f.up);};
     const uint32_t across=(uint32_t(t.Width)+TurnGridStep-1)/TurnGridStep,down=(t.Height+TurnGridStep-1)/TurnGridStep;
@@ -1272,6 +1287,7 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
     }
     const bool own=usable(depth);
     if(own)grid(*depth,source,0,0,false,false,false);
+    if(after){const auto left=dsvHandle(0);turn(&left);}
     if(other) {
         // Where this eye's own picture shows the same surface as the drawn
         // eye's, it stays: seen from this eye, a frame old. With keepNear only

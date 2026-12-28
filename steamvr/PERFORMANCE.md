@@ -2562,3 +2562,14 @@ A mark that begins without a wish known a frame before (campfire sparks, snow)
 starts one frame later. The shaders themselves are the same; only which passes
 run changes. The log line `Frame effects: optional passes on: ...` names the
 size: 11 passes in a quiet place, 13 with an outline.
+
+### The turn after this eye's own grid
+
+The eye not drawn was read twice for nearly every pixel: turned whole, then
+covered by its own grid moved with the depth. Each read is Catmull-Rom, nine
+texture reads. The grid now goes first and the turn fills what it left, by a
+depth test (`restPipeline`): the void, and the edge the move uncovers. The
+pixels are the same ones as before. Without a depth of its own that frame, or
+without the pipeline, the turn goes first and whole as it did.
+
+`turn-warp-test --lens-benchmark` times exactly this pair of passes at 1536.

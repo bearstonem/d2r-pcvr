@@ -251,6 +251,12 @@ static void Move(Gpu& gpu,bool typeless) {
         const auto cleared=gpu.Warp(warp,source.Get(),target.Get(),Identity,slot^=1,&moved,nullptr,&lens);
         lens.drawMask=true;
         Check(cleared==gpu.Warp(warp,source.Get(),target.Get(),Identity,slot^=1,&moved,nullptr,&lens),"one depth draw matches corner clears");
+        // The turn comes after this eye's own grid, for what that left: nothing the turn alone draws is missing.
+        Check(warp.RestReady(),"the turn after the grid");
+        const auto alone=gpu.Warp(warp,source.Get(),target.Get(),Identity,slot^=1,nullptr,nullptr,&lens);
+        bool whole=true;
+        for(size_t i=0;i<alone.size();++i)whole&=(alone[i]==0xff000000u)==(cleared[i]==0xff000000u);
+        Check(whole,"the grid and the turn after it cover what the turn alone does, and the corners stay black");
         const auto out=gpu.Warp(warp,source.Get(),target.Get(),Identity,slot^=1,&moved);
         expect(out,0,56,4,"a wall 4 units away moves 4 px");
         expect(out,61,64,0,"the edge the wall leaves keeps the turn alone");

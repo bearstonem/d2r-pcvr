@@ -166,6 +166,7 @@ class TurnWarp {
     Microsoft::WRL::ComPtr<ID3D12RootSignature> root,depthRoot;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> pipeline,depthPipeline,layerPipeline,bloodPipeline;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> maskPipeline;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> restPipeline;   // the turn where this eye's own grid drew nothing
     Microsoft::WRL::ComPtr<ID3D12PipelineState> adaptivePipeline;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> sourceHeap,targetHeap,depthHeap;
     Microsoft::WRL::ComPtr<ID3D12Resource> depthTarget;   // this eye's grid's own depth test, the target's size (R32 typeless: read by the next)
@@ -206,6 +207,7 @@ public:
     bool Initialize(ID3D12Device*,DXGI_FORMAT format,void (*log)(const char*));
     bool Ready() const {return pipeline!=nullptr;}
     bool DepthReady() const {return depthPipeline!=nullptr;}
+    bool RestReady() const {return restPipeline!=nullptr;}
     bool MaskReady() const {return maskPipeline!=nullptr;}
     bool AdaptiveReady() const {return adaptivePipeline!=nullptr;}
     bool NearReady() const {return spreadPipeline!=nullptr;}
