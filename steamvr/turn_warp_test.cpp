@@ -173,10 +173,10 @@ static void Precompiled(Gpu& gpu) {
     framevr::TurnWarp first;
     const bool built=first.Initialize(gpu.device.Get(),DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,nullptr);
     worker.join();
-    Check(warmed&&built&&first.DepthReady()&&first.NearReady()&&first.EffectsReady()&&first.InterfaceReady()&&first.RimReady(),"every pass is built beside a running compile");
+    Check(warmed&&built&&first.DepthReady()&&first.NearReady()&&first.EffectsReady()&&first.InterfaceReady()&&first.RimReady()&&first.TintReady()&&first.FadeReady(),"every pass is built beside a running compile");
     framevr::TurnWarp next;
     Check(next.Initialize(gpu.device.Get(),DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,nullptr)&&next.DepthReady()&&next.NearReady()&&
-          next.EffectsReady()&&next.InterfaceReady()&&next.RimReady(),"a later session builds every pass from the compiled code");
+          next.EffectsReady()&&next.InterfaceReady()&&next.RimReady()&&next.TintReady()&&next.FadeReady(),"a later session builds every pass from the compiled code");
 }
 // The pass on the GPU: an 8x8 picture, the target typed or typeless as the runtime's may be.
 static void Turn(Gpu& gpu,bool typeless) {
@@ -607,7 +607,7 @@ static void Sharpness(Gpu& gpu,bool typeless) {
     std::printf("Sharper read passed (%s target): more contrast at half a pixel, whole pixels exact, no ring at a step\n",typeless?"typeless":"typed");
 }
 
-// [render] experimental_edge_culling (TurnDrawnAreas): a picture drawn only in its left three quarters, turned. The drawn area is written,
+// [render] lens_culling (TurnDrawnAreas): a picture drawn only in its left three quarters, turned. The drawn area is written,
 // the rest is black; past the drawn picture's drawn area its edge is drawn out, never the void outside it.
 static void DrawnAreas(Gpu& gpu,bool typeless) {
     framevr::TurnWarp warp;

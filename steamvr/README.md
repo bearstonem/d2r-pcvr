@@ -259,7 +259,7 @@ between two the game draws. On native Windows, Setup downloads its pinned
 0.5.0 release (build v1301; the SHA-256 is in `install.py`) and installs the
 layer's folder (the layer and the DLLs it loads), its licenses, a layer manifest
 and `ofxr_bridge.ini` in `mods\D2R-PCVR\d2rloader\plugins\ofxr`. Its tray program
-is not installed and nothing is registered: while the setting is on, the mod
+is not installed and nothing is registered: while the setting is on with Both eyes drawn, the mod
 adds that folder to `XR_API_LAYER_PATH` for its own process and names the layer
 in `xrCreateInstance` (`steamvr/frame_generation.h`). Before that it writes the
 layer's own settings into `plugins\ofxr\profile` and points the layer there
@@ -268,19 +268,20 @@ swapchains of its own per eye, and the panels go through it), optical flow at
 2X with the backend, quality and scale chosen here, and its meter off.
 `[render] frame_generation_bridge_log=1` turns its own flight log on (written
 beside the layer). Its own keys (F10 menu, F6 FPS counter) stay; a change made
-in its menu lasts the session. Turning it on or off takes a
-restart; Off while it is loaded asks it to step aside at once. FidelityFX runs
+in its menu lasts the session. Turning it on or off
+restarts the VR session, a moment of black, not the game. FidelityFX runs
 on any graphics card; NVIDIA uses the optical flow hardware of RTX and GTX 1660
 cards, with its quality (Slow, Medium, Fast) and scale (100%, 75%, 50%) as
 **NVIDIA flow quality** and **NVIDIA flow scale** under it while NVIDIA is
 chosen, sent to the loaded layer live through its
 control API. The Frame generation row ("Now: active") and its help card, and the log,
-say whether it is off, waiting for a restart, active, bypassed or failed. While it runs it doubles the frame time the game
+say whether it is off, loading, active, bypassed or failed. While it runs it doubles the frame time the game
 is given, so the game draws every other headset frame (45 of 90) and the
 bridge makes the rest: Both then shows each eye half its frames for real,
 One by turns only a quarter (22 a second, where One by turns alone ran 83-89 frames on
-the owner's PC). So it runs with Both only: on One by turns the loaded bridge is
-asked to step aside, and Both brings it back, both live. On VR Settings > Graphics > Frames
+the owner's PC). So it runs with Both only: on One by turns the bridge is not
+loaded at all, as even paused it copies the eyes' images and holds the frame's wait, and
+switching between the two with the setting on restarts the VR session. On VR Settings > Graphics > Frames
 its rows gray at once on One by turns, before Apply, with a line above them saying why.
 Eyes drawn per frame sits on top of that page too, the same setting as on Performance. The bridge takes over every color swapchain whose images are listed
 through it (three more swapchains and an optical flow pipeline each); with the
@@ -398,6 +399,12 @@ writes. Earlier builds required depth writes, so only the first pass was
 reduced and foveation had no visible or GPU effect. Unsupported devices/command
 lists fall back to full quality. Immutable masks are uploaded once per viewport;
 routine draws do not upload or wait for them.
+
+The added sky follows the same center, radius and rate. It is painted by the
+fog effect's full-picture pass, where a rate image would also coarsen the
+scenery's edges, so a small pass before it paints one sky color per 2x2 or 4x4
+block of the periphery (`PS_SkyEdge` in `reshade/D2R_Sky.fxh`) and the fog pass
+reads those for sky pixels only. Fog and scenery keep their own detail.
 
 VR Settings > Graphics > Performance > **Edge detail reduction** (available when **Lower detail at edges**
 is Fixed or Eye tracked) chooses how much detail is reduced:
@@ -764,35 +771,43 @@ on Steam Frame, with a softer image; other scenes/headsets remain unverified.
 Set 0 to restore runtime-recommended projections. See the
 [OpenXR projection-view contract](https://registry.khronos.org/OpenXR/specs/1.0/man/html/XrCompositionLayerProjectionView.html).
 
-VR Settings > Graphics > Optimization has the same FPS box as Frames. All
-controls default to Off. Apply one change at a time to compare results.
+VR Settings > Graphics > Optimization has the same FPS box as Frames. Apply one
+change at a time to compare results.
 
-| Control | When it works |
+| Setting | What it does | Default |
+| --- | --- | --- |
+| Effects quality | How sharp flames, spells, smoke and rain look (`[render] foveation_see_through`). | Medium |
+| Proximity effect optimization | Far effects get less detail, close ones stay sharp: Off, Light, Medium, Heavy (`[render] effects_proximity`). | Light |
+| Lens culling | Leaves the edges your lenses hide undrawn, levels 1 to 8 (`[render] lens_culling`). | Off |
+| Culling optimization | One switch for the five savings below (`[render] culling_optimization`). | Off |
+
+`culling_optimization=1` turns these on together:
+
+| Part | When it works |
 | --- | --- |
-| Experimental edge culling | Levels 1–8 preview the area drawn for each eye. |
-| Corner mesh culling | With edge culling on, separate eye culls skip whole models outside rounded corners. |
-| Single-draw depth mask | With edge culling on, By turns draws the corner mask once per reprojection grid. |
-| Shadow culling | By turns limits shadow casters even when edge culling is off. |
+| Corner models | With Lens culling on, separate eye culls skip whole models outside rounded corners. |
+| Single-draw depth mask | With Lens culling on, By turns draws the corner mask once per reprojection grid. |
+| Shadow culling | By turns limits shadow casters even when Lens culling is off. |
 | Adaptive reprojection grid | By turns keeps up to four pixels per cell along each central axis, then six and eight toward the edges. |
 | Adaptive shadow updates | By turns can reuse the previous sun shadow for one extra frame when stationary in a quiet area. |
 
-`[game_patches] adaptive_shadow_updates=1` uses the normal `shadows_once`
+The adaptive shadow updates use the normal `shadows_once`
 hooks. It keeps the game's current light fit, caster cull and collection.
 It can skip only the sun draw, within 25 ms of the previous draw, after a
 recent scan found no hostile monsters. A change to the fit, light level,
 caster crop, draw count or session forces a redraw. Spot lights and the
 negative light still update. Equal draw counts cannot detect all animation,
 so a moving ally's shadow can lag one frame. The ten-second log reports
-actual reuse. Combining this with Shadow culling can reduce reuse when
+actual reuse. Shadow culling, on with the same switch, can reduce reuse when
 the eyes need different parts of the map.
 
-With `[render] adaptive_reprojection_grid=1`, the grid follows the source
+The adaptive grid follows the source
 eye's image. Rounded source areas use five bands to avoid submitting cells
 in the far corners. The ordinary grid remains available if the adaptive
 pipeline is unavailable or either dimension is below 256 pixels.
 
-**Experimental edge culling**
-(`[render] experimental_edge_culling`, 0 Off by default, 1 to 8) leaves the edges
+**Lens culling**
+(`[render] lens_culling`, 0 Off by default, 1 to 8) leaves the edges
 of each eye's picture undrawn. The game culls objects and clips pixels to the
 centered projection above, which is wider than each lens shows. Every level
 first narrows both to the headset's area: the field of view the runtime reports
@@ -825,7 +840,7 @@ card is the limit; when the processor is, or the headset's refresh rate is
 already reached, it does not. The share of pixels culled is not the share of time
 saved: shadows and the game's passes over the whole picture cost the same.
 
-**Why it is experimental:** a headset reports only the rectangle its view fits
+**Why the level is yours to choose:** a headset reports only the rectangle its view fits
 in. The round shape seen through the lens is a guess, and it differs by headset
 model, lens distance and face. A level that shows nothing on one can show black
 edges on another; then choose a lower one.
@@ -855,11 +870,11 @@ show them too.
   planes, so levels 1 to 4 cull the same objects, those outside the headset's
   area, and only 5 to 8, whose sides move in, cull more. Both eyes from one frame
   still share one cull, by a volume that holds both rectangles. Shadow casters
-  are culled separately against the light. The optional `shadow_view`
+  are culled separately against the light. Culling optimization
   uses the eye rectangle to limit shadow receivers in By turns.
-  Edge culling requests the camera hook independently. With
+  Lens culling requests the camera hook independently. With
   `[game_patches] cull_once=0` each eye still culls separately.
-  With `[render] experimental_lens_boxes=1`, separate eye culls
+  With Culling optimization on, separate eye culls
   also test four diagonal planes tangent to the rounded corners with a safety
   margin. The extra hook only rejects boxes the camera job kept, before
   gathering. Shared stereo culls retain the full combined rectangle.
@@ -873,7 +888,7 @@ not shaded. The world behind the game's menus on their own panel (townsfolk, the
 leather menu, the quest log) is culled as in play, the menu itself never. Flat
 menus, movies, the death and end screens and the campfire are drawn whole.
 
-In the log, `Frame edge culling` names the level, each eye's field of view and
+In the log, `Frame lens culling` names the level, each eye's field of view and
 the pixels culled at every change. The ten-second `presents/s` line ends with
 the level and the share of the pixels it was drawn at, so each level's frame
 rate can be read from one run, and with the draws into an eye's picture that
@@ -896,8 +911,8 @@ gives median, p95, p99 and the count above the runtime's application period.
 These are application intervals, not a count of missed headset refreshes.
 
 For a comparison, leave `lens_counts=0`, keep the same pose, scene, resolution
-and foveation, and compare Off, 3 and 4 in both orders. Try the optional
-`[render] experimental_turn_mask=1` separately. It replaces the stepped depth
+and foveation, and compare Off, 3 and 4 in both orders. Try Culling
+optimization separately. Among other things it replaces the stepped depth
 clears of each reprojection grid with a single depth draw. The game's own
 depth clear stays batched. Compare the first GPU span of the turned eye.
 

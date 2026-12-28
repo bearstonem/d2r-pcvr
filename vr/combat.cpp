@@ -12,6 +12,7 @@
 #include <mutex>
 #include "combat.h"
 #include "death_camera.h"
+#include "../steamvr/boss_kill.h"
 #include "../steamvr/client_hit_feedback.h"
 #include "../steamvr/shield_debug.h"
 #include "combat_rules.h"
@@ -1689,7 +1690,18 @@ float SwingRecovery(float factor) {const float was=swingRecovery;swingRecovery=f
 bool SwingFirst(bool first) {const bool was=swingFirst;swingFirst=first;return was;}
 uint8_t SwingReaction(uint8_t reaction) {const auto was=swingReaction;swingReaction=reaction;swingReacted=0;swingFlags=-1;return was;}
 uint8_t SwingReacted(int* flags) {if(flags)*flags=swingFlags;return swingReacted;}
-framevr::strain::Rank MonsterRank(uintptr_t unit){return AttackerRank(unit);}
+framevr::strain::Rank MonsterRank(uintptr_t unit,bool* superUnique) {
+    uint8_t flags=0;
+    const auto rank=AttackerRank(unit,&flags);
+    if(superUnique)*superUnique=rank==framevr::strain::Rank::Unique&&(flags&0x02)!=0;
+    return rank;
+}
+bool HeraldMarks(uintptr_t unit,bool& state,int& tier) {
+    static const bool known=d2rsig::Check(CheckStateRva,CheckStateSig,sizeof CheckStateSig);
+    state=known&&reinterpret_cast<int(*)(uintptr_t,int)>(d2rsig::Addr(CheckStateRva))(unit,framevr::bosskill::HeraldState)!=0;
+    tier=0;if(!UnitStat(unit,framevr::bosskill::HeraldTierStat,tier))tier=0;
+    return framevr::bosskill::Herald(state,tier);
+}
 void ConfigureArDamage(bool on,float floor) {arDamage=on;arFloor=std::clamp(floor,0.f,1.f);}
 void NoteRiposte(uint32_t monster) {
     if(riposteMs.load()==0)return;   // a riposte is worth having with no bonus: it is a clean hit

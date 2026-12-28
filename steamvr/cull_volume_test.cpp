@@ -221,7 +221,7 @@ void Refusals() {
     assert(BoxKept(ahead, in0, in1) && !BoxKept(ahead, out0, out1) && !BoxKept(ahead, back0, back1) && BoxKept(ahead, over0, over1));
 }
 
-// [render] experimental_edge_culling: a view narrowed to a rectangle of its picture. A point is in the narrowed view exactly when
+// [render] lens_culling: a view narrowed to a rectangle of its picture. A point is in the narrowed view exactly when
 // it is in the picture and inside the rectangle; a box the narrowed view culls has no point there.
 void AreaGeometry() {
     Rng rng{91};

@@ -21,6 +21,21 @@ inline constexpr bool TargetsCorpse(int skill) {
 inline constexpr bool WarlockEnemyUnit(int skill) {
     return skill==375||skill==382||skill==392; // Death Mark, Bind Demon, Mirrored Blades
 }
+// Summons the game stands on the cast's spot: they always go where you point, whatever the Targeting
+// options. Not here: Iron Golem (needs its item), the corpse skills (above), Hydra and the Assassin's traps (Ground).
+inline constexpr bool Summon(int skill) {
+    switch(skill) {
+        case 28: case 32:                                              // Decoy, Valkyrie
+        case 75: case 85: case 94:                                     // Clay, Blood and Fire Golem
+        case 221: case 227: case 237: case 247:                        // Raven, Spirit Wolf, Dire Wolf, Grizzly
+        case 222: case 231: case 241:                                  // Poison Creeper, Carrion Vine, Solar Creeper
+        case 226: case 236: case 246:                                  // Oak Sage, Heart of Wolverine, Spirit of Barbs
+        case 268: case 279:                                            // Shadow Warrior, Shadow Master
+        case 373: case 376: case 377:                                  // Goatman, Tainted, Defiler
+            return true;
+        default:return false;
+    }
+}
 enum class Use {
     Native,   // the game picks (self skills, Strafe, unit skills until they get the monster)
     Heading,  // projectiles and fans: toward the target, else the free aim
@@ -59,7 +74,7 @@ inline Use Of(int skill,bool directed) {
         // the pointed spot only
         case 54: case 132:                        // Teleport, Leap
         case 28:                                  // Decoy
-        case 75: case 85: case 90: case 94:       // golems
+        case 75: case 85: case 94:                // golems (Iron Golem, 90, needs its item: the game's own pick)
         case 70: case 80: case 95:                // Raise Skeleton, Raise Skeletal Mage, Revive
         case 131: case 142: case 150:             // Find Potion, Find Item, Grim Ward
             return Use::Spot;

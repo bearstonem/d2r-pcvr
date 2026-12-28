@@ -164,7 +164,7 @@ void VS_Fullscreen(in uint id : SV_VertexID, out float4 pos : SV_Position, out f
     uv.y = (id == 1) ? 2.0 : 0.0;
     pos = float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
 }
-// [render] experimental_edge_culling: the drawn area, the part of the picture the game draws (steamvr/edge_culling.h) - its
+// [render] lens_culling: the drawn area, the part of the picture the game draws (steamvr/edge_culling.h) - its
 // rectangle: left, top, right, bottom, 0..1 from the top left; and how round its corners are: 0 square, 1 the whole side.
 // Set by vrcam; outside it the game draws nothing.
 uniform float4 DrawnArea0 < hidden = true; > = float4(0.0, 0.0, 1.0, 1.0);
@@ -236,6 +236,7 @@ technique D2R_DepthFog <
     pass { ComputeShader = CS_ClearHeights<8, 8>; DispatchSizeX = 8; DispatchSizeY = 8; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_Peaks; RenderTarget = PeakTex; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_DomeSeeds; RenderTarget = DomeSeedTex; }
+    pass { VertexShader = VS_SkyEdge; PixelShader = PS_SkyEdge; VertexCount = 6; RenderTarget = SkyEdgeTex; }
     pass { VertexShader = VS_DrawnArea; PixelShader = PS_DepthFog; VertexCount = 204; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_GripTrace; RenderTarget = GripHitTex; }
     pass { VertexShader = VS_DrawnArea; PixelShader = PS_Outline; VertexCount = 204; }
@@ -274,6 +275,7 @@ technique D2R_DepthFog_Mask <
     pass { ComputeShader = CS_ClearHeights<8, 8>; DispatchSizeX = 8; DispatchSizeY = 8; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_Peaks; RenderTarget = PeakTex; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_DomeSeeds; RenderTarget = DomeSeedTex; }
+    pass { VertexShader = VS_SkyEdge; PixelShader = PS_SkyEdge; VertexCount = 6; RenderTarget = SkyEdgeTex; }
     pass { VertexShader = VS_DrawnArea; PixelShader = PS_DepthFog; VertexCount = 204; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_GripTrace; RenderTarget = GripHitTex; }
     pass { VertexShader = VS_DrawnArea; PixelShader = PS_Outline; VertexCount = 204; }
@@ -306,6 +308,7 @@ technique D2R_DepthFog_Lean <
     pass { ComputeShader = CS_ClearHeights<8, 8>; DispatchSizeX = 8; DispatchSizeY = 8; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_Peaks; RenderTarget = PeakTex; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_DomeSeeds; RenderTarget = DomeSeedTex; }
+    pass { VertexShader = VS_SkyEdge; PixelShader = PS_SkyEdge; VertexCount = 6; RenderTarget = SkyEdgeTex; }
     pass { VertexShader = VS_DrawnArea; PixelShader = PS_DepthFog; VertexCount = 204; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_GripTrace; RenderTarget = GripHitTex; }
     pass { VertexShader = VS_DrawnArea; PixelShader = PS_Outline; VertexCount = 204; }
@@ -338,6 +341,7 @@ technique D2R_DepthFog_R <
     pass { ComputeShader = CS_ClearHeights<8, 8>; DispatchSizeX = 8; DispatchSizeY = 8; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_Peaks; RenderTarget = PeakTex; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_DomeSeeds; RenderTarget = DomeSeedTex; }
+    pass { VertexShader = VS_SkyEdgeR; PixelShader = PS_SkyEdge; VertexCount = 6; RenderTarget = SkyEdgeTex; }
     pass { VertexShader = VS_DrawnAreaR; PixelShader = PS_DepthFogR; VertexCount = 204; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_GripTraceR; RenderTarget = GripHitTex; }
     pass { VertexShader = VS_DrawnAreaR; PixelShader = PS_OutlineR; VertexCount = 204; }
@@ -376,6 +380,7 @@ technique D2R_DepthFog_Mask_R <
     pass { ComputeShader = CS_ClearHeights<8, 8>; DispatchSizeX = 8; DispatchSizeY = 8; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_Peaks; RenderTarget = PeakTex; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_DomeSeeds; RenderTarget = DomeSeedTex; }
+    pass { VertexShader = VS_SkyEdgeR; PixelShader = PS_SkyEdge; VertexCount = 6; RenderTarget = SkyEdgeTex; }
     pass { VertexShader = VS_DrawnAreaR; PixelShader = PS_DepthFogR; VertexCount = 204; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_GripTraceR; RenderTarget = GripHitTex; }
     pass { VertexShader = VS_DrawnAreaR; PixelShader = PS_OutlineR; VertexCount = 204; }
@@ -408,6 +413,7 @@ technique D2R_DepthFog_Lean_R <
     pass { ComputeShader = CS_ClearHeights<8, 8>; DispatchSizeX = 8; DispatchSizeY = 8; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_Peaks; RenderTarget = PeakTex; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_DomeSeeds; RenderTarget = DomeSeedTex; }
+    pass { VertexShader = VS_SkyEdgeR; PixelShader = PS_SkyEdge; VertexCount = 6; RenderTarget = SkyEdgeTex; }
     pass { VertexShader = VS_DrawnAreaR; PixelShader = PS_DepthFogR; VertexCount = 204; }
     pass { VertexShader = VS_Fullscreen; PixelShader = PS_GripTraceR; RenderTarget = GripHitTex; }
     pass { VertexShader = VS_DrawnAreaR; PixelShader = PS_OutlineR; VertexCount = 204; }

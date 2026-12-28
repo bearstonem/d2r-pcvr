@@ -7,6 +7,7 @@
 #include "d2r_vr_build.h"
 #include "upper_body_pose.h"
 #ifdef D2RVR_NATIVE_OPENXR
+#include "../steamvr/corpse_beam.h"
 #include "../steamvr/crossbow_pose.h"
 #include "../steamvr/held_collision.h"
 #include "../steamvr/held_world.h"
@@ -114,6 +115,7 @@ struct Input {
     bool attacking = false;     // a skill button is down: no grip is taken from the animation then
     float weaponAdj[6] = {};
     bool leftShield=false;
+    bool leftNoWeapon=false;    // the off hand holds something that is no weapon (a Warlock's grimoire): left where the game has it
     // Left-handed play (steamvr/hand_role.h, #307), mode 2 and a mirrored weapon kind only: the item on
     // R_weapon_attach (the main weapon) is held by the LEFT hand, the item on L_weapon_attach (a second
     // weapon) and the shield by the RIGHT arm. The arms themselves stay on their own controllers.
@@ -179,6 +181,13 @@ struct RemoteUpperBody {
     float userHeadM = 1.7f, headPitch = 0, headRoll = 0, yawInModel = 0, worldYaw = 0;
 };
 void SetRemoteUpperBodies(const RemoteUpperBody* snapshots, size_t count);
+#ifdef D2RVR_NATIVE_OPENXR
+// The corpse beam (steamvr/corpse_beam.h): the corpse whose drawn body is looked for among the player
+// models posed, from vrcam's update thread, and that body's middle in world units once it was seen.
+void SetCorpse(const framevr::corpsebeam::Spot& corpse);
+bool CorpseMiddle(uint32_t id, float middle[3]);
+bool CorpseBody(uint32_t id, float middle[3], float head[3], float* floor);   // and its head, and the floor it lies on
+#endif
 #ifdef D2RVR_NATIVE_OPENXR
 bool ReadLocalResolved(upperbody::Resolved* out, uint32_t worldEpoch, int classId);
 #endif

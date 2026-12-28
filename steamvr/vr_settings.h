@@ -24,13 +24,13 @@ namespace framevr::settings {
 // vr_settings_content.h). Presets heads the rail; Guide and WhatsNew open from
 // the page band, not the rail; More (rows no override placed yet, the menu data
 // rules) too, and only while it has rows.
-enum class View : uint8_t { Presets, Combat, Targeting, Shield, Monsters, Physics, Voice, Moving, Body, Hands, Vibration, Wrist, Menus, Labels, LootBeams, Outlines, Warnings, Performance, Frames, Experimental, Environment, Effects, Diagnostics, Guide, WhatsNew, More, Count };
+enum class View : uint8_t { Presets, Combat, Targeting, Shield, Monsters, Physics, Voice, Moving, Body, Hands, Vibration, Wrist, Menus, Labels, LootBeams, Outlines, Warnings, Performance, Frames, Optimization, Environment, Effects, Diagnostics, Guide, WhatsNew, More, Count };
 // The rail's groups (content::Group, content::GroupTable) number below this, so the model
 // can remember a page per group and the help card has an id per group.
 constexpr int MaxRailGroups=8;
 enum Key { Motion, Seated, Dominant, Snap, TurnSpeed, Waist, BeltForward,
            Foveation, Sky, Fog, Ceiling, DrawDistance, ObjectDistance,
-           EyeHeight, ArmSpan, BodyCalibration, SkillGestures, WristMap, WristCompass, ControllerLabels, WeaponSkillIndicators, PlanarSpellAim, VitalsLocation, CriticalAlerts, RenderResolution, NavigationLocation, SmoothTurn, OrdinaryMobBars, MenuDistance, TooltipTiming, ProjectileAimAssist, MeleeHitSpeed, VitalsTilt, HapticStrength, HapticMelee, HapticBowDraw, HapticBowRelease, HapticSpell, HapticInteraction, HapticAlert, HapticShortMelee, BloodVisor, BloodWipe, MeleeThrustSpeed, LootLabelSize, CompanionCounts, StrainVignette, OfflinePlayers, ShieldBashSpeed, DesktopOneEye, MapTopDown, MapRotate, FoveationStrength, StereoRendering, DeferGpuWait, TargetHighlight, HeartbeatStart, SpellLock, StaffPoint, LandingCircles, GroundAim, AimHighlights, HighlightRight, HighlightLeft, EnemySight, BowLaser, ThrowLift, BottlePhysics, PropPhysics, CompanionAi, ShieldGrip, ShieldOut, ShieldUp, ShieldFollow, ShieldRoll, AimFollowsView, CompanionTactical, LeftHandStrikes, TorchFlame, FrameGeneration, FrameGenPreset, FrameGenScale, RunSpeed, RunWalkToggle, BodyPhysics, BigObjectDistance, FogDistance, LeatherMenu, LootBeamUnique, LootBeamSet, LootBeamRare, LootBeamRunes, LootBeamBrightness, CeilingTorches, ArcaneDecay, ArcaneFade, ManaThreshold, ArcaneIntensity, GlyphDraw, GlyphCircle, GlyphTriangle, GlyphSquare, GlyphLightning, GlyphSpiral, GlyphV, GlyphStar, GlyphWave, LootPick, MotionsOff, MotionsPaladinOff, MotionsDruidOff, MotionsAmazonOff, MotionsNecromancerOff, MotionsBarbarianOff, MotionsAssassinOff, MotionsWarlockOff, GlyphDrawSecond, GlyphLeftCircle, GlyphLeftTriangle, GlyphLeftSquare, GlyphLeftLightning, GlyphLeftSpiral, GlyphLeftV, GlyphLeftStar, GlyphLeftWave, SpellHandLight, MeleeReach, WalkDirection, RoomSteps, LightRadiusBoost, WeaponHeft, BowBash, AimWithEyes, MercPotionAssist, ClickToDrink, SkillCooldowns, SummonRangeMultiplier, TCrossCalibrate, LookAtYou, ReverbEcho, HitStagger, HitKnockback, HapticSurfaces, HapticHeartbeat, LeftHanded, HeldCollisions, HeldWorldCollisions, LeftHandedSticks, PropHeft, FloatingMapBackground, MapGrabHint, PlayerAuraVisual, SummonAuraVisual, IceArmorVisual, CycloneArmorVisual, BoneArmorVisual, PlayerShoutVisual, SummonShoutVisual, SubscriptionRings, PsychicWardVisual, AssassinChargesVisual, ControllerMenuSize, AllyHealthBars, DetachedMapPlacement, GroundMapSize, GroundMapDistance, TeleportSkillAiming, LootBeamRuneMin, LootBeamMagicBrightness, LootBeamJewels, LootBeamSmallCharms, LootBeamLargeCharms, LootBeamGrandCharms, LootBeamBaseBrightness, LootBeamArmor, LootBeamWeapons, LootBeamHelms, LootBeamShields, LootBeamNormal, LootBeamExceptional, LootBeamElite, LootBeamPopular, LootBeamClass, LootBeamRunewordOnly, LootBeamClassAmazon, LootBeamClassSorceress, LootBeamClassNecromancer, LootBeamClassPaladin, LootBeamClassBarbarian, LootBeamClassDruid, LootBeamClassAssassin, LootBeamClassWarlock, LootBeamPopularNormal, LootBeamPopularExceptional, LootBeamPopularElite, GpuCrashReport, LogSlowFrames, AdvancedStats, HitIndicator, DeathCamera, DeathDrain, DeathSpotlight, WeaponBlood, AllyBarStyle, AllyBarScope, AllyWristScope, WristPortraits, ExperimentalEdgeCulling, LensBoxes, TurnMask, ShadowView, AdaptiveGrid, AdaptiveShadows, Count };
+           EyeHeight, ArmSpan, BodyCalibration, SkillGestures, WristMap, WristCompass, ControllerLabels, WeaponSkillIndicators, PlanarSpellAim, VitalsLocation, CriticalAlerts, RenderResolution, NavigationLocation, SmoothTurn, OrdinaryMobBars, MenuDistance, TooltipTiming, ProjectileAimAssist, MeleeHitSpeed, VitalsTilt, HapticStrength, HapticMelee, HapticBowDraw, HapticBowRelease, HapticSpell, HapticInteraction, HapticAlert, HapticShortMelee, BloodVisor, BloodWipe, MeleeThrustSpeed, LootLabelSize, CompanionCounts, StrainVignette, OfflinePlayers, ShieldBashSpeed, DesktopOneEye, MapTopDown, MapRotate, FoveationStrength, StereoRendering, DeferGpuWait, TargetHighlight, HeartbeatStart, SpellLock, StaffPoint, LandingCircles, GroundAim, AimHighlights, HighlightRight, HighlightLeft, EnemySight, BowLaser, ThrowLift, BottlePhysics, PropPhysics, CompanionAi, ShieldGrip, ShieldOut, ShieldUp, ShieldFollow, ShieldRoll, AimFollowsView, CompanionTactical, LeftHandStrikes, TorchFlame, FrameGeneration, FrameGenPreset, FrameGenScale, RunSpeed, RunWalkToggle, BodyPhysics, BigObjectDistance, FogDistance, LeatherMenu, LootBeamUnique, LootBeamSet, LootBeamRare, LootBeamRunes, LootBeamBrightness, CeilingTorches, ArcaneDecay, ArcaneFade, ManaThreshold, ArcaneIntensity, GlyphDraw, GlyphCircle, GlyphTriangle, GlyphSquare, GlyphLightning, GlyphSpiral, GlyphV, GlyphStar, GlyphWave, LootPick, MotionsOff, MotionsPaladinOff, MotionsDruidOff, MotionsAmazonOff, MotionsNecromancerOff, MotionsBarbarianOff, MotionsAssassinOff, MotionsWarlockOff, GlyphDrawSecond, GlyphLeftCircle, GlyphLeftTriangle, GlyphLeftSquare, GlyphLeftLightning, GlyphLeftSpiral, GlyphLeftV, GlyphLeftStar, GlyphLeftWave, SpellHandLight, MeleeReach, WalkDirection, RoomSteps, LightRadiusBoost, WeaponHeft, BowBash, AimWithEyes, MercPotionAssist, ClickToDrink, SkillCooldowns, SummonRangeMultiplier, TCrossCalibrate, LookAtYou, ReverbEcho, HitStagger, HitKnockback, HapticSurfaces, HapticHeartbeat, LeftHanded, HeldCollisions, HeldWorldCollisions, LeftHandedSticks, PropHeft, FloatingMapBackground, MapGrabHint, PlayerAuraVisual, SummonAuraVisual, IceArmorVisual, CycloneArmorVisual, BoneArmorVisual, PlayerShoutVisual, SummonShoutVisual, SubscriptionRings, PsychicWardVisual, AssassinChargesVisual, ControllerMenuSize, AllyHealthBars, DetachedMapPlacement, GroundMapSize, GroundMapDistance, TeleportSkillAiming, LootBeamRuneMin, LootBeamMagicBrightness, LootBeamJewels, LootBeamSmallCharms, LootBeamLargeCharms, LootBeamGrandCharms, LootBeamBaseBrightness, LootBeamArmor, LootBeamWeapons, LootBeamHelms, LootBeamShields, LootBeamNormal, LootBeamExceptional, LootBeamElite, LootBeamPopular, LootBeamClass, LootBeamRunewordOnly, LootBeamClassAmazon, LootBeamClassSorceress, LootBeamClassNecromancer, LootBeamClassPaladin, LootBeamClassBarbarian, LootBeamClassDruid, LootBeamClassAssassin, LootBeamClassWarlock, LootBeamPopularNormal, LootBeamPopularExceptional, LootBeamPopularElite, GpuCrashReport, LogSlowFrames, AdvancedStats, HitIndicator, DeathCamera, DeathDrain, DeathSpotlight, WeaponBlood, AllyBarStyle, AllyBarScope, AllyWristScope, WristPortraits, SeeThroughDetail, GameMessagePanel, KillEffects, MessageChat, MessageGameInfo, MessageQuotes, EffectsProximity, CorpseBeam, LensCulling, CullingOptimization, Count };
 // One bit per setting, 256 wide: four words, since MSVC has no wider integer.
 // (128 until 2026-11-08, when 126 were in use and more rows were coming.)
 
@@ -115,7 +115,7 @@ inline constexpr std::array<Definition,Count> Definitions{{
     {"Interactions", "Loot, potions, holsters and menu feedback", L"haptics",L"interactions",100,0,200,10},
     {"Resource alerts", "Optional low health / mana warnings", L"haptics",L"alerts",100,0,200,10},
     {"Short melee pulses", "Off: longer taps; On: very short, sharp taps", L"haptics",L"short_melee",0,0,1,1},
-    {"Blood on visor", "Low life splashes the view; healing back above a band fades it", L"hud",L"blood_visor",1,0,1,1},
+    {"Blood on visor", "Blood runs down the view below 60% life; healing fades it", L"hud",L"blood_visor",1,0,1,1},
     {"Face wipe gesture", "Scrub side to side in front of your face to wipe blood away", L"hud",L"blood_wipe",1,0,1,1},
     {"Melee thrust speed", "Forward stabs along the blade; independent of swing speed", L"gameplay",L"melee_thrust_speed",2,.75f,10,.25f},
     {"Loot label size", "Dropped-item names; 45% is the original size", L"hud",L"labels_size",45,20,150,5},
@@ -159,8 +159,8 @@ inline constexpr std::array<Definition,Count> Definitions{{
     // Set from the skill wheel's lower-left box (Druid), not a VR Settings row.
     {"Left-hand strikes", "Druid or dual wield: the left claw or blade casts its own trigger skill or the right trigger's", L"gameplay",L"left_hand_strikes",0,0,1,1},
     {"Torch flame", "The flame on a torch club's head; its light stays either way", L"torch",L"flame",1,0,1,1},
-    // OFXR Bridge (frame_generation.h): 0 Off, 1 FidelityFX, 2 NVIDIA; on or off at the next start.
-    {"Frame generation", "Experimental, with Both eyes; turning it on reloads VR", L"render",L"frame_generation",0,0,2,1},
+    // OFXR Bridge (frame_generation.h): 0 Off, 1 FidelityFX, 2 NVIDIA; on or off reloads VR.
+    {"Frame generation", "Experimental, with Both eyes; on or off reloads VR", L"render",L"frame_generation",0,0,2,1},
     // NVIDIA's optical flow, live: 0 Slow, 1 Medium, 2 Fast; its scale 0 100%, 1 75%, 2 50%.
     {"NVIDIA flow quality", "Slow, Medium or Fast optical flow", L"render",L"frame_generation_preset",1,0,2,1},
     {"NVIDIA flow scale", "The size the optical flow works at", L"render",L"frame_generation_scale",2,0,2,1},
@@ -185,7 +185,7 @@ inline constexpr std::array<Definition,Count> Definitions{{
     {"Hold menu", "The tabbed menu held in your left hand, on a hide (Leather) or alone (Menu only); Off: in front of you", L"interactions",L"leather_menu",1,0,2,1},
     // Loot beams (vr/loot_beam_scan.cpp): which rarities get a beam on the floor; all Off, none
     // (owner 2026-10-31: "a VR setting that acts as a filter for what rarities to show, or can
-    // be turned off altogether"). VR Settings > Interface > Loot beams: its brightness slider, and
+    // be turned off altogether"). VR Settings > Interface > Beams > Loot beams: its brightness slider, and
     // its Filter card of the four (owner 2026-11-01: a slider "so players can decrease the
     // current vibrancy of the beam", 10% to 100%; 100% the beam as first tuned).
     {"Unique beams", "A gold beam over unique items lying near you", L"loot",L"beams_unique",1,0,1,1},
@@ -328,7 +328,7 @@ inline constexpr std::array<Definition,Count> Definitions{{
     {"Detached map", "Where the map goes when released away from the wrist",L"interactions",L"detached_map_placement",0,0,1,1},
     {"Floor map width", "Diameter of the minimap at your feet", L"interactions",L"ground_map_size",100,50,200,5},
     {"Ground map distance", "Distance ahead to the centre of the floor map",L"interactions",L"ground_map_distance_cm",250,150,400,10},
-    {"Movement skill aiming", "Aim Teleport, Leap, Leap Attack, Blade Warp and Whirlwind with the selected grip", L"gameplay",L"teleport_skill_aiming",0,0,2,1},
+    {"Movement skill aiming", "Aim Teleport, Leap, Leap Attack, Blade Warp, Whirlwind and summons with the selected grip", L"gameplay",L"teleport_skill_aiming",0,0,2,1},
     {"High runes start at", "Lowest rune included by the High rune filter",L"loot",L"rune_min",26,1,33,1},
     {"Magic find beams", "Saved separately for each character",L"loot",L"beams_magic_brightness",100,10,100,10},
     {"Blue jewels", "Saved separately for each character",L"loot",L"beams_jewels",0,0,1,1},
@@ -375,13 +375,24 @@ inline constexpr std::array<Definition,Count> Definitions{{
     {"Overhead bars for","Choose allies above their heads",L"hud",L"ally_bar_scope",3,0,3,1},
     {"Wrist bars for","Choose allies beside the wrist map",L"hud",L"ally_wrist_scope",0,0,3,1},
     {"Wrist portraits","Group wrist bars by native portrait",L"hud",L"wrist_portraits",1,0,1,1},
-    // Edge culling (edge_culling.h): 0 Off, 1 to 8 how much of each picture's edges is not drawn. VR Settings > Graphics > Optimization.
-    {"Experimental edge culling","Leaves the edges of the picture undrawn; high levels cut into the view",L"render",L"experimental_edge_culling",0,0,float(MaxEdgeCullingLevel),1},
-    {"Corner mesh culling","Skip models outside the rounded view",L"render",L"experimental_lens_boxes",0,0,1,1},
-    {"Single-draw depth mask","Draw the corner mask in one pass",L"render",L"experimental_turn_mask",0,0,1,1},
-    {"Shadow culling","Skip shadows outside the eye view",L"game_patches",L"shadow_view",0,0,1,1},
-    {"Adaptive reprojection grid","By turns uses larger cells near the edges of the reconstructed eye.",L"render",L"adaptive_reprojection_grid",0,0,1,1},
-    {"Adaptive shadow updates","By turns can reuse sun shadows for one extra frame in quiet scenes.",L"game_patches",L"adaptive_shadow_updates",0,0,1,1},
+    // foveation_math.h SeeThroughRings: 0 full quality, 4 4x4 edges, 8 4x4 everywhere. Shown at once while the menu is open.
+    {"Effects quality","How sharp flames, spells, smoke and rain look: 0 full quality to 8 the fastest",L"render",L"foveation_see_through",4,0,8,1},
+    // The game's message lines on a panel of their own (message_panel.h); Off: where the game draws them.
+    {"Game message panel","Chat, terror zone changes and other game messages on a small panel",L"hud",L"message_panel",1,0,1,1},
+    // Graphics > Environment, in the Additional effects row (boss_kill.h): one switch for every kind of kill.
+    {"Kill effects","The world turns gray and a wave bends it when a boss, super unique, herald or unique dies",L"gameplay",L"boss_kill_moment",1,0,1,1},
+    // What that panel shows (message_lines.h).
+    {"Chat messages","What players write, on the message panel",L"hud",L"message_chat",1,0,1,1},
+    {"Game information","Terror zones, Diablo's invasion and other game news, on the message panel",L"hud",L"message_game_info",1,0,1,1},
+    {"Character quotes","What your character says of places and dead bosses, on the message panel",L"hud",L"message_quotes",0,0,1,1},
+    // foveation_math.h FarEffects: 0 Off, 1 Light, 2 Medium, 3 Heavy. Shown at once too.
+    {"Proximity effect optimization","Lowers effect quality based on distance, close effects stay sharp: 0 Off, 1 Light, 2 Medium, 3 Heavy",L"render",L"effects_proximity",1,0,3,1},
+    // Interface > Beams (corpse_beam.h): one switch for every character, not one of the loot filters.
+    {"Corpse beam","A small, faint beam over your own corpse until you pick it up",L"loot",L"corpse_beam",1,0,1,1},
+    // Lens culling (edge_culling.h): 0 Off, 1 to 8 how much of each picture's edges is not drawn. VR Settings > Graphics > Optimization.
+    {"Lens culling","Leaves the edges of the picture undrawn; high levels cut into the view",L"render",L"lens_culling",0,0,float(MaxEdgeCullingLevel),1},
+    // One switch for five savings: corner models, the turned eye's depth mask and grid, shadow casters and the sun shadow's updates.
+    {"Culling optimization","Skips models and shadows outside the view and simplifies the eye not drawn",L"render",L"culling_optimization",0,0,1,1},
 }};
 using Values=std::array<float,Count>;
 // The setting holding the skill on glyph shape i (glyph_recognizer.h order): the right hand's (0), or the left's (1).
@@ -434,7 +445,7 @@ inline float Normalize(Key key,float value){
     if(key==VitalsTilt)return vitals::NormalizeTilt(value);
     if(HapticKey(key))return haptics::NormalizeStrength(value);
     if(key==ManaThreshold||key==ArcaneIntensity)return std::clamp(std::round(value/5.f)*5.f,d.min,d.max);
-    if((key==TeleportSkillAiming||key==ControllerLabels||key==VitalsLocation||key==NavigationLocation||key==RenderResolution||key==MenuDistance||key==TooltipTiming||key==ProjectileAimAssist||key==GroundAim||key==SpellLock||key==FoveationStrength||key==ExperimentalEdgeCulling||key==LensBoxes||key==TurnMask||key==ShadowView||key==AdaptiveGrid||key==AdaptiveShadows||key==StereoRendering||key==FrameGeneration||key==FrameGenPreset||key==FrameGenScale||key==LeatherMenu)&&(value<d.min||value>d.max||value!=std::round(value)))return d.defaultValue;
+    if((key==TeleportSkillAiming||key==ControllerLabels||key==VitalsLocation||key==NavigationLocation||key==RenderResolution||key==MenuDistance||key==TooltipTiming||key==ProjectileAimAssist||key==GroundAim||key==SpellLock||key==FoveationStrength||key==SeeThroughDetail||key==EffectsProximity||key==LensCulling||key==CullingOptimization||key==StereoRendering||key==FrameGeneration||key==FrameGenPreset||key==FrameGenScale||key==LeatherMenu)&&(value<d.min||value>d.max||value!=std::round(value)))return d.defaultValue;
     value=std::clamp(value,d.min,d.max);
     return d.step==1?std::round(value):value;
 }
@@ -603,7 +614,7 @@ inline bool RowEnabled(const Values& values,Key key){
     if(key==LandingCircles)return values[GroundAim]>.5f;   // only while the mod places ground skills
     if(key==FogDistance)return values[Fog]>.5f;   // only while the added fog is on
     if(key==CeilingTorches)return values[Ceiling]>.5f;   // the game's lights are gathered only under the dungeon ceiling
-    return key!=FoveationStrength||values[Foveation]>.5f;
+    return key!=FoveationStrength||values[Foveation]>.5f;   // Effects quality (SeeThroughDetail) works without it
 }
 // The character the panel is open for: rows for another class, or for a
 // weapon not in hand, are left out. An unknown class (-1: the title and
@@ -795,7 +806,7 @@ public:
             const auto key=Key(hit.index);const auto& d=Definitions[key];
             if(d.max==1)draft[key]=draft[key]>.5f?0.f:1.f;
             else if(key==OfflinePlayers)draft[key]=std::clamp(draft[key]+float(hit.delta),0.f,8.f);
-            else if(key==FoveationStrength||key==ExperimentalEdgeCulling||key==StereoRendering||key==FrameGeneration||key==FrameGenPreset||key==FrameGenScale)draft[key]=std::clamp(draft[key]+float(hit.delta),d.min,d.max);
+            else if(key==FoveationStrength||key==LensCulling||key==StereoRendering||key==FrameGeneration||key==FrameGenPreset||key==FrameGenScale)draft[key]=std::clamp(draft[key]+float(hit.delta),d.min,d.max);
             else if(key==SpellLock)draft[key]=LockStep(draft[key],hit.delta,context);
             else if(key==BigObjectDistance)draft[key]=farobjects::StepFrom(draft[key],hit.delta);   // Off, 300, ... 1000
             else if(key==ProjectileAimAssist||key==GroundAim)draft[key]=float((int(draft[key])+(hit.delta<0?2:1))%3);   // cycles

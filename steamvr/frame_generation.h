@@ -12,11 +12,11 @@
 // puts the layer's folder (the layer and the DLLs it loads), its licenses, an
 // explicit layer manifest and its ofxr_bridge.ini in the mod's
 // d2rloader\plugins\ofxr. No tray app and no registry entry: with [render]
-// frame_generation on, the transport names the layer for this process only
-// (XR_API_LAYER_PATH and xrCreateInstance's layers), so it loads with an OpenXR
-// instance: turned on while the game runs, the transport restarts the OpenXR
-// session for it, as a window resize does (LoadsWithNewSession); turned off, the
-// loaded layer is bypassed until the game restarts. The backend and NVIDIA's
+// frame_generation on and Both eyes (Runs), the transport names the layer for this
+// process only (XR_API_LAYER_PATH and xrCreateInstance's layers), so it loads and
+// unloads with an OpenXR instance: when that changes while the game runs, the
+// transport restarts the OpenXR session, as a window resize does
+// (LoadsWithNewSession, UnloadsWithNewSession). The backend and NVIDIA's
 // options reach the loaded layer live through its control API (provider_api.hpp
 // V1, mirrored below).
 // Since 0.3 the layer takes its settings from a global file and a profile per
@@ -39,8 +39,9 @@
 // period, so the late wait stays off). Both eyes at half the rate then shows each eye half its
 // frames for real; By turns only a quarter (22 a second at 90 Hz, where By
 // turns alone ran 83-89 frames: owner's PC, 2026-10-23). So it runs with Both
-// eyes only: with By turns the loaded layer is asked to step aside, live, and
-// VR Settings turns it on only with Both eyes.
+// eyes only, and VR Settings turns it on only with Both eyes. By turns, and with it
+// off, the instance is made without the layer: paused, it still sat in the chain,
+// copied every eye image and held xrWaitFrame about 30 ms a frame (2026-12-26).
 // Value-only: nothing here loads a module or reads XR state.
 namespace framevr::framegen {
 enum class Mode {Off,FidelityFx,Nvidia};   // [render] frame_generation 0 / 1 / 2
@@ -130,9 +131,12 @@ inline std::string Describe(int backend,int preset,int scale){
     return std::string(ModeNames[2])+" "+PresetNames[std::clamp(preset,0,2)]+", "+ScaleNames[std::clamp(scale,0,2)];
 }
 
+// Whether OFXR Bridge has frames to make: on, with Both eyes. Else no instance names it.
+inline bool Runs(const Options& wanted,bool bothEyes){return wanted.On()&&bothEyes;}
+
 // How this OpenXR instance started (the transport decides once, in LoadFunctions).
 enum class Start {
-    NotAsked,     // frame generation was off
+    NotAsked,     // frame generation was off, or the eyes were drawn by turns
     Unavailable,  // WineOpenXR (Proton): no Khronos loader, so no API layers
     Missing,      // on, but plugins\ofxr has no layer manifest
     Failed,       // on, but the loader did not list the layer or the instance failed with it: started without
@@ -180,6 +184,11 @@ inline Readout Classify(Start started,bool installed,const Options& wanted,const
 // transport restarts the OpenXR session so a new instance loads it. Not by turns (it
 // would only wait for Both eyes), not when it failed or cannot load.
 inline bool LoadsWithNewSession(State s){return s==State::RestartToStart;}
+// The layer is in this instance with nothing to make (off, or by turns): a new session
+// leaves it out. That instance starts as NotAsked, so this cannot repeat.
+inline bool UnloadsWithNewSession(Start started,const Options& wanted,bool bothEyes){
+    return (started==Start::Loaded||started==Start::NoControl)&&!Runs(wanted,bothEyes);
+}
 // The loaded layer failed a request made while it ran: under Virtual Desktop (VDXR),
 // resuming after By turns once it had made frames failed with 0x80070057 every time
 // (a tester's RTX 4090 and the owner's PC, 2026-10-24) and stayed failed, while a new
@@ -219,7 +228,7 @@ inline std::string Line(const Readout& r){
             if(r.runtimeHalves)return "Frame generation: active, but Virtual Desktop's SSW halves it again; set SSW to Disabled";
             std::snprintf(line,sizeof line,"Frame generation: active, OFXR Bridge %s",running.c_str());return line;
         case State::Bypassed:return "Frame generation: OFXR Bridge loaded but bypassed; no generated frames";
-        case State::Paused:return "Frame generation: Off for now; restart the game to unload OFXR Bridge";
+        case State::Paused:return "Frame generation: Off; unloading OFXR Bridge, the VR session restarts";
         case State::Error:
             if(!r.errors)return "Frame generation: OFXR Bridge does not answer; no status";
             std::snprintf(line,sizeof line,"Frame generation: OFXR Bridge failed (0x%08X); no generated frames",unsigned(r.lastError));return line;

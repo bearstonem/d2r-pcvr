@@ -101,6 +101,7 @@ float CeilUnder(float2 p) { return 20; }
 bool Ceiling(float3 dir,int eye,out float3 colour,float limit) { colour=0.1; return true; }
 float3 VoidGlowAt(float2 uv) { return 0; }
 float3 Sky(float3 dir) { return 0.1; }
+float3 SkyAt(float2 pixel, float3 dir, int eye) { return 0.1; }
 float3 PaintedSky(float3 dir) { return 0.1; }
 float3 SkyGradient(float y) { return 0.1; }
 )hlsl";
@@ -130,6 +131,8 @@ int main(int argc,char** argv) {try {
         size_t calls=0;
         for(auto at=body.find("Sky(");at!=std::string::npos;at=body.find("Sky(",at+4))
             if(at==0||!(std::isalnum(static_cast<unsigned char>(body[at-1]))||body[at-1]=='_'))++calls;
+        // SkyAt is the sky at a pixel (its block's colour at the edges of the view): one Sky() inside.
+        for(auto at=body.find("SkyAt(");at!=std::string::npos;at=body.find("SkyAt(",at+6))++calls;
         if(calls>2) throw std::runtime_error("DepthFogWorld calls Sky() "+std::to_string(calls)+" times, at most 2: each inlines the whole sky into the build");
         std::printf("DepthFogWorld calls Sky() %zu times (at most 2)\n",calls);
     }

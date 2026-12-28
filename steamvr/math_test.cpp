@@ -3,6 +3,7 @@
 #include "hero_selection.h"
 #include "foveation_math.h"
 #include "edge_culling.h"
+#include "sky_edge.h"
 #include "../cleanroom/camera/mat4.h"
 #include <cstdio>
 #include <cstdlib>
@@ -140,6 +141,13 @@ int main() {
         expect(stronger.fixedRadius>=.35f&&stronger.gazeRadius>=.30f);
     }
     expect(framevr::FoveationStrengthPreset(-1).fixedRadius==.55f&&framevr::FoveationStrengthPreset(9).peripheralRate==2);
+    // The added sky takes the same ellipse and rate as numbers.
+    const auto skyFixed=framevr::SkyEdgeAt(.6f,.45f,.55f,false,framevr::Rate4x4);
+    expect(skyFixed.x==.6f&&skyFixed.y==.45f&&skyFixed.radius==.55f&&skyFixed.block==4);
+    expect(framevr::SkyEdgeAt(.5f,.5f,.55f,false,framevr::Rate2x2).block==2&&framevr::SkyEdgeAt(.5f,.5f,.55f,false,0).block==0);
+    const auto skyGaze=framevr::SkyEdgeAt(.52f,.3f,.35f,true,framevr::Rate2x2);
+    expect(skyGaze.x==.5f&&skyGaze.y==.25f&&skyGaze.radius==.35f+framevr::GazeQuantizationMargin);
+    expect(framevr::SkyEdgeFull>2*std::sqrt(2.f));   // full quality to the far corner
     // Both eye label projections and their inverse rays must meet the same
     // creature anchor, including asymmetric FOV and a rotated world view.
     const auto attitude=Multiply(Yaw(.5f),Multiply({std::sin(.15f),0,0,std::cos(.15f)},{0,0,std::sin(.2f),std::cos(.2f)}));
@@ -159,7 +167,7 @@ int main() {
     expect(!d2rcam::m4::ProjectToPixels(behind,labelView,labelProj,1920,1080,pixel));
     expect(!d2rcam::m4::ProjectToPixels(tooNear,labelView,labelProj,1920,1080,pixel));
     expect(!d2rcam::m4::ProjectToPixels(badPoint,labelView,labelProj,1920,1080,pixel));
-    {   // experimental_edge_culling: a Quest 3-like pair, drawn centred: the drawn area is narrower on the inner side and at the top, whole on the outer side and at the bottom
+    {   // lens_culling: a Quest 3-like pair, drawn centred: the drawn area is narrower on the inner side and at the top, whole on the outer side and at the bottom
         using framevr::DrawnArea;using framevr::HeadsetArea;
         const auto rad=[&](float d){return d*pi/180;};
         const Fov left{rad(-54),rad(40),rad(-55),rad(44)},right{rad(-40),rad(54),rad(-55),rad(44)};

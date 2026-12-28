@@ -555,7 +555,7 @@ bool cullRelationOk = false;                  // the second eye's matrix in term
 double cullRelation[16] = {};
 std::atomic<uint32_t> cullSkipped{0}, cullOutside{0}, cullNoVolume{0};
 
-// [render] experimental_edge_culling: the game culls objects to the camera's whole projection, the wide symmetric one. This
+// [render] lens_culling: the game culls objects to the camera's whole projection, the wide symmetric one. This
 // narrows a pass's cull to the eye's drawn area, the rectangle its pixels are clipped to (foveation.h EdgeCullAreaNow,
 // cullvolume::Crop), wider by CullMargin: a box culled for it has no pixel inside the scissor. Objects are culled against
 // flat planes, the rectangle's four sides: its round corners cull none, its sides moved in at the high levels do. Only the
@@ -994,10 +994,10 @@ void Tally() {
         if (geometry) {
             const double whole = s.frames[0] ? double(s.models[0]) / s.frames[0] : 0, narrow = s.frames[1] ? double(s.models[1]) / s.frames[1] : 0;
             if (s.frames[0] && s.frames[1])
-                snprintf(text, sizeof text, "; experimental_edge_culling: %u passes culled to the drawn area, models drawn a frame %.0f, by the whole "
+                snprintf(text, sizeof text, "; lens_culling: %u passes culled to the drawn area, models drawn a frame %.0f, by the whole "
                          "projection %.0f: %.0f culled (%u and %u frames counted)", s.narrowed, narrow, whole, whole - narrow, s.frames[1], s.frames[0]);
             else
-                snprintf(text, sizeof text, "; experimental_edge_culling: %u passes culled to the drawn area, models not counted%s", s.narrowed,
+                snprintf(text, sizeof text, "; lens_culling: %u passes culled to the drawn area, models not counted%s", s.narrowed,
                          s.noCount ? " (the hook that counts them, [arms] head_skip_draws, is not in)" : "");
             all += text;
             if(originalBox && lensCounts.load())

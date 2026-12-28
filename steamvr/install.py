@@ -520,6 +520,56 @@ def modal_layouts(game, casclib):
     return result
 
 
+# The NPC's Talk / Trade menu and scrolling speech at 1.5 times the stock size, drawn that large by the game itself:
+# (stock text, replacement, how often it stands in the file). The speech's stock numbers are the controller profile's.
+# Its scroll rate grows with its text: a line is 1.5 times as tall, and the text must keep pace with the voice.
+NPC_DIALOG_EDITS = {
+    'npcdialogpanel': (
+        (b'"padding": { "left": 32, "top": 24, "right": 32, "bottom": 24 }',
+         b'"padding": { "left": 48, "top": 36, "right": 48, "bottom": 36 }', 1),
+        (b'"listEntryPadding": { "x": 0, "y": 10 }', b'"listEntryPadding": { "x": 0, "y": 15 }', 1),
+        (b'"tileScale": 1.0', b'"tileScale": 1.5', 1),
+        (b'"pointSize": "$StyleNPCDialogueSize"', b'"pointSize": 39', 4),
+    ),
+    'scrollspeechpanel': (
+        (b'"rect": { "x": "$ScrollSpeechOffset", "y": 50, "width": 800, "height": 325 }',
+         b'"rect": { "x": -742, "y": 50, "width": 1200, "height": 488 }', 1),
+        (b'"scrollStartOffset": -80', b'"scrollStartOffset": -120', 1),
+        (b'"rect": { "x": 0, "y": 0, "width": "$ScrollSpeechBorderWidth", "height": 345 }',
+         b'"rect": { "x": 0, "y": 0, "width": 1485, "height": 518 }', 1),
+        (b'"tileScale": 1,', b'"tileScale": 1.5,', 1),
+        (b'"rect": { "x": 50, "y": 8, "width": "$ScrollSpeechWidth", "height": 330 }',
+         b'"rect": { "x": 75, "y": 12, "width": 1350, "height": 495 }', 1),
+        (b'"scrollRate": "$ScrollSpeechSpeed"', b'"scrollRate": -1.0125', 1),
+        (b'"rect": { "x": 0, "y": 330, "width": "$ScrollSpeechWidth", "height": 2000 }',
+         b'"rect": { "x": 0, "y": 495, "width": 1350, "height": 3000 }', 1),
+        (b'"style": "$StyleScrollingSpeech"',
+         b'"style": { "fontFace": "Formal", "fontColor": { "r": 255, "g": 255, "b": 255, "a": 255 }, "pointSize": 39, '
+         b'"alignment": { "h": "left" }, "options": { "newlineHandling": "standard", "lineWrap": true } }', 1),
+        (b'"rect": { "x": -33, "y": 28, "width": 26, "height": 290 }',
+         b'"rect": { "x": -33, "y": 28, "width": 26, "height": 462 }', 1),
+        (b'"wheelScrollAmount": 30', b'"wheelScrollAmount": 45', 1),
+        (b'"buttonScrollAmount": 150', b'"buttonScrollAmount": 225', 1),
+    ),
+}
+
+
+def npc_dialog_layouts(game, casclib):
+    """The game's own NPC menu and speech layouts, enlarged. Both or neither: any unknown text raises ValueError."""
+    from game_assets import open_assets
+    result = {}
+    with open_assets(game, casclib) as assets:
+        for name, edits in NPC_DIALOG_EDITS.items():
+            path = f'data/global/ui/layouts/{name}hd.json'
+            data = assets.read(path)
+            for stock, larger, count in edits:
+                if data.count(stock) != count:
+                    raise ValueError(f'Unrecognized NPC dialog layout: {path}: {stock.decode()}')
+                data = data.replace(stock, larger)
+            result[mod_identity.MODINFO.parent / path] = data
+    return result
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--game', type=Path, default=GAME)
@@ -694,6 +744,10 @@ def main():
         payload.update(modal_layouts(game, args.casclib))
     except (OSError, ValueError, KeyError) as error:
         print(f'Menu backdrop overrides unavailable; using stock dialogs: {error}')
+    try:
+        payload.update(npc_dialog_layouts(game, args.casclib))
+    except (OSError, ValueError, KeyError) as error:
+        print(f'Larger NPC dialogs unavailable; using the stock size: {error}')
     # Native artwork is read locally, never downloaded/bundled with the mod.
     # Prepare before mutating the install and journal it with all other files.
     with tempfile.TemporaryDirectory(prefix='d2r-vr-icons-') as temporary:

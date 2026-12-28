@@ -110,7 +110,9 @@ namespace hud { void SetWorkspaceBand(float top, float bottom); void SetBoardCle
 #include "monster_bars.h"
 #ifdef D2RVR_NATIVE_OPENXR
 #include "foveation.h"
+#include "near_effects.h"
 #include "foveation_math.h"
+#include "sky_edge.h"
 #include "logging.h"
 #include "thread_stats.h"
 #include "draw_sampler_capture.h"   // [debug] draw_sampler: where the draw thread's time goes
@@ -180,6 +182,7 @@ namespace gamestate {bool RunOnUi(D2RL::Threads::Callback callback);}
 #include "target_lock.h"
 #include "bow.h"
 #include "loot_beam_scan.h"
+#include "corpse_beam.h"
 #include "../steamvr/client_attack_timing.h"
 
 #include "monster_immunity.h"
@@ -1209,14 +1212,18 @@ void DrawSamplerSetting(unsigned request, float seconds, const wchar_t* tasks, c
 #endif
 
 void LoadSettings() {
+    // One switch for five savings: the depth mask next, three with the [game_patches] below, the grid in LatchDrawnAreas.
+    const bool cullingOptimization=IniF(L"render",L"culling_optimization",0)==1.f;
     #ifdef D2RVR_NATIVE_OPENXR
     framevr::profile::Request(GetPrivateProfileIntW(L"debug",L"profile_capture",0,g_iniPath));
     billboards::ConfigurePortalCenters(IniB(L"debug",L"portal_centers",true));
+    aurafilter::CensusWanted().store(IniB(L"debug",L"effect_census",false));   // which particle effects are alive, every 10 s
     billboards::ConfigureBoneArmorHeight(IniF(L"render",L"bone_armor_height",-1));   // missing: default, just above the floor
     framevr::profile::ConfigureGpu(IniB(L"debug",L"profile_gpu",true));
     framevr::profile::ConfigureLensGpu(IniB(L"debug",L"lens_gpu",false));
-    framevr::profile::ConfigureLensMask(IniF(L"render",L"experimental_turn_mask",0)==1.f);
+    framevr::profile::ConfigureLensMask(cullingOptimization);
     framevr::profile::ConfigureHooks(IniB(L"debug",L"profile_hooks",true));
+    framevr::profile::ConfigureSlow(IniB(L"debug",L"profile_slow",false));   // a capture by itself when the game turns slow
     framevr::ConfigureDeferredWait(IniB(L"render",L"defer_gpu_wait",false));
     framevr::ConfigureSlowFrameLog(IniB(L"debug",L"log_slow_frames",false));   // VR Settings > Graphics > Diagnostics
     // What the next start reads (as gpucrash::Enable reads it below), for Diagnostics' "logging after a restart".
@@ -1412,7 +1419,11 @@ void LoadSettings() {
         const float strength=IniF(L"render",L"foveation_strength",-1);
         framevr::FoveationPreset preset{IniF(L"render",L"foveation_inner",0.55f),IniF(L"render",L"gaze_foveation_inner",0.35f),2};
         if(strength>=0)preset=framevr::FoveationStrengthPreset(strength==std::floor(strength)?int(strength):-1);
-        framevr::foveation::Configure(IniB(L"render",L"fixed_foveation",true),preset.fixedRadius,preset.gazeRadius,preset.peripheralRate);
+        framevr::foveation::Configure(IniB(L"render",L"fixed_foveation",true),preset.fixedRadius,preset.gazeRadius,preset.peripheralRate,
+                                      int(framevr::settings::Normalize(framevr::settings::SeeThroughDetail,
+                                          IniF(L"render",L"foveation_see_through",framevr::DefaultSeeThroughLevel))),
+                                      int(framevr::settings::Normalize(framevr::settings::EffectsProximity,
+                                          IniF(L"render",L"effects_proximity",1))));
     }
     d2rcam::SetStereoLabels(IniB(L"hud",L"stereo_labels",true));
     // Monster names (VR Settings > Interface > Labels): [hud] monster_names, else the older
@@ -1660,9 +1671,9 @@ void LoadSettings() {
         patches.selectionWalk = IniB(L"game_patches", L"selection_walk", true);
         patches.shadowsOnce = IniB(L"game_patches", L"shadows_once", true);
         patches.cullOnce = IniB(L"game_patches", L"cull_once", true);
-        patches.shadowView = IniF(L"game_patches", L"shadow_view", 0)==1.f;
-        g_set.adaptiveShadows.store(IniF(L"game_patches",L"adaptive_shadow_updates",0)==1.f);
-        patches.lensBoxes = IniF(L"render", L"experimental_lens_boxes", 0)==1.f;
+        patches.shadowView = cullingOptimization;
+        g_set.adaptiveShadows.store(cullingOptimization);
+        patches.lensBoxes = cullingOptimization;
         patches.lensCounts = IniB(L"debug", L"lens_counts", false);
         patches.presentOnce = IniB(L"game_patches", L"present_once", false);   // off: to be measured (PERFORMANCE.md "One present a pair")
         patches.effectListenerGuard = IniB(L"game_patches", L"effect_listener_guard", true);   // a crash guard, not a render change (game_patches.h)
@@ -3467,7 +3478,7 @@ bool CampfireView(const d2rcam::WorldView& in, float out[16]) {
     // origin at the head, so you stand where the game's camera stood.
     static float facing = 0.0f;
     framevr::OpenCampfireFrame();   // both eyes at one frame's poses: no eye built from the frame before's
-    if (g_campfireArrived.exchange(false)) {
+    if (framevr::HeadSettled() && g_campfireArrived.exchange(false)) {   // a bad head pose: a later frame
         float level[16];
         if (framevr::View(level, ground, eyeH, UserEyeHeightM(), mapNorth, 0.0f, -1, mapNorth, eyeH, true, !g_frontend3d.load())) {
             const float heading = atan2f(level[2], level[10]);   // the head's forward (-z) on the ground
@@ -3481,6 +3492,11 @@ bool CampfireView(const d2rcam::WorldView& in, float out[16]) {
             g_campfireArrived.store(true);   // no head yet: next frame
         }
     }
+    // The main menu's scene follows its board: the board is placed anew when the headset session is rebuilt (the
+    // game's resize at start-up) or a menu surface changes, and a scene still faced the old way left the hero off to
+    // one side of it.
+    float boardHeading = 0.0f;
+    if (front && g_campfireShown.load() && framevr::CampfireBoardHeading(boardHeading)) facing = boardHeading;
     const float recenter = facing;
     float center[16];
     if (!framevr::View(center, ground, eyeH, UserEyeHeightM(), mapNorth, recenter, -1, mapNorth, eyeH, true)) return false;
@@ -3653,6 +3669,9 @@ bool VrViewInner(const d2rcam::WorldView& in, float out[16]) {
             right = {-ahead.z,0,ahead.x};
         }
         up = {center[1],center[5],center[9]};
+        // Proximity optimization: how far each effect is, once for both eyes of a pair.
+        if (const int mode = framevr::foveation::EffectsProximity(); mode > 0 && !RightOfPair())
+            neareffects::Look({eye.x,eye.y,eye.z}, mode, GetTickCount64());
     }
 #endif
     const float hangA[3] = {hang.x, hang.y, hang.z};
@@ -3795,8 +3814,22 @@ bool VrProjInner(const d2rcam::WorldView& in, float M[16]) {
         M[8] += g_eye.load() == 0 ? shift : -shift;
     }
 #ifdef D2RVR_NATIVE_OPENXR
-    if (!ThirdPerson() && !Overhead() && framevr::Projection(M, nearZ, g_eye.load(), g_campfire.load()) && (g_eye.load() & 1) == 0)
-        stereoreplay::SetProjection(M[0], framevr::ReplayProjShift());
+    if (!ThirdPerson() && !Overhead() && framevr::Projection(M, nearZ, g_eye.load(), g_campfire.load())) {
+        const int e = g_eye.load() & 1;
+        if (e == 0) stereoreplay::SetProjection(M[0], framevr::ReplayProjShift());
+        // Proximity optimization: where the effects stand in this eye's picture. The replay draws the right eye
+        // without a view of its own, so the left pass gives that one too (steamvr/replay_camera.h).
+        if (framevr::foveation::EffectsProximity() > 0 && prevscan::g_lastViewOk && !g_campfire.load()) {
+            const auto now = GetTickCount64();
+            framevr::foveation::SetEffectAreas(e, neareffects::Picture(prevscan::g_lastView, M, now));
+            if (e == 0) {
+                float view[16], proj[16];
+                memcpy(view, prevscan::g_lastView, sizeof view); memcpy(proj, M, sizeof proj);
+                view[12] -= framevr::ReplayShift(); proj[8] -= 2.0f * framevr::ReplayProjShift();
+                framevr::foveation::SetEffectAreas(1, neareffects::Picture(view, proj, now));
+            }
+        }
+    }
     g_projSx.store(M[0]); g_projSy.store(M[5]);
 #endif
     AcquireSRWLockExclusive(&g_skyLock);
@@ -5514,12 +5547,37 @@ bool TeleportGripAim(int skill,float px,float py,framevr::spellaim::Cast& cast){
     if(!TeleportGripPoint(px,py,x,y))return false;
     // Native aim/command hooks execute on the game thread. Recheck here rather
     // than trusting a render-thread preview after a door/actor/player moved.
-    const auto landing=wallcells::ResolveTeleportOnGameThread(gamestate::LocalPlayer(),px,py,int(x),int(y));
+    const bool summon=framevr::aimrules::Summon(skill);
+    const auto landing=summon?wallcells::ResolveSummonOnGameThread(gamestate::LocalPlayer(),px,py,int(x),int(y)):
+        wallcells::ResolveTeleportOnGameThread(gamestate::LocalPlayer(),px,py,int(x),int(y));
+    if(summon&&landing.known&&!landing.found)return false;   // no free ground that way: the game's own spot
     if(landing.known){x=landing.x;y=landing.y;}
 
     const int mode=int(vrsettings::Read().values[framevr::settings::TeleportSkillAiming]);
     if(!framevr::gripaim::CastAt(skill,mode,true,x,y,cast))return false;
-    g_note.by="movement skill grip";g_note.distance=std::hypot(x-px,y-py);return true;
+    g_note.by=summon?"summon grip":"movement skill grip";g_note.distance=std::hypot(x-px,y-py);return true;
+}
+// A summon with no grip marker: where the casting hand points at the floor (the other hand, then the eyes, when it
+// does not point), whatever the Targeting options. Pointed level or up: SummonLevelCells ahead, as the Valkyrie's motion.
+// False (the game's own spot) when no free ground lies that way.
+constexpr float SummonLevelCells=14.f;
+bool SummonAim(int skill,int button,float playerX,float playerY,framevr::spellaim::Cast& cast) {
+    if(!framevr::aimrules::Summon(skill)||!g_spellAimReady.load()||!g_enabled.load()||gamestate::MenuOpen())return false;
+    float o[3],d[3],L[3],x=0,y=0,dx=0,dy=0;const char* how="free aim";
+    if(!aimtargets::FreeAimRay(button,false,o,d,false,&how))return false;
+    AcquireSRWLockShared(&g_lookLock);memcpy(L,g_lookAt,sizeof L);ReleaseSRWLockShared(&g_lookLock);
+    if(framevr::spellaim::GroundPoint({o[0],o[1],o[2]},{d[0],d[1],d[2]},L[1],.5f,playerX,playerY,x,y,framevr::aimreach::CornerCells)){dx=x-playerX;dy=y-playerY;}
+    else {
+        if(!framevr::spellaim::Horizontal({d[0],d[1],d[2]},dx,dy))return false;
+        dx*=SummonLevelCells;dy*=SummonLevelCells;
+    }
+    if(!framevr::aimreach::Clamp(dx,dy))return false;
+    x=playerX+dx;y=playerY+dy;
+    const auto landing=wallcells::ResolveSummonOnGameThread(gamestate::LocalPlayer(),playerX,playerY,int(x),int(y));
+    if(landing.known){if(!landing.found)return false;x=landing.x;y=landing.y;}
+    cast.x=x;cast.y=y;cast.directed=cast.contactPoint=true;
+    g_note.by=how;g_note.distance=std::hypot(x-playerX,y-playerY);
+    return true;
 }
 bool NativeSpellAim(float playerX,float playerY,framevr::spellaim::Cast& cast) {
     g_note={};whirlonvr::g_aimed={};
@@ -5537,8 +5595,13 @@ bool NativeSpellAim(float playerX,float playerY,framevr::spellaim::Cast& cast) {
     // Whirlwind on along the walk stick, Teleport on its shown landing or a thrown trap first; then the aim
     // rules only with this kind of cast's Aim option On; Off, as before them - except
     // Guided Arrow and Charge, handed the aimed monster whatever the option (aimrules::AlwaysHomes).
-    bool directed=WhirlSteerAim(c.skill,playerX,playerY,cast)||TeleportGripAim(c.skill,playerX,playerY,cast)||MotionAim(c.skill,playerX,playerY,cast)||TossAim(c.skill,playerX,playerY,cast);
-    if(!directed) {
+    // A summon's motion holds both grips and raises the arms: its own spot goes before the grip's pointer.
+    const bool summon=framevr::aimrules::Summon(c.skill);
+    bool directed=WhirlSteerAim(c.skill,playerX,playerY,cast)||(summon&&MotionAim(c.skill,playerX,playerY,cast))||
+        TeleportGripAim(c.skill,playerX,playerY,cast)||MotionAim(c.skill,playerX,playerY,cast)||TossAim(c.skill,playerX,playerY,cast)||
+        SummonAim(c.skill,c.button,playerX,playerY,cast);
+    if(!directed&&summon)g_note.by="the game's own spot";
+    else if(!directed) {
         if(aimtargets::RulesOn(c))directed=NativeSpellAimDecide(playerX,playerY,cast);
         else if(c.skill>=0&&framevr::aimrules::AlwaysHomes(c.skill)&&HandOffUnit(c)){g_note.by=c.skill==107?"unit (Charge always goes to the aimed monster)":"unit (Guided Arrow always homes)";cast.directed=false;}
         else directed=UpstreamSpellAim(playerX,playerY,cast);
@@ -5688,7 +5751,7 @@ void AlignAreaEntry(float cameraHeading) {
 }
 
 uintptr_t NearbyEntranceInteraction();
-namespace lootaimvr { uintptr_t Selected(); bool PickInReach(); bool IsItem(uintptr_t unit); }
+namespace lootaimvr { uintptr_t Selected(); bool PickInReach(); bool IsItem(uintptr_t unit); uintptr_t Corpse(uintptr_t target); }
 // 0x18DDE0 (controller manager, skill) is the controller's own target for a
 // skill. A on an item casts Interact (357: the A press at 0x14A6F7 swaps it in
 // when 0x145CB0 says interact) and the cast asks here, where the game's answer
@@ -5710,6 +5773,7 @@ uintptr_t HookSpellControllerTarget(uintptr_t manager,int id) {
             else target=pick;
         }
     }
+    if(id==kInteractSkill)if(const uintptr_t body=lootaimvr::Corpse(target))target=body;   // the hero's own corpse, by its body
     if(id==370&&!lootaimvr::IsItem(target))return 0; // cube pickup never opens doors or talks
     // Interact's common query feeds BOTH the native prompt and its action.
     // Other skills and every target already selected by the game keep priority.
@@ -5902,7 +5966,8 @@ float* HookAttackPoint(void* mgr, float* out, void* unit, uint64_t from, uint64_
 #endif
     // A skill the aim rules aim keeps their point (above), never 20 cells along
     // the hand: that pushed curses and corpse skills off their target. Others: upstream's.
-    if (selectedSpell && RulesAimCast()) return r;
+    // A summon with no free ground where it points keeps the game's own near spot.
+    if (selectedSpell && (RulesAimCast() || framevr::aimrules::Summon(framevr::NativeCastSkill()))) return r;
     if (!out || !AimByVector() || (!selectedSpell && w != 3 && w != 4 && !thrown && !StaffAim()) || !HandGridDir(&gx, &gy)) return r;
     float f[2]; memcpy(f, &from, sizeof f);
     // A crossbow or a staff aims finer held in both hands: the point farther out.
@@ -6319,6 +6384,10 @@ std::atomic<uint32_t> g_glowQuality{0};   // its quality as read (item data +0x0
 std::atomic<bool> g_glowFar{false};       // past the pick-up reach: the out-of-reach look
 std::atomic<ULONGLONG> g_glowAt{0};
 framevr::lootaim::PressWatch g_press;     // the last A press, for its log line (WatchPress)
+std::atomic<float> g_corpseOff{-1.0f};    // how far the hero's own corpse lies off the pointing hand's ray, in cells (-1 not pointed)
+std::atomic<float> g_itemOff{-1.0f};      // and the picked item
+std::atomic<bool> g_corpseTaken{false};   // Corpse's last answer
+std::atomic<ULONGLONG> g_corpseLitSince{0}, g_corpseLitAt{0};   // Interact's target is the hero's own corpse: since, last
 
 template <class T> bool Rd(uintptr_t a, T& out) { return a >= 0x10000 && framevr::ReadMemory(&out, (const void*)a, sizeof(T)); }
 
@@ -6555,6 +6624,7 @@ uintptr_t HandItem() {
     if (!On()) {
         g_press.Cancel();
         g_pick.store(0);
+        g_corpseOff.store(-1.0f); g_itemOff.store(-1.0f);
         if (!LootPickOn()) g_lootWantsHero.store(false);   // Off: the facing hook stops looking for the hero for us
         return 0;
     }
@@ -6579,6 +6649,11 @@ uintptr_t HandItem() {
     const uintptr_t was = g_pick.load();
     const auto c = la::Select(items, n, hand, was);
     const uintptr_t pick = c.unit;
+    g_itemOff.store(pick ? c.distance / la::CellUnits : -1.0f);
+    const auto fallen = corpsescan::Latest(GetTickCount64());
+    float middle[3];
+    g_corpseOff.store(hand.valid && fallen.found && skel::CorpseMiddle(fallen.id, middle)
+                          ? la::FloorDistance(hand, {middle[0], middle[1], middle[2]}) / la::CellUnits : -1.0f);
     float cells = -1.0f;
     uint32_t id = 0;
     for (int i = 0; i < n && pick; ++i) if (items[i].unit == pick) { cells = items[i].heroCells; id = g_ids[i]; }
@@ -6627,6 +6702,48 @@ uintptr_t Selected() {
 }
 // Close enough for A to pick it up without walking ([interactions] loot_pick_reach_cells, 0 = any).
 bool PickInReach() { return framevr::lootaim::InReach(g_pickCells.load(), g_set.lootPickReach.load()); }
+// The hero's own corpse when Interact is to take it by its body (corpsebeam::Taken): pointed at, or
+// stood by with no other target. The game itself goes by the unit's place, where the hero died, and
+// still answers there. target: what Interact would take otherwise. The unit is found by a walk of the
+// hero's rooms in this same call, as a picked item is (Handed). 0: leave the target as it is.
+uintptr_t Corpse(uintptr_t target) {
+    namespace cb = framevr::corpsebeam;
+    const bool was = g_corpseTaken.exchange(false);
+    if (!InVr() || framevr::SpellGripsHeld()) return 0;
+    const auto fallen = corpsescan::Latest(GetTickCount64());
+    float middle[3];
+    if (!fallen.found || !skel::CorpseMiddle(fallen.id, middle)) return 0;
+    AcquireSRWLockShared(&g_skyLock); const SkyView s = g_skyView[0]; ReleaseSRWLockShared(&g_skyLock);
+    if (!s.axes_ok) return 0;
+    const cb::Aim aim{g_corpseOff.load(), g_itemOff.load(),
+                      std::hypot(middle[0] - s.hero[0], middle[2] - s.hero[2]) / framevr::lootaim::CellUnits};
+    const float reach = g_set.lootPickReach.load();
+    uintptr_t hero = 0, body = 0;
+    if (!cb::Taken(aim, reach, false, was) || !combat::LocalPlayerUnit(hero) || !SewerInteractionLayoutReady()) return 0;
+    float x = 0, y = 0;
+    framevr::lootaim::Walk(hero, [](uintptr_t at, auto& value) { return Rd(at, value); }, [&](uintptr_t unit, const uint32_t* header) {
+        if (header[0] != 0 || header[2] != fallen.id || header[3] != cb::ModeDead) return true;
+        body = unit;
+        return false;
+    }, x, y);
+    if (!body || !cb::Taken(aim, reach, target && target != body, was)) return 0;
+    g_corpseTaken.store(true);
+    return body;
+}
+// Interact's target, by its body or the game's own choice: the hero's own corpse lights up while it is that.
+void LightCorpse(uintptr_t target) {
+    uint32_t h[4] = {};
+    if (!InVr() || !target || !Rd(target, h) || h[0] != 0 || h[3] != framevr::corpsebeam::ModeDead) return;
+    const ULONGLONG now = GetTickCount64();
+    const auto fallen = corpsescan::Latest(now);
+    if (!fallen.found || fallen.id != h[2]) return;
+    if (now - g_corpseLitAt.load() >= 400) g_corpseLitSince.store(now);
+    g_corpseLitAt.store(now);
+}
+float CorpseLight() {
+    const ULONGLONG at = g_corpseLitAt.load(), since = g_corpseLitSince.load(), now = GetTickCount64();
+    return at ? framevr::corpsebeam::GlowLevel(now > since ? now - since : 0, now > at ? now - at : 0) : 0.0f;
+}
 // A dropped item (unit type 4), not an NPC, object or monster.
 bool IsItem(uintptr_t unit) {
     uint32_t type = 0;
@@ -6793,7 +6910,12 @@ uintptr_t HookInteractTarget(uintptr_t mgr, uint32_t player) {
         if (lootaimvr::IsItem(t)) t = 0;
         if (f && lootaimvr::IsItem(r)) r = 0;
     } else if (pick) { t = pick; if (f) r = pick; }   // with A only attacking, the game keeps its own answer
-    lootaimvr::Publish(pick ? pick : t, tooFar, pick != 0);
+    if (const uintptr_t body = lootaimvr::Corpse(t)) {
+        t = body;
+        if (f) r = body;
+        lootaimvr::Publish(0, false, false);
+    } else lootaimvr::Publish(pick ? pick : t, tooFar, pick != 0);
+    lootaimvr::LightCorpse(t);
 #endif
     g_interactTarget.store(t);
     g_interactTargetAt.store(GetTickCount64());
@@ -10586,6 +10708,9 @@ void PushArms() {
     in.leftShield=on&&gamestate::LeftShield();
 #endif
     in.weaponSide = (int)gamestate::WeaponHand();
+    // (a bow sits on the left wrist, its quiver in either slot)
+    in.leftNoWeapon = (gamestate::HandsHeld() & 2u) && !(gamestate::TwoHanded() & D2RVR_LEFT_WEAPON) &&
+                      in.weaponType != D2RVR_TYPE_BOW && in.weaponType != D2RVR_TYPE_CROSSBOW;
     // The grip is taken again for any change of what the two hands hold, not only of the kind: a barbarian's
     // axe and shield, then the shield for a dagger - still "Axe", the dagger hung where the shield's stance had
     // the left attach bone, out of the left hand (2026-10-06). Kept in the bits above the kind's own key.
@@ -12168,6 +12293,20 @@ bool RingWanted() {
 bool BeamWanted() {
     return g_enabled.load() && g_inWorld.load() && !gamestate::MenuOpen() && lootscan::Latest(GetTickCount64()).count > 0;
 }
+// The corpse beam (same pass): while the hero's own corpse lies near.
+bool CorpseBeamWanted() {
+    return g_enabled.load() && g_inWorld.load() && !gamestate::MenuOpen() && corpsescan::Latest(GetTickCount64()).found &&
+           vrsettings::Read().values[framevr::settings::CorpseBeam] > .5f;
+}
+
+// The hero's own corpse lit up (same pass): while Interact would take it.
+bool CorpseLightWanted() {
+#ifdef D2RVR_NATIVE_OPENXR
+    return g_enabled.load() && g_inWorld.load() && !gamestate::MenuOpen() && lootaimvr::CorpseLight() > 0;
+#else
+    return false;
+#endif
+}
 
 // Teleport's arc (D2R_TeleportArc.fxh; teleport_arc.h): while the Sorceress aims Teleport with the controller.
 bool TeleportArcWanted() {
@@ -12422,7 +12561,7 @@ void OnFinishEffects(reshade::api::effect_runtime* rt, reshade::api::command_lis
     // Off while a menu is open: the fog lies over the whole picture, the
     // inventory and trade panels included, and darkened them.
     const bool campfireNight = g_campfire.load() && !g_frontend3d.load() && !g_set.campfireEffects.load() && g_set.campfireNight.load() && FogWanted();
-    const bool want = campfireNight || CampfireSky() || !(g_campfire.load() && !g_set.campfireEffects.load()) && (FogWanted() || g_skyPalette.load() >= 0 || g_arcaneSky.load() || CeilWanted() || HudWanted() || StampWanted() || hud::PictureWanted() || TableKeyWanted() || PhantomWanted() || BoneAxesWanted() || ShieldDebugWanted() || OutlineWanted() || RingWanted() || BeamWanted() || HeroLightWanted() || ImmunityWanted() || TeleportArcWanted());
+    const bool want = campfireNight || CampfireSky() || !(g_campfire.load() && !g_set.campfireEffects.load()) && (FogWanted() || g_skyPalette.load() >= 0 || g_arcaneSky.load() || CeilWanted() || HudWanted() || StampWanted() || hud::PictureWanted() || TableKeyWanted() || PhantomWanted() || BoneAxesWanted() || ShieldDebugWanted() || OutlineWanted() || RingWanted() || BeamWanted() || CorpseBeamWanted() || CorpseLightWanted() || HeroLightWanted() || ImmunityWanted() || TeleportArcWanted());
     // The toolbar and the map are taken out of the game's picture to be drawn
     // back at their own size only while this effect runs, and is new enough to.
     {
@@ -12740,17 +12879,17 @@ void OnReshadePresent(reshade::api::effect_runtime* rt) {
         uint64_t worldDraws=0;for(const auto n:f.world)worldDraws+=n;
         if(worldDraws)
             LogF("Frame foveation coverage: full-size colour+depth draws during eyes: covered %u | full quality: blended %u, "
-                 "no depth test %u, no pixel shader %u, unknown pipeline %u, multisample %u, target mismatch %u, eligible but unmasked %u",
+                 "no depth test %u, no pixel shader %u, unknown pipeline %u, multisample %u, target mismatch %u, eligible but unmasked %u | see-through at the edge rate %u",
                  f.world[fv::Covered],f.world[fv::Blended],f.world[fv::NoDepthTest],f.world[fv::NoPixelShader],
-                 f.world[fv::UnknownPipeline],f.world[fv::Multisample],f.world[fv::TargetMismatch],f.world[fv::ViewportOther]);
+                 f.world[fv::UnknownPipeline],f.world[fv::Multisample],f.world[fv::TargetMismatch],f.world[fv::ViewportOther],f.world[fv::CoveredBlended]);
 #endif
         if (!pairtime::g_drawThread.load()) pairtime::g_drawThread.store(GetCurrentThreadId());
 #ifdef D2RVR_NATIVE_OPENXR
-        {   // the edge culling level this frame rate was drawn at: each level's rate from one run
+        {   // the lens culling level this frame rate was drawn at: each level's rate from one run
             static uint32_t changes=0;const auto edges=framevr::EdgeCullingNow();
             char culling[320]="";
             if(edges.level||edges.changes!=changes)
-                snprintf(culling,sizeof culling,"; edge culling level %d%s, %.1f%% of the pixels culled (%u draws clipped, not clipped: %u without a depth test, %u others; corners marked %u times)",
+                snprintf(culling,sizeof culling,"; lens culling level %d%s, %.1f%% of the pixels culled (%u draws clipped, not clipped: %u without a depth test, %u others; corners marked %u times)",
                     edges.level,edges.changes!=changes?" (changed during the sample)":"",100*edges.culled,f.edgeClippedDraws,f.wholeNoDepth,f.wholeOther,f.cornersMarked);
             changes=edges.changes;
             LogF("vrcam: %.1f presents/s; thread utilization sampled asynchronously%s",n*1e6/(t-since),culling);
@@ -12781,7 +12920,7 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
         // the eyes go by turns, a frame each - every other picture had no depth, and no night).
         const bool campfireNight=g_campfire.load()&&!g_frontend3d.load()&&!g_set.campfireEffects.load()&&g_set.campfireNight.load()&&FogWanted();
         const bool ownDepth=g_enabled.load()&&g_inWorld.load()&&(framevr::Active()||campfireNight||CampfireSky())&&
-            (FogWanted()||g_set.skyOn.load()||g_arcaneSky.load()||CeilWanted()||TableKeyWanted()||OutlineWanted()||RingWanted()||BeamWanted()||ImmunityWanted());
+            (FogWanted()||g_set.skyOn.load()||g_arcaneSky.load()||CeilWanted()||TableKeyWanted()||OutlineWanted()||RingWanted()||BeamWanted()||CorpseBeamWanted()||CorpseLightWanted()||ImmunityWanted());
         const bool turnDepth=g_enabled.load()&&g_inWorld.load()&&framevr::Active()&&(framevr::TurnDepthWanted()||framevr::IceArmorDepthWanted()||framevr::WeaponBloodDepthWanted());
         framevr::scenedepth::Bind(rt,cl,ownDepth,turnDepth,stereoreplay::RightEffects(),s);
         SetBool(rt,"OwnDepth",ownDepth);
@@ -12919,11 +13058,20 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
     SetBool(rt, "ArcaneSkyOn", sky && arcane);
     SetBool(rt, "SkyOverRims", g_set.skyRims.load());
 #ifdef D2RVR_NATIVE_OPENXR
-    for (int e = 0; e < 2; ++e) {   // [render] experimental_edge_culling: the eye's drawn area (DrawnArea0/1, DrawnCorner0/1)
+    for (int e = 0; e < 2; ++e) {   // [render] lens_culling: the eye's drawn area (DrawnArea0/1, DrawnCorner0/1)
         float area[4] = {0.0f, 0.0f, 1.0f, 1.0f}, corner = 0.0f;
         if (framevr::Active()) framevr::foveation::DrawnAreaOf(AfrOn() ? e : eye, area, corner);
         SetFloats(rt, e ? "DrawnArea1" : "DrawnArea0", area, 4);
         SetFloat(rt, e ? "DrawnCorner1" : "DrawnCorner0", corner);
+    }
+    {   // Lower detail at edges: the sky's share of it (D2R_Sky.fxh SkyEdge0/1), only in a picture for the headset's eyes
+        const bool eyes = framevr::Active();
+        for (int e = 0; e < 2; ++e) {
+            float edge[4];
+            framevr::foveation::SkyEdgeOf(AfrOn() ? e : eye, edge);
+            if (!eyes) edge[2] = framevr::SkyEdgeFull;
+            SetFloats(rt, e ? "SkyEdge1" : "SkyEdge0", edge, 4);
+        }
     }
 #endif
     if (g_campfire.load() && !g_set.campfireEffects.load()) {   // the campfire's night: black fog, nothing else of the sky
@@ -13396,14 +13544,14 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
         const bool rings = RingWanted() && view;
         const auto loot = lootscan::Latest(GetTickCount64());
         const bool beams = BeamWanted() && view && loot.count > 0;   // the same snapshot as the beams drawn
+        const auto fallen = view && CorpseBeamWanted() ? corpsescan::Latest(GetTickCount64()) : framevr::corpsebeam::Spot{};
         const auto corpseId=view&&mobaim::PetAim()&&TargetHighlightOn()?mobaim::outlinedCorpse.load():0;
         const auto corpse=corpseId?targetlock::PointedCorpse(gamestate::LocalPlayer(),GetTickCount64()):targetlock::CorpsePick{};
         const bool outlineBody=corpseId&&corpse.id==corpseId;
         float bodyPos[4]{};
         if(outlineBody) {
-            const float shear=sv[0].hero[1]*framevr::coordinates::GroundShear;
-            bodyPos[0]=corpse.x*2.f+shear-sv[0].hero[0];
-            bodyPos[2]=corpse.y*2.f+shear-sv[0].hero[2];
+            const auto ground=targetlock::CorpseGround(corpse,sv[0].hero[1]);
+            bodyPos[0]=ground.x-sv[0].hero[0];bodyPos[1]=ground.y-sv[0].hero[1];bodyPos[2]=ground.z-sv[0].hero[2];
             bodyPos[3]=TargetOutlineStrength()*.85f;
             const float upm=std::max(1.f,ScaleHeight())/UserEyeHeightM();
             const float shape[3]={.78f*upm,.015f*upm,.52f*upm};
@@ -13413,6 +13561,26 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
         SetBool(rt, "OutlineOn", count > 0 || outlineBody);
         SetBool(rt, "RingOn", rings);
         SetBool(rt, "BeamOn", beams);
+        SetBool(rt, "CorpseBeamOn", fallen.found);
+        bool corpseLit = false;
+        {   // the hero's own corpse, lit while Interact would take it: from its head over its hips to as far beyond
+            namespace cb = framevr::corpsebeam;
+            const auto own = view && CorpseLightWanted() ? corpsescan::Latest(GetTickCount64()) : cb::Spot{};
+            float middle[3], head[3], floor = 0;
+            if (own.found && skel::CorpseBody(own.id, middle, head, &floor)) {
+                corpseLit = true;
+                const float upm = std::max(1.0f, ScaleHeight()) / UserEyeHeightM();
+                const float* const hero = sv[0].hero;
+                const float a[4] = {head[0] - hero[0], 0.0f, head[2] - hero[2], cb::GlowStrength * lootaimvr::CorpseLight()};
+                const float b[4] = {2 * middle[0] - head[0] - hero[0], 0.0f, 2 * middle[2] - head[2] - hero[2], cb::GlowRadiusM * upm};
+                const float shape[3] = {floor - hero[1], cb::GlowLowM * upm, cb::GlowHighM * upm};
+                SetFloats(rt, "BodyGlowA", a, 4);
+                SetFloats(rt, "BodyGlowB", b, 4);
+                SetFloats(rt, "BodyGlowShape", shape, 3);
+                SetFloats(rt, "BodyGlowCol", cb::GlowColour, 3);
+            }
+        }
+        SetBool(rt, "BodyGlowOn", corpseLit);
         const auto immunity = monsterimmunity::Latest(GetTickCount64());
         const bool immunityOn = ImmunityWanted() && view && immunity.count > 0;
         SetBool(rt, "ImmunityOn", immunityOn);
@@ -13456,7 +13624,7 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
             SetFloats(rt, "ArcShape", arcShape, 4);
         }
         float mob[2][4] = {};
-        if (count > 0 || outlineBody || rings || beams || immunityOn) {
+        if (count > 0 || outlineBody || rings || beams || fallen.found || corpseLit || immunityOn) {
             for (int e = 0; e < 2; ++e) {
                 const SkyView& s = sv[e].axes_ok && sv[e].proj_ok ? sv[e] : sv[0];
                 char n[16];
@@ -13531,6 +13699,27 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
             SetFloats(rt, "TeleShape", teleShape, 2);
         }
         else SetBool(rt, "TeleOn", false);
+        {   // the corpse beam: the middle of the hero's own corpse on the hero's floor, faded in over 0.4 s
+            namespace cb = framevr::corpsebeam;
+            static uint32_t shownId = 0;
+            static uint64_t since = 0;
+            if (fallen.found) {
+                const uint64_t now = GetTickCount64();
+                if (!since || shownId != fallen.id) { shownId = fallen.id; since = now; }
+                const float upm = std::max(1.0f, ScaleHeight()) / UserEyeHeightM();   // world units per metre
+                const float floor = sv[0].hero[1], shear = framevr::coordinates::GroundShear;
+                // The body's middle as drawn; until it has been posed, the corpse's place.
+                float at[3] = {fallen.x * 2.0f + floor * shear, floor, fallen.y * 2.0f + floor * shear};
+                skel::CorpseMiddle(fallen.id, at);
+                const float pos[4] = {at[0] - sv[0].hero[0], 0.0f, at[2] - sv[0].hero[2],
+                                      cb::Strength * std::min(1.0f, float(now - since) / 400.0f)};
+                const float shape[2] = {cb::CoreM * upm, cb::HeightM * upm};
+                SetFloats(rt, "CorpseBeamPos", pos, 4);
+                SetFloats(rt, "CorpseBeamCol", cb::Colour, 3);
+                SetFloats(rt, "CorpseBeamShape", shape, 2);
+            }
+            else since = 0;
+        }
         if (beams) {   // loot beams: each item's cell on the hero's floor, in its label colour
             namespace lb = framevr::lootbeams;
             const float upm = std::max(1.0f, ScaleHeight()) / UserEyeHeightM();   // world units per metre
@@ -13568,7 +13757,7 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
             std::copy(std::begin(nextIds), std::end(nextIds), ids);
             std::copy(std::begin(nextSince), std::end(nextSince), since);
             // core radius 0.18 m, 12 m tall, a floor glow of 0.7 m; painted within 0.3 m of the floor;
-            // w the brightness slider (VR Settings > Interface > Loot beams, 10% to 100%)
+            // w the brightness slider (VR Settings > Interface > Beams > Loot beams, 10% to 100%)
             const float shape[4] = {0.18f * upm, 12.0f * upm, 0.7f * upm, loot.strength};
             SetFloats(rt, "BeamShape", shape, 4);
             SetFloat(rt, "BeamFloorTol", 0.3f * upm);
@@ -14088,6 +14277,8 @@ DWORD WINAPI UpdateThread(void*) {
         talkstop::Tick(nowMs);      // how far the hero goes after a conversation opens (log)
 #endif
         lootscan::Tick(nowMs);      // loot beams: the beam-worthy items lying near the hero
+        corpsescan::Tick(nowMs, g_enabled.load() && g_inWorld.load());   // the corpse beam and Interact
+        skel::SetCorpse(corpsescan::Latest(nowMs));   // and where its body is drawn
         roomstitchvr::Tick(nowMs);  // rooms built to meet the way toward the hero: the hero's room, the hook
         deathcamera::Tick(nowMs,g_enabled.load()&&g_inWorld.load()&&gamestate::DeathMenuOpen());
         monsterimmunity::Tick(nowMs, g_enabled.load() && g_inWorld.load() && !gamestate::MenuOpen());
@@ -14573,6 +14764,7 @@ D2RL_PLUGIN_EXPORT bool D2RLoaderLoadPlugin(const PluginContext* ctx) noexcept {
         wanted.highRune = std::clamp(int(IniF(L"loot", L"rune_min", float(framevr::lootbeams::DefaultHighRune))),
                                      framevr::lootbeams::FirstRune, framevr::lootbeams::LastRune + 1);   // 34 = no runes
         lootscan::Init(ctx, IniB(L"loot", L"beams", true), wanted);
+        corpsescan::Init(ctx);
         monsterimmunity::Init(ctx);
         deathcamera::Init(ctx);
     }
@@ -14596,6 +14788,7 @@ D2RL_PLUGIN_EXPORT void D2RLoaderUnloadPlugin() noexcept {
     targetlock::Stop();
     melee::StopNetwork();
     lootscan::Stop();
+    corpsescan::Stop();
 
     enemysight::Shutdown();
     companionai::Shutdown();

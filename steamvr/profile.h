@@ -35,6 +35,7 @@ bool LensGpu();
 void ConfigureLensMask(bool enabled);
 bool LensMask();
 void ConfigureHooks(bool enabled); // latched at the next requested capture
+void ConfigureSlow(bool enabled); // [debug] profile_slow: a capture by itself when the game turns slow; off by default
 bool GpuEnabled();
 void BeginPair();
 void SkipPair();

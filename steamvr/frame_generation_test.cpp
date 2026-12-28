@@ -95,8 +95,21 @@ int main() {
     r=Classify(Start::Loaded,true,on,&s);
     assert(r.state==State::Error&&Line(r)=="Frame generation: OFXR Bridge failed (0x887A0005); no generated frames");
     assert(Classify(Start::Loaded,true,on,nullptr).state==State::Error);
-    assert(Classify(Start::Loaded,true,off,&s).state==State::Paused);   // stays loaded until a restart
+    assert(Classify(Start::Loaded,true,off,&s).state==State::Paused);   // until the new session leaves it out
     assert(Classify(Start::NoControl,true,on,nullptr).state==State::NoControl);
+
+    // Loaded with nothing to make (off, or by turns): a new session leaves it out. That one
+    // starts NotAsked, so it neither unloads again nor loads until it would run.
+    for(auto started:{Start::Loaded,Start::NoControl}){
+        assert(!UnloadsWithNewSession(started,on,true));
+        assert(UnloadsWithNewSession(started,on,false)&&UnloadsWithNewSession(started,off,true)&&UnloadsWithNewSession(started,off,false));
+    }
+    for(auto started:{Start::NotAsked,Start::Unavailable,Start::Missing,Start::Failed})
+        for(const auto& o:{on,off})for(bool both:{false,true}){
+            assert(!UnloadsWithNewSession(started,o,both));
+            assert(!LoadsWithNewSession(Classify(started,true,o,nullptr,both).state)||Runs(o,both));
+        }
+    assert(Runs(on,true)&&!Runs(on,false)&&!Runs(off,true));
 
     // Every state has a line that fits the readout, and a log name.
     for(int i=0;i<=int(State::NeedsBothEyes);++i){

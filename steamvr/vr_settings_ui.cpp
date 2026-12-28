@@ -103,6 +103,8 @@ void Calibration(Painter& p,const Layout& l){
             case Role::CalibNote:p.TextFit(e.text,TextStyle::Value,r,Color::Quiet,Align::Center,true);break;
             case Role::CalibFigure:p.TCrossFigure(r,Color::Gold);break;
             case Role::CalibTip:p.TextFit(e.text,TextStyle::Strong,r,Color::Gold,Align::Center,true);break;
+            case Role::CalibSkip:p.Fill(r,Color::Slab);p.Outline(r,Color::Gold,3);
+                p.TextFit(e.text,TextStyle::Label,{r.x+30,r.y+8,r.w-60,r.h-16},Color::Gold,Align::Center);break;
             default:break;
         }
     }
@@ -359,7 +361,7 @@ std::vector<PreviewShot> PreviewShots(){
         const auto t=Now();const PagePicture warm=PaintPage(x.m,x.in,tables);shot.warmMs=Ms(t,Now());
         shots.push_back(std::move(shot));
     };
-    static constexpr const char* names[]={"presets","combat","targeting","shield","monsters","physics","voice","moving","body","hands","vibration","wrist","menus","labels","loot-beams","outlines","warnings","performance","frames","experimental","environment","effects","diagnostics","guide","whats-new","more"};
+    static constexpr const char* names[]={"presets","combat","targeting","shield","monsters","physics","voice","moving","body","hands","vibration","wrist","menus","labels","loot-beams","outlines","warnings","performance","frames","optimization","environment","effects","diagnostics","guide","whats-new","more"};
     static_assert(std::size(names)==size_t(View::Count));
     // Every view with no character (class tags shown).
     for(int v=0;v<int(View::Count);++v){
