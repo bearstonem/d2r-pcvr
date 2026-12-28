@@ -628,9 +628,11 @@ BoxFn originalBox = nullptr;
 uintptr_t boxCaller = 0;
 std::atomic<bool> lensBoxes{false};
 std::atomic<bool> lensCounts{false};
+std::atomic<bool> quickChecks{false};   // [render] culling_checks
 struct LensPass {
     float matrix[16]{};
-    cullvolume::LensPlanes planes;
+    cullvolume::PlainLensPlanes plain;
+    cullvolume::LensPlanes planes;   // the same, for quickChecks
     bool active=false;
 } lensPass;
 SRWLOCK lensLock=SRWLOCK_INIT;
@@ -642,7 +644,8 @@ void PublishLens(const float* matrix) {
     LensPass next;
     if(matrix && lensBoxes.load() && framevr::foveation::EdgeCullAreaNow(area,false) && area.view.corner>0) {
         std::memcpy(next.matrix,matrix,sizeof next.matrix);
-        next.planes.Set(matrix,area.view.Corner());
+        next.plain.Set(matrix,area.view.Corner());
+        next.planes.Set(next.plain);
         next.active=true;
     }
     AcquireSRWLockExclusive(&lensLock);
@@ -650,19 +653,26 @@ void PublishLens(const float* matrix) {
     lensGeneration.fetch_add(1,std::memory_order_release);
     ReleaseSRWLockExclusive(&lensLock);
 }
+// A box is kept when the game's test and ours both keep it, so either can be asked first. quickChecks: ours first, the
+// cheaper; what lies behind the eye or past a corner is dropped without the game's eight corners. Off: the game's first.
 unsigned char LensBoxHook(const float* matrix,const float* lo,const float* hi) {
-    const auto kept=Original(originalBox)(matrix,lo,hi);
-    if(!kept || reinterpret_cast<uintptr_t>(_ReturnAddress())!=boxCaller)return kept;
-    static thread_local uint64_t seen=0;
-    static thread_local LensPass local;
-    if(seen!=lensGeneration.load(std::memory_order_acquire)) {
+    const auto test=Original(originalBox);
+    if(reinterpret_cast<uintptr_t>(_ReturnAddress())!=boxCaller)return test(matrix,lo,hi);
+    const bool quick=quickChecks.load(std::memory_order_relaxed);
+    const unsigned char kept=quick?1:test(matrix,lo,hi);
+    if(!kept)return kept;
+    static thread_local struct {uint64_t seen=0;LensPass pass;} local;
+    if(local.seen!=lensGeneration.load(std::memory_order_acquire)) {
         AcquireSRWLockShared(&lensLock);
-        local=lensPass;
-        seen=lensGeneration.load(std::memory_order_relaxed);
+        local.pass=lensPass;
+        local.seen=lensGeneration.load(std::memory_order_relaxed);
         ReleaseSRWLockShared(&lensLock);
     }
-    if(!local.active || std::memcmp(matrix,local.matrix,sizeof local.matrix) || !local.planes.Outside(lo,hi))return kept;
-    if(lensCounts.load(std::memory_order_relaxed))cornerDrops.fetch_add(1,std::memory_order_relaxed);
+    const LensPass& pass=local.pass;
+    if(!pass.active || std::memcmp(matrix,pass.matrix,sizeof pass.matrix) ||
+       !(quick?pass.planes.Outside(lo,hi):pass.plain.Outside(lo,hi)))return quick?test(matrix,lo,hi):kept;
+    // The count is of the boxes the game alone would have kept.
+    if(lensCounts.load(std::memory_order_relaxed) && (!quick || test(matrix,lo,hi)))cornerDrops.fetch_add(1,std::memory_order_relaxed);
     return 0;
 }
 
@@ -1693,6 +1703,7 @@ std::string Summary() {
 void Configure(const Wanted& wanted) {
     if(lensBoxes.exchange(wanted.lensBoxes)!=wanted.lensBoxes)dirty.store(true);
     lensCounts.store(wanted.lensCounts);
+    quickChecks.store(wanted.cullingChecks);
     const bool want[] = {wanted.transparentFilter, wanted.profilerAccounting, wanted.drawDebugNames,
                          wanted.selectionWalk, wanted.shadowsOnce, wanted.cullOnce, wanted.shadowView, wanted.presentOnce, wanted.effectListenerGuard,
                          wanted.uploadPoolKeep, wanted.paletteOnce, wanted.particleMeshGuard, wanted.popcornSimOnce,

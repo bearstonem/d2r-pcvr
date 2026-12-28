@@ -987,6 +987,9 @@ inline constexpr Override Overrides[]={
      FRAMEVR_OPTIONS(LensCullingOptions),.warnWhen={4.5f,"Cuts into your view: speed test"}},
     {.id="render.culling_optimization",.page=View::Optimization,.section="Culling",.kind=RowKind::Toggle,.label="Culling optimization",
      .help="Skips models and shadows outside your view and does less work for the eye not drawn. Turn it Off if things disappear, flicker or distort."},
+    {.id="render.culling_checks",.page=View::Optimization,.section="Culling",.kind=RowKind::Toggle,.label="Faster checks",
+     .help="For slower processors: Culling optimization's corner check comes before the game's own. The same objects are drawn.",
+     .beside=true,.besideLabel="Faster checks"},
     // One row, two named switches: the page has room for seven rows over its FPS box.
     {.id="render.turn_passes",.page=View::Optimization,.section="Culling",.kind=RowKind::Toggle,.label="Turned eye",
      .help="One by turns only: skips work for the eye not drawn that ends up covered or empty. The picture should look the same.",

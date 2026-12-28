@@ -2636,9 +2636,19 @@ steady 72. It works only while standing with no hostile monster about. The log
 says `Adaptive shadow updates 10 s: reused N of M`. The draw after a reuse has
 nothing to compare with and is not counted, so N close to M is full success.
 
-### Looked at and left
+## At the game's cull step, December 28
 
-`LensBoxHook` runs the game's own box test first and goes on only for boxes it
-keeps: one atomic load, a 64-byte compare and the corner planes. That is work
-for the processor, in the game's cull jobs, and the graphics card is the limit
-in these runs. SIMD for `LensPlanes::Outside` would not show in the frame.
+Estimates from the code; none has been measured.
+
+### The corner planes before the game's box test
+
+With Culling optimization on, `LensBoxHook` stands on the box test of the game's
+cull jobs. It runs the game's test, eight corners times a matrix, for every box
+and then the four corner planes for what that kept. A box is kept only when both
+keep it, so the order is free. `[render] culling_checks=1` (Off by default) asks
+the planes first: what lies behind the eye or past a rounded corner never
+reaches the game's test. `LensPlanes::Outside` works two planes at a time in
+SSE2, which every x64 processor has, in the same order as the plain loop, so it
+gives the same answer to the last bit (`cull-volume-test` compares them). It is
+for PCs the processor limits. `cull-volume-test --benchmark` times both orders
+without the game.

@@ -35,6 +35,7 @@ struct Wanted {
     // An eye drawn on its own (by turns): casters whose shadow cannot fall in its picture are left out of the sun's shadow map.
     bool shadowView = false;          // [render] culling_optimization
     bool lensBoxes = false;          // [render] culling_optimization
+    bool cullingChecks = false;      // [render] culling_checks
     bool lensCounts = false;         // [debug] lens_counts, including By turns
     // Off unless the key is written by hand: not measured and not seen in a headset yet (PERFORMANCE.md "One present a pair").
     bool presentOnce = false;        // [game_patches] present_once

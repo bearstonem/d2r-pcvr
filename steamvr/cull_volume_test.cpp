@@ -1,9 +1,12 @@
 // [game_patches] cull_once: the volume that holds both eyes' views (cull_volume.h).
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
+#include <vector>
 #include "cull_volume.h"
 
 using namespace cullvolume;
@@ -259,11 +262,78 @@ void AreaGeometry() {
     double half[2];
     assert(!HalfView(zero, half) && !HalfView(nullptr, half));
 }
+struct Box { float lo[3], hi[3]; };
+void Camera(Rng& rng, float m[16], double at[3]) {
+    double view[16], proj[16], both[16];
+    for (int i = 0; i < 3; ++i) at[i] = i == 1 ? rng.In(-20, 20) : rng.In(-3000, 3000);
+    View(at, rng.In(-3, 3), rng.In(-0.8, 0.8), rng.In(-0.3, 0.3), view);
+    Projection(-1.376, 1.376, -1.428, 1.428, 0.1, proj);
+    Mul(view, proj, both); ToFloat(both, m);
+}
+Box Near(Rng& rng, const double at[3]) {
+    Box b;
+    for (int i = 0; i < 3; ++i) {
+        const double c = at[i] + rng.In(-60, 60), size = rng.In(0, 5);
+        b.lo[i] = float(c - size); b.hi[i] = float(c + size);
+    }
+    return b;
+}
+// The corner planes two at a time give the plain loop's answer for every box, broken ones too. So asking them before the
+// game's own test (vr/game_patches.cpp LensBoxHook, [render] culling_checks) or after it comes to the same: a box is kept
+// when both keep it.
+void Corners() {
+    Rng rng{20261229};
+    int out = 0, in = 0;
+    for (int n = 0; n < 400; ++n) {
+        float m[16]; double at[3];
+        Camera(rng, m, at);
+        LensPlanes planes; PlainLensPlanes plain;
+        plain.Set(m, rng.In(0.05, 1)); planes.Set(plain);
+        for (int k = 0; k < 200; ++k) {
+            const Box b = Near(rng, at);
+            const bool want = plain.Outside(b.lo, b.hi);
+            assert(planes.Outside(b.lo, b.hi) == want);
+            ++(want ? out : in);
+        }
+        const float odd[] = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(), 1e38f, -1e38f};
+        for (const float v : odd) for (int i = 0; i < 6; ++i) {
+            Box b = Near(rng, at);
+            (i < 3 ? b.lo[i] : b.hi[i - 3]) = v;
+            assert(planes.Outside(b.lo, b.hi) == plain.Outside(b.lo, b.hi));
+        }
+    }
+    assert(out > 5000 && in > 5000);
+}
+// --benchmark: a box's time with culling_checks off (the box test, then the plain corners for what it keeps) and on (the
+// corners, then the box test). BoxKept stands in for the game's own test: the two compare, neither is the game's.
+void Benchmark() {
+    Rng rng{7};
+    float m[16]; double at[3];
+    Camera(rng, m, at);
+    LensPlanes planes; PlainLensPlanes plain;
+    plain.Set(m, 1); planes.Set(plain);
+    std::vector<Box> boxes;
+    for (int i = 0; i < 4096; ++i) boxes.push_back(Near(rng, at));
+    volatile int sink = 0;
+    double best[2] = {1e9, 1e9};
+    for (int turn = 0; turn < 400; ++turn) {
+        const int way = (turn ^ turn >> 1) & 1;
+        const auto start = std::chrono::steady_clock::now();
+        int kept = 0;
+        for (const Box& b : boxes)
+            kept += way ? !planes.Outside(b.lo, b.hi) && BoxKept(m, b.lo, b.hi) : BoxKept(m, b.lo, b.hi) && !plain.Outside(b.lo, b.hi);
+        const double ns = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - start).count() / double(boxes.size());
+        sink = sink + kept;
+        best[way] = std::fmin(best[way], ns);
+    }
+    std::printf("Box test, 4096 boxes round the eye, best of 200: culling_checks=0 %.1f ns a box, 1 %.1f ns\n", best[0], best[1]);
+}
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc > 1 && !std::strcmp(argv[1], "--benchmark")) { Benchmark(); return 0; }
     const float lens[16]={1,0,0,0,0,1,0,0,0,0,0,-1,0,0,0,0};
-    LensPlanes planes;
+    PlainLensPlanes planes;
     for(double r:{.35,.55,.75,1.0}) {
         planes.Set(lens,r);
         for(int i=0;i<4096;++i) {
@@ -277,6 +347,7 @@ int main() {
         assert(!planes.Outside(center,corner));
         assert(!planes.Outside(corner,center));
     }
+    Corners();
     AreaGeometry();
     Pyramids();
     Volumes();

@@ -1223,7 +1223,7 @@ void LoadSettings() {
     {   // which of them a stretch of the log was measured with
         static std::string told;
         std::string now;
-        for(const wchar_t* key:{L"lens_culling",L"culling_optimization",L"fog_passes",L"turn_passes",L"shadow_reuse"}){
+        for(const wchar_t* key:{L"lens_culling",L"culling_optimization",L"fog_passes",L"turn_passes",L"shadow_reuse",L"culling_checks"}){
             if(!now.empty())now+=' ';
             for(const wchar_t* c=key;*c;++c)now+=char(*c);
             now+='='+std::to_string(int(IniF(L"render",key,0)));
@@ -1689,6 +1689,7 @@ void LoadSettings() {
         patches.cullOnce = IniB(L"game_patches", L"cull_once", true);
         patches.shadowView = cullingOptimization;
         patches.lensBoxes = cullingOptimization;
+        patches.cullingChecks = IniF(L"render", L"culling_checks", 0) == 1.f;
         patches.lensCounts = IniB(L"debug", L"lens_counts", false);
         patches.presentOnce = IniB(L"game_patches", L"present_once", false);   // off: to be measured (PERFORMANCE.md "One present a pair")
         patches.effectListenerGuard = IniB(L"game_patches", L"effect_listener_guard", true);   // a crash guard, not a render change (game_patches.h)

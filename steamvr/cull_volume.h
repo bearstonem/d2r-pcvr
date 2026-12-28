@@ -13,6 +13,7 @@
 // inside another lies inside it whole: that is what Contains tests, and what the caller relies on before a
 // second eye's cull is left out. The combined matrix has no near plane (its z column is zero): what is nearer
 // than an eye's near plane is kept, never dropped.
+#include <emmintrin.h>
 #include <cmath>
 #include <cstddef>
 #include <initializer_list>
@@ -242,7 +243,7 @@ inline bool BoxKept(const float m[16], const float lo[3], const float hi[3]) {
 // picture the support of a rounded square along (+1,+1) is 2-2r+sqrt(2)r.
 // Pull each plane back to world space once. Keep a little extra for the stepped
 // depth mask and floating point error. A box crossing a plane always survives it.
-struct LensPlanes {
+struct PlainLensPlanes {
     double plane[4][4]{};
     void Set(const float m[16], double r) {
         const double support=2.0-(2.0-std::sqrt(2.0))*r+0.055;
@@ -256,6 +257,34 @@ struct LensPlanes {
             double d=p[3];
             for(int i=0;i<3;++i)d+=p[i]*(p[i]<0?hi[i]:lo[i]);
             if(d>0.01)return true;
+        }
+        return false;
+    }
+};
+// The same four planes, two at a time, in doubles and in the order of the plain loop: the same answers.
+struct LensPlanes {
+    // [axis][plane]: a plane's factor for the box's low side, or for its high side where it is negative; 0 in the other.
+    double low[3][4]{}, high[3][4]{}, away[4]{};
+    void Set(const PlainLensPlanes& from) {
+        for(int p=0;p<4;++p) {
+            for(int i=0;i<3;++i) {
+                const double f=from.plane[p][i];
+                low[i][p]=f<0?0:f;
+                high[i][p]=f<0?f:0;
+            }
+            away[p]=from.plane[p][3];
+        }
+    }
+    bool Outside(const float* lo,const float* hi) const {
+        const __m128 l=_mm_setr_ps(lo[0],lo[1],lo[2],0),h=_mm_setr_ps(hi[0],hi[1],hi[2],0),zero=_mm_setzero_ps();
+        // a box the right way round, every number of it finite (times 0 is 0)
+        const __m128 sound=_mm_and_ps(_mm_cmple_ps(l,h),_mm_and_ps(_mm_cmpeq_ps(_mm_mul_ps(l,zero),zero),_mm_cmpeq_ps(_mm_mul_ps(h,zero),zero)));
+        if(_mm_movemask_ps(sound)!=15)return false;
+        for(int p=0;p<4;p+=2) {
+            __m128d d=_mm_loadu_pd(away+p);
+            for(int i=0;i<3;++i)
+                d=_mm_add_pd(d,_mm_add_pd(_mm_mul_pd(_mm_loadu_pd(low[i]+p),_mm_set1_pd(lo[i])),_mm_mul_pd(_mm_loadu_pd(high[i]+p),_mm_set1_pd(hi[i]))));
+            if(_mm_movemask_pd(_mm_cmpgt_pd(d,_mm_set1_pd(0.01))))return true;
         }
         return false;
     }

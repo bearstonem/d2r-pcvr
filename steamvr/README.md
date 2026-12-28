@@ -781,6 +781,7 @@ change at a time to compare results.
 | Lens culling | Leaves the edges your lenses hide undrawn, levels 1 to 8 (`[render] lens_culling`). | Off |
 | Faster fog and sky | Runs only the fog and sky passes something needs (`[render] fog_passes`). | Off |
 | Culling optimization | One switch for the four savings below (`[render] culling_optimization`). | Off |
+| Faster checks | Culling optimization's corner check comes before the game's own box test; the same objects are drawn (`[render] culling_checks`). | Off |
 | By turns savings: Turned eye | Skips work for the eye not drawn that ends up covered or empty (`[render] turn_passes`). | Off |
 | By turns savings: Shadow reuse | Can keep the sun's shadows one extra frame while you stand still in a quiet area (`[render] shadow_reuse`). | Off |
 
