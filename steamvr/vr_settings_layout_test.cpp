@@ -192,6 +192,7 @@ static const GoldenRow Golden[]={
     {"render.foveation_see_through",View::Optimization,0,content::RowKind::Choice,"Effects quality",9,0},
     {"render.effects_proximity",View::Optimization,0,content::RowKind::Choice,"Proximity effect optimization",4,0},
     {"render.fog_passes",View::Optimization,0,content::RowKind::Toggle,"Faster fog and sky",0,0},
+    {"render.sky_memory",View::Optimization,0,content::RowKind::Toggle,"Sky memory saver",0,0},   // inside Faster fog and sky's row
     {"render.lens_culling",View::Optimization,1,content::RowKind::Choice,"Lens culling",9,0},
     {"render.culling_optimization",View::Optimization,1,content::RowKind::Toggle,"Culling optimization",0,0},
     {"render.culling_checks",View::Optimization,1,content::RowKind::Toggle,"Faster checks",0,0},   // inside Culling optimization's row
@@ -325,7 +326,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==187,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains, the effects quality, the game message panel and its three kinds of lines, the kill effects, the proximity optimization, the corpse beam, lens culling and its optimization");
+        Check(tables.rowCount==188,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains, the effects quality, the game message panel and its three kinds of lines, the kill effects, the proximity optimization, the corpse beam, lens culling and its optimization");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};
@@ -349,12 +350,13 @@ int main(int argc,char** argv){
         Check(besideOf(BoneArmorVisual)==IceArmorVisual,"Bone Armor beside Ice Armor");
         {   // Graphics > Optimization (owner 2026-12-27): his four rows in his order, and the later switches with them
             const auto rows=L::RowsOf(View::Optimization,Defaults(),{});
-            const std::vector<Key> order={SeeThroughDetail,EffectsProximity,FogPasses,LensCulling,CullingOptimization,CullingChecks,SmallObjects,TurnPasses,ShadowReuse};
+            const std::vector<Key> order={SeeThroughDetail,EffectsProximity,FogPasses,SkyMemory,LensCulling,CullingOptimization,CullingChecks,SmallObjects,TurnPasses,ShadowReuse};
             Check(rows.count==int(order.size()),"Optimization: every switch shows");
             for(int i=0;i<int(order.size())&&i<rows.count;++i)Check(rows.keys[size_t(i)]==order[size_t(i)],"Optimization's rows in order");
             for(Key k:{SeeThroughDetail,EffectsProximity,FogPasses,LensCulling,CullingOptimization,SmallObjects,TurnPasses})Check(besideOf(k)==-1,"a row of its own");
             Check(besideOf(ShadowReuse)==TurnPasses,"Shadow reuse beside Turned eye");
             Check(besideOf(CullingChecks)==CullingOptimization,"Faster checks beside Culling optimization");
+            Check(besideOf(SkyMemory)==FogPasses,"Memory saver beside Faster fog and sky");
         }
         Check(besideOf(CeilingTorches)==Ceiling,"Dungeon torchlight beside Dungeon ceilings");
         Check(besideOf(KillEffects)==WeaponBlood,"Kill effects beside Weapon stains (the Environment page is full)");

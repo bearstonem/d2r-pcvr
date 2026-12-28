@@ -213,6 +213,8 @@ namespace gamestate {bool RunOnUi(D2RL::Threads::Callback callback);}
 #include "stereo_replay.h"
 #include "dlss_depth.h"
 #include "billboards.h"
+#include "sky_plan.h"
+#include "sky_memory.h"   // [render] sky_memory: only the sky pictures in use on the graphics card
 #include "aura_filter.h"
 #include "engine_units.h"
 #include "../shared/game_ceiling.h"
@@ -664,6 +666,7 @@ struct Settings {
     std::atomic<bool>  pairPerTick{false};  // AFR: both eyes drawn from one game frame (the frame drawn twice), not by turns
     std::atomic<bool> adaptiveShadows{false};   // [render] shadow_reuse
     std::atomic<bool> fogPasses{false};         // [render] fog_passes
+    std::atomic<bool> skyMemory{false};         // [render] sky_memory
     std::atomic<float> rightDtMs{0.01f};    // [stereo] right_dt_ms: the frame time the right pass of a pair gets (0 = none)
     std::atomic<bool>  bgFullSpeed{true};   // no Sleep(10) per frame while the game window is not in front
     std::atomic<bool>  gameHeightFog{false};   // [render] game_height_fog: keep the game's own height fog (gamefog::)
@@ -1221,10 +1224,11 @@ void LoadSettings() {
     // Each its own switch on VR Settings > Graphics > Optimization; Off runs the code from before it.
     g_set.fogPasses.store(IniF(L"render",L"fog_passes",0)==1.f);
     g_set.adaptiveShadows.store(IniF(L"render",L"shadow_reuse",0)==1.f);
+    if(const bool own=IniF(L"render",L"sky_memory",0)==1.f;g_set.skyMemory.exchange(own)!=own)g_skyCfgGen.fetch_add(1);   // the effect is built again (ApplySkyPictures)
     {   // which of them a stretch of the log was measured with
         static std::string told;
         std::string now;
-        for(const wchar_t* key:{L"lens_culling",L"culling_optimization",L"fog_passes",L"turn_passes",L"shadow_reuse",L"culling_checks",L"small_objects"}){
+        for(const wchar_t* key:{L"lens_culling",L"culling_optimization",L"fog_passes",L"turn_passes",L"shadow_reuse",L"culling_checks",L"small_objects",L"sky_memory"}){
             if(!now.empty())now+=' ';
             for(const wchar_t* c=key;*c;++c)now+=char(*c);
             now+='='+std::to_string(int(IniF(L"render",key,0)));
@@ -12228,6 +12232,7 @@ void Forget(reshade::api::effect_runtime* rt) {
     for (auto& size : g_tech) size[0] = size[1] = {0};
     g_pieceBound[0] = g_pieceBound[1] = g_pieceBound[2] = 0;
     g_uniforms.clear();
+    skymemory::Rebind();
 }
 // Some size of the effect is on for this frame.
 bool EffectOn(reshade::api::effect_runtime* rt, fxp::Size* on = nullptr) {   // on: the largest size that is
@@ -12456,6 +12461,10 @@ float DeathCameraCeiling(float floor,float standing,float upm) {
     return ceiling;
 }
 
+// [render] sky_memory: the effect is built with D2R_SKY_MEMORY 1, so the sky pictures come from skymemory.
+bool g_skyOwn = false;       // on the presenting thread, as the next
+bool g_effectsRan = false;   // since the last present: ReShade is not building effects just now, its bindings may be changed
+
 // The pictures of each act as the shader's preprocessor definitions; only what
 // differs is set, since every change recompiles the effect. True if it did.
 // Done here, after the effect pass, like the technique switch below.
@@ -12465,6 +12474,17 @@ bool ApplySkyPictures(reshade::api::effect_runtime* rt) {
     if (gen == applied) return false;
     applied = gen;
     bool set = false;
+    {   // left unset while Off: the effect's own default, and nothing is built again for it
+        g_skyOwn = g_set.skyMemory.load();
+        const char* want = g_skyOwn ? "1" : "0";
+        char have[16] = {}; size_t size = sizeof have;
+        const bool known = rt->get_preprocessor_definition_for_effect("D2R_DepthFog.fx", "D2R_SKY_MEMORY", have, &size);
+        if (known ? strcmp(have, want) != 0 : g_skyOwn) {
+            LogF("vrcam: sky memory %s: the fog and sky effect is built again", g_skyOwn ? "on" : "off");
+            rt->set_preprocessor_definition_for_effect("D2R_DepthFog.fx", "D2R_SKY_MEMORY", want);
+            set = true;
+        }
+    }
     {
         const char* want = g_arcaneSkyReady.load() ? "1" : "0";
         char have[16] = {}; size_t size = sizeof have;
@@ -12578,6 +12598,7 @@ void OnFinishEffects(reshade::api::effect_runtime* rt, reshade::api::command_lis
 #endif
     framevr::gripsurface::readback.End(rt,cl);
     if (const double b = pairtime::g_effBegin.exchange(0.0); b > 0.0) pairtime::g_effSum.store(pairtime::g_effSum.load() + pairtime::UsNow() - b);
+    g_effectsRan = true;
     if (ApplySkyPictures(rt)) return;   // the effect reloads with the new pictures
     for (int s = 0; s < fxp::SizeCount; ++s)
         for (int e = 0; e < 2; ++e)
@@ -12882,8 +12903,82 @@ void Take(reshade::api::effect_runtime* rt) {
 }
 }  // namespace shot
 
+// [render] sky_memory: what should be on the card here (sky_plan.h), handed on once a present.
+void SkyMemoryTick(reshade::api::effect_runtime* rt) {
+    if (!std::exchange(g_effectsRan, false)) return;
+    static skymemory::Pictures wanted;
+    if (!g_skyOwn) { skymemory::Tick(rt, false, wanted, skymemory::BandA); return; }
+    skyplan::Place at;
+    at.sky = g_set.skyOn.load();
+    at.menu = g_campfire.load();
+    at.frontend = at.menu && g_frontend3d.load();
+    at.world = !at.menu && g_inWorld.load();
+    if (at.frontend) at.act = g_frontAct.load();
+    else if (at.world) {
+        const int pal = g_skyPalette.load();   // outdoors, an area of no known act: the default sky's
+        at.act = pal >= 0 ? kPalettes[pal].act : g_fogAct.load();
+    }
+    const bool frontSky = g_set.frontendSky.load(), fireSky = g_set.campfireSky.load() && g_set.campfirePano.load();
+    const uint32_t gen = g_skyCfgGen.load();
+    static skyplan::Place toldAt;
+    static uint32_t toldGen = 0;
+    static int toldMenu = -1;
+    const int menu = (frontSky ? 1 : 0) | (fireSky ? 2 : 0);
+    if (at != toldAt || gen != toldGen || menu != toldMenu) {
+        toldAt = at; toldGen = gen; toldMenu = menu;
+        SkyAct acts[7];
+        std::string fronts[6], fire;
+        AcquireSRWLockShared(&g_skyCfgLock);
+        for (int a = 1; a <= 6; ++a) acts[a] = g_skyAct[a];
+        for (int n = 1; n <= 5; ++n) fronts[n] = g_frontPanoFiles[n];
+        fire = g_campfirePanoFile;
+        ReleaseSRWLockShared(&g_skyCfgLock);
+        const auto path = [](const std::string& name) {   // as SkyFileExists looks for it
+            wchar_t w[1024];
+            if (!MultiByteToWideChar(CP_UTF8, 0, name.c_str(), -1, w, (int)std::size(w))) w[0] = 0;
+            std::wstring f = w;
+            if (!f.empty() && f.find(L':') == std::wstring::npos && f.rfind(L"//", 0) != 0 && f.rfind(L"\\\\", 0) != 0)
+                f = ReShadeDir() + L"reshade-shaders\\Textures\\" + f;
+            for (wchar_t& c : f) if (c == L'/') c = L'\\';
+            return f;
+        };
+        skyplan::Have have;
+        for (int a = 1; a <= 6; ++a) have.band[a] = acts[a].bandOk;
+        for (int n = 1; n <= 5; ++n) have.front[n] = frontSky && !fronts[n].empty();
+        const std::wstring firePath = path(fire);
+        have.campfire = fireSky && !firePath.empty() && GetFileAttributesW(firePath.c_str()) != INVALID_FILE_ATTRIBUTES;
+        const skyplan::Plan plan = skyplan::For(at, have);
+        const auto band = [&](int act) {
+            skymemory::Wanted w;
+            w.keep = act == skyplan::Keep;
+            if (act <= 0) return w;
+            const SkyAct& s = acts[act];
+            w.act = act;
+            w.pictures[0] = {path(s.band), 3072, 1024, 1};
+            if (s.capOk) w.pictures[1] = {path(s.cap), 1024, 1024, 1};
+            if (s.nightOk) { w.pictures[2] = {path(s.nightBand), 3072, 1024, 1}; w.pictures[3] = {path(s.nightCap), 1024, 1024, 1}; }
+            return w;
+        };
+        const auto pano = [&](bool on, const std::wstring& file, uint32_t width) {   // down to level 6, the smallest PanoSky reads
+            skymemory::Wanted w;
+            w.keep = plan.panos == skyplan::Keep;
+            if (plan.panos == 1 && on) w.pictures[0] = {file, width, width / 2, 7};
+            return w;
+        };
+        wanted[skymemory::BandA] = band(plan.a);
+        wanted[skymemory::BandB] = band(plan.b);
+        wanted[skymemory::Campfire] = pano(have.campfire, firePath, 8192);
+        for (int n = 1; n <= 5; ++n) wanted[size_t(skymemory::Front1 + n - 1)] = pano(have.front[n], path(fronts[n]), 4096);
+    }
+    // what is in view before the rest
+    const skymemory::Group first = at.frontend && at.act >= 2 && at.act <= 5 ? skymemory::Group(skymemory::Front1 + at.act - 1)
+                                 : at.menu && !at.frontend ? skymemory::Campfire : at.act == 6 ? skymemory::BandB : skymemory::BandA;
+    skymemory::Tick(rt, true, wanted, first);
+}
+
 void OnReshadePresent(reshade::api::effect_runtime* rt) {
     shot::Take(rt);
+    SkyMemoryTick(rt);
 #ifdef D2RVR_NATIVE_OPENXR
     framevr::gpucrash::Watch(reinterpret_cast<ID3D12Device*>(rt->get_device()->get_native()));   // once a device
 #endif
@@ -13951,8 +14046,14 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
     SetFloat(rt, "SkySun", p.sun);
     SetFloat(rt, "SkyClouds", std::clamp(p.clouds * g_set.skyClouds.load(), 0.0f, 1.0f));
     SetFloat(rt, "SkyStars", p.stars);
-    AcquireSRWLockShared(&g_skyCfgLock); const SkyAct act = g_skyAct[p.act]; ReleaseSRWLockShared(&g_skyCfgLock);
-    SetFloat(rt, "SkyTex", act.bandOk ? (float)p.act : 0.0f);
+    AcquireSRWLockShared(&g_skyCfgLock); SkyAct act = g_skyAct[p.act]; ReleaseSRWLockShared(&g_skyCfgLock);
+    int shown = p.act;
+    if (g_skyOwn && act.bandOk) {   // [render] sky_memory: the act's own pictures, or the last act's until they are there
+        shown = skyplan::Shown(p.act, skymemory::Act(skymemory::BandA), skymemory::Act(skymemory::BandB), skymemory::Failed(p.act));
+        if (shown && shown != p.act) { AcquireSRWLockShared(&g_skyCfgLock); act = g_skyAct[shown]; ReleaseSRWLockShared(&g_skyCfgLock); }
+        else if (!shown) act.bandOk = false;
+    }
+    SetFloat(rt, "SkyTex", act.bandOk ? (float)shown : 0.0f);
     SetBool(rt, "SkyCapOn", act.capOk);
     // An act with a night picture: the picture itself goes dark (SkyNightMix), the
     // brightness stays; without one the day picture is dimmed.
@@ -13988,11 +14089,14 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
     SetFloat(rt, "SkyBlendLo", g_set.frontendSkyBlendLo.load());
     SetFloat(rt, "SkyBlendHi", std::max(g_set.frontendSkyBlendHi.load(), g_set.frontendSkyBlendLo.load() + 0.001f));
     // The campfire's panorama ([campfire] panorama): one picture round the scene, sky and mountains, in its own slot.
-    const bool pano = CampfireSky() && !g_frontend3d.load() && g_set.campfirePano.load();
+    // [render] sky_memory: a panorama not loaded yet leaves the sky to the act's band, or the drawn one.
+    const bool pano = CampfireSky() && !g_frontend3d.load() && g_set.campfirePano.load() &&
+                      (!g_skyOwn || skymemory::Loaded(skymemory::Campfire));
     // [frontend] pano_N: the act scene's own sky picture, if this act has the slot
     const int frontPanoAct = FrontendActReady() ? std::clamp(g_frontAct.load(), 0, 5) : 0;
     const bool frontPano = CampfireSky() && g_frontend3d.load() && frontPanoAct >= 1 &&
-                           g_set.frontendPano[frontPanoAct].load();
+                           g_set.frontendPano[frontPanoAct].load() &&
+                           (!g_skyOwn || skymemory::Loaded(skymemory::Group(skymemory::Front1 + frontPanoAct - 1)));
     SetBool(rt, "SkyPano", pano || frontPano);
     SetFloat(rt, "SkyPanoSlot", frontPano ? static_cast<float>(frontPanoAct) : 0.0f);   // its own texture (D2R_SKY_FRONT_N)
     if (frontPano) {
@@ -14065,6 +14169,7 @@ void TryRegister() {
 #endif
     hud::SetLogger(&Log);
     dlssmv::SetLogger(&Log);
+    skymemory::SetLogger(&Log);
     hud::Register();       // the interface's own layer: [hud] hide
 #ifdef D2RVR_NATIVE_OPENXR
     framevr::Register(&Log, +[](){return gamestate::MenuOpen()||!g_inWorld.load()||(g_campfire.load()&&g_campfireShown.load()&&g_set.campfireMenuBoard.load())||gamestate::CinemaPlaying();}, +[](){return g_inWorld.load();}, &gamestate::ToggleMenus);

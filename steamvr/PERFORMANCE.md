@@ -2719,3 +2719,51 @@ To tell whether the game culls them already: stand by many effects, take a
 `draw_sampler` capture with `draw_sampler_tasks=Popcorn CollectDrawCalls` facing
 them and another facing away. Far less time facing away means it does. If not,
 the place for it is that group test, with the lens planes, for the eye alone.
+
+## Sky pictures in graphics memory, December 28
+
+`[render] sky_memory`, Off by default, VR Settings > Graphics > Optimization >
+Memory saver. It saves graphics memory and nothing else. Sizes are worked out
+from the textures' declared sizes; nothing here has been measured.
+
+ReShade loads every texture with a file when it builds the effect, and keeps it:
+
+| Pictures | Graphics memory |
+| --- | --- |
+| Six skies (five acts and act 5's snow), day and night, band and cap | 192 MB |
+| The menu's acts 2 to 5, with their smaller levels | 171 MB |
+| The campfire's panorama, with its smaller levels | 171 MB |
+
+With the switch on, the effect is built with `D2R_SKY_MEMORY` 1. Its sky textures
+have a semantic and no file, and `vr/sky_memory.cpp` puts the pictures there.
+`vr/sky_plan.h` says which:
+
+- In a game, caves too: the act's four pictures, 32 MB; act 5 and its snow
+  together, 64 MB. No panorama.
+- In the menus: every panorama and act 1's sky, about 373 MB, so that going
+  through the menu's acts loads nothing.
+- On a loading screen, or in an area of no known act: what was there.
+
+One thread below normal priority reads the files, one group after another, and
+copies them to the card on a copy queue of its own. The game's queue does not
+wait for that. The pictures before stay until the new ones are on the card, and
+all four of an act change places together between two frames. Freed ones are kept
+for 16 presents more.
+
+What is left to see:
+
+- A change of act: the last act's sky for as long as the loading takes, most of
+  it behind the loading screen. ReShade waits for the card once at the change,
+  about a frame.
+- Back in the menu, and at the first start: the last act's sky, or the one the
+  shader draws, until the panorama is there. The campfire's picture is the
+  largest.
+- The switch itself: ReShade builds the effect again on the render thread. On
+  the 4 GB laptop a build took 50 to 60 seconds. ReShade keeps what it built, so
+  going back and forth is quicker after the first time.
+
+To compare: Diagnostics > Show advanced stats > Graphics memory, at one place in
+a game, Off and On, a few seconds after the sky is there. The log says what is on
+the card at each change: `vrcam: sky memory: act 2 loaded in ... ms; ... MB of sky
+pictures on the card`. On a card over its budget Windows may already have moved
+unused pictures out, so the number can fall by less there.

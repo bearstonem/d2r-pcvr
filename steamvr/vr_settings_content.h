@@ -989,6 +989,10 @@ inline constexpr Override Overrides[]={
      FRAMEVR_OPTIONS(EffectsProximityOptions)},
     {.id="render.fog_passes",.page=View::Optimization,.section="Effects",.kind=RowKind::Toggle,.label="Faster fog and sky",
      .help="Leaves out the parts of the fog and sky drawing nothing needs at the moment. The picture should look the same."},
+    // Inside Faster fog and sky's row: the page is full.
+    {.id="render.sky_memory",.page=View::Optimization,.section="Effects",.kind=RowKind::Toggle,.label="Sky memory saver",
+     .help="Only saves graphics memory, for cards with little of it (4 GB). No extra FPS by itself. Turning it On or Off can freeze the game for up to a minute.",
+     .beside=true,.besideLabel="Memory saver"},
     {.id="render.lens_culling",.page=View::Optimization,.section="Culling",.kind=RowKind::Choice,.label="Lens culling",
      .help="Can raise FPS when the graphics card is the limit. The lens shape is a guess: black edges mean too high. Streams and videos show black borders: turn it Off.",
      FRAMEVR_OPTIONS(LensCullingOptions),.warnWhen={4.5f,"Cuts into your view: speed test"}},

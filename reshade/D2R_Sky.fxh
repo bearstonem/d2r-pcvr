@@ -118,6 +118,46 @@ uniform float Timer < source = "timer"; >;
 // when the band was wrapped twice round the circle. Above 40 degrees it
 // hands over to the cap, a square picture of the clouds seen straight up, laid
 // flat over the viewer (a band's top rows would only pinch into a point there).
+// How many times the panorama goes round the circle (1: a whole 360-degree equirectangular picture, 2:1).
+#ifndef D2R_PANO_WRAPS
+ #define D2R_PANO_WRAPS 1
+#endif
+// [render] sky_memory (VR Settings > Graphics > Optimization): 1 = these textures have no file. vrcam puts the pictures
+// in use there while playing (vr/sky_memory.cpp) and frees the others; it says by SkyTex, SkyPano and SkyPanoSlot what is
+// there. A is the act's, B act 5's snow beside act 5. 0 (the default, left unset): every picture below, loaded at once.
+#ifndef D2R_SKY_MEMORY
+ #define D2R_SKY_MEMORY 0
+#endif
+#if D2R_SKY_MEMORY
+texture2D OwnSkyADayTex : D2R_OWN_SKY_A_DAY;
+sampler2D OwnSkyADaySmp { Texture = OwnSkyADayTex; AddressU = WRAP; AddressV = CLAMP; };
+texture2D OwnSkyADayCapTex : D2R_OWN_SKY_A_DAYCAP;
+sampler2D OwnSkyADayCapSmp { Texture = OwnSkyADayCapTex; AddressU = WRAP; AddressV = WRAP; };
+texture2D OwnSkyANightTex : D2R_OWN_SKY_A_NIGHT;
+sampler2D OwnSkyANightSmp { Texture = OwnSkyANightTex; AddressU = WRAP; AddressV = CLAMP; };
+texture2D OwnSkyANightCapTex : D2R_OWN_SKY_A_NIGHTCAP;
+sampler2D OwnSkyANightCapSmp { Texture = OwnSkyANightCapTex; AddressU = WRAP; AddressV = WRAP; };
+texture2D OwnSkyBDayTex : D2R_OWN_SKY_B_DAY;
+sampler2D OwnSkyBDaySmp { Texture = OwnSkyBDayTex; AddressU = WRAP; AddressV = CLAMP; };
+texture2D OwnSkyBDayCapTex : D2R_OWN_SKY_B_DAYCAP;
+sampler2D OwnSkyBDayCapSmp { Texture = OwnSkyBDayCapTex; AddressU = WRAP; AddressV = WRAP; };
+texture2D OwnSkyBNightTex : D2R_OWN_SKY_B_NIGHT;
+sampler2D OwnSkyBNightSmp { Texture = OwnSkyBNightTex; AddressU = WRAP; AddressV = CLAMP; };
+texture2D OwnSkyBNightCapTex : D2R_OWN_SKY_B_NIGHTCAP;
+sampler2D OwnSkyBNightCapSmp { Texture = OwnSkyBNightCapTex; AddressU = WRAP; AddressV = WRAP; };
+texture2D OwnSkyCampfireTex : D2R_OWN_SKY_CAMPFIRE;
+sampler2D OwnSkyCampfireSmp { Texture = OwnSkyCampfireTex; AddressU = WRAP; AddressV = CLAMP; };
+texture2D OwnSkyFront1Tex : D2R_OWN_SKY_FRONT_1;
+sampler2D OwnSkyFront1Smp { Texture = OwnSkyFront1Tex; AddressU = WRAP; AddressV = CLAMP; };
+texture2D OwnSkyFront2Tex : D2R_OWN_SKY_FRONT_2;
+sampler2D OwnSkyFront2Smp { Texture = OwnSkyFront2Tex; AddressU = WRAP; AddressV = CLAMP; };
+texture2D OwnSkyFront3Tex : D2R_OWN_SKY_FRONT_3;
+sampler2D OwnSkyFront3Smp { Texture = OwnSkyFront3Tex; AddressU = WRAP; AddressV = CLAMP; };
+texture2D OwnSkyFront4Tex : D2R_OWN_SKY_FRONT_4;
+sampler2D OwnSkyFront4Smp { Texture = OwnSkyFront4Tex; AddressU = WRAP; AddressV = CLAMP; };
+texture2D OwnSkyFront5Tex : D2R_OWN_SKY_FRONT_5;
+sampler2D OwnSkyFront5Smp { Texture = OwnSkyFront5Tex; AddressU = WRAP; AddressV = CLAMP; };
+#else
 #ifndef D2R_SKY_ACT1
  #define D2R_SKY_ACT1 "D2R_Sky_ours/D2R_Sky_act1.png"
 #endif
@@ -238,10 +278,6 @@ texture2D SkyBand5Tex < source = D2R_SKY_ACT5; > { Width = 3072; Height = 1024; 
 sampler2D SkyBand5Smp { Texture = SkyBand5Tex; AddressU = WRAP; AddressV = CLAMP; };
 texture2D SkyCap5Tex < source = D2R_SKYCAP_ACT5; > { Width = 1024; Height = 1024; Format = RGBA8; };
 sampler2D SkyCap5Smp { Texture = SkyCap5Tex; AddressU = WRAP; AddressV = WRAP; };
-// How many times the panorama goes round the circle (1: a whole 360-degree equirectangular picture, 2:1).
-#ifndef D2R_PANO_WRAPS
- #define D2R_PANO_WRAPS 1
-#endif
 #ifndef D2R_SKY_PANO
  #define D2R_SKY_PANO "D2R_Sky_ours/D2R_Sky_act1.png"
 #endif
@@ -317,6 +353,7 @@ texture2D SkyBand6Tex < source = D2R_SKY_SNOW; > { Width = 3072; Height = 1024; 
 sampler2D SkyBand6Smp { Texture = SkyBand6Tex; AddressU = WRAP; AddressV = CLAMP; };
 texture2D SkyCap6Tex < source = D2R_SKYCAP_SNOW; > { Width = 1024; Height = 1024; Format = RGBA8; };
 sampler2D SkyCap6Smp { Texture = SkyCap6Tex; AddressU = WRAP; AddressV = WRAP; };
+#endif   // D2R_SKY_MEMORY
 
 // Zenith-to-horizon gradient; below the horizon the haze darkens toward the ground.
 float3 SkyGradient(float h)
@@ -325,6 +362,35 @@ float3 SkyGradient(float h)
     return lerp(SkyHorizon, SkyZenith, pow(saturate(h), 0.45));
 }
 
+#if D2R_SKY_MEMORY
+float3 BandAt(int slot, float4 t, bool night)
+{
+    if (night) {
+        if (slot == 6) return tex2Dlod(OwnSkyBNightSmp, t).rgb;
+        return tex2Dlod(OwnSkyANightSmp, t).rgb;
+    }
+    if (slot == 6) return tex2Dlod(OwnSkyBDaySmp, t).rgb;
+    return tex2Dlod(OwnSkyADaySmp, t).rgb;
+}
+float3 CapAt(int slot, float4 t, bool night)
+{
+    if (night) {
+        if (slot == 6) return tex2Dlod(OwnSkyBNightCapSmp, t).rgb;
+        return tex2Dlod(OwnSkyANightCapSmp, t).rgb;
+    }
+    if (slot == 6) return tex2Dlod(OwnSkyBDayCapSmp, t).rgb;
+    return tex2Dlod(OwnSkyADayCapSmp, t).rgb;
+}
+float3 PanoAt(int slot, float4 t)
+{
+    if (slot == 1) return tex2Dlod(OwnSkyFront1Smp, t).rgb;
+    if (slot == 2) return tex2Dlod(OwnSkyFront2Smp, t).rgb;
+    if (slot == 3) return tex2Dlod(OwnSkyFront3Smp, t).rgb;
+    if (slot == 4) return tex2Dlod(OwnSkyFront4Smp, t).rgb;
+    if (slot == 5) return tex2Dlod(OwnSkyFront5Smp, t).rgb;
+    return tex2Dlod(OwnSkyCampfireSmp, t).rgb;
+}
+#else
 float3 BandAt(int slot, float4 t, bool night)
 {
     if (night) {
@@ -369,6 +435,7 @@ float3 PanoAt(int slot, float4 t)
     if (slot == 5) return tex2Dlod(SkyFront5Smp, t).rgb;
     return tex2Dlod(SkyPanoSmp, t).rgb;
 }
+#endif   // D2R_SKY_MEMORY
 
 // The campfire's panorama ([campfire] panorama): PaintedSky hands over to it while SkyPano is set.
 float3 PanoSky(float3 dir)

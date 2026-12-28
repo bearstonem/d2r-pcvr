@@ -367,7 +367,7 @@ int main(){
               saved.values[LensCulling]==0,"the culling optimization survives reload without changing the level");
     }
     struct Later {Key key;const wchar_t* ini;};
-    for(const auto& s:{Later{FogPasses,L"fog_passes"},Later{TurnPasses,L"turn_passes"},Later{ShadowReuse,L"shadow_reuse"},Later{CullingChecks,L"culling_checks"},Later{SmallObjects,L"small_objects"}})for(int on:{1,0}){
+    for(const auto& s:{Later{FogPasses,L"fog_passes"},Later{TurnPasses,L"turn_passes"},Later{ShadowReuse,L"shadow_reuse"},Later{CullingChecks,L"culling_checks"},Later{SmallObjects,L"small_objects"},Later{SkyMemory,L"sky_memory"}})for(int on:{1,0}){
         model.Open(saved);model.Set(s.key,float(on));request=model.Click({Kind::Apply});
         Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"save an optimization switch");
         saved=vrsettings::Read();

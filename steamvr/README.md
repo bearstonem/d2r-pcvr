@@ -780,13 +780,15 @@ change at a time to compare results.
 | Proximity effect optimization | Far effects get less detail, close ones stay sharp: Off, Light, Medium, Heavy (`[render] effects_proximity`). | Light |
 | Lens culling | Leaves the edges your lenses hide undrawn, levels 1 to 8 (`[render] lens_culling`). | Off |
 | Faster fog and sky | Runs only the fog and sky passes something needs (`[render] fog_passes`). | Off |
+| Faster fog and sky: Memory saver | For graphics cards with little memory: keeps only the sky pictures in use there, about 500 MB less while playing. It does not raise FPS by itself (`[render] sky_memory`). | Off |
 | Culling optimization | One switch for the four savings below (`[render] culling_optimization`). | Off |
 | Faster checks | Culling optimization's corner check comes before the game's own box test; the same objects are drawn (`[render] culling_checks`). | Off |
 | Small objects | By turns, leaves out objects that look tiny from where you stand: Off, Light, Medium, Strong (`[render] small_objects`). | Off |
 | By turns savings: Turned eye | Skips work for the eye not drawn that ends up covered or empty (`[render] turn_passes`). | Off |
 | By turns savings: Shadow reuse | Can keep the sun's shadows one extra frame while you stand still in a quiet area (`[render] shadow_reuse`). | Off |
 
-Every row applies at once, without a restart. Off runs the code as it was before
+Every row applies at once, without a restart; Memory saver builds the fog and
+sky effect again, and the first time the game can stand still for up to a minute. Off runs the code as it was before
 that row. The log names the values at each change: `Optimization page: ...`.
 
 `culling_optimization=1` turns these on together:
