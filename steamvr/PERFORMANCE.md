@@ -2573,3 +2573,11 @@ pixels are the same ones as before. Without a depth of its own that frame, or
 without the pipeline, the turn goes first and whole as it did.
 
 `turn-warp-test --lens-benchmark` times exactly this pair of passes at 1536.
+
+### The interface layer where it is empty
+
+The interface is laid over both eyes every frame, a pass over the whole picture
+from a 16-bit float layer, nine reads a pixel. Nearly all of it is empty. The
+four texels round the point are read first now; where they are the same, that is
+the answer (the sharp read never leaves the range of those four), and where they
+are empty nothing is blended. Text and icons read as before.

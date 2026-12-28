@@ -72,19 +72,25 @@ float4 PS(Pixel p):SV_Target {
     }
     return Read(uv);
 }
-// The game's interface laid over (Interface): blended as dest * a + rgb.
+// The game's interface laid over (Interface): blended as dest * a + rgb. Most of the layer is empty, and most of the
+// rest even: where the four texels round a point are the same, that is what Read gives (Sharp stays within the four),
+// so they are looked at first, and an empty place is left without a blend.
 float4 Layer(Pixel p):SV_Target {
     const float3 at=float3(p.uv,1);
     const float3 h=float3(dot(row0.xyz,at),dot(row1.xyz,at),dot(row2.xyz,at));
     const float2 uv=h.xy/max(h.z,1e-6);
     if(h.z<=1e-6||any(uv<0)||any(uv>1))return float4(0,0,0,1);   // none of the layer here: the picture as it is
-    float4 l=Read(uv);
+    float sizeX,sizeY;drawn.GetDimensions(sizeX,sizeY);
+    const int2 last=int2(sizeX,sizeY)-1,first=int2(floor(uv*float2(sizeX,sizeY)-.5));
+    const int2 low=clamp(first,0,last),high=clamp(first+1,0,last);
+    float4 l=drawn.Load(int3(low,0));
+    const float4 l1=drawn.Load(int3(high.x,low.y,0)),l2=drawn.Load(int3(low.x,high.y,0)),l3=drawn.Load(int3(high,0));
+    [branch] if(any(l!=l1)||any(l!=l2)||any(l!=l3))l=Read(uv);
+    else if(filter.y<=0&&all(l==float4(0,0,0,1)))discard;
     if(filter.y>0) {
         // An even backdrop under the layer (the death menu's dim): rgb c, letting
         // t of the picture through. Drawn over it, a pixel of coverage 1-a' gives
         // rgb' + a'c and a't: take both back out. The least covered corner is it.
-        float sizeX,sizeY;drawn.GetDimensions(sizeX,sizeY);
-        const int2 last=int2(sizeX,sizeY)-1;
         float4 c=drawn.Load(int3(0,0,0));
         const float4 c1=drawn.Load(int3(last.x,0,0)),c2=drawn.Load(int3(0,last.y,0)),c3=drawn.Load(int3(last,0));
         if(c1.a>c.a)c=c1;
