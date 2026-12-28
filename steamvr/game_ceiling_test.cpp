@@ -9,8 +9,7 @@
 //   4. the installer's receipt naming a file, whichever way its keys are written;
 //   5. [ceiling] height_from_walls: a preset's placements, a wall piece's top, the median, the areas' table, the measures file written and
 //      read back, the height chosen (its own, else the walls', else 18), a room's floor maps;
-//   6. letting go: the live entities kept, in order; no placing between the world's teardown and a menu; the log line;
-//   7. [render] sky_memory: which kinds stay loaded.
+//   6. letting go: the live entities kept, in order; no placing between the world's teardown and a menu; the log line.
 #include "../shared/ceiling_measures.h"
 #include "../shared/game_ceiling.h"
 #include "../vr/engine_held_units.h"
@@ -266,19 +265,6 @@ int main() {
         assert(heldunits::Line("game left", t).find("2 placed instances removed (1 with entities") != std::string::npos);
         t.kept = 1;
         assert(heldunits::Line("game left", t).find("KEPT") != std::string::npos);
-    }
-    // 7. [render] sky_memory: the last two kinds shown are kept, whatever lies between
-    {
-        Recent r;
-        assert(!r.Keeps(0) && !r.Keeps(4));
-        r.Shown(0); r.Shown(-1); r.Shown(0);
-        assert(r.Keeps(0) && !r.Keeps(4));
-        r.Shown(4);
-        assert(r.Keeps(0) && r.Keeps(4));
-        r.Shown(0); r.Shown(4); r.Shown(0);   // back and forth
-        assert(r.Keeps(0) && r.Keeps(4));
-        r.Shown(7);
-        assert(r.Keeps(7) && r.Keeps(0) && !r.Keeps(4));
     }
     return 0;
 }

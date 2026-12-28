@@ -346,7 +346,6 @@ struct Piece {
     bool loadTried = false, parked = true, laidOnce = false, wall = false;
     int tries = 0;
     ULONGLONG loadedAt = 0, placedAt = 0, modelAt = 0;
-    ULONGLONG goneAt = 0;            // LetGoPiece: its instance let go then, 0 not
     float laid[16] = {};
     std::string told = "?";
 };
@@ -354,7 +353,6 @@ Piece g_slabs[gameceiling::kKindCount], g_walls[gameceiling::kKindCount];
 std::vector<Shared> g_slabOld;   // placings given up on (no model made): laid away, kept - the game's
 std::atomic<bool> g_givenUp[gameceiling::kKindCount];
 std::atomic<bool> g_shown{false};
-gameceiling::Recent g_recent;    // [render] sky_memory: the kinds kept
 
 void NamePieces() {
     static bool named = false;
@@ -454,44 +452,6 @@ bool PieceFrame(Piece& p, bool want, const char* why, const float hero[3], const
     return want;
 }
 
-void ResetPiece(Piece& p) {
-    p.def = {};
-    p.inst = {};
-    p.root = 0xFFFFFFFFu;
-    p.loadTried = false;
-    p.parked = true;
-    p.laidOnce = false;
-    p.tries = 0;
-    p.loadedAt = p.placedAt = p.modelAt = p.goneAt = 0;
-    p.told = "?";
-}
-
-// [render] sky_memory: a piece of a kind not shown lately let go while the game goes on - as when a game is left, on the
-// registry's owner thread while it may be changed: its instance first, its definition 2 s later, when no frame with it is
-// on its way any more. Its model and maps are the game's to unload then. Shown again, it is loaded as the first time.
-void LetGoPiece(Piece& p) {
-    if (!p.def.p || p.tries) return;   // (placings that made no model hold the definition: kept until the game is left)
-    const ULONGLONG now = GetTickCount64();
-    if (p.inst.p || p.inst.ctrl) {
-        heldunits::Tally t;
-        ReleaseInstance(&p.inst, &t);
-        if (t.kept) return;
-        g_areaTally.instances += t.instances;
-        p.inst = {};
-        p.root = 0xFFFFFFFFu;
-        p.laidOnce = false;
-        p.parked = true;
-        p.goneAt = now;
-        return;
-    }
-    if (!p.goneAt) { p.goneAt = now; return; }
-    if (now - p.goneAt < 2000) return;
-    heldunits::Tally t;
-    ReleaseDefinition(&p.def, &t);
-    LogF("vrcam: game ceiling - the %s let go: not one of the last two kinds shown ([render] sky_memory)", p.what.c_str());
-    ResetPiece(p);
-}
-
 void CeilingFrame() {
     NamePieces();
     CeilingIn c;
@@ -537,12 +497,6 @@ void CeilingFrame() {
         if (gameceiling::kKinds[k].wall)
             PieceFrame(g_walls[k], mine && wall, mine && !c.wallTick ? "[ceiling] game_ceiling_wall=0" : whyK, c.hero, w, away);
     }
-    if (want) g_recent.Shown(kind);
-    for (int k = 0; k < gameceiling::kKindCount; ++k) {
-        if (!c.letGo || g_recent.Keeps(k)) { g_slabs[k].goneAt = g_walls[k].goneAt = 0; continue; }
-        LetGoPiece(g_slabs[k]);
-        LetGoPiece(g_walls[k]);
-    }
     g_shown.store(shown);
 }
 
@@ -550,6 +504,17 @@ void CeilingFrame() {
 // From the world's teardown (the game's thread that owns the registry): every instance first - its entities
 // still the registry's, the game's own removal takes them out - then every definition; everything placed is
 // forgotten, and the next game's first world loads and places it all afresh (g_life: nothing placed between).
+void ResetPiece(Piece& p) {
+    p.def = {};
+    p.inst = {};
+    p.root = 0xFFFFFFFFu;
+    p.loadTried = false;
+    p.parked = true;
+    p.laidOnce = false;
+    p.tries = 0;
+    p.loadedAt = p.placedAt = p.modelAt = 0;
+    p.told = "?";
+}
 heldunits::Tally LetGoAll() {
     heldunits::Tally t;
     for (Shared& s : g_slabOld) ReleaseInstance(&s, &t);
@@ -564,7 +529,6 @@ heldunits::Tally LetGoAll() {
     for (std::atomic<bool>& g : g_givenUp) g.store(false);
     g_receiptRead = false;   // (the next game reads the installer's receipt again)
     g_shown.store(false);
-    g_recent = {};
     return t;
 }
 // The world's teardown (0xD72610: the game's systems shut down, then the registry cleared, then its assets

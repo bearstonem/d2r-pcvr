@@ -154,18 +154,6 @@ inline std::string UnitPath(int kind, bool wall) {
     return std::string("data/hd/env/model/d2r_vr/ceiling/") + kKinds[kind].name + (wall ? "_wall_unit.json" : "_ceiling_unit.json");
 }
 
-// [render] sky_memory: the kinds kept loaded, the one shown last and the one before it, so that going back and forth through a
-// door loads nothing. The others are let go (vr/engine_units.cpp).
-struct Recent {
-    int kinds[2] = {-1, -1};
-    void Shown(int kind) {
-        if (kind < 0 || kind == kinds[0]) return;
-        kinds[1] = kinds[0];
-        kinds[0] = kind;
-    }
-    bool Keeps(int kind) const { return kind == kinds[0] || kind == kinds[1]; }
-};
-
 struct In {
     bool ticked = false;   // [ceiling] game_ceiling
     bool f4 = false;       // VR first person

@@ -401,7 +401,7 @@ inline constexpr std::array<Definition,Count> Definitions{{
     // cull_volume.h SmallShares: 0 Off, 1 Light, 2 Medium, 3 Strong.
     {"Small objects","Leaves out objects that are only a few pixels in size: 0 Off, 1 Light, 2 Medium, 3 Strong",L"render",L"small_objects",0,0,3,1},
     // vr/sky_memory.h: which sky pictures stay on the graphics card.
-    {"Memory saver","Unloads skies and ceilings not in use from graphics memory, for cards with little of it",L"render",L"sky_memory",0,0,1,1},
+    {"Memory saver","Unloads skies not in use from graphics memory, for cards with little of it",L"render",L"sky_memory",0,0,1,1},
 }};
 using Values=std::array<float,Count>;
 // The setting holding the skill on glyph shape i (glyph_recognizer.h order): the right hand's (0), or the left's (1).

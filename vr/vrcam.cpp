@@ -12425,7 +12425,6 @@ void GameCeilingInputs(engineunits::CeilingIn* c) {
     c->wanted = GameCeilWanted();
     c->heroOk = g_eyeOk.load();
     c->wallTick = g_set.gameCeilingWall.load();
-    c->letGo = g_set.skyMemory.load();
     c->kind = g_gameCeilKind.load();
     for (int i = 0; i < 3; ++i) c->hero[i] = g_heroPosNow[i];
     c->floorY = AreaFloor(c->hero[1]);

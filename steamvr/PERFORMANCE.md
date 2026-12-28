@@ -2768,26 +2768,21 @@ the card at each change: `vrcam: sky memory: act 2 loaded in ... ms; ... MB of
 pictures on the card`. On a card over its budget Windows may already have moved
 unused pictures out, so the number can fall by less there.
 
-### Ceilings and full-size copies under the same switch
+### Ceiling pictures and full-size copies under the same switch
 
 What else the mod kept after an area was left, and what the switch does now:
 
 | Kept | Graphics memory | With Memory saver |
 | --- | --- | --- |
 | Eight pictures for the ceilings the shader draws | 43 MB | One, 5 MB, and only where the shader draws the ceiling. By default the game draws them, so none |
-| The game-drawn ceilings, 15 kinds, each kept once visited | About 4 MB of textures each and a small mesh; 56 MB of textures for all | The last two kinds shown stay, the others are let go |
 | Two eye-sized copies for the death screen and boss kills | 4 bytes a pixel: about 50 MB for two eyes of 2500 x 2600 | Freed 30 s after their last use |
 
-The 4 MB are the sizes of the game's own texture files (three of 1024 x 1024,
-block compressed). The area itself may use the same textures, and the game
-decides when it unloads what the mod let go, so the gain there is small and not
-proven. Letting go uses the game's own release, as when a game is left: the
-placed ceiling first, its definition 2 s later. Letting a definition go in the
-middle of a game is new and needs testing.
+The game-drawn ceilings (15 kinds, about 4 MB of textures each) stay loaded until
+the game is left, with the switch too. Letting one go in the middle of a game
+could free something the game still uses, and nothing in the code rules that out.
 
-What is left to see: a kind of ceiling let go loads again as on the first visit,
-so the room is without it for about 2 s. Where the shader draws the ceiling, its
-own plain stone shows until the picture is loaded.
+What is left to see: where the shader draws the ceiling, its own plain stone
+shows until the picture is loaded.
 
-The log names each: `the ... ceiling let go`, `ceiling picture ... loaded`,
+The log names each: `ceiling picture ... loaded`,
 `Frame memory saver: ... freed`.
