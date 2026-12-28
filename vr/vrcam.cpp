@@ -105,7 +105,8 @@ namespace hud { void SetWorkspaceBand(float top, float bottom); void SetBoardCle
                 void SetPointer(uint32_t mode); void SetPointerDepth(float base, float tilt, float curve, float topScale); int Anchor(int panel); void SetForearm(int panel, bool valid, const float elbow[3], const float wrist[3], const float across[3]);
                 void SetClassicView(bool on); void SetPictureZoom(float bar, float map); bool PictureWanted(); void SetPictureReady(bool ready);
                 bool PictureNow(int i, float box[4], uint64_t* srv); void SetPictureBarMoved(bool moved); void SetPictureBarOffset(float x, float y); void SetPictureMapMoved(bool moved); void SetPictureMapOffset(float x, float y);
-                void SetLabels(bool on); bool LabelsNow(float keepBar[4], float keepMap[4], uint64_t* srv); void SetUiMask(bool on); bool UiMaskNow(); }
+                void SetLabels(bool on); bool LabelsNow(float keepBar[4], float keepMap[4], uint64_t* srv); void SetUiMask(bool on); bool UiMaskNow();
+                uint64_t TakenInterface(uint32_t& width, uint32_t& height); }
 #include "d2rcam.h"
 #include "monster_bars.h"
 #ifdef D2RVR_NATIVE_OPENXR
@@ -12042,13 +12043,15 @@ bool g_registered = false;
 // present, and with a pair per game frame the right eye's present wrote it
 // before the GPU had run the left eye's effect - the left eye drew the right
 // eye's sky. A technique's state is read when its commands are recorded.
-// In three sizes (steamvr/effect_passes.h): [size][eye], exactly one of the six on while the effect runs - the
+// In five sizes (steamvr/effect_passes.h): [size][eye], exactly one of the ten on while the effect runs - the
 // smallest that draws everything wanted. [Full] is the pair the effect always had; an older .fx has only it.
 namespace fxp = framevr::effectpasses;
 reshade::api::effect_technique g_tech[fxp::SizeCount][2]{};
 // What this frame's uniforms switched on that the Lean size has no pass for (fxp::Use bits; OnBeginEffects), 0 when
 // the effect did not run: with what is wanted now it picks the next frame's size (OnFinishEffects).
 uint32_t g_usesDrawn = 0;
+// The size running this frame (OnBeginEffects): what its technique has no pass for is not asked for.
+fxp::Size g_sizeDrawn = fxp::Full;
 // The eye of the frame presented last (OnBeginEffects); the next is the other.
 int g_fxEye = 0;
 
@@ -12209,9 +12212,10 @@ void Forget(reshade::api::effect_runtime* rt) {
     g_uniforms.clear();
 }
 // Some size of the effect is on for this frame.
-bool EffectOn(reshade::api::effect_runtime* rt) {
-    for (const auto& size : g_tech)
-        for (const auto& t : size) if (t.handle && rt->get_technique_state(t)) return true;
+bool EffectOn(reshade::api::effect_runtime* rt, fxp::Size* on = nullptr) {   // on: the largest size that is
+    for (int s = fxp::SizeCount - 1; s >= 0; --s)
+        for (const auto& t : g_tech[s])
+            if (t.handle && rt->get_technique_state(t)) { if (on) *on = fxp::Size(s); return true; }
     return false;
 }
 
@@ -12320,7 +12324,13 @@ bool ImmunityWanted() {
 
 // The frame stamp strip (D2R_DepthFog.fx PS_Stamp): whenever the camera turns
 // with the head, so that FlatVR can place its screen at the pose of the frame.
-bool StampWanted() { return g_enabled.load() && g_afrBlock && g_set.stamps.load() && g_set.stampPixels.load(); }
+// Nobody reads it while this plugin draws for the headset itself: not drawn then.
+bool StampWanted() {
+#ifdef D2RVR_NATIVE_OPENXR
+    if (framevr::Active()) return false;
+#endif
+    return g_enabled.load() && g_afrBlock && g_set.stamps.load() && g_set.stampPixels.load();
+}
 
 bool FogWanted() {
     return !g_arcaneSky.load() && g_set.fogOn.load() && g_enabled.load() && !Overhead() && g_inWorld.load() && !WorldMenuBlocksEffects() &&
@@ -12589,12 +12599,23 @@ void OnFinishEffects(reshade::api::effect_runtime* rt, reshade::api::command_lis
     if (StampWanted()) uses |= fxp::FrameStamp;
     if (g_skyPalette.load() >= 0 || g_arcaneSky.load()) uses |= fxp::Sky;
     if (CeilWanted() && !GameCeilingByGame()) uses |= fxp::ShaderCeiling;
+    // (the sparks, the snow and the corpse's glow come from g_usesDrawn, a frame after they begin)
+    if (!(uses & fxp::Outlines) && (OutlineWanted() || RingWanted() || BeamWanted() || CorpseBeamWanted())) uses |= fxp::Outlines;
+    if (!(uses & fxp::Sprites) && (ImmunityWanted() || TeleportArcWanted())) uses |= fxp::Sprites;
     // AFR: frames alternate, the next present is the other eye's. An older
     // shader without the right eye's technique keeps the left one for both;
     // one without the smaller sizes keeps the full one.
     const bool pair = g_tech[fxp::Full][1].handle != 0;
     const auto have = [&](fxp::Size s) { return g_tech[s][0].handle && (g_tech[s][1].handle || !pair); };
-    const fxp::Size size = fxp::Available(fxp::SizeFor(uses), have(fxp::Lean), have(fxp::Mask));
+    uint32_t installed = 0;
+    for (int s = 0; s < fxp::SizeCount; ++s) if (have(fxp::Size(s))) installed |= 1u << s;
+    // By turns the game's interface is out of the picture: no mask of it to find. An effect without the Bare size
+    // does not know HudMaskOn either and would read an old mask.
+    bool interfaceOut = false;
+#ifdef D2RVR_NATIVE_OPENXR
+    { uint32_t w = 0, h = 0; interfaceOut = (installed & 1u << fxp::Bare) && hud::TakenInterface(w, h) != 0; }
+#endif
+    const fxp::Size wantedSize = fxp::SizeFor(uses, interfaceOut), size = fxp::Available(wantedSize, installed);
     // The campfire's night alone: one technique for both eyes (it reads the depth alone).
     const int next = campfireNight ? 0 : AfrOn() && pair ? g_fxEye ^ 1 : 0;
     // the next frame's first: the effect never has none on in between
@@ -12612,7 +12633,7 @@ void OnFinishEffects(reshade::api::effect_runtime* rt, reshade::api::command_lis
             char names[200];
             fxp::Describe(uses, names, sizeof names);
             LogF("Frame effects: optional passes on: %s; %d passes per eye (was %d)%s", names, fxp::Passes[size], fxp::PassesBefore,
-                 size != fxp::SizeFor(uses) ? " - the installed D2R_DepthFog.fx is older and has no smaller size" : "");
+                 size != wantedSize ? " - the installed D2R_DepthFog.fx is older and has no smaller size" : "");
         }
     }
 }
@@ -12942,7 +12963,8 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
         }
     }
     if (!g_tech[fxp::Full][0].handle) return;
-    if (!EffectOn(rt)) return;
+    if (!EffectOn(rt, &g_sizeDrawn)) return;
+    SetBool(rt, "HudMaskOn", g_sizeDrawn >= fxp::Mask);
     uint32_t uses = 0;   // fxp::Use bits: what the uniforms below switch on (g_usesDrawn)
     SetFloat(rt, "NearPlane", g_lastNear.load());
     SetFloat(rt, "FogStart", g_underground.load() ? g_set.fogCaveStart.load() : g_set.fogStart.load());
@@ -13581,9 +13603,11 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
             }
         }
         SetBool(rt, "BodyGlowOn", corpseLit);
+        if (count > 0 || outlineBody || rings || beams || fallen.found || corpseLit) uses |= fxp::Outlines;
         const auto immunity = monsterimmunity::Latest(GetTickCount64());
         const bool immunityOn = ImmunityWanted() && view && immunity.count > 0;
         SetBool(rt, "ImmunityOn", immunityOn);
+        if (immunityOn) uses |= fxp::Sprites;
         float immunityPos[framevr::immunity::MaxMonsters][4] = {};
         float immunityPhase[framevr::immunity::MaxMonsters] = {};
         if (immunityOn) {
@@ -13612,6 +13636,7 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
             const auto arc = framevr::teleportarc::Current().Get();
             const bool arcOn = view && TeleportArcWanted();
             SetBool(rt, "ArcOn", arcOn);
+            if (arcOn) uses |= fxp::Sprites;
             float arcPts[framevr::teleportarc::Points][4] = {};
             if (arcOn)
                 for (int i = 0; i < framevr::teleportarc::Points; ++i) {
@@ -13637,7 +13662,8 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
         }
         {
             auto ray=framevr::gripsurface::Requested();
-            if(!rings||GetTickCount64()-ray.stamp>=100)ray={};
+            // Without its pass this frame (Bare: the circle has just begun) the texture holds an old hit.
+            if(!rings||g_sizeDrawn<fxp::Marks||GetTickCount64()-ray.stamp>=100)ray={};
             framevr::gripsurface::readback.Begin(rt,ray,{sv[0].hero[0],sv[0].hero[1],sv[0].hero[2]});
             const float origin[4]={ray.origin.x-sv[0].hero[0],ray.origin.y-sv[0].hero[1],ray.origin.z-sv[0].hero[2],ray.session?1.f:0.f};
             const float direction[3]={ray.direction.x,ray.direction.y,ray.direction.z};
@@ -13795,6 +13821,7 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
         AcquireSRWLockShared(&g_skyLock); sv[0] = g_skyView[0]; sv[1] = g_skyView[1]; ReleaseSRWLockShared(&g_skyLock);
         const bool on = g_campfire.load() && !g_frontend3d.load() && g_set.campfireSparks.load() && at && now - at < 2500 && sv[0].proj_ok && sv[0].axes_ok;
         SetBool(rt, "SparkOn", on);
+        if (on) uses |= fxp::Outlines;
         if (on) {
             for (int e = 0; e < 2; ++e) {
                 const SkyView& s = sv[e].axes_ok && sv[e].proj_ok ? sv[e] : sv[0];
@@ -13836,6 +13863,7 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
         AcquireSRWLockShared(&g_skyLock); sv[0] = g_skyView[0]; sv[1] = g_skyView[1]; ReleaseSRWLockShared(&g_skyLock);
         const bool on = scene && falling && g_set.campfireSnow.load() && sv[0].proj_ok && sv[0].axes_ok;
         SetBool(rt, "SnowOn", on);
+        if (on) uses |= fxp::Outlines;
         if (on) {
             for (int e = 0; e < 2; ++e) {
                 const SkyView& s = sv[e].axes_ok && sv[e].proj_ok ? sv[e] : sv[0];

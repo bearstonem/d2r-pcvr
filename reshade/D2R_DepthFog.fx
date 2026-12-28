@@ -195,14 +195,19 @@ void VS_DrawnArea(in uint id : SV_VertexID, out float4 pos : SV_Position, out fl
 void VS_DrawnAreaR(in uint id : SV_VertexID, out float4 pos : SV_Position, out float2 uv : TEXCOORD) { DrawnAreaVertex(id, DrawnArea1, DrawnCorner1, pos, uv); }
 
 
-// Three sizes of the one effect, each for the left eye's frames (and mono) and for the right eye's. vrcam keeps exactly
-// one of the six on: before each present, the one of the eye that present is for, at the smallest size that draws
+// Five sizes of the one effect, each for the left eye's frames (and mono) and for the right eye's. vrcam keeps exactly
+// one of the ten on: before each present, the one of the eye that present is for, at the smallest size that draws
 // everything wanted in it (steamvr/effect_passes.h; its test pins these lists).
 //
+//   D2R_DepthFog_Bare  fog, sky and lights: nothing marked in the world, no shader ceiling, no stamp. One write of the
+//                      picture. ReShade copies the whole picture before the first pass and again before the one after
+//                      each pass that writes it, so every such pass left out here saves a copy as well.
+//   D2R_DepthFog_Marks and the outline pass: outlines, circles, beams, pillars (with the grip's trace, read by it).
 //   D2R_DepthFog_Lean  the world's passes only: fog, sky, ceiling, lights, outlines, circles, beams, immunity, the arc.
 //   D2R_DepthFog_Mask  those and the four that find the interface in the picture (HudCur/HudPrev/HudMask/HudMaskOld).
 //                      The mask is read by the fog pass where the sky or the shader's ceiling fills the void
-//                      (D2R_FogWorld.fxh), by the table key and by the HUD shift - nothing else.
+//                      (D2R_FogWorld.fxh), by the table key and by the HUD shift - nothing else. Not needed where the
+//                      interface was taken out of the picture (HudMaskOn off: the fog pass does not read it).
 //   D2R_DepthFog       every pass, as the effect always ran: with the HUD shift ([stereo] ui_near), the toolbar / map /
 //                      labels drawn back (PS_GameHud), the debug lines (PS_Phantom), the table key and the frame stamp.
 //                      Each of those five passes writes the picture back unchanged while its feature is off, which is
@@ -317,6 +322,42 @@ technique D2R_DepthFog_Lean <
     pass { VertexShader = VS_StampStrip; PixelShader = PS_StampStrip; VertexCount = 3; }
 }
 
+technique D2R_DepthFog_Marks <
+    ui_tooltip = "The world's passes with the outline pass; without the sprites, the shader ceiling's and the stamp. Left eye / mono.";
+>
+{
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_VoidFog; RenderTarget = VoidFogTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_VoidFogBlurH; RenderTarget = VoidFogTmpTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_VoidFogBlurV; RenderTarget = VoidFogTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_Fire; RenderTarget = FireTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_TorchCands; RenderTarget = TorchCandTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_TorchMerge; RenderTarget = TorchTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_TorchStore; RenderTarget = TorchOldTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_VoidGlow8; RenderTarget = VoidGlow8Tex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_VoidGlow32; RenderTarget = VoidGlow32Tex; }
+    pass { VertexShader = VS_SkyEdge; PixelShader = PS_SkyEdge; VertexCount = 6; RenderTarget = SkyEdgeTex; }
+    pass { VertexShader = VS_DrawnArea; PixelShader = PS_DepthFog; VertexCount = 204; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_GripTrace; RenderTarget = GripHitTex; }
+    pass { VertexShader = VS_DrawnArea; PixelShader = PS_Outline; VertexCount = 204; }
+}
+
+technique D2R_DepthFog_Bare <
+    ui_tooltip = "The same without the outline pass: the fog, the sky and the lights alone. Left eye / mono.";
+>
+{
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_VoidFog; RenderTarget = VoidFogTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_VoidFogBlurH; RenderTarget = VoidFogTmpTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_VoidFogBlurV; RenderTarget = VoidFogTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_Fire; RenderTarget = FireTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_TorchCands; RenderTarget = TorchCandTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_TorchMerge; RenderTarget = TorchTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_TorchStore; RenderTarget = TorchOldTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_VoidGlow8; RenderTarget = VoidGlow8Tex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_VoidGlow32; RenderTarget = VoidGlow32Tex; }
+    pass { VertexShader = VS_SkyEdge; PixelShader = PS_SkyEdge; VertexCount = 6; RenderTarget = SkyEdgeTex; }
+    pass { VertexShader = VS_DrawnArea; PixelShader = PS_DepthFog; VertexCount = 204; }
+}
+
 technique D2R_DepthFog_R <
     ui_tooltip = "The same for the right eye's frames in AFR stereo; vrcam switches between the two.";
 >
@@ -420,4 +461,40 @@ technique D2R_DepthFog_Lean_R <
     pass { VertexShader = VS_ImmunityR; PixelShader = PS_Immunity; VertexCount = 2592; BlendEnable = true; SrcBlend = ONE; DestBlend = ONE; ColorWriteMask = 7; }
     pass { VertexShader = VS_TeleportArcR; PixelShader = PS_TeleportArc; VertexCount = 90; BlendEnable = true; SrcBlend = ONE; DestBlend = ONE; ColorWriteMask = 7; }
     pass { VertexShader = VS_StampStrip; PixelShader = PS_StampStripR; VertexCount = 3; }
+}
+
+technique D2R_DepthFog_Marks_R <
+    ui_tooltip = "The world's passes with the outline pass; without the sprites, the shader ceiling's and the stamp. Right eye.";
+>
+{
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_VoidFogR; RenderTarget = VoidFogTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_VoidFogBlurH; RenderTarget = VoidFogTmpTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_VoidFogBlurV; RenderTarget = VoidFogTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_Fire; RenderTarget = FireTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_TorchCandsR; RenderTarget = TorchCandTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_TorchMerge; RenderTarget = TorchTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_TorchStore; RenderTarget = TorchOldTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_VoidGlow8; RenderTarget = VoidGlow8Tex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_VoidGlow32; RenderTarget = VoidGlow32Tex; }
+    pass { VertexShader = VS_SkyEdgeR; PixelShader = PS_SkyEdge; VertexCount = 6; RenderTarget = SkyEdgeTex; }
+    pass { VertexShader = VS_DrawnAreaR; PixelShader = PS_DepthFogR; VertexCount = 204; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_GripTraceR; RenderTarget = GripHitTex; }
+    pass { VertexShader = VS_DrawnAreaR; PixelShader = PS_OutlineR; VertexCount = 204; }
+}
+
+technique D2R_DepthFog_Bare_R <
+    ui_tooltip = "The same without the outline pass: the fog, the sky and the lights alone. Right eye.";
+>
+{
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_VoidFogR; RenderTarget = VoidFogTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_VoidFogBlurH; RenderTarget = VoidFogTmpTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_VoidFogBlurV; RenderTarget = VoidFogTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_Fire; RenderTarget = FireTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_TorchCandsR; RenderTarget = TorchCandTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_TorchMerge; RenderTarget = TorchTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_TorchStore; RenderTarget = TorchOldTex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_VoidGlow8; RenderTarget = VoidGlow8Tex; }
+    pass { VertexShader = VS_Fullscreen; PixelShader = PS_VoidGlow32; RenderTarget = VoidGlow32Tex; }
+    pass { VertexShader = VS_SkyEdgeR; PixelShader = PS_SkyEdge; VertexCount = 6; RenderTarget = SkyEdgeTex; }
+    pass { VertexShader = VS_DrawnAreaR; PixelShader = PS_DepthFogR; VertexCount = 204; }
 }

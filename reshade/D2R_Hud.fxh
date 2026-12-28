@@ -11,6 +11,8 @@
 // eye. Flat areas of the ground that match too move along - unseen, being flat.
 uniform float HudShift < hidden = true; > = 0.0;   // uv: the left eye's HUD moves this much right, the right eye's left
 uniform float HudTop < hidden = true; > = 0.70;    // the HUD is looked for below this height (uv)
+// The mask passes run in this frame's technique (vrcam): off, the mask is an old one and the fog pass leaves it alone.
+uniform bool HudMaskOn < hidden = true; > = true;
 uniform float HudTol < hidden = true; > = 0.02;    // colour difference still counted as "the same"
 texture2D HudCurTex { Width = BUFFER_WIDTH; Height = BUFFER_HEIGHT; Format = RGBA8; };
 texture2D HudPrevTex { Width = BUFFER_WIDTH; Height = BUFFER_HEIGHT; Format = RGBA8; };

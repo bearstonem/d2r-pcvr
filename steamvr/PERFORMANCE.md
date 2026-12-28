@@ -2531,3 +2531,34 @@ take work out of them; none changes what is drawn in VR:
 
 The gain is an estimate from reading the code, about 0.1 ms a pass on the draw
 thread; it has not been measured, in a headset or otherwise.
+
+## By turns: the mod's own GPU work after the scene, December 28
+
+What the mod does on the GPU between the game's last draw and the headset: the
+effect (fog, sky, marks), the kept copies, the eye not drawn. Each part below is
+a commit of its own. The gains named are estimates from the pixels and bytes
+saved; none has been measured. `[debug] lens_gpu=1` splits a frame into the
+parts these change ("effects", "prepare", "turn", "interface").
+
+### Smaller sizes of the effect
+
+The headset logs show the sky's size of `D2R_DepthFog.fx` (Mask) outdoors, and
+Lean elsewhere. Both draw passes that change nothing in ordinary play, and
+ReShade copies the whole picture for the pass after each one that writes it:
+five copies a frame.
+
+- The four passes that find the game's interface in the picture are for a picture
+  with the interface in it. By turns the interface is taken out before the
+  effect and laid back after it, so there is nothing to find. They are left out
+  then (`SizeFor(uses, interfaceOut)`), and `HudMaskOn` tells the fog pass not to
+  read the old mask.
+- The frame stamp is read by FlatVR alone. It is not drawn while this plugin
+  draws for the headset itself.
+- `Bare` (11 passes, one copy) draws the fog, the sky and the lights. `Marks`
+  (13 passes, two copies) adds the outline pass: outlines, circles, beams.
+  Immunity sprites, Teleport's arc and the shader ceiling still take Lean (25).
+
+A mark that begins without a wish known a frame before (campfire sparks, snow)
+starts one frame later. The shaders themselves are the same; only which passes
+run changes. The log line `Frame effects: optional passes on: ...` names the
+size: 11 passes in a quiet place, 13 with an outline.
