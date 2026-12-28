@@ -1,6 +1,7 @@
 // [render] sky_memory: which sky pictures are kept where (vr/sky_plan.h).
 #include "../vr/sky_plan.h"
 #include <cassert>
+#include <initializer_list>
 using namespace skyplan;
 
 int main() {
