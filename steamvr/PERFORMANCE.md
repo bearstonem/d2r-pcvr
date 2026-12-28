@@ -2635,6 +2635,13 @@ gives the same answer to the last bit (`cull-volume-test` compares them). It is
 for PCs the processor limits. `cull-volume-test --benchmark` times both orders
 without the game.
 
+The hook on the box test goes in with the patches of the first world frame, when
+Culling optimization or Small objects is on then, and never later: cull jobs run
+it on many threads, and whether D2RLoader's hook minds a thread that is inside it
+cannot be seen from here. Turned on later, the two wait for the next start of the
+game and VR Settings says so (`gamepatches::CullingNeedsRestart`). Off passes every
+call through.
+
 ### Small objects
 
 `[render] small_objects` 1 to 3 (0, Off, by default) drops a box at the same test

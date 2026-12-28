@@ -1277,6 +1277,7 @@ bool TurnWarp::Render(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
         const float left=std::max(0.f,areaEdges[0]),top=std::max(0.f,areaEdges[1]);
         const float right=std::min(1.f,areaEdges[2]),bottom=std::min(1.f,areaEdges[3]);
         const UINT first=y.Floor(top),last=y.Ceil(bottom);
+        if(last<=first)return;   // no source left: the difference would wrap round to a huge draw
         const float cy=(top+bottom)*.5f,ry=(bottom-top)*.5f*corner;
         const UINT bands=corner>0?5:1;
         for(UINT b=0;b<bands;++b){

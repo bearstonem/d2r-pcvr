@@ -262,6 +262,7 @@ struct LayoutInput {
     GameVideo game{};
     PerformanceReadout performance{};
     framegen::Readout frameGen{};   // what OFXR Bridge is doing: the Frame generation row's sub line and card (hooks)
+    bool cullingRestart=false;      // hooks::StartsWithGame rows, when on, wait for the next start of the game
     std::string runtimeStatus;      // foveation / resolution status line (Performance readout)
     controllers::Labels detected{}; // "Detected: ..." under Button names; guide button names
     CalibrationView calibration{};
@@ -804,6 +805,7 @@ struct Builder {
             if(framegen::Warning(in.frameGen))flags|=Warn;
             return std::string("Now: ")+framegen::StateName(in.frameGen.state);
         }
+        if(in.cullingRestart&&v>.5f&&hooks::StartsWithGame(k)){flags|=Warn;return "Restart the game to apply";}
         if(r.warnWhen.text&&v>r.warnWhen.above){flags|=Warn;return r.warnWhen.text;}
         if(r.warn){flags|=Warn;return r.warn;}
         if(r.classes!=content::AllClasses&&c.heroClass<0)return ClassTag(r.classes);

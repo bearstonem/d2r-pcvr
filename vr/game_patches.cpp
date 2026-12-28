@@ -1611,6 +1611,10 @@ const Entry entries[] = {
 std::atomic<bool> dirty{false};       // the settings changed, or something still waits for the game's code
 std::atomic<bool> configured{false};
 bool firstFrame = true;
+// The box test of the cull jobs runs on many threads, so it is hooked with the first world frame's patches or not at all:
+// boxWanted is what the saved settings said then.
+bool boxWanted = false;
+std::atomic<bool> boxMissed{false};
 uint32_t frames = 0;
 
 std::string Summary() {
@@ -1690,10 +1694,15 @@ void BetweenFrames() {
     const bool look = firstFrame || frames++ % LookEvery == 0;   // what waits for the game's code: not every frame
     bool waiting = false;
     dirty.store(false);   // before the settings are read: a change after this point is seen on the next frame
+    if (firstFrame) {
+        boxWanted = lensBoxes.load() || smallShare.load() > 0;   // (read again: Configure may have run since `tiny`)
+        boxMissed.store(!boxWanted);
+    }
+    static bool boxAttempted=false;
     for (const Entry& e : entries) {
         Patch& p = *e.patch;
         const bool requested = p.wanted.load();
-        const bool want = requested || (&p == &cullOnce && (edges || tiny));
+        const bool want = requested || (&p == &cullOnce && (edges || tiny || (boxWanted && !boxAttempted)));
         if (&p == &cullOnce && p.state == State::Applied && cullOn.exchange(requested) != requested) {
             cullPair = {};
             cullRelationOk = false;
@@ -1706,10 +1715,9 @@ void BetweenFrames() {
         if (firstFrame && !want) Say(std::string(p.key) + " off ([game_patches] " + p.key + "=0)");
         if (p.state == State::Waiting) waiting = true;
     }
-    // Apply can enable this long after the camera hook was installed. Install
-    // once at the same safe boundary. PublishLens gates subsequent eye passes.
-    static bool boxAttempted=false;
-    if(cullHookIn && ((edges && lensBoxes.load()) || tiny) && !boxAttempted){
+    // Right behind the camera hook, once. PublishLens gates subsequent eye passes. A switch first turned on later waits
+    // for the next start of the game (CullingNeedsRestart).
+    if(cullHookIn && boxWanted && !boxAttempted){
         boxAttempted=true;
         boxCaller=d2rsig::Addr(CullJobTestRva)+std::size(CullJobTestSig);
         // First four complete instructions (3+7+3+4). Refusal keeps the rectangle.
@@ -1722,6 +1730,8 @@ void BetweenFrames() {
     }
     if (waiting) dirty.store(true);
 }
+
+bool CullingNeedsRestart() { return boxMissed.load(std::memory_order_relaxed); }
 
 std::string UploadPoolsLine() {
     AcquireSRWLockShared(&poolLineLock);

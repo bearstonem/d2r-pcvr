@@ -1262,6 +1262,21 @@ int main(int argc,char** argv){
         in.card=HelpPerformance;const auto card=L::Build(m,{},in);
         Check(FindRole(card,L::Role::CardState)&&FindRole(card,L::Role::CardState)->text==GameVideoLine(in.game),"the readout's card names them too");
     }
+    {   // Small objects and Culling optimization turned on while playing: their rows say what they wait for.
+        Values v=Defaults();v[SmallObjects]=2;v[CullingOptimization]=1;
+        for(const bool on:{true,false})for(const bool restart:{true,false}){
+            if(!on)v[SmallObjects]=v[CullingOptimization]=0;
+            Model m;m.Open(Ready(v));L::Press(m,{Kind::Open,int(View::Optimization),-1},0);
+            L::LayoutInput in;in.cullingRestart=restart;
+            const auto page=L::Build(m,{},in);CheckLayout(page,"optimization, waiting for a restart");
+            for(Key k:{SmallObjects,CullingOptimization}){
+                const auto* label=FindRole(page,L::Role::Label,k);
+                Check(label&&(label->sub=="Restart the game to apply")==(on&&restart)&&label->Has(L::Warn)==(on&&restart),"on and not in the game yet: a restart is asked for, else nothing");
+            }
+            const auto* other=FindRole(page,L::Role::Label,TurnPasses);
+            Check(other&&other->sub.empty(),"the other switches need none");
+        }
+    }
     {   // Warn lines come from the data (an override's warnWhen), not from Key checks in the layout.
         Values v=Defaults();v[SmoothTurn]=1;v[TurnSpeed]=160;v[StereoRendering]=1;
         Model m;m.Open(Ready(v));L::Press(m,{Kind::Open,int(View::Moving),-1},0);

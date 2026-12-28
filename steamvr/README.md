@@ -786,7 +786,11 @@ change at a time to compare results.
 | Small objects | By turns, leaves out objects that look tiny from where you stand: Off, Light, Medium, Strong (`[render] small_objects`). | Off |
 | Turned eye | Skips work for the eye not drawn that ends up covered or empty (`[render] turn_passes`). | Off |
 
-Every row applies at once, without a restart; Memory saver builds the fog and
+Turning on Small objects or Culling optimization needs a restart of the game:
+their hook in the game's box test goes in only with the first world frame. For
+Culling optimization that is the corner models; its other parts start at once.
+The row says `Restart the game to apply` until then. Every other row, and turning
+any row off, applies at once; Memory saver builds the fog and
 sky effect again, and the first time the game can stand still for up to a minute. Off runs the code as it was before
 that row. The log names the values at each change: `Optimization page: ...`.
 

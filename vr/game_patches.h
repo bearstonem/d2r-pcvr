@@ -24,6 +24,10 @@ namespace gamepatches {
 // VR Settings > Diagnostics: the upload pools' last 10 s report (upload_pool_keep) in one line.
 std::string UploadPoolsLine();
 
+// The hook under Small objects and Culling optimization's corner models did not go in with the first world frame, for
+// neither was on then: they start with the next start of the game. VR Settings says so while either is on. Any thread.
+bool CullingNeedsRestart();
+
 struct Wanted {
     bool transparentFilter = true;    // [game_patches] transparent_filter
     bool profilerAccounting = true;   // [game_patches] profiler_accounting

@@ -890,6 +890,7 @@ struct SettingsPicture {
     bool popoverArmed=false;   // an open popover's options take presses (Model::PopoverGuardMs after it opened)
     uint64_t performance=0;settings::GameVideo gameVideo{};framegen::Readout frameGen{};   // the readout pages'
     uint64_t diagnostics=0;   // Diagnostics' advanced stats: their serial, a new one a second while shown
+    bool cullingRestart=false;   // LayoutInput::cullingRestart
     bool operator==(const SettingsPicture&)const=default;
 };
 settings::layout::Layout settingsLayout;   // the layout of the picture shown
@@ -5477,6 +5478,7 @@ void SettingsPointer(bool grip) {
     wanted.gameVideo=readoutView?game:settings::GameVideo{};
     wanted.frameGen=readoutView?FrameGenNow(now):framegen::Readout{};   // what OFXR Bridge is doing, under the frame times
     wanted.diagnostics=statsView?diagnosticsSerial:0;
+    wanted.cullingRestart=gamepatches::CullingNeedsRestart();
     if(!(wanted==settingsPainted)&&now>=settingsPaintAt&&!settingsPaintRequest&&settingsPaintGuard.CanRequest()){
         char resolutionStatus[160];resolution::Describe(resolutionStatus,sizeof resolutionStatus,{width,height});
         SettingsPaintJob job;job.model=settingsModel;
@@ -5484,6 +5486,7 @@ void SettingsPointer(bool grip) {
         in.hover=settingsHover;in.pressed=settingsPressed;in.card=wanted.card;in.cardArmed=wanted.cardArmed;in.nowMs=ms;
         in.monoAudio=monoAudio;in.game=game;in.performance=fresh?performance:settings::PerformanceReadout{};in.frameGen=wanted.frameGen;
         if(statsView)in.diagnostics=diagnosticsLines;
+        in.cullingRestart=wanted.cullingRestart;
         in.runtimeStatus=readoutView?resolutionStatus:descriptions[status];in.detected=detectedControllers;
         settingsPaintRequest=settingsPainter.Submit(std::move(job));
         settingsRequested=wanted;settingsPaintAt=now+100;
