@@ -344,6 +344,8 @@ void ClearStaleFocus(void* self) {
     // choice its focus, so the pad's A confirms what shows highlighted (owner 2026-12-11: a small laser
     // move made A dismiss the menu, and do nothing at a repair).
     if(gamestate::LaserConfirmMenu())return;
+    // Keep focus on the text input boxes in the multiplayer panel when the laser moves off them.
+    if(gamestate::KeyboardText())return;
     if(!framevr::panels::ClearPointerFocus(pointer,focused!=0,takes))return;
     uintptr_t previous=0;std::memcpy(&previous,manager+0x188,8);
     const uintptr_t none=0;
