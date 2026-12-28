@@ -782,6 +782,7 @@ change at a time to compare results.
 | Faster fog and sky | Runs only the fog and sky passes something needs (`[render] fog_passes`). | Off |
 | Culling optimization | One switch for the four savings below (`[render] culling_optimization`). | Off |
 | Faster checks | Culling optimization's corner check comes before the game's own box test; the same objects are drawn (`[render] culling_checks`). | Off |
+| Small objects | By turns, leaves out objects that look tiny from where you stand: Off, Light, Medium, Strong (`[render] small_objects`). | Off |
 | By turns savings: Turned eye | Skips work for the eye not drawn that ends up covered or empty (`[render] turn_passes`). | Off |
 | By turns savings: Shadow reuse | Can keep the sun's shadows one extra frame while you stand still in a quiet area (`[render] shadow_reuse`). | Off |
 

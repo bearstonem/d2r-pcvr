@@ -304,6 +304,46 @@ void Corners() {
     }
     assert(out > 5000 && in > 5000);
 }
+// [render] small_objects.
+void Small() {
+    assert(SmallShare(0) == 0 && SmallShare(-1) == 0 && SmallShare(SmallLevels + 1) == 0);
+    for (int level = 1; level <= SmallLevels; ++level) assert(SmallShare(level) > SmallShare(level - 1));
+    Rng rng{31};
+    for (int n = 0; n < 200; ++n) {
+        float m[16]; double at[3];
+        Camera(rng, m, at);
+        SmallBoxes tiny;
+        assert(!tiny.Set(m, 0));
+        const auto box = [&](double away, double diagonal) {   // a cube in some direction
+            double d[3] = {rng.In(-1, 1), rng.In(-1, 1), rng.In(-1, 1)};
+            const double length = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) + 1e-9, half = diagonal / std::sqrt(3.0) / 2;
+            Box b;
+            for (int i = 0; i < 3; ++i) { const double c = at[i] + d[i] / length * away; b.lo[i] = float(c - half); b.hi[i] = float(c + half); }
+            return b;
+        };
+        const Box any = box(500, 1);
+        assert(!tiny.Drops(any.lo, any.hi));   // Off: nothing goes
+        for (int level = 1; level <= SmallLevels; ++level) {
+            const double share = SmallShare(level);
+            assert(tiny.Set(m, share));
+            for (const double away : {60.0, 200.0, 800.0}) {
+                const Box less = box(away, away * share * 0.9), more = box(away, away * share * 1.1);
+                assert(tiny.Drops(less.lo, less.hi) && !tiny.Drops(more.lo, more.hi));
+            }
+            const Box near = box(SmallNear * 0.9, 0.11), point = box(800, 0.05);
+            assert(!tiny.Drops(near.lo, near.hi) && !tiny.Drops(point.lo, point.hi));   // close by; a box with no size
+            assert(!tiny.Drops(any.hi, any.lo));                                         // inside out
+            for (const float v : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+                Box b = box(800, 0.2); b.hi[1] = v;
+                assert(!tiny.Drops(b.lo, b.hi));
+                b.lo[1] = -v;
+                assert(!tiny.Drops(b.lo, b.hi));
+            }
+        }
+        const float none[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};   // a parallel view, as the sun's: never
+        assert(!tiny.Set(none, 0.01) && !tiny.Drops(any.lo, any.hi));
+    }
+}
 // --benchmark: a box's time with culling_checks off (the box test, then the plain corners for what it keeps) and on (the
 // corners, then the box test). BoxKept stands in for the game's own test: the two compare, neither is the game's.
 void Benchmark() {
@@ -348,6 +388,7 @@ int main(int argc, char** argv) {
         assert(!planes.Outside(corner,center));
     }
     Corners();
+    Small();
     AreaGeometry();
     Pyramids();
     Volumes();

@@ -51,6 +51,7 @@ std::atomic<bool> edgeCulling{false};
 constexpr uint64_t WholeArea=DrawnArea{}.Pack();
 std::atomic<uint64_t> drawnAreas[2]={WholeArea,WholeArea};
 std::atomic<float> areaAcross[2]={},areaHigh[2]={};
+std::atomic<int> viewEye{-1};   // the eye of the same span, Lens culling on or off; -1 none
 std::atomic<bool> areaDrawing{false};   // from BeginEdgeCulledEye to EndWorld
 // Where in its target the game last drew an eye's picture (the viewport: x, y, width, height, 16 bits each; 0: not
 // seen yet), and how often the round corners were marked in its depth.
@@ -742,7 +743,7 @@ void Initialize(ID3D12Device* dev,ID3D12CommandQueue* q,uint32_t w,uint32_t h){
     Say("Frame foveation: cached command-list state, deferred rate binding, batched draw statistics");
 }
 void BeginEye(int e,float cx,float cy,bool tracked,bool solid){following.EyePass();++passes;solidEye=solid;eye=e;centerX=cx;centerY=cy;gazeDriven=tracked;++maskEpoch;worldDrawing=true;}
-void EndWorld(){const bool world=worldDrawing.exchange(false),edges=areaDrawing.exchange(false);if(world||edges)++maskEpoch;}
+void EndWorld(){viewEye=-1;const bool world=worldDrawing.exchange(false),edges=areaDrawing.exchange(false);if(world||edges)++maskEpoch;}
 void SetEdgeCulling(bool on){
     if(edgeCulling.exchange(on)==on)return;
     ForgetDepth(nullptr,{});
@@ -755,6 +756,7 @@ void SetDrawnArea(int e,const DrawnArea& view,float across,float high){
     if(drawnAreas[e].exchange(packed)!=packed)++maskEpoch;
 }
 void BeginEdgeCulledEye(int e){
+    viewEye=e&1;
     if(!edgeCulling.load()){areaDrawing=false;return;}
     if(!worldDrawing.load())following.EyePass();   // BeginEye counted this pass otherwise
     ++areaPasses;areaEye=e&1;++maskEpoch;areaDrawing=true;
@@ -771,6 +773,12 @@ bool EdgeCullAreaNow(EdgeCullArea& out,bool other){
     const int e=(areaEye.load(std::memory_order_relaxed)&1)^int(other);
     out={DrawnArea::Unpack(drawnAreas[e].load()),areaAcross[e].load(),areaHigh[e].load()};
     return !out.view.Whole();
+}
+bool EyeViewNow(float& across,float& high){
+    const int e=viewEye.load(std::memory_order_relaxed);
+    if(e<0)return false;
+    across=areaAcross[e].load();high=areaHigh[e].load();
+    return across>0&&high>0;
 }
 void Suspend(command_list* cl){auto& s=*Get(cl);s.targets=s.depthOnly=s.eyeColor=s.eyeColorDepth=s.eyeLight=false;AreaScissor(cl,s);Apply(cl,s);}
 Stats TakeStats(){

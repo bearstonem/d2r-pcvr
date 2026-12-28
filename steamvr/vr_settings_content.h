@@ -444,6 +444,13 @@ inline constexpr Option LensCullingOptions[]={
     {7,"Level 7","A small round view, to test the speed only."},
     {8,"Level 8","A tiny round window, to test the most speed there is to gain."},
 };
+// [render] small_objects (cull_volume.h SmallShares).
+inline constexpr Option SmallObjectsOptions[]={
+    {0,"Off","Every object is drawn, however small it looks."},
+    {1,"Light","Leaves out objects of about two pixels: very little to miss."},
+    {2,"Medium","About four pixels. Small far things go missing and pop in."},
+    {3,"Strong","About eight pixels. Far items go missing and visibly pop in."},
+};
 // [render] foveation_see_through (foveation_math.h SeeThroughRings).
 inline constexpr Option SeeThroughOptions[]={
     {0,"Full","Every flame, spell and raindrop fully sharp. The slowest."},
@@ -990,6 +997,9 @@ inline constexpr Override Overrides[]={
     {.id="render.culling_checks",.page=View::Optimization,.section="Culling",.kind=RowKind::Toggle,.label="Faster checks",
      .help="For slower processors: Culling optimization's corner check comes before the game's own. The same objects are drawn.",
      .beside=true,.besideLabel="Faster checks"},
+    {.id="render.small_objects",.page=View::Optimization,.section="Culling",.kind=RowKind::Choice,.label="Small objects",
+     .help="One by turns only: tiny far objects are not drawn. You may miss small things until you come closer, and see them pop in.",
+     FRAMEVR_OPTIONS(SmallObjectsOptions)},
     // One row, two named switches: the page has room for seven rows over its FPS box.
     {.id="render.turn_passes",.page=View::Optimization,.section="Culling",.kind=RowKind::Toggle,.label="Turned eye",
      .help="One by turns only: skips work for the eye not drawn that ends up covered or empty. The picture should look the same.",

@@ -2652,3 +2652,70 @@ SSE2, which every x64 processor has, in the same order as the plain loop, so it
 gives the same answer to the last bit (`cull-volume-test` compares them). It is
 for PCs the processor limits. `cull-volume-test --benchmark` times both orders
 without the game.
+
+### Small objects
+
+`[render] small_objects` 1 to 3 (0, Off, by default) drops a box at the same test
+when its diagonal is under 0.4, 0.8 or 1.5% of its distance from the eye: about
+2, 4 and 8 pixels at 1536. The object then has the game's own "culled" tag, as
+one behind the player has, so it is not collected, uploaded, recorded or drawn:
+less work for the draw thread and the graphics card alike. It does not need Lens
+culling.
+
+What keeps it to drawing:
+
+- The box test only answers yes or no, and the game asks it for the picture
+  alone. Every object behind the player already gets the same no.
+- Only the matrix of an eye's own pass is touched, matched whole. The casters'
+  cull runs with the sun's matrix and keeps its own answers, so shadows stay. A
+  volume shared by two eyes is left alone: One by turns only.
+- A camera without a look-at point is left alone, for its shadow fit goes by
+  what was culled.
+- Boxes within 20 units of the eye stay, and so do boxes with no size (under 0.1
+  units), which may be lights or emitters.
+
+Not known: whether an effect that hangs on a small far object goes with it.
+Look for torches and glows in the distance that go out at a level and come back
+as you walk up.
+
+How many objects are that small is not known either, so the gain may be
+nothing. With `[debug] lens_counts=1` the `cull_once 10 s` line says how many a
+pass were dropped that the game would have kept. Leave it at 0 while timing.
+
+### Comparing the switches
+
+Stand still at one place, One by turns, and change one row at a time: Off, On,
+Off again. The log names the values at each change (`Optimization page: ...`).
+Give each about 30 seconds, for the ten-second lines to belong to one state.
+
+| Row | What to read |
+| --- | --- |
+| `fog_passes` | `[debug] lens_gpu=1`: `effects`; `Frame effects:` names the passes |
+| `turn_passes` | `[debug] lens_gpu=1`: `turn` and `interface+copy`; `turn-warp-test --lens-benchmark` |
+| `shadow_reuse` | `Adaptive shadow updates 10 s`; `scene`, whose average falls and its longest does not |
+| `culling_checks` | the page's CPU time; `cull-volume-test --benchmark` |
+| `small_objects` | `[debug] lens_counts=1` for the count, then 0; CPU time and `scene` |
+
+## Particles outside the view, December 28
+
+Looked into, not built.
+
+- The game calls its box test from one place, its own objects' cull jobs
+  (`BoxCaller`). Whether particles have a cull of their own is not known.
+  PopcornFX keeps exact bounds for each group of particles it draws together
+  and lets the game refuse a group by them while it collects draws (`LateCull`;
+  its Unreal plugin does so). Only the game's code tells whether D2R does.
+- The mod knows each emitter's origin, not its size, and one group can hold
+  several emitters' particles. An origin outside the view says nothing sure.
+- `effect.isRenderingEnabled`, which hides the auras, is the wrong switch for
+  it: PopcornFX ties it to every renderer of an effect, lights too, so a torch
+  behind the player would stop lighting the wall in front.
+- The simulation must go on. A paused emitter freezes, and carries on from there
+  when seen again; a cast or a hit that should have ended goes on late, and the
+  game listens for effects ending (`effect_listener_guard`). Emitters are also
+  simulated in groups, so there is little to skip for one.
+
+To tell whether the game culls them already: stand by many effects, take a
+`draw_sampler` capture with `draw_sampler_tasks=Popcorn CollectDrawCalls` facing
+them and another facing away. Far less time facing away means it does. If not,
+the place for it is that group test, with the lens planes, for the eye alone.

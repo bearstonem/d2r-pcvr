@@ -117,6 +117,7 @@ namespace hud { void SetWorkspaceBand(float top, float bottom); void SetBoardCle
 #include "logging.h"
 #include "thread_stats.h"
 #include "draw_sampler_capture.h"   // [debug] draw_sampler: where the draw thread's time goes
+#include "../steamvr/cull_volume.h"
 #include "game_patches.h"           // [game_patches]: small changes to the game's render code, between frames
 #include "render_task_hooks.h"      // ... and its render task times: hooks put in by the first capture
 #endif
@@ -1223,7 +1224,7 @@ void LoadSettings() {
     {   // which of them a stretch of the log was measured with
         static std::string told;
         std::string now;
-        for(const wchar_t* key:{L"lens_culling",L"culling_optimization",L"fog_passes",L"turn_passes",L"shadow_reuse",L"culling_checks"}){
+        for(const wchar_t* key:{L"lens_culling",L"culling_optimization",L"fog_passes",L"turn_passes",L"shadow_reuse",L"culling_checks",L"small_objects"}){
             if(!now.empty())now+=' ';
             for(const wchar_t* c=key;*c;++c)now+=char(*c);
             now+='='+std::to_string(int(IniF(L"render",key,0)));
@@ -1689,6 +1690,7 @@ void LoadSettings() {
         patches.cullOnce = IniB(L"game_patches", L"cull_once", true);
         patches.shadowView = cullingOptimization;
         patches.lensBoxes = cullingOptimization;
+        patches.smallShare = float(cullvolume::SmallShare(int(IniF(L"render", L"small_objects", 0))));
         patches.cullingChecks = IniF(L"render", L"culling_checks", 0) == 1.f;
         patches.lensCounts = IniB(L"debug", L"lens_counts", false);
         patches.presentOnce = IniB(L"game_patches", L"present_once", false);   // off: to be measured (PERFORMANCE.md "One present a pair")

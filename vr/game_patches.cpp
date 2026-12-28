@@ -608,13 +608,18 @@ void CullSampleStop() {
     cullSampling.whole = false;
 }
 
+// The camera of an eye with this view (half of it, as tangents), and no other.
+bool ViewIs(const float own[16], float across, float high, double half[2]) {
+    return cullvolume::HalfView(own, half) && std::fabs(half[0] - across) <= 0.01 * half[0] && std::fabs(half[1] - high) <= 0.01 * half[1];
+}
+
 // An eye's matrix (this pass's, or the other eye's) narrowed to its drawn area; false when it stays whole.
 bool NarrowToArea(const float own[16], bool lookAt, bool other, float out[16]) {
     framevr::foveation::EdgeCullArea area;
     if (!lookAt || cullSampling.whole || !framevr::foveation::EdgeCullAreaNow(area, other)) return false;
     // Another camera than the eye's is left alone.
     double half[2];
-    if (!cullvolume::HalfView(own, half) || std::fabs(half[0] - area.across) > 0.01 * half[0] || std::fabs(half[1] - area.high) > 0.01 * half[1]) return false;
+    if (!ViewIs(own, area.across, area.high, half)) return false;
     const auto step = [](int at) { return 2.0 * at / framevr::AreaSteps - 1.0; };
     const double lo[2] = {std::fmax(-1.0, step(area.view.left) - CullMargin / half[0]), std::fmax(-1.0, -step(area.view.bottom) - CullMargin / half[1])},
                  hi[2] = {std::fmin(1.0, step(area.view.right) + CullMargin / half[0]), std::fmin(1.0, -step(area.view.top) + CullMargin / half[1])};
@@ -633,21 +638,27 @@ struct LensPass {
     float matrix[16]{};
     cullvolume::PlainLensPlanes plain;
     cullvolume::LensPlanes planes;   // the same, for quickChecks
-    bool active=false;
+    cullvolume::SmallBoxes tiny;
+    bool active=false,corners=false,smalls=false;   // active: either
 } lensPass;
 SRWLOCK lensLock=SRWLOCK_INIT;
 std::atomic<uint64_t> lensGeneration{0};
-std::atomic<uint32_t> cornerDrops{0};
-void PublishLens(const float* matrix) {
+std::atomic<uint32_t> cornerDrops{0},smallDrops{0},smallPasses{0};
+std::atomic<float> smallShare{0};   // [render] small_objects: cullvolume::SmallShare, 0 off
+// corners: the matrix is narrowed to the eye's drawn area. tiny: over 0, the boxes smaller than that go too.
+void PublishLens(const float* matrix,bool corners=false,float tiny=0) {
     if(!originalBox)return;
     framevr::foveation::EdgeCullArea area;
     LensPass next;
-    if(matrix && lensBoxes.load() && framevr::foveation::EdgeCullAreaNow(area,false) && area.view.corner>0) {
-        std::memcpy(next.matrix,matrix,sizeof next.matrix);
+    if(matrix && corners && lensBoxes.load() && framevr::foveation::EdgeCullAreaNow(area,false) && area.view.corner>0) {
         next.plain.Set(matrix,area.view.Corner());
         next.planes.Set(next.plain);
-        next.active=true;
+        next.corners=true;
     }
+    next.smalls=matrix && tiny>0 && next.tiny.Set(matrix,tiny);
+    next.active=next.corners || next.smalls;
+    if(next.active)std::memcpy(next.matrix,matrix,sizeof next.matrix);
+    if(next.smalls)smallPasses.fetch_add(1,std::memory_order_relaxed);
     AcquireSRWLockExclusive(&lensLock);
     lensPass=next;
     lensGeneration.fetch_add(1,std::memory_order_release);
@@ -669,10 +680,11 @@ unsigned char LensBoxHook(const float* matrix,const float* lo,const float* hi) {
         ReleaseSRWLockShared(&lensLock);
     }
     const LensPass& pass=local.pass;
-    if(!pass.active || std::memcmp(matrix,pass.matrix,sizeof pass.matrix) ||
-       !(quick?pass.planes.Outside(lo,hi):pass.plain.Outside(lo,hi)))return quick?test(matrix,lo,hi):kept;
-    // The count is of the boxes the game alone would have kept.
-    if(lensCounts.load(std::memory_order_relaxed) && (!quick || test(matrix,lo,hi)))cornerDrops.fetch_add(1,std::memory_order_relaxed);
+    const bool mine=pass.active && !std::memcmp(matrix,pass.matrix,sizeof pass.matrix);
+    const bool corner=mine && pass.corners && (quick?pass.planes.Outside(lo,hi):pass.plain.Outside(lo,hi));
+    if(!corner && !(mine && pass.smalls && pass.tiny.Drops(lo,hi)))return quick?test(matrix,lo,hi):kept;
+    // The counts are of the boxes the game alone would have kept.
+    if(lensCounts.load(std::memory_order_relaxed) && (!quick || test(matrix,lo,hi)))(corner?cornerDrops:smallDrops).fetch_add(1,std::memory_order_relaxed);
     return 0;
 }
 
@@ -689,7 +701,9 @@ uintptr_t CullKickHook(uintptr_t registry, uintptr_t list, uintptr_t matrix, uin
         if (edgeCulling && (framevr::profile::Active() || lensCounts.load())) CullSample();
         else if (cullSampling.counting != Sample::None) CullSampleStop();
     }
-    if (!matrix || (!sharing && !edgeCulling)) { PublishLens(nullptr); cullPair = {}; return call(registry, list, matrix, d); }
+    // Only for a matrix of an eye's own, never for the volume two eyes share.
+    const float tiny = pass == gamepatch::Pass::Alone ? smallShare.load(std::memory_order_relaxed) : 0.f;
+    if (!matrix || (!sharing && !edgeCulling && !(tiny > 0))) { PublishLens(nullptr); cullPair = {}; return call(registry, list, matrix, d); }
     // own: the camera's matrix as it is; mine: narrowed to this eye's drawn area.
     float own[16], point[3];
     alignas(16) float mine[16];
@@ -708,7 +722,10 @@ uintptr_t CullKickHook(uintptr_t registry, uintptr_t list, uintptr_t matrix, uin
     }
     if (narrow) ++cullSampling.narrowed; else std::memcpy(mine, own, sizeof mine);
     const uintptr_t used = narrow ? reinterpret_cast<uintptr_t>(mine) : matrix;   // the kick copies it into its jobs
-    PublishLens(narrow && !sharing ? mine : nullptr);
+    float across = 0, high = 0;
+    double half[2];
+    const bool eyes = tiny > 0 && lookAt && framevr::foveation::EyeViewNow(across, high) && ViewIs(own, across, high, half);
+    PublishLens(!sharing ? mine : nullptr, narrow, eyes ? tiny : 0.f);
     if (!sharing) { cullPair = {}; return call(registry, list, used, d); }
     if (pass == gamepatch::Pass::First) {
         cullPair = {};
@@ -1015,7 +1032,8 @@ void Tally() {
         Say(text);
     }
     const bool geometry = cullHookIn && framevr::foveation::EdgeCulling();
-    if (cullOn.load(std::memory_order_relaxed) || geometry) {
+    const bool tiny = smallShare.load(std::memory_order_relaxed) > 0;
+    if (cullOn.load(std::memory_order_relaxed) || geometry || tiny) {
         const uint32_t skipped = cullSkipped.exchange(0), outside = cullOutside.exchange(0), none = cullNoVolume.exchange(0);
         char text[320];
         snprintf(text, sizeof text, "cull_once 10 s: %u second passes not culled (inside the first's volume), %u culled their own "
@@ -1033,6 +1051,12 @@ void Tally() {
             all += text;
             if(originalBox && lensCounts.load())
                 all += "; corner boxes dropped " + std::to_string(cornerDrops.exchange(0));
+        }
+        const uint32_t passes = smallPasses.exchange(0), dropped = smallDrops.exchange(0);
+        if (tiny && originalBox) {
+            snprintf(text, sizeof text, lensCounts.load() ? "; small_objects: %u passes, %.1f objects dropped a pass" : "; small_objects: %u passes",
+                     passes, passes ? double(dropped) / passes : 0.0);
+            all += text;
         }
         for (int k = 0; k < 2; ++k) { s.models[k] = 0; s.frames[k] = 0; }
         s.narrowed = 0;
@@ -1704,6 +1728,7 @@ void Configure(const Wanted& wanted) {
     if(lensBoxes.exchange(wanted.lensBoxes)!=wanted.lensBoxes)dirty.store(true);
     lensCounts.store(wanted.lensCounts);
     quickChecks.store(wanted.cullingChecks);
+    if(smallShare.exchange(wanted.smallShare)!=wanted.smallShare)dirty.store(true);
     const bool want[] = {wanted.transparentFilter, wanted.profilerAccounting, wanted.drawDebugNames,
                          wanted.selectionWalk, wanted.shadowsOnce, wanted.cullOnce, wanted.shadowView, wanted.presentOnce, wanted.effectListenerGuard,
                          wanted.uploadPoolKeep, wanted.paletteOnce, wanted.particleMeshGuard, wanted.popcornSimOnce,
@@ -1768,8 +1793,9 @@ void BetweenFrames() {
     static bool lastEdges = false;
     const bool edges = framevr::foveation::EdgeCulling();
     if (lastEdges != edges) { lastEdges = edges; dirty.store(true); }
+    const bool tiny = smallShare.load(std::memory_order_relaxed) > 0;
     if (presentOn.load(std::memory_order_relaxed)) PresentWatch();
-    if (edges || shadowsOn.load(std::memory_order_relaxed) || cullOn.load(std::memory_order_relaxed) || presentOn.load(std::memory_order_relaxed) ||
+    if (edges || tiny || shadowsOn.load(std::memory_order_relaxed) || cullOn.load(std::memory_order_relaxed) || presentOn.load(std::memory_order_relaxed) ||
         endedOn.load(std::memory_order_relaxed)) Tally();
     if (meshGuardOn.load(std::memory_order_relaxed)) SayMeshGuard(GetTickCount64());
     if (popcornSimOn.load(std::memory_order_relaxed) || popcornUpdateOn.load(std::memory_order_relaxed)) SayPopcorn(GetTickCount64());
@@ -1781,7 +1807,7 @@ void BetweenFrames() {
     for (const Entry& e : entries) {
         Patch& p = *e.patch;
         const bool requested = p.wanted.load();
-        const bool want = requested || (&p == &cullOnce && edges);
+        const bool want = requested || (&p == &cullOnce && (edges || tiny));
         if (&p == &cullOnce && p.state == State::Applied && cullOn.exchange(requested) != requested) {
             cullPair = {};
             cullRelationOk = false;
@@ -1797,7 +1823,7 @@ void BetweenFrames() {
     // Apply can enable this long after the camera hook was installed. Install
     // once at the same safe boundary. PublishLens gates subsequent eye passes.
     static bool boxAttempted=false;
-    if(cullHookIn && edges && lensBoxes.load() && !boxAttempted){
+    if(cullHookIn && ((edges && lensBoxes.load()) || tiny) && !boxAttempted){
         boxAttempted=true;
         boxCaller=d2rsig::Addr(CullJobTestRva)+std::size(CullJobTestSig);
         // First four complete instructions (3+7+3+4). Refusal keeps the rectangle.

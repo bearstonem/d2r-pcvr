@@ -36,6 +36,7 @@ struct Wanted {
     bool shadowView = false;          // [render] culling_optimization
     bool lensBoxes = false;          // [render] culling_optimization
     bool cullingChecks = false;      // [render] culling_checks
+    float smallShare = 0;            // [render] small_objects, as cullvolume::SmallShare: by turns, boxes this small for their distance go
     bool lensCounts = false;         // [debug] lens_counts, including By turns
     // Off unless the key is written by hand: not measured and not seen in a headset yet (PERFORMANCE.md "One present a pair").
     bool presentOnce = false;        // [game_patches] present_once
