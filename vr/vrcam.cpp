@@ -669,6 +669,7 @@ struct Settings {
     std::atomic<float> uiShift{0.0f};       // AFR: the HUD moved apart per eye in the shader, % of the half screen; more = nearer
     std::atomic<float> hudTop{0.70f};       // the HUD is looked for below this height (0 top .. 1 bottom)
 } g_set;
+std::atomic<ULONGLONG> g_turnStillAt{0};   // when By turns last drew with the hero standing, Adaptive shadow updates on (ms)
 // [stereo] replay_*: Stereo rendering: Replay's settings (LoadSettings), handed over at TryRegister.
 stereoreplay::Settings g_replaySettings;
 
@@ -5170,9 +5171,9 @@ void Tick() {
     // Keep the pick through button-down while the game resolves the skill.
     // Only the display and the two pet-specific skill queries consume it.
     const bool pets=PetAim();
+    // Adaptive shadow updates ask for it only while the hero stands: moving, no shadow is taken over and no scan is needed.
+    const bool shadowScan=GetTickCount64()-g_turnStillAt.load(std::memory_order_relaxed)<250;
     // an aimed throw's sigil takes the monster under it (toss.h): the list is kept fresh while the trap is in hand
-    const bool shadowScan=g_set.adaptiveShadows.load(std::memory_order_relaxed)&&g_inWorld.load()&&
-        framevr::StereoRendering()==1&&!gamestate::MenuOpen();
     const bool scanWanted=framevr::TossAiming() || wanted || pets || framevr::TCrossWantsTargets() || shadowScan;
     static bool toldLegacy = false;   // once a session: the old single outline color still serves a hand
     if (!toldLegacy && vrsettings::LegacyHighlightUsed()) {
@@ -8715,6 +8716,7 @@ uintptr_t HookDrawGameScreen(int a) {
             if(stationary && turned && g_set.adaptiveShadows.load(std::memory_order_relaxed)){
                 const auto scan=targetlock::Get();
                 const uint64_t now=GetTickCount64();
+                g_turnStillAt.store(now,std::memory_order_relaxed);
                 if(scan.at && now>=scan.at && now-scan.at<=200 && scan.count==0)
                     gamepatches::QuietShadowTurn(gamestate::LocalPlayer());
             }

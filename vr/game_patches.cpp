@@ -335,10 +335,13 @@ struct ShadowViewPass {                       // draw thread only; this pass's o
     bool seen = false;                        // the main cull ran: its matrix is in `eye`
     uintptr_t passes = 0;                     // the shadow passes object the game has just fitted
     float eye[16] = {};
+    bool two = false;                         // `next`: the picture the other eye draws after this one, about here
+    float next[16] = {};
 } shadowViewPass;
 
-// The cull matrix to use for the casters: false = the game's own.
-bool ShadowViewCrop(uintptr_t matrix, float out[16]) {
+// The cull matrix to use for the casters: false = the game's own. pad: over 0, the map is to serve the other eye's
+// next picture too, from up to that much farther on. area: the part of the map it holds.
+bool ShadowViewCrop(uintptr_t matrix, float out[16], double pad = 0, shadowview::Rect* area = nullptr) {
     const ShadowViewPass& now = shadowViewPass;
     if (!shadowViewOn.load(std::memory_order_relaxed) || !now.seen || !now.passes || !matrix ||
         gamepatch::Pass(passNow.load(std::memory_order_relaxed)) != gamepatch::Pass::Alone) return false;
@@ -349,7 +352,7 @@ bool ShadowViewCrop(uintptr_t matrix, float out[16]) {
     const uintptr_t second = now.passes + ShadowViewSize;
     const bool two = *reinterpret_cast<const uint8_t*>(second + ShadowViewOn) != 0;
     if (two) std::memcpy(other, reinterpret_cast<const void*>(second + ShadowViewMatrix), sizeof other);
-    return shadowview::Crop(sun, two ? other : nullptr, now.eye, ShadowViewAround, out);
+    return shadowview::Crop(sun, two ? other : nullptr, now.eye, ShadowViewAround, out, area, pad > 0 && now.two ? now.next : nullptr, pad);
 }
 
 // --- shadows_once ----------------------------------------------------------------------------------------------
@@ -375,10 +378,14 @@ struct SunHistory {
     gamepatch::SunFrame current{},previous{};
     uintptr_t frame=0;
     bool kicked=false;
+    bool held=false;   // the light stood still between the last two draws: worth drawing the next map for both eyes
     std::atomic<uint64_t> serial{0};
     std::atomic<bool> watching{false};
     std::atomic<uint32_t> compared{0},reused{0};
 } sunHistory;
+
+// The map drawn for two turns is wider by this on each side: the eyes' distance, and the head's turn in a frame.
+constexpr double SunPad = 0.06;
 
 bool KeepSun(uintptr_t view,uintptr_t frame,uintptr_t camera,uintptr_t flag,uintptr_t bucket,
              gamepatch::SunFrame& drawn) {
@@ -397,9 +404,11 @@ bool KeepSun(uintptr_t view,uintptr_t frame,uintptr_t camera,uintptr_t flag,uint
     std::memcpy(&candidate.light,reinterpret_cast<const void*>(view+ShadowLightLevel),sizeof(float));
     std::memcpy(candidate.fit,reinterpret_cast<const void*>(view+ShadowViewMatrix),sizeof candidate.fit);
     if(!std::isfinite(candidate.light)||candidate.light<=0)return false;
-    for(int i=0;i<16;++i)
-        if(!std::isfinite(candidate.fit[i])||!std::isfinite(candidate.crop[i]))return false;
-    h.compared.fetch_add(1,std::memory_order_relaxed);
+    for(int i=0;i<16;++i)if(!std::isfinite(candidate.fit[i]))return false;
+    if(prior.serial){
+        h.held=gamepatch::SunHeld(prior,candidate);
+        h.compared.fetch_add(1,std::memory_order_relaxed);
+    }
     if(gamepatch::SameSun(prior,candidate)){
         h.reused.fetch_add(1,std::memory_order_relaxed);
         return true;
@@ -437,13 +446,19 @@ uintptr_t ShadowKickHook(uintptr_t registry, uintptr_t list, uintptr_t matrix, u
     const Fn4 call = Original(originalShadowKick);
     if (!shadowsKept.load(std::memory_order_acquire)) {
         alignas(16) float crop[16];
-        const bool cropped = ShadowViewCrop(matrix, crop);
+        double pad = 0;
+        if(sunHistory.watching.load(std::memory_order_acquire)){   // no map to take over in this pass, and the next may take this one
+            std::lock_guard lock(sunHistory.lock);
+            if(sunHistory.held && sunHistory.previous.serial+1!=sunHistory.current.serial)pad=SunPad;
+        }
+        shadowview::Rect area = shadowview::Whole;
+        const bool cropped = ShadowViewCrop(matrix, crop, pad, &area);
         if(sunHistory.watching.load(std::memory_order_acquire)){
             std::lock_guard lock(sunHistory.lock);
             auto& current=sunHistory.current;
             if(!matrix||!current.view||sunHistory.kicked)current={};
             else {
-                std::memcpy(current.crop,cropped?crop:reinterpret_cast<const float*>(matrix),sizeof current.crop);
+                current.area=area;   // whole when it was not cropped
                 sunHistory.kicked=true;
             }
         }
@@ -674,7 +689,13 @@ uintptr_t CullKickHook(uintptr_t registry, uintptr_t list, uintptr_t matrix, uin
     const bool lookAt = d2rcam::LookAtNow(point);
     const bool narrow = NarrowToArea(own, lookAt, false, mine);
     // Narrow the receivers, never test a caster against the lens itself.
-    if(narrow && shadowViewPass.seen)std::memcpy(shadowViewPass.eye,mine,sizeof mine);
+    if(narrow && shadowViewPass.seen) {
+        std::memcpy(shadowViewPass.eye,mine,sizeof mine);
+        if(sunHistory.watching.load(std::memory_order_acquire)) {   // the other eye's drawn area, or all of it
+            if(!NarrowToArea(own,lookAt,true,shadowViewPass.next))std::memcpy(shadowViewPass.next,own,sizeof own);
+            shadowViewPass.two=true;
+        }
+    }
     if (narrow) ++cullSampling.narrowed; else std::memcpy(mine, own, sizeof mine);
     const uintptr_t used = narrow ? reinterpret_cast<uintptr_t>(mine) : matrix;   // the kick copies it into its jobs
     PublishLens(narrow && !sharing ? mine : nullptr);

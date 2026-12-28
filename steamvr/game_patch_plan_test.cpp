@@ -260,17 +260,25 @@ static void SelectionWalk() {
 
 // Once per pair: what a second eye pass may keep of the first's shadows.
 static void ShadowPasses() {
-    SunFrame sun{1,5,7,100,12,1.f},next=sun;
-    next.serial=2;next.at=120;
-    assert(SameSun(sun,next));
-    auto changed=next;changed.serial=3;assert(!SameSun(sun,changed));
-    changed=next;changed.at=126;assert(!SameSun(sun,changed));
+    SunFrame sun{1,5,7,100,12,1.f};
+    for(int i=0;i<4;++i)sun.fit[i*5]=i<3?1/60.f:1.f;
+    sun.fit[12]=20;   // a hero 1200 units out
+    sun.area={{-.8,-.5},{.6,.9}};
+    auto next=sun;
+    next.serial=2;next.at=140;next.casters=9;next.area={{-.7,-.5},{.6,.8}};   // the other eye: fewer casters, a smaller part
+    assert(SameSun(sun,next) && SunHeld(sun,next));
+    auto changed=next;changed.serial=3;assert(!SameSun(sun,changed) && !SunHeld(sun,changed));
+    changed=next;changed.at=201;assert(!SameSun(sun,changed));
+    changed=next;changed.at=99;assert(!SameSun(sun,changed));
     changed=next;changed.session++;assert(!SameSun(sun,changed));
     changed=next;changed.view++;assert(!SameSun(sun,changed));
-    changed=next;changed.casters++;assert(!SameSun(sun,changed));
+    changed=next;changed.casters=0;assert(!SameSun(sun,changed));
     changed=next;changed.light=0;assert(!SameSun(sun,changed));
-    changed=next;changed.fit[6]=1;assert(!SameSun(sun,changed));
-    changed=next;changed.crop[12]=1;assert(!SameSun(sun,changed));
+    changed=next;changed.light=.9f;assert(!SameSun(sun,changed));
+    changed=next;changed.fit[12]+=.001f;assert(!SameSun(sun,changed));    // the light's view moved
+    changed=next;changed.fit[12]+=.00002f;assert(SameSun(sun,changed));   // a rounding
+    changed=next;changed.area.hi[0]=.61;assert(!SameSun(sun,changed) && SunHeld(sun,changed));   // casters the map does not have
+    changed=next;changed.area={};assert(!SameSun(sun,changed));
     ShadowPair pair;
     const uint64_t passes = 0x1000, other = 0x2000;
     // a pair: the first fits, the second keeps

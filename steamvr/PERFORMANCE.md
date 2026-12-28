@@ -2537,8 +2537,9 @@ thread; it has not been measured, in a headset or otherwise.
 What the mod does on the GPU between the game's last draw and the headset: the
 effect (fog, sky, marks), the kept copies, the eye not drawn. Each part below is
 a commit of its own. The gains named are estimates from the pixels and bytes
-saved; none has been measured. `[debug] lens_gpu=1` splits a frame into the
-parts these change ("effects", "prepare", "turn", "interface").
+saved; none has been measured. `[debug] lens_gpu=1` logs the parts these
+change, `Frame lens GPU: ... scene/effects/prepare/copy+overlays` for the eye
+drawn and `... turn/interface+copy/belt/elements` for the one that is not.
 
 ### Smaller sizes of the effect
 
@@ -2597,3 +2598,37 @@ gather each), and drawing the second layer only where a cell has an edge (needs
 that pass and an indirect draw).
 
 `turn-warp-test --lens-benchmark` covers this eye's own grid.
+
+### Why Adaptive shadow updates never reused a shadow
+
+By turns, the frame after a drawn sun map is always the other eye's. Shadow
+culling cuts the casters to what the drawn eye's picture can show, so the two
+eyes never had the same caster matrix or the same number of casters, and the
+reuse asked for both to be equal. With both parts behind one switch it could
+not happen. Nor could it below 40 FPS: the draw before had to be at most 25 ms
+old, which left out the slower PCs it is for.
+
+- The map is now drawn for both eyes' pictures and 3% of the map more on each
+  side, once the light has been seen to stand still. The next eye takes it over
+  when the part it needs lies inside that (`shadowview::Covers`), whatever the
+  number of casters.
+- The light's view may differ by 1e-4 of a map 2 wide (`shadowview::Moved`), a
+  tenth of a texel at 2048, where it had to be equal to the bit.
+- The serial already says it was the frame before; the age limit is 100 ms now,
+  for a hitch.
+- The scan for hostile monsters ran all the time in By turns with the switch on.
+  It runs only while the hero stands, the only time its answer is used.
+
+What to expect: every other frame still draws its map, and that map now has a
+few more casters. The average frame gets shorter, the longest do not, so this
+helps the frame rate where the runtime evens frames out and does little for a
+steady 72. It works only while standing with no hostile monster about. The log
+says `Adaptive shadow updates 10 s: reused N of M`. The draw after a reuse has
+nothing to compare with and is not counted, so N close to M is full success.
+
+### Looked at and left
+
+`LensBoxHook` runs the game's own box test first and goes on only for boxes it
+keeps: one atomic load, a 64-byte compare and the corner planes. That is work
+for the processor, in the game's cull jobs, and the graphics card is the limit
+in these runs. SIMD for `LensPlanes::Outside` would not show in the frame.

@@ -14,6 +14,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <initializer_list>
 
 namespace shadowview {
 
@@ -115,13 +116,20 @@ inline bool Through(const float from[16], const Rect& part, const float sun[16],
 //           so what it needs is kept as well.
 //   eye:    this pass's own cull matrix.
 //   around: everything within this many units of the eye is kept, in the picture or not.
-inline bool Crop(const float sun[16], const float* other, const float eye[16], double around, float out[16]) {
-    if (!sun || !eye || !out || !(around >= 0)) return false;
+//   used:   where the rectangle goes, if wanted (untouched when false).
+//   also:   another eye's matrix whose picture the rectangle has to hold too, or null.
+//   pad:    each side wider by this much more.
+inline bool Crop(const float sun[16], const float* other, const float eye[16], double around, float out[16],
+                 Rect* used = nullptr, const float* also = nullptr, double pad = 0) {
+    if (!sun || !eye || !out || !(around >= 0) || !(pad >= 0)) return false;
     Rect r;
-    if (!Seen(sun, eye, r)) return false;
-    if (other) {
+    for (const float* picture : {eye, also}) {
+        if (!picture) continue;
         Rect part;
-        if (!Seen(other, eye, part) || !Through(other, part, sun, r)) return false;
+        if (!Seen(sun, picture, part)) return false;
+        detail::Add(r, part.lo[0], part.lo[1]);
+        detail::Add(r, part.hi[0], part.hi[1]);
+        if (other && (!Seen(other, picture, part) || !Through(other, part, sun, r))) return false;
     }
     const cullvolume::Pyramid pyramid = cullvolume::Decompose(eye);
     for (int c = 0; c < 8; ++c) {
@@ -134,8 +142,8 @@ inline bool Crop(const float sun[16], const float* other, const float eye[16], d
     }
     double share = 1;
     for (int k = 0; k < 2; ++k) {
-        r.lo[k] = std::fmax(-1.0, r.lo[k] - Margin);
-        r.hi[k] = std::fmin(1.0, r.hi[k] + Margin);
+        r.lo[k] = std::fmax(-1.0, r.lo[k] - Margin - pad);
+        r.hi[k] = std::fmin(1.0, r.hi[k] + Margin + pad);
         if (!(r.hi[k] - r.lo[k] > 1e-3)) return false;
         share *= 0.5 * (r.hi[k] - r.lo[k]);
     }
@@ -149,7 +157,30 @@ inline bool Crop(const float sun[16], const float* other, const float eye[16], d
         }
     }
     std::copy(m, m + 16, out);
+    if (used) *used = r;
     return true;
+}
+
+// The rectangle of a map drawn with every caster the game has for it.
+inline constexpr Rect Whole{{-1, -1}, {1, 1}};
+// A map drawn for `drawn` has every caster that `need` asks for. An empty rectangle holds nothing and is held by none.
+inline bool Covers(const Rect& drawn, const Rect& need) {
+    return detail::Holds(drawn) && detail::Holds(need) && drawn.lo[0] <= need.lo[0] && drawn.lo[1] <= need.lo[1] &&
+           drawn.hi[0] >= need.hi[0] && drawn.hi[1] >= need.hi[1];
+}
+
+// How far the light's view has moved: the most any corner of what `before` sees lies elsewhere in `now`, in clip
+// units (the map is 2 wide). Infinite when that cannot be told.
+inline double Moved(const float before[16], const float now[16]) {
+    double m[16];
+    if (!Parallel(before) || !Parallel(now) || !cullvolume::Relation(before, now, m)) return INFINITY;
+    double most = 0;
+    for (int c = 0; c < 8; ++c) {
+        const detail::Point at = {c & 1 ? 1.0 : -1.0, c & 2 ? 1.0 : -1.0, c & 4 ? 1.0 : 0.0, 1};
+        const detail::Point p = detail::Times(at, m);
+        for (int k = 0; k < 3; ++k) most = std::fmax(most, std::isfinite(p[k]) ? std::fabs(p[k] - at[k]) : INFINITY);
+    }
+    return most;
 }
 
 }  // namespace shadowview

@@ -793,13 +793,15 @@ change at a time to compare results.
 
 The adaptive shadow updates use the normal `shadows_once`
 hooks. It keeps the game's current light fit, caster cull and collection.
-It can skip only the sun draw, within 25 ms of the previous draw, after a
-recent scan found no hostile monsters. A change to the fit, light level,
-caster crop, draw count or session forces a redraw. Spot lights and the
-negative light still update. Equal draw counts cannot detect all animation,
-so a moving ally's shadow can lag one frame. The ten-second log reports
-actual reuse. Shadow culling, on with the same switch, can reduce reuse when
-the eyes need different parts of the map.
+It can skip only the sun draw, of the very next frame, after a recent scan
+found no hostile monsters. The first map is drawn for both eyes' pictures and
+a little more, so the other eye finds every caster it needs in it. A light
+that moved by more than a small part of a shadow texel, a view past what the
+map was drawn for, a new light level or session forces a redraw. Spot lights
+and the negative light still update. Animation is not looked for, so a moving
+ally's shadow can lag one frame. Every other frame still draws its shadow
+map: the average frame gets shorter, the longest ones do not. The ten-second
+log reports actual reuse.
 
 The adaptive grid follows the source
 eye's image. Rounded source areas use five bands to avoid submitting cells
