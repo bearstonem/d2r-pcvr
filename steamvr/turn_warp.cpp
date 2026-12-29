@@ -580,6 +580,17 @@ float PS(float4 position:SV_Position):SV_Target {
 // TurnDepth::keepEffects: the strongest channel of one of the game's effects
 // targets over each block, blended as the larger into the block (Effects),
 // then spread as the near blocks are (NearShader's Spread).
+// The vertex shader of Look and Shock: one triangle over the whole target.
+// It reads no constants: their root signatures show theirs to the pixel
+// shader alone, and a vertex shader that reads some (the turn's own) makes
+// no pipeline with them (the owner's lost kill effect, 2026-12-29).
+constexpr char WholeShader[]=R"(
+struct Pixel {float4 position:SV_Position;float2 uv:TEXCOORD0;};
+Pixel VS(uint id:SV_VertexID) {
+    Pixel p;p.uv=float2(id==1?2:0,id==2?2:0);
+    p.position=float4(p.uv.x*2-1,1-p.uv.y*2,0,1);return p;
+}
+)";
 // The death screen's look (Look, death_look.h): the picture drained toward a
 // cool gray and darkened round a pool of light on the killer, which keeps its
 // colors. Alpha is left as it was.
@@ -691,8 +702,8 @@ float4 VS(uint id:SV_VertexID):SV_Position {
 struct Compiled {
     std::vector<uint8_t> mask,adaptive,plainLayer,plainVs,plainAdaptive;
     bool compiler=false;
-    std::vector<uint8_t> vs,ps,layer,look,tint,tintFade,shock,bloodVs,blood,depthVs,depthPs,nearVs,nearReduce,nearSpread,effectsReduce,holeVs,holePs,rimVs,rimPs;
-    std::string errors,depthErrors,nearErrors,effectsErrors,holeErrors,rimErrors;   // the first failure's messages of each group
+    std::vector<uint8_t> vs,ps,layer,wholeVs,look,tint,tintFade,shock,bloodVs,blood,depthVs,depthPs,nearVs,nearReduce,nearSpread,effectsReduce,holeVs,holePs,rimVs,rimPs;
+    std::string errors,lookErrors,depthErrors,nearErrors,effectsErrors,holeErrors,rimErrors;   // the first failure's messages of each group
 };
 const Compiled& Shaders() {
     static std::once_flag once;static Compiled c;
@@ -713,10 +724,11 @@ const Compiled& Shaders() {
             build(Shader,sizeof(Shader)-1,"turn-warp","PS","ps_5_0",c.ps,&c.errors);
             build(Shader,sizeof(Shader)-1,"turn-warp","Layer","ps_5_0",c.layer,nullptr);
             build(Shader,sizeof(Shader)-1,"turn-warp","PlainLayer","ps_5_0",c.plainLayer,nullptr);
-            build(LookShader,sizeof(LookShader)-1,"death-look","Look","ps_5_0",c.look,nullptr);
+            build(WholeShader,sizeof(WholeShader)-1,"whole-picture","VS","vs_5_0",c.wholeVs,&c.lookErrors);
+            build(LookShader,sizeof(LookShader)-1,"death-look","Look","ps_5_0",c.look,&c.lookErrors);
             build(TintShader,sizeof(TintShader)-1,"visor-tint","TintPS","ps_5_0",c.tint,nullptr);
             build(TintShader,sizeof(TintShader)-1,"visor-tint","TintFadePS","ps_5_0",c.tintFade,nullptr);
-            build(ShockShader,sizeof(ShockShader)-1,"boss-shock","Shock","ps_5_0",c.shock,nullptr);
+            build(ShockShader,sizeof(ShockShader)-1,"boss-shock","Shock","ps_5_0",c.shock,&c.lookErrors);
             build(BloodShader,sizeof(BloodShader)-1,"weapon-blood","WeaponVS","vs_5_0",c.bloodVs,nullptr);
             build(BloodShader,sizeof(BloodShader)-1,"weapon-blood","Blood","ps_5_0",c.blood,nullptr);
             build(DepthShader,sizeof(DepthShader)-1,"turn-depth","VS","vs_5_0",c.depthVs,&c.depthErrors);
@@ -840,7 +852,11 @@ bool TurnWarp::Initialize(ID3D12Device* device,DXGI_FORMAT targetFormat,void (*l
         if(FAILED(device->CreateGraphicsPipelineState(&fade,IID_PPV_ARGS(&fadePipeline))))fadePipeline.Reset();
     }
     // The death screen's look is optional too: without it the death screen is as the game draws it.
-    if(!shaders.look.empty()) {
+    if(log&&!shaders.lookErrors.empty())log(shaders.lookErrors.c_str());
+    const auto lookFail=[&](const char* what,const char* step,HRESULT hr){
+        if(log){char b[192];std::snprintf(b,sizeof b,"Frame OpenXR: %s unavailable (%s, 0x%08lX)",what,step,static_cast<unsigned long>(hr));log(b);}
+    };
+    if(!shaders.look.empty()&&!shaders.wholeVs.empty()) {
         D3D12_DESCRIPTOR_RANGE lookRange{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,0,0,0};
         D3D12_ROOT_PARAMETER lookParameters[2]{};
         lookParameters[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
@@ -851,14 +867,16 @@ bool TurnWarp::Initialize(ID3D12Device* device,DXGI_FORMAT targetFormat,void (*l
         ComPtr<ID3DBlob> lookSignature,lookErrors;
         if(SUCCEEDED(serialize(&lookDesc,D3D_ROOT_SIGNATURE_VERSION_1,&lookSignature,&lookErrors))&&
            SUCCEEDED(device->CreateRootSignature(0,lookSignature->GetBufferPointer(),lookSignature->GetBufferSize(),IID_PPV_ARGS(&lookRoot)))) {
-            D3D12_GRAPHICS_PIPELINE_STATE_DESC look=state;look.pRootSignature=lookRoot.Get();look.PS=Code(shaders.look);
+            D3D12_GRAPHICS_PIPELINE_STATE_DESC look=state;look.pRootSignature=lookRoot.Get();look.VS=Code(shaders.wholeVs);look.PS=Code(shaders.look);
             look.BlendState.RenderTarget[0].RenderTargetWriteMask=D3D12_COLOR_WRITE_ENABLE_RED|D3D12_COLOR_WRITE_ENABLE_GREEN|D3D12_COLOR_WRITE_ENABLE_BLUE;
             look.RTVFormats[0]=UnormView(targetFormat);
-            if(FAILED(device->CreateGraphicsPipelineState(&look,IID_PPV_ARGS(&lookPipeline)))){lookPipeline.Reset();lookRoot.Reset();}
-        } else lookRoot.Reset();
+            if(const HRESULT hr=device->CreateGraphicsPipelineState(&look,IID_PPV_ARGS(&lookPipeline));FAILED(hr)){
+                lookPipeline.Reset();lookRoot.Reset();lookFail("the death screen's look","no pipeline",hr);
+            }
+        } else {lookRoot.Reset();lookFail("the death screen's look","no root signature",E_FAIL);}
     }
     // The kill moment's look is optional too: without it a boss's kill has its sound alone.
-    if(!shaders.shock.empty()) {
+    if(!shaders.shock.empty()&&!shaders.wholeVs.empty()) {
         D3D12_DESCRIPTOR_RANGE shockRange{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,0,0,0};
         D3D12_ROOT_PARAMETER shockParameters[2]{};
         shockParameters[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
@@ -870,11 +888,13 @@ bool TurnWarp::Initialize(ID3D12Device* device,DXGI_FORMAT targetFormat,void (*l
         ComPtr<ID3DBlob> shockSignature,shockErrors;
         if(SUCCEEDED(serialize(&shockDesc,D3D_ROOT_SIGNATURE_VERSION_1,&shockSignature,&shockErrors))&&
            SUCCEEDED(device->CreateRootSignature(0,shockSignature->GetBufferPointer(),shockSignature->GetBufferSize(),IID_PPV_ARGS(&shockRoot)))) {
-            D3D12_GRAPHICS_PIPELINE_STATE_DESC shock=state;shock.pRootSignature=shockRoot.Get();shock.PS=Code(shaders.shock);
+            D3D12_GRAPHICS_PIPELINE_STATE_DESC shock=state;shock.pRootSignature=shockRoot.Get();shock.VS=Code(shaders.wholeVs);shock.PS=Code(shaders.shock);
             shock.BlendState.RenderTarget[0].RenderTargetWriteMask=D3D12_COLOR_WRITE_ENABLE_RED|D3D12_COLOR_WRITE_ENABLE_GREEN|D3D12_COLOR_WRITE_ENABLE_BLUE;
             shock.RTVFormats[0]=UnormView(targetFormat);
-            if(FAILED(device->CreateGraphicsPipelineState(&shock,IID_PPV_ARGS(&shockPipeline)))){shockPipeline.Reset();shockRoot.Reset();}
-        } else shockRoot.Reset();
+            if(const HRESULT hr=device->CreateGraphicsPipelineState(&shock,IID_PPV_ARGS(&shockPipeline));FAILED(hr)){
+                shockPipeline.Reset();shockRoot.Reset();lookFail("the kill effect's gray world and wave","no pipeline",hr);
+            }
+        } else {shockRoot.Reset();lookFail("the kill effect's gray world and wave","no root signature",E_FAIL);}
     }
     D3D12_DESCRIPTOR_HEAP_DESC heap{};heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;heap.NumDescriptors=HeapDescriptors;heap.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     if(FAILED(device->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&sourceHeap))))return fail("no descriptor heap");
