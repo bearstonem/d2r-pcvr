@@ -69,6 +69,29 @@ public:
         return exact.resource?exact:scaled;
     }
 };
+// A depth retired at a resize that the game goes on drawing to: after Apply in
+// its graphics options at the same resolution the fog, the sky and By turns'
+// depth stayed off until a restart (2026-12-29). It counts as the scene's again
+// only when it has the present picture's exact size (a target of the old size
+// never does) and was drawn to with a known state in this many presents in a
+// row, each without another pick of that size. One the game is letting go of
+// stops being drawn to long before that.
+class Readmission {
+    uint64_t resource=0;
+    int streak=0;
+public:
+    static constexpr int Presents=60;
+    void Clear() {resource=0;streak=0;}
+    // Once a present: the picker's own choice, the best of the retired and the
+    // picture's size. The resource to take back, or 0.
+    uint64_t Present(const Candidate& pick,const Candidate& barred,uint32_t w,uint32_t h) {
+        const auto exact=[&](const Candidate& c){return c.resource&&c.width==w&&c.height==h;};
+        if(exact(pick)||!exact(barred)){Clear();return 0;}
+        if(barred.resource!=resource){resource=barred.resource;streak=0;}
+        if(++streak<Presents)return 0;
+        const auto back=resource;Clear();return back;
+    }
+};
 void Register(void (*log)(const char*));
 // Called by the existing depth-target observer, without another duplicate hook.
 void Observe(reshade::api::command_list*,uint32_t,const reshade::api::resource_view*,
@@ -85,9 +108,9 @@ void Bind(reshade::api::effect_runtime*,reshade::api::command_list*,bool enabled
 struct Kept {uint64_t resource=0;uint32_t format=0;float scale[2]{1,1};};
 bool Take(Kept& out);
 // The game resized its swapchain (a new Render resolution, a window resize):
-// forget every depth seen so far and never pick one of them again, since the
+// forget every depth seen so far and pick none of them again, since the
 // game retires its old-size targets over the next frames while they may still
-// be bound. No copy is made for the next few presents, so only targets bound
+// be bound; only one it demonstrably kept comes back (Readmission). No copy is made for the next few presents, so only targets bound
 // after the resize can be picked. Take returns nothing meanwhile (By turns then
 // draws both eyes, as before its first depth).
 void Reset();

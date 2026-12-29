@@ -47,6 +47,30 @@ static void BarrierBatches() {
         assert(!scene.MayTransition(1,&released));
     }
 }
+// A retired depth comes back only when the game demonstrably kept it.
+static void KeptAfterResize() {
+    const Candidate none{},kept{1,60,2112,2304,19,1,true},other{1,61,2112,2304,19,1,true},
+        old{1,62,1536,1536,19,1,true},scaled{1,63,1056,1152,5,1,true};
+    constexpr int last=Readmission::Presents-1;
+    Readmission r;
+    const auto run=[&](const Candidate& pick,const Candidate& retired,int n){
+        for(int i=0;i<n;++i)if(r.Present(pick,retired,2112,2304))return false;
+        return true;
+    };
+    assert(run(none,kept,last)&&r.Present(none,kept,2112,2304)==60);
+    assert(run(none,kept,last));                               // a new count after it
+    assert(run(none,none,1)&&run(none,kept,last));             // one present not drawn to: from the start
+    assert(run(none,other,last)&&run(none,kept,last));         // another target: from the start
+    assert(run(other,kept,1)&&run(none,kept,last));            // the game has a new one of this size
+    assert(run(other,kept,1000)&&run(none,none,1000));
+    assert(run(none,old,1000));                                // the old size never comes back
+    assert(run(scaled,kept,last)&&r.Present(scaled,kept,2112,2304)==60); // exact beats scaled, as in Select
+    // Tracked like the rest: no known state, or not drawn to this present, is no pick.
+    Candidates barred;
+    barred.Bind(1,60,2112,2304,true);assert(!barred.Select(1,2112,2304).resource);
+    barred.Barrier(1,60,1);assert(barred.Select(1,2112,2304).resource==60);
+    barred.EndEye(1);assert(!barred.Select(1,2112,2304).resource);
+}
 int main(){
     compare::Block block;
     for(unsigned i=0;i<8;++i) {
@@ -56,6 +80,7 @@ int main(){
         block.Next();
     }
     BarrierBatches();
+    KeptAfterResize();
     Candidates scene;
     auto bind=[&](uintptr_t device,uint64_t resource,uint32_t w,uint32_t h,int n=1){
         for(int i=0;i<n;++i)scene.Bind(device,resource,w,h,true);
