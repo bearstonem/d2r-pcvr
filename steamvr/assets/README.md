@@ -157,7 +157,7 @@ Off, values, the current tab and Apply.
 
 ## Menu icons
 
-`menu/icons-v2.inc` is the VR Settings icon set (39 icons on a 48 x 48
+`menu/icons-v2.inc` is the VR Settings icon set (43 icons on a 48 x 48
 grid), original artwork drawn for this project with no third-party paths, turned
 into a C++ table of SVG path layers (solid, solid with even-odd holes, band,
 carved detail line, carved area). `vr_settings_draw.cpp` reads the path data
