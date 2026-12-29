@@ -193,7 +193,7 @@ static const GoldenRow Golden[]={
     {"render.effects_proximity",View::Optimization,0,content::RowKind::Choice,"Proximity effect optimization",4,0},
     {"render.fog_passes",View::Optimization,0,content::RowKind::Toggle,"Faster fog and sky",0,0},
     {"render.sky_memory",View::Optimization,0,content::RowKind::Toggle,"Memory saver",0,0},   // inside Faster fog and sky's row
-    {"render.lens_culling",View::Optimization,1,content::RowKind::Choice,"Lens culling",10,0},   // Off, levels 1 to 8, Automatic
+    {"render.lens_culling",View::Optimization,1,content::RowKind::Choice,"Lens culling",9,0},
     {"render.culling_optimization",View::Optimization,1,content::RowKind::Toggle,"Culling optimization",0,0},
     {"render.culling_checks",View::Optimization,1,content::RowKind::Toggle,"Faster checks",0,0},   // inside Culling optimization's row
     {"render.small_objects",View::Optimization,1,content::RowKind::Choice,"Small objects",4,0},

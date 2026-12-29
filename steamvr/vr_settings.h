@@ -389,8 +389,8 @@ inline constexpr std::array<Definition,Count> Definitions{{
     {"Proximity effect optimization","Lowers effect quality based on distance, close effects stay sharp: 0 Off, 1 Light, 2 Medium, 3 Heavy",L"render",L"effects_proximity",1,0,3,1},
     // Interface > Beams (corpse_beam.h): one switch for every character, not one of the loot filters.
     {"Corpse beam","A small, faint beam over your own corpse until you pick it up",L"loot",L"corpse_beam",1,0,1,1},
-    // Lens culling (edge_culling.h): 0 Off, 9 Automatic, 1 to 8 how much of each picture's edges is not drawn. VR Settings > Graphics > Optimization.
-    {"Lens culling","Leaves the edges of the picture undrawn; high levels cut into the view",L"render",L"lens_culling",0,0,float(AutomaticLens),1},
+    // Lens culling (edge_culling.h): 0 Off, 1 to 8 how much of each picture's edges is not drawn. VR Settings > Graphics > Optimization.
+    {"Lens culling","Leaves the edges of the picture undrawn; high levels cut into the view",L"render",L"lens_culling",0,0,float(MaxEdgeCullingLevel),1},
     // One switch for four savings: corner models, the turned eye's depth mask and grid, and shadow casters.
     {"Culling optimization","Skips models and shadows outside the view and simplifies the eye not drawn",L"render",L"culling_optimization",0,0,1,1},
     // Each Off runs the code from before it (PERFORMANCE.md "By turns: the mod's own GPU work after the scene").

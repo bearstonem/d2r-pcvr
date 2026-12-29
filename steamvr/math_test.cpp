@@ -3,27 +3,15 @@
 #include "hero_selection.h"
 #include "foveation_math.h"
 #include "edge_culling.h"
-#include "visibility_mask.h"
 #include "sky_edge.h"
 #include "../cleanroom/camera/mat4.h"
 #include <cstdio>
 #include <cstdlib>
-#include <vector>
 using namespace framevr::math;
 void Near(float actual,float expected) {
     if(!std::isfinite(actual)||std::fabs(actual-expected)>1e-5f) {
         std::fprintf(stderr,"expected %.6f, got %.6f\n",expected,actual);std::exit(1);
     }
-}
-// A runtime's xrGetVisibilityMaskKHR: the counts first, then the mesh.
-static std::vector<XrVector2f> maskPoints;
-static std::vector<uint32_t> maskIndices;
-static XrResult XRAPI_CALL FakeMask(XrSession,XrViewConfigurationType,uint32_t,XrVisibilityMaskTypeKHR,XrVisibilityMaskKHR* mask) {
-    mask->vertexCountOutput=uint32_t(maskPoints.size());mask->indexCountOutput=uint32_t(maskIndices.size());
-    if(!mask->vertexCapacityInput)return XR_SUCCESS;
-    for(size_t i=0;i<maskPoints.size();++i)mask->vertices[i]=maskPoints[i];
-    for(size_t i=0;i<maskIndices.size();++i)mask->indices[i]=maskIndices[i];
-    return XR_SUCCESS;
 }
 int main() {
     const float pi=3.14159265358979323846f;
@@ -203,7 +191,7 @@ int main() {
         // The levels: Off is the whole picture, 1 to 4 the headset's rectangle with rounder corners, 5 to 8 inside it, each less.
         using framevr::EdgeCulledArea;
         expect(EdgeCulledArea(left,drawn,0).Whole()&&EdgeCulledArea(left,drawn,9).Whole()&&EdgeCulledArea({0,0,0,0},drawn,8).Whole());
-        expect(framevr::MaxEdgeCullingLevel==8&&framevr::EdgeCullingLevelFrom(8)==8&&framevr::EdgeCullingLevelFrom(9)==9&&framevr::EdgeCullingLevelFrom(10)==0&&
+        expect(framevr::MaxEdgeCullingLevel==8&&framevr::EdgeCullingLevelFrom(8)==8&&framevr::EdgeCullingLevelFrom(9)==0&&
                framevr::EdgeCullingLevelFrom(-1)==0&&framevr::EdgeCullingLevelFrom(1.5f)==0&&framevr::EdgeCullingLevelFrom(NAN)==0);
         float share=a.Share();
         for(int level=1;level<=framevr::MaxEdgeCullingLevel;++level) {
@@ -241,37 +229,6 @@ int main() {
             expect(wrong==0&&float(marked)>outside*.8f&&float(marked)<=outside);
         }
         expect(framevr::CornersOf(a,0,0,512,512).count==0);
-        // Automatic: the headset's own rectangle, its corners rounded only as far as the reported mesh allows.
-        const auto fan=[&](){maskIndices.clear();for(uint32_t i=1;i+1<uint32_t(maskPoints.size());++i){maskIndices.push_back(0);maskIndices.push_back(i);maskIndices.push_back(i+1);}};
-        const auto read=[&](framevr::LensMask& mask){return mask.Read(FakeMask,XR_NULL_HANDLE,0);};
-        for(int i=0;i<32;++i){const float t=float(i)/32*2*pi;maskPoints.push_back({-.268f+std::cos(t),-.231f+1.1f*std::sin(t)});}
-        fan();
-        {
-            framevr::LensMask mask;expect(read(mask));
-            const DrawnArea v=mask.Area(left,drawn);
-            expect(v.left==a.left&&v.top==a.top&&v.right==a.right&&v.bottom==a.bottom&&v.corner>0&&v.corner<=framevr::AreaSteps);
-            expect(mask.Area(left,drawn)==v&&mask.Area({0,0,0,0},drawn).Whole());
-            const float l=std::tan(drawn.left),r=std::tan(drawn.right),u=std::tan(drawn.up),d=std::tan(drawn.down),c=v.Corner();
-            for(const auto& point:maskPoints) {
-                const float px=(point.x-l)/(r-l)*framevr::AreaSteps,py=(u-point.y)/(u-d)*framevr::AreaSteps;
-                const float qx=std::max(std::fabs((px*2-float(v.left+v.right))/float(v.right-v.left))-(1-c),0.f)/c;
-                const float qy=std::max(std::fabs((py*2-float(v.top+v.bottom))/float(v.bottom-v.top))-(1-c),0.f)/c;
-                expect(qx*qx+qy*qy<=1);
-            }
-        }
-        {   // broken meshes: refused, and the rectangle alone stays
-            framevr::LensMask mask;
-            expect(!mask.Read(nullptr,XR_NULL_HANDLE,0)&&mask.Area(left,drawn)==a);
-            maskIndices.back()=32;expect(!read(mask)&&mask.Area(left,drawn)==a);
-            maskIndices.pop_back();expect(!read(mask));
-            fan();maskPoints[5].x=NAN;expect(!read(mask)&&mask.Area(left,drawn)==a);
-            maskPoints.clear();maskIndices.clear();expect(!read(mask)&&mask.Area(left,drawn)==a);
-        }
-        {   // a mesh as wide as the whole field of view: next to nothing to round
-            maskPoints={{std::tan(left.left),std::tan(left.up)},{std::tan(left.right),std::tan(left.up)},{std::tan(left.right),std::tan(left.down)},{std::tan(left.left),std::tan(left.down)}};
-            fan();
-            framevr::LensMask mask;expect(read(mask)&&mask.Area(left,drawn).corner<=16);
-        }
     }
     std::puts("OpenXR camera math passed");
 }

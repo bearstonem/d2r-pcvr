@@ -373,7 +373,7 @@ int main(){
         saved=vrsettings::Read();
         Check(saved.values[s.key]==on&&Int(path,L"render",s.ini)==on&&saved.values[CullingOptimization]==0,"it survives reload and changes no other");
     }
-    for(int level:{8,9,0}){
+    for(int level:{8,0}){
         model.Open(saved);model.Set(LensCulling,float(level));request=model.Click({Kind::Apply});
         Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"save lens culling");
         saved=vrsettings::Read();

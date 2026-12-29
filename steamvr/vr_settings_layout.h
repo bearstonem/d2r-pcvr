@@ -262,7 +262,6 @@ struct LayoutInput {
     GameVideo game{};
     PerformanceReadout performance{};
     framegen::Readout frameGen{};   // what OFXR Bridge is doing: the Frame generation row's sub line and card (hooks)
-    bool lensMask=false;
     bool cullingRestart=false;      // hooks::StartsWithGame rows, when on, wait for the next start of the game
     std::string runtimeStatus;      // foveation / resolution status line (Performance readout)
     controllers::Labels detected{}; // "Detected: ..." under Button names; guide button names
@@ -484,9 +483,6 @@ inline std::vector<ShownOption> OptionsOf(const content::ContentRow& r,float cur
     const content::Option* options=content::OptionsFor(r,c,count);
     const float bow=content::SpellsOnly(r,c)?float(int(current)&2):0.f;
     for(int i=0;i<count;++i)list.push_back({options[i].value+bow,options[i].label,options[i].hint});
-    // Keep saved levels 1..8, but reach Automatic without previewing the speed-test levels.
-    if(r.key==LensCulling&&list.size()>2&&list.back().value==AutomaticLens)
-        std::rotate(list.begin()+1,list.end()-1,list.end());
     return list;
 }
 inline int OptionIndex(const std::vector<ShownOption>& list,float value){
@@ -809,7 +805,6 @@ struct Builder {
             if(framegen::Warning(in.frameGen))flags|=Warn;
             return std::string("Now: ")+framegen::StateName(in.frameGen.state);
         }
-        if(k==LensCulling&&v==AutomaticLens)return in.lensMask?"Headset mask":"Field of view only";
         if(in.cullingRestart&&v>.5f&&hooks::StartsWithGame(k)){flags|=Warn;return "Restart the game to apply";}
         if(r.warnWhen.text&&v>r.warnWhen.above){flags|=Warn;return r.warnWhen.text;}
         if(r.warn){flags|=Warn;return r.warn;}
