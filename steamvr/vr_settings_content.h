@@ -467,9 +467,9 @@ inline constexpr Option SeeThroughOptions[]={
 // [render] effects_proximity; the distances are foveation_math.h FarEffects.
 inline constexpr Option EffectsProximityOptions[]={
     {0,"Off","Effects keep their quality at any distance."},
-    {1,"Light","Lowers effect quality based on distance: a little from 8 m away, much more from 16 m. Closer effects stay sharp."},
-    {2,"Medium","Lowers effect quality based on distance: a little from 5 m away, much more from 10 m. Closer effects stay sharp."},
-    {3,"Heavy","Lowers effect quality based on distance: a little from 3 m away, much more from 6 m. Closer effects stay sharp."},
+    {1,"Light","A little less detail from 8 m away, much less from 16 m."},
+    {2,"Medium","A little less detail from 5 m away, much less from 10 m."},
+    {3,"Heavy","A little less detail from 3 m away, much less from 6 m."},
 };
 // [render] frame_generation 0 / 1 / 2, frame_generation_preset, frame_generation_scale (frame_generation.h).
 inline constexpr Option FrameGenOptions[]={
