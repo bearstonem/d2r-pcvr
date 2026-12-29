@@ -60,6 +60,7 @@
 #include "logging.h"
 #include "hero_selection.h"
 #include "bow_pose.h"
+#include "warlock_bow.h"
 #include "shield_pose.h"
 #include "hand_swap_pose.h"
 #include "held_pose.h"
@@ -624,6 +625,11 @@ std::atomic<int> g_gunAxis{0};   // GunAxis
 // Left-handed play: the L_weapon_attach axis across the held bow's plane, read off the bow's own rig
 // (PoseMotionBow): (hero generation << 2) | axis + 1, 0 = not known. The bow's bone is turned over it.
 std::atomic<uint32_t> g_bowPlaneAxis{0};
+// The held bow's own up and forward on that bone, read there too: a Warlock's bow is laid in his hand by them
+// (warlock_bow.h). For that hero generation only.
+SRWLOCK g_bowHoldLock = SRWLOCK_INIT;
+warlockbow::Hold g_bowHold{};
+uint32_t g_bowHoldGeneration = 0;
 struct GunBoneOut { float o[3], ax[3][3]; ULONGLONG at; Mat leftToHead; uintptr_t hero;
 #ifdef D2RVR_NATIVE_OPENXR
     MeleeWeaponPose melee{};bool haveMelee=false;
@@ -2572,6 +2578,36 @@ void PoseBody(Posed& posed, const Hero& h, const Input& given, float legHold) {
         Propagate(h, oldW, newW, fromStaff, wb);
     }
 
+    // A Warlock's bow: in his bow hand as the other classes hold theirs, on the line its arrow leaves along
+    // (warlock_bow.h). The grip above has it as his animation hung it in the air. Left-handed, this is the mirror world.
+    if (h.cls == reach::WarlockClass && !h.form && in.mode == 2 && in.holdGrip && grip.ok && (in.weaponType & 0xFF) == D2RVR_TYPE_BOW &&
+        h.weapon[1] >= 0 && h.hand[1] >= 0 && h.mid[1] >= 0 && h.ind[1] >= 0 && h.pnk[1] >= 0 &&
+        g_attachSize[1].load() >= 0.3f) {   // (shrunk away by the game: left so)
+        warlockbow::Hold hold;
+        AcquireSRWLockShared(&g_bowHoldLock);
+        if (g_bowHoldGeneration == HeroGen()) hold = g_bowHold;
+        ReleaseSRWLockShared(&g_bowHoldLock);
+        const int wb = h.weapon[1];
+        const V3 wrist = Pos(newW[h.hand[1]]), knuckle = Pos(newW[h.mid[1]]), along = Sub(Pos(newW[h.ind[1]]), Pos(newW[h.pnk[1]]));
+        const Mat was = newW[wb];
+        if (warlockbow::Seat(newW[wb].m, {wrist.x, wrist.y, wrist.z}, {knuckle.x, knuckle.y, knuckle.z}, {along.x, along.y, along.z}, true, hold)) {
+            std::vector<char> fromWeapon(n, 0);
+            fromWeapon[wb] = 1;
+            Propagate(h, oldW, newW, fromWeapon, wb);
+            static std::atomic<uint32_t> told{0};   // once per hero and way of reading the bow
+            if (const uint32_t now = (HeroGen() << 2) | (hold.measured ? 2u : 1u); told.exchange(now) != now) {
+                const auto off = [&](bow::Vec d) {   // how far that direction of the bow was from where it is now
+                    const V3 v{d.x, d.y, d.z};
+                    return acosf(std::clamp(Dot(Norm(RotOnly(v, was)), Norm(RotOnly(v, newW[wb]))), -1.0f, 1.0f)) * 57.2958f;
+                };
+                char line[320]; snprintf(line, sizeof line, "Frame warlock bow: laid in the bow hand by %s (up %.2f %.2f %.2f, forward %.2f %.2f %.2f on its bone); "
+                    "the game's hold pointed it %.0f deg off the arrow's way and leaned it %.0f deg", hold.measured ? "its own rig" : "its bone's axes",
+                    hold.up.x, hold.up.y, hold.up.z, hold.forward.x, hold.forward.y, hold.forward.z, off(hold.forward), off(hold.up));
+                framevr::logging::Write(line);
+            }
+        }
+    }
+
     // [weapon_<kind>]: what the game hangs on a wrist (R/L_weapon_attach) sits
     // where its own animation put the hand, not where the controller does - a
     // bow came out a little turned in the fist. Moved and turned in the attach
@@ -3948,6 +3984,7 @@ std::atomic<uint32_t> g_bowHeroGen{0};
 struct MotionBowRig {
     bow::Rig rig;
     bow::ArrowMask arrows{};
+    warlockbow::Bones holdBones{};   // the limbs and the string by name, for a reduced rig
     uintptr_t bones=0;
     uint32_t entity=0;
     bool entityKnown=false;
@@ -4228,6 +4265,7 @@ void PoseMotionBow(Posed& p) {
             valid=Get(at,&boneName)&&Get(at+8,&parents[i])&&!(names[i]=Str(boneName)).empty();views[i]=names[i];
         }
         if(valid)learned.arrows=bow::ArrowBones({views.data(),size_t(count)},{parents.data(),size_t(count)});
+        if(valid)learned.holdBones=warlockbow::Find({views.data(),size_t(count)});
         valid=valid&&count==bow::Count;
         bow::Pose bind;
         for(int i=0;i<bow::Count&&valid;++i) {
@@ -4267,7 +4305,22 @@ void PoseMotionBow(Posed& p) {
     }
     const uintptr_t world=p.worldPose;uintptr_t matrices=0;int worldCount=0;bow::Pose native,posed;
     if(!Get(world,&worldCount)||worldCount!=count||!Get(world+4,&matrices)||!matrices)return;
+    // How the bow hangs on its attach bone, for a Warlock's (warlock_bow.h). One that does not tell keeps the last answer.
+    const auto publishHold=[](const warlockbow::Hold& hold) {
+        if(!hold.measured)return;
+        AcquireSRWLockExclusive(&g_bowHoldLock);
+        g_bowHold=hold;g_bowHoldGeneration=HeroGen();
+        ReleaseSRWLockExclusive(&g_bowHoldLock);
+    };
     if(!held.rig.valid) {
+        if(held.holdBones.Known()) {
+            bow::Mat upper,lower,string;
+            const auto read=[&](int bone,bow::Mat& to) {
+                return SafeCopy(&to,reinterpret_cast<const void*>(matrices+uintptr_t(bone)*sizeof to),sizeof to)&&bow::Affine(to);
+            };
+            if(read(held.holdBones.upper,upper)&&read(held.holdBones.lower,lower)&&read(held.holdBones.string,string))
+                publishHold(warlockbow::FromBones(bow::Position(upper),bow::Position(lower),bow::Position(string),itemLocal));
+        }
         // Hide only the local bow's built-in arrow. The independent native
         // projectile mesh (or the tracked guide fallback) supplies its pose.
         for(int i=0;i<count;++i)if(held.arrows[i]) {
@@ -4279,6 +4332,7 @@ void PoseMotionBow(Posed& p) {
         return;
     }
     if(!SafeCopy(native.data(),reinterpret_cast<const void*>(matrices),sizeof native))return;
+    publishHold(warlockbow::FromRig(held.rig,native[bow::Cog],itemLocal));
     {   // Left-handed play (hand_swap_pose.h): which of the attach bone's axes runs across this bow's plane
         float alignment=0;
         const int axis=handswap::NearestAxis(bow::Multiply(native[bow::Cog],itemLocal),held.rig.AcrossPlane(),&alignment);

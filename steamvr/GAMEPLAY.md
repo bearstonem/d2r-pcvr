@@ -1896,6 +1896,19 @@ reports the cycle inputs (`Frame melee attack speed:`) and refused contacts
 `Frame melee trace:` line per native attack and per refused stroke, with the
 time since the previous landed hit; landed hits are never closer than `cycle`.
 
+### The Warlock's bow
+
+An arrow's line runs from the string hand to the bow hand, whatever the class
+(`gameplay.h`), so a bow looks straight only while it is drawn on that line. The
+Warlock's animations hang his weapons in the air beside the hand, another way in
+every stance, and the held bow kept the turn it had when it was taken up: it
+stood at an angle to its own arrow. His bow is now laid in the bow hand as the
+other classes hold theirs (`vr/warlock_bow.h`): the arrow's way out over the
+knuckles, the upper limb on the thumb's side, the grip beside the palm. Which
+way the bow faces on its attach bone is read off its own bones. His other
+weapons still hover, and other classes' bows are as the game holds them. The log
+says once per character how far off the game's hold was: `Frame warlock bow:`.
+
 ### Bow bash
 
 **VR Settings > Gameplay > Combat > Bow bash** (#443; `[gameplay] bow_bash`, 0
