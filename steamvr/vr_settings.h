@@ -395,7 +395,7 @@ inline constexpr std::array<Definition,Count> Definitions{{
     {"Culling optimization","Skips models and shadows outside the view and simplifies the eye not drawn",L"render",L"culling_optimization",0,0,1,1},
     // vr/sky_memory.h: which sky pictures stay on the graphics card. The keys fog_passes, turn_passes, culling_checks and
     // small_objects, switches of this page until 2026-12-29, are no longer read: do not use them again.
-    {"Memory saver","Unloads skies not in use from graphics memory, for cards with little of it",L"render",L"sky_memory",0,0,1,1},
+    {"Memory saver","Unloads skies not in use from graphics memory, on any card",L"render",L"sky_memory",0,0,1,1},
 }};
 using Values=std::array<float,Count>;
 // The setting holding the skill on glyph shape i (glyph_recognizer.h order): the right hand's (0), or the left's (1).

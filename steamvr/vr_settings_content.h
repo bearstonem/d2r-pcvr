@@ -981,7 +981,7 @@ inline constexpr Override Overrides[]={
      .help="Lowers effect quality based on distance: the farther a flame, spell or smoke is, the less detail it gets. Close ones stay sharp.",
      FRAMEVR_OPTIONS(EffectsProximityOptions)},
     {.id="render.sky_memory",.page=View::Optimization,.section="Effects",.kind=RowKind::Toggle,.label="Memory saver",
-     .help="Only saves graphics memory, for cards with little of it (4 GB). No extra FPS by itself. Turning it On or Off can freeze the game for up to a minute."},
+     .help="Frees about 500 MB of graphics memory, on any card. Helps most when it is full. Turning it On or Off may freeze the game for a while."},
     {.id="render.lens_culling",.page=View::Optimization,.section="Culling",.kind=RowKind::Choice,.label="Lens culling",
      .help="Can raise FPS when the graphics card is the limit. The lens shape is a guess: black edges mean too high. Streams and videos show black borders: turn it Off.",
      FRAMEVR_OPTIONS(LensCullingOptions),.warnWhen={4.5f,"Cuts into your view: speed test"}},
