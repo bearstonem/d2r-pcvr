@@ -79,6 +79,22 @@ inline void TurnInFist(float* m,V point,V along,bool tipDown) {
     for(int i=0;i<3;++i){m[i*4]=now[i].x*len[i];m[i*4+1]=now[i].y*len[i];m[i*4+2]=now[i].z*len[i];}
 }
 
+// His crossbow. Every class's crossbow is drawn on R_weapon_attach (each crossbow's own .json: attachLocation 5, the right
+// hand; a bow's is 6), also while its frame for the support hand is the left attach bone (skeletons.cpp, gunStock). The
+// Warlock's animation has that bone well off the hand and turned away (24 cm on 2026-12-29). So it hovers off his right
+// hand as his other weapons do: the bolt (the model's +Z) where the knuckles point, its top (+Y) on the thumb's side. A
+// stock is thicker than a hilt and lies along the fingers, not across them, so its middle is CrossbowThickerCm further
+// out: its near side is then about as far from the palm as a hilt's.
+inline constexpr float CrossbowThickerCm=1.3f;
+//   m: R_weapon_attach, its axes' lengths and handedness kept; the rest are the right hand's joints, in the same space
+inline void HoverCrossbow(float* m,V wrist,V knuckle,V index,V pinky) {
+    using namespace held;
+    const V point=Sub(knuckle,wrist),along=Sub(index,pinky),z=Norm(point),up=Norm(Sub(along,Scale(z,Dot(along,z))));
+    TurnInFist(m,point,along,false);
+    const V at=Add(FloatPoint(wrist,knuckle,along,false),Scale(Cross(up,z),CrossbowThickerCm/HandCm*Len(point)));
+    m[12]=at.x;m[13]=at.y;m[14]=at.z;
+}
+
 // The arm drawn at most this many times its length; past it the hand is left short (and counted).
 inline constexpr float MostStretch=2.f;
 // How many times its length the arm is drawn so the wrist reaches `distance` from the shoulder: 1 in reach. The IK

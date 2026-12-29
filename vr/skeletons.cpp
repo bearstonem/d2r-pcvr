@@ -2384,9 +2384,9 @@ void PoseBody(Posed& posed, const Hero& h, const Input& given, float legHold) {
 #endif
     if ((grip.type != in.weaponType || !grip.ok) && !in.attacking && h.weapon[0] >= 0 && h.weapon[1] >= 0 && h.hand[0] >= 0 && h.hand[1] >= 0) {
         // The palms' middles, and each attach bone where it is held: the Warlock's weapon hovers in front of his
-        // fingers, turned as the other classes hold theirs (hand_reach.h). Not a crossbow in the controller's frame,
-        // which is placed in the palm below, nor a shield or a grimoire on the left arm; a bow is brought nearer the
-        // palm and keeps its turn. Hits, trails and blood read the bone as drawn.
+        // fingers, turned as the other classes hold theirs (hand_reach.h). Not a shield or a grimoire on the left arm;
+        // a bow is brought nearer the palm and keeps its turn. A crossbow has its own way (crossbowHeld, below).
+        // Hits, trails and blood read the bone as drawn.
         V3 pw[2];
         for (int side = 0; side < 2; ++side) {
             pw[side] = Pos(oldW[h.hand[side]]);
@@ -2415,9 +2415,19 @@ void PoseBody(Posed& posed, const Hero& h, const Input& given, float legHold) {
             m.m[12] = moved.x; m.m[13] = moved.y; m.m[14] = moved.z;
             return m;
         };
+        // The Warlock's crossbow: drawn on R_weapon_attach, which goes with the right wrist whichever bone the
+        // controller's frame below is set on. His animation has it far off that hand; it hovers at the hand instead.
+        const bool hoverCrossbow = !h.form && h.cls == reach::WarlockClass && kind == D2RVR_TYPE_CROSSBOW &&
+                                   h.mid[0] >= 0 && h.ind[0] >= 0 && h.pnk[0] >= 0;
+        auto crossbowHeld = [&] {
+            Mat m = oldW[h.weapon[0]];
+            auto at = [&](int bone) { const V3 p = Pos(oldW[bone]); return held::V{p.x, p.y, p.z}; };
+            reach::HoverCrossbow(m.m, at(h.hand[0]), at(h.mid[0]), at(h.ind[0]), at(h.pnk[0]));
+            return m;
+        };
         for (int side = 0; side < 2; ++side) {
             grip.game[side] = Mul(oldW[h.weapon[side]], InvAffine(oldW[h.hand[side]]));
-            grip.attach[side] = Mul(heldAt(side, side), InvAffine(oldW[h.hand[side]]));
+            grip.attach[side] = Mul(side == 0 && hoverCrossbow ? crossbowHeld() : heldAt(side, side), InvAffine(oldW[h.hand[side]]));
             grip.scale[side] = Len({grip.attach[side].m[0], grip.attach[side].m[1], grip.attach[side].m[2]});
         }
         grip.hand = grip.scale[0] > 0.7f && grip.scale[1] < 0.3f ? 0 : grip.scale[1] > 0.7f && grip.scale[0] < 0.3f ? 1 : -1;

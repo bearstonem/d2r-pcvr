@@ -2552,6 +2552,11 @@ attack fires item missile 41 (Fires Explosive Bolts) ...`). Special missile skil
 retain their native release behavior. The physical collision limitations below
 also apply to basic crossbow bolts.
 
+The Warlock does not grip a crossbow: like his other weapons it hovers just off
+his right hand, always at the same place of the hand, and points where the hand
+points (`reach::HoverCrossbow`). The bolt and the supporting hand follow the
+model there, as for every class.
+
 **The crossbow's right trigger is Attack** (owner, 2026-11-08). With motion
 controls on and a crossbow in the hands, the right trigger fires the crossbow
 whatever skill its slot holds: the physical bolt above, or the game's own

@@ -301,6 +301,11 @@ Known diagnostic lessons:
   hero pose availability and refresh them from the completed hero pose; static
   item skeletons may not receive another animation callback. Recognize helper
   bones plus exact owner entity, not an assumed full archive-path model name.
+  Every crossbow's item `.json` attaches it at location 5, the right hand
+  (bows: 6, the left), so the model is drawn on `R_weapon_attach` even though
+  the controller frame is set on `L_weapon_attach` (`[hands] xbow_hand=1`).
+  `Frame held` reports that frame, not the model; the "wrist approximation
+  error" of `Frame crossbow: rendered attachment captured` compares the two.
   Check `Frame crossbow` capture/adoption diagnostics before assuming the new
   path ran. The first #106 candidate passed fixtures but never captured a held
   pose in the owner's session; its headset test failed.

@@ -220,6 +220,26 @@ static void WarlockWeapon() {
     Check(Near(held::Len(V{r.x,r.y,0})/hand*reach::HandCm,reach::HoverOutCm,1e-3f),"as far out from the palm as asked");
 }
 
+// His crossbow: at the same place of the right hand wherever the animation had it, the bolt where the hand points.
+static void WarlockCrossbow() {
+    const float hand=.292f;
+    const V wrist{1,2,3},knuckle{1,2,3+hand},pinky{1,1.9f,3.25f},index{1.01f,2.1f,3.28f};
+    const V hilt=reach::FloatPoint(wrist,knuckle,held::Sub(index,pinky),false);
+    for(const float side:{1.f,-1.f})for(const V was:{V{4,5,6},V{-2,0,1}}) {
+        float m[16]={0,0,.8f*side,0, .8f,0,0,0, 0,.8f,0,0, was.x,was.y,was.z,1};
+        const auto row=[&](int i){return V{m[i*4],m[i*4+1],m[i*4+2]};};
+        const float before=held::Dot(row(0),held::Cross(row(1),row(2)));
+        reach::HoverCrossbow(m,wrist,knuckle,index,pinky);
+        Check(NearV(held::Norm(row(2)),{0,0,1}),"the bolt leaves where the knuckles point");
+        Check(row(1).y>.79f&&Near(held::Dot(row(1),row(2)),0),"its top on the thumb's side");
+        Check(Near(held::Len(row(0)),.8f)&&Near(held::Len(row(1)),.8f)&&Near(held::Len(row(2)),.8f)&&
+              Near(held::Dot(row(0),held::Cross(row(1),row(2))),before,1e-3f),"its size and handedness kept");
+        const V off=held::Sub(row(3),hilt),out=held::Sub(hilt,{1,2,hilt.z});
+        Check(Near(held::Len(off)/hand*reach::HandCm,reach::CrossbowThickerCm,1e-3f)&&held::Dot(off,out)>0&&Near(off.z,0),
+              "out from where his other weapons hover by the stock's extra thickness, no other way");
+    }
+}
+
 int main() {
     std::puts("Hand reach, every class at eyes 1.634 m and a 1.314 m span:");
     Classes();
@@ -227,5 +247,6 @@ int main() {
     Stretching();
     Tallies();
     WarlockWeapon();
+    WarlockCrossbow();
     std::printf("Hand reach: %d checks passed\n",checks);
 }
