@@ -37,8 +37,6 @@ void SetInterfaceLayer(uint64_t resource);
 // are culled against flat planes. other: the other eye's. False when it is the whole picture.
 struct EdgeCullArea {DrawnArea view;float across=0,high=0;};
 bool EdgeCullAreaNow(EdgeCullArea& out,bool other=false);
-// The view of the eye pass now begun, half of it as tangents, with Lens culling on or off. False outside one.
-bool EyeViewNow(float& across,float& high);
 // The drawn area as shares of the picture from the top left (left, top, right, bottom) and how round its corners are
 // (0 square, 1 all round), for the effect's DrawnArea0/1 and DrawnCorner0/1.
 void DrawnAreaOf(int eye,float out[4],float& corner);

@@ -761,7 +761,7 @@ static void LensBenchmark(Gpu& gpu) {
         }
         for(int j=0;j<2;++j){
             auto& s=samples[j];std::sort(s.begin(),s.end());
-            std::printf("%s, level %d %s grid %s: %zu turns, median %.4f ms, p95 %.4f ms\n",on?"turn_passes=1":"turn_passes=0",level,adaptive?"adaptive":"fixed",j?"draw":"clears",s.size(),(s[49]+s[50])/2,s[94]);
+            std::printf("%s, level %d %s grid %s: %zu turns, median %.4f ms, p95 %.4f ms\n",on?"turn_all_passes=0":"turn_all_passes=1",level,adaptive?"adaptive":"fixed",j?"draw":"clears",s.size(),(s[49]+s[50])/2,s[94]);
         }
     }
 }
@@ -771,7 +771,7 @@ int main(int argc,char** argv) {try {
     const bool typeless=argc>1&&!std::strcmp(argv[1],"--typeless");
     Math();Gpu gpu;Precompiled(gpu);
     for(bool on:{true,false}){
-        quick=on;std::printf("[render] turn_passes=%d\n",on?1:0);
+        quick=on;std::printf("[render] turn_all_passes=%d\n",on?0:1);
         Turn(gpu,typeless);Move(gpu,typeless);KeepNear(gpu,typeless);KeepEffects(gpu,typeless);Rims(gpu,typeless);Sharpness(gpu,typeless);DrawnAreas(gpu,typeless);Lay(gpu,typeless);
     }
     return 0;

@@ -1020,20 +1020,17 @@ int main(int argc,char** argv){
         Check(m.Get()[LensCulling]==8&&m.Click({Kind::Apply}).changed==(ChangeMask{1}<<LensCulling),"level 8, and Apply saves only it");
         Model n;n.Open(ready);layout::Press(n,{Kind::Set,CullingOptimization,0,1},0);
         Check(n.Get()[CullingOptimization]==1&&n.Click({Kind::Apply}).changed==(ChangeMask{1}<<CullingOptimization),"the switch, and Apply saves only it");
-        // The later switches: each Off by default, on the same page, saved alone.
-        struct Later {Key key;const wchar_t* ini;};
-        for(const auto& s:{Later{FogPasses,L"fog_passes"},Later{TurnPasses,L"turn_passes"},Later{CullingChecks,L"culling_checks"},Later{SkyMemory,L"sky_memory"}}){
-            const auto* its=content::RowOf(s.key);
-            Check(Defaults()[s.key]==0&&std::wstring(Definitions[s.key].section)==L"render"&&std::wstring(Definitions[s.key].key)==s.ini&&
-                  HelpText(s.key)[0]!=0&&its&&its->page==View::Optimization&&its->kind==content::RowKind::Toggle&&
-                  Normalize(s.key,2)==0&&Normalize(s.key,1)==1,"a later switch: Off by default, on Graphics > Optimization");
-            Model o;o.Open(ready);layout::Press(o,{Kind::Set,s.key,0,1},0);
-            Check(o.Get()[s.key]==1&&o.Click({Kind::Apply}).changed==(ChangeMask{1}<<s.key),"and saved alone");
+        {   // Memory saver: Off by default, on the same page, saved alone.
+            const auto* its=content::RowOf(SkyMemory);
+            Check(Defaults()[SkyMemory]==0&&std::wstring(Definitions[SkyMemory].section)==L"render"&&std::wstring(Definitions[SkyMemory].key)==L"sky_memory"&&
+                  HelpText(SkyMemory)[0]!=0&&its&&its->page==View::Optimization&&its->kind==content::RowKind::Toggle&&!its->beside&&
+                  Normalize(SkyMemory,2)==0&&Normalize(SkyMemory,1)==1,"Memory saver: Off by default, a row of its own on Graphics > Optimization");
+            Model o;o.Open(ready);layout::Press(o,{Kind::Set,SkyMemory,0,1},0);
+            Check(o.Get()[SkyMemory]==1&&o.Click({Kind::Apply}).changed==(ChangeMask{1}<<SkyMemory),"and saved alone");
         }
-        const auto* tiny=content::RowOf(SmallObjects);
-        Check(Defaults()[SmallObjects]==0&&std::wstring(Definitions[SmallObjects].section)==L"render"&&std::wstring(Definitions[SmallObjects].key)==L"small_objects"&&
-              tiny&&tiny->page==View::Optimization&&tiny->optionCount==4&&HelpText(SmallObjects)[0]!=0&&
-              Normalize(SmallObjects,4)==0&&Normalize(SmallObjects,1.5f)==0&&Normalize(SmallObjects,3)==3,"Small objects: Off by default, three levels, a level that is none reads Off");
+        // The keys of switches taken out: a file still has them, saved Off, so no setting may read them again.
+        for(const auto& d:Definitions)for(const wchar_t* old:{L"fog_passes",L"turn_passes",L"culling_checks",L"small_objects"})
+            Check(std::wstring(d.key)!=old,"a taken out switch's key is not used again");
     }
     {   // Hit direction glow (hit_indicator.h): On by default, [hud] hit_indicator, explained, its own change bit
         Check(Defaults()[HitIndicator]==1&&std::wstring(Definitions[HitIndicator].section)==L"hud"&&

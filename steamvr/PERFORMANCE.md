@@ -2541,10 +2541,12 @@ saved; none has been measured. `[debug] lens_gpu=1` logs the parts these
 change, `Frame lens GPU: ... scene/effects/prepare/copy+overlays` for the eye
 drawn and `... turn/interface+copy/belt/elements` for the one that is not.
 
-Each has a switch on VR Settings > Graphics > Optimization, Off by default, that
-applies at once; Off runs the code from before it: `[render] fog_passes` (smaller
-sizes of the effect) and `turn_passes` (the turn after the grid, the empty
-interface, four vertices a cell).
+Always on since December 29; they were switches on VR Settings > Graphics >
+Optimization before. By hand, `[render] fog_all_passes=1` (the smaller sizes of
+the effect) and `turn_all_passes=1` (the turn after the grid, the empty
+interface, four vertices a cell) run the code from before each, at once. The old
+keys `fog_passes` and `turn_passes` are not read: they were saved as 0 wherever
+the settings were.
 
 ### Smaller sizes of the effect
 
@@ -2604,7 +2606,7 @@ that pass and an indirect draw).
 
 `turn-warp-test --lens-benchmark` covers this eye's own grid.
 
-With `turn_passes=0` the old passes run from pipelines of their own.
+With `turn_all_passes=1` the old passes run from pipelines of their own.
 `turn-warp-test` runs every check both ways and compares the two pictures;
 `--lens-benchmark` prints both.
 
@@ -2625,51 +2627,27 @@ Estimates from the code; none has been measured.
 ### The corner planes before the game's box test
 
 With Culling optimization on, `LensBoxHook` stands on the box test of the game's
-cull jobs. It runs the game's test, eight corners times a matrix, for every box
-and then the four corner planes for what that kept. A box is kept only when both
-keep it, so the order is free. `[render] culling_checks=1` (Off by default) asks
-the planes first: what lies behind the eye or past a rounded corner never
-reaches the game's test. `LensPlanes::Outside` works two planes at a time in
+cull jobs. The game's test is eight corners times a matrix, ours four planes. A
+box is kept only when both keep it, so the order is free, and the planes are
+asked first (a switch of its own, Faster checks, until December 29): what lies
+behind the eye or past a rounded corner never reaches the game's test. `LensPlanes::Outside` works two planes at a time in
 SSE2, which every x64 processor has, in the same order as the plain loop, so it
 gives the same answer to the last bit (`cull-volume-test` compares them). It is
 for PCs the processor limits. `cull-volume-test --benchmark` times both orders
 without the game.
 
 The hook on the box test goes in with the patches of the first world frame, when
-Culling optimization or Small objects is on then, and never later: cull jobs run
+Culling optimization is on then, and never later: cull jobs run
 it on many threads, and whether D2RLoader's hook minds a thread that is inside it
-cannot be seen from here. Turned on later, the two wait for the next start of the
+cannot be seen from here. Turned on later, it waits for the next start of the
 game and VR Settings says so (`gamepatches::CullingNeedsRestart`). Off passes every
 call through.
 
-### Small objects
+### Small objects, taken out
 
-`[render] small_objects` 1 to 3 (0, Off, by default) drops a box at the same test
-when its diagonal is under 0.4, 0.8 or 1.5% of its distance from the eye: about
-2, 4 and 8 pixels at 1536. The object then has the game's own "culled" tag, as
-one behind the player has, so it is not collected, uploaded, recorded or drawn:
-less work for the draw thread and the graphics card alike. It does not need Lens
-culling.
-
-What keeps it to drawing:
-
-- The box test only answers yes or no, and the game asks it for the picture
-  alone. Every object behind the player already gets the same no.
-- Only the matrix of an eye's own pass is touched, matched whole. The casters'
-  cull runs with the sun's matrix and keeps its own answers, so shadows stay. A
-  volume shared by two eyes is left alone: One by turns only.
-- A camera without a look-at point is left alone, for its shadow fit goes by
-  what was culled.
-- Boxes within 20 units of the eye stay, and so do boxes with no size (under 0.1
-  units), which may be lights or emitters.
-
-Not known: whether an effect that hangs on a small far object goes with it.
-Look for torches and glows in the distance that go out at a level and come back
-as you walk up.
-
-How many objects are that small is not known either, so the gain may be
-nothing. With `[debug] lens_counts=1` the `cull_once 10 s` line says how many a
-pass were dropped that the game would have kept. Leave it at 0 while timing.
+A switch that left out objects of a few pixels at the same test (December 28)
+showed no gain in the headset on December 29, and far items and arrows went
+missing. It was taken out the same day; its key `small_objects` is not read.
 
 ### Comparing the switches
 
@@ -2679,10 +2657,9 @@ Give each about 30 seconds, for the ten-second lines to belong to one state.
 
 | Row | What to read |
 | --- | --- |
-| `fog_passes` | `[debug] lens_gpu=1`: `effects`; `Frame effects:` names the passes |
-| `turn_passes` | `[debug] lens_gpu=1`: `turn` and `interface+copy`; `turn-warp-test --lens-benchmark` |
-| `culling_checks` | the page's CPU time; `cull-volume-test --benchmark` |
-| `small_objects` | `[debug] lens_counts=1` for the count, then 0; CPU time and `scene` |
+| `fog_all_passes` (ini) | `[debug] lens_gpu=1`: `effects`; `Frame effects:` names the passes |
+| `turn_all_passes` (ini) | `[debug] lens_gpu=1`: `turn` and `interface+copy`; `turn-warp-test --lens-benchmark` |
+| `culling_optimization` | the page's CPU time and `scene`; `[debug] lens_counts=1` for the count, then 0 |
 
 ## Particles outside the view, December 28
 

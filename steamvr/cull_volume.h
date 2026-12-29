@@ -289,32 +289,4 @@ struct LensPlanes {
         return false;
     }
 };
-// [render] small_objects: boxes too small to matter from where the eye is. A box goes when its diagonal is less than
-// `share` of its distance from the eye. The distance, not the depth: turning the head brings nothing back or away.
-inline constexpr int SmallLevels = 3;
-inline constexpr double SmallShares[SmallLevels + 1] = {0, 0.004, 0.008, 0.015};   // about 2, 4 and 8 pixels of 1536 over 108 degrees
-inline constexpr double SmallShare(int level) { return level >= 1 && level <= SmallLevels ? SmallShares[level] : 0; }
-inline constexpr double SmallNear = 20;     // world units round the eye where every box stays
-inline constexpr double SmallPoint = 0.1;   // a smaller diagonal is no size at all (a light, an emitter): it stays
-struct SmallBoxes {
-    double eye[3]{}, share2 = 0;
-    // False when the matrix is no perspective view: nothing goes.
-    bool Set(const float m[16], double share) {
-        share2 = 0;
-        const Pyramid view = Decompose(m);
-        if (!view.ok || !(share > 0)) return false;
-        for (int i = 0; i < 3; ++i) eye[i] = view.apex[i];
-        share2 = share * share;
-        return true;
-    }
-    bool Drops(const float* lo, const float* hi) const {
-        double size = 0, away = 0;
-        for (int i = 0; i < 3; ++i) {
-            const double side = double(hi[i]) - lo[i], to = 0.5 * (double(hi[i]) + lo[i]) - eye[i];
-            if (!(side >= 0)) return false;   // inside out, or not a number
-            size += side * side; away += to * to;
-        }
-        return size > SmallPoint * SmallPoint && away > SmallNear * SmallNear && size < share2 * away;
-    }
-};
 }  // namespace cullvolume

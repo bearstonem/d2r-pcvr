@@ -15,6 +15,8 @@ void Register(LogFn log, PanelFn wantsPanel, PanelFn inWorld, PanelFn toggleMenu
 // Called by the owning window's WndProc, without the transport/render lock.
 bool HandleWindowFocusMessage(void* window,uint32_t message,uint64_t token,int64_t deadline);
 void ConfigureDeferredWait(bool enabled);
+// [render] turn_all_passes: 1 = by turns, the eye not drawn is made with every pass, as before the savings (TurnWarp::Quick).
+void ConfigureTurnAllPasses(bool on);
 // [debug] log_slow_frames (VR Settings > Graphics > Diagnostics > Log slow frames): NoteFrame logs a headset
 // frame of SlowFrameMs or more, with where its time went; at most a line a second, the rest counted into it.
 void ConfigureSlowFrameLog(bool enabled);

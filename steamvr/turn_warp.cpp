@@ -433,7 +433,7 @@ Pixel GridVertex(uint id,uint instance,bool adaptive) {
     const uint rows=adaptive?band:grid.y;
     return CellVertex(float2(id/4,instance%rows),float2(id&1,(id>>1)&1),instance/rows,adaptive);
 }
-// [render] turn_passes=0: six vertices a cell, an instance a layer, no index buffer. The same triangles in the same order.
+// [render] turn_all_passes=1: six vertices a cell, an instance a layer, no index buffer. The same triangles in the same order.
 static const float2 Corner[6]={float2(0,0),float2(1,0),float2(0,1),float2(0,1),float2(1,0),float2(1,1)};
 Pixel PlainVertex(uint id,uint layer,bool adaptive) {
     const uint cell=id/6,across=adaptive?band:grid.x;

@@ -366,12 +366,15 @@ int main(){
         Check(saved.values[CullingOptimization]==on&&Int(path,L"render",L"culling_optimization")==on&&
               saved.values[LensCulling]==0,"the culling optimization survives reload without changing the level");
     }
-    struct Later {Key key;const wchar_t* ini;};
-    for(const auto& s:{Later{FogPasses,L"fog_passes"},Later{TurnPasses,L"turn_passes"},Later{CullingChecks,L"culling_checks"},Later{SmallObjects,L"small_objects"},Later{SkyMemory,L"sky_memory"}})for(int on:{1,0}){
-        model.Open(saved);model.Set(s.key,float(on));request=model.Click({Kind::Apply});
-        Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"save an optimization switch");
+    // A file from when the page had more switches: their keys load without trouble and stay as they are.
+    Check(WritePrivateProfileStringW(L"render",L"fog_passes",L"0",name)&&WritePrivateProfileStringW(L"render",L"turn_passes",L"1",name)&&
+          WritePrivateProfileStringW(L"render",L"culling_checks",L"1",name)&&WritePrivateProfileStringW(L"render",L"small_objects",L"3",name),"write the switches taken out");
+    for(int on:{1,0}){
+        model.Open(saved);model.Set(SkyMemory,float(on));request=model.Click({Kind::Apply});
+        Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"save Memory saver");
         saved=vrsettings::Read();
-        Check(saved.values[s.key]==on&&Int(path,L"render",s.ini)==on&&saved.values[CullingOptimization]==0,"it survives reload and changes no other");
+        Check(saved.values[SkyMemory]==on&&Int(path,L"render",L"sky_memory")==on&&saved.values[CullingOptimization]==0&&
+              Int(path,L"render",L"small_objects")==3,"it survives reload and changes no other");
     }
     for(int level:{8,0}){
         model.Open(saved);model.Set(LensCulling,float(level));request=model.Click({Kind::Apply});

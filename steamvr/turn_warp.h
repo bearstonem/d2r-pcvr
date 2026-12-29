@@ -232,8 +232,8 @@ public:
     // The pictures, turned, moved and laid over, read Catmull-Rom (the
     // default) or bilinear ([stereo] turns_sharp): from the next pass on.
     void Sharpen(bool on){sharp=on;}
-    // [render] turn_passes: the same picture with less work: the turn only where this eye's own grid left something,
-    // four vertices a cell, and the interface read in full only where it has something. Off (the default): as before
+    // On unless [render] turn_all_passes=1. The same picture with less work: the turn only where this eye's own
+    // grid left something, four vertices a cell, and the interface read in full only where it has something. Off: as before
     // each of the three. From the next pass on.
     void Quick(bool on){quick=on;}
     // The strips beside near things the drawn eye's picture did not reach:

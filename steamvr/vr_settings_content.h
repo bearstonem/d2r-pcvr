@@ -444,13 +444,6 @@ inline constexpr Option LensCullingOptions[]={
     {7,"Level 7","A small round view, to test the speed only."},
     {8,"Level 8","A tiny round window, to test the most speed there is to gain."},
 };
-// [render] small_objects (cull_volume.h SmallShares).
-inline constexpr Option SmallObjectsOptions[]={
-    {0,"Off","Every object is drawn, however small it looks."},
-    {1,"Light","Leaves out objects of about two pixels: very little to miss."},
-    {2,"Medium","About four pixels. Small far things go missing and pop in."},
-    {3,"Strong","About eight pixels. Far items go missing and visibly pop in."},
-};
 // [render] foveation_see_through (foveation_math.h SeeThroughRings).
 inline constexpr Option SeeThroughOptions[]={
     {0,"Full","Every flame, spell and raindrop fully sharp. The slowest."},
@@ -987,25 +980,13 @@ inline constexpr Override Overrides[]={
     {.id="render.effects_proximity",.page=View::Optimization,.section="Effects",.kind=RowKind::Choice,.label="Proximity effect optimization",
      .help="Lowers effect quality based on distance: the farther a flame, spell or smoke is, the less detail it gets. Close ones stay sharp.",
      FRAMEVR_OPTIONS(EffectsProximityOptions)},
-    {.id="render.fog_passes",.page=View::Optimization,.section="Effects",.kind=RowKind::Toggle,.label="Faster fog and sky",
-     .help="Leaves out the parts of the fog and sky drawing nothing needs at the moment. The picture should look the same."},
-    // Inside Faster fog and sky's row: the page is full.
     {.id="render.sky_memory",.page=View::Optimization,.section="Effects",.kind=RowKind::Toggle,.label="Memory saver",
-     .help="Only saves graphics memory, for cards with little of it (4 GB). No extra FPS by itself. Turning it On or Off can freeze the game for up to a minute.",
-     .beside=true,.besideLabel="Memory saver"},
+     .help="Only saves graphics memory, for cards with little of it (4 GB). No extra FPS by itself. Turning it On or Off can freeze the game for up to a minute."},
     {.id="render.lens_culling",.page=View::Optimization,.section="Culling",.kind=RowKind::Choice,.label="Lens culling",
      .help="Can raise FPS when the graphics card is the limit. The lens shape is a guess: black edges mean too high. Streams and videos show black borders: turn it Off.",
      FRAMEVR_OPTIONS(LensCullingOptions),.warnWhen={4.5f,"Cuts into your view: speed test"}},
     {.id="render.culling_optimization",.page=View::Optimization,.section="Culling",.kind=RowKind::Toggle,.label="Culling optimization",
      .help="Skips what is outside your view and does less work for the eye not drawn. Turning it On needs a game restart. Turn it Off if things vanish or flicker."},
-    {.id="render.culling_checks",.page=View::Optimization,.section="Culling",.kind=RowKind::Toggle,.label="Faster checks",
-     .help="For slower processors: Culling optimization's corner check comes before the game's own. The same objects are drawn.",
-     .beside=true,.besideLabel="Faster checks"},
-    {.id="render.small_objects",.page=View::Optimization,.section="Culling",.kind=RowKind::Choice,.label="Small objects",
-     .help="One by turns only: tiny far objects are not drawn, so small things are missing until you come closer and pop in. Turning it On needs a game restart.",
-     FRAMEVR_OPTIONS(SmallObjectsOptions)},
-    {.id="render.turn_passes",.page=View::Optimization,.section="Culling",.kind=RowKind::Toggle,.label="Turned eye",
-     .help="One by turns only: skips work for the eye not drawn that ends up covered or empty. The picture should look the same."},
     // Environment: Sky and dungeons
     {.id="sky.enabled",.page=View::Environment,.section="Sky and dungeons",.kind=RowKind::Toggle,.label="Outdoor sky",
      .help="Adds a sky above outdoor areas. It does not show more of the map."},

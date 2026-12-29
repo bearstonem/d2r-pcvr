@@ -72,7 +72,7 @@ int main(int argc, char** argv) { try {
         Require(SizeFor(use | Sky) == Full, "... with the sky too");
     }
     Require(SizeFor(FrameStamp) == Lean && SizeFor(FrameStamp | Sky) == Mask, "the frame stamp is drawn from the Lean size up");
-    // [render] fog_passes=0: the three sizes there were, whatever is marked.
+    // [render] fog_all_passes=1: the three sizes there were, whatever is marked.
     Require(SizeFor(0, false, false) == Lean && SizeFor(Outlines, false, false) == Lean && SizeFor(Sprites, false, false) == Lean, "switched off, Lean is the smallest");
     Require(SizeFor(Sky | Outlines, false, false) == Mask && SizeFor(TableKey, false, false) == Full, "... and the mask and the Full size as ever");
     constexpr uint32_t every = (1u << SizeCount) - 1, older = 1u << Lean | 1u << Mask | 1u << Full;

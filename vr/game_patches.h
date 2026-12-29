@@ -24,8 +24,8 @@ namespace gamepatches {
 // VR Settings > Diagnostics: the upload pools' last 10 s report (upload_pool_keep) in one line.
 std::string UploadPoolsLine();
 
-// The hook under Small objects and Culling optimization's corner models did not go in with the first world frame, for
-// neither was on then: they start with the next start of the game. VR Settings says so while either is on. Any thread.
+// The hook under Culling optimization's corner models did not go in with the first world frame, for it was off then:
+// they start with the next start of the game. VR Settings says so while it is on. Any thread.
 bool CullingNeedsRestart();
 
 struct Wanted {
@@ -39,8 +39,6 @@ struct Wanted {
     // An eye drawn on its own (by turns): casters whose shadow cannot fall in its picture are left out of the sun's shadow map.
     bool shadowView = false;          // [render] culling_optimization
     bool lensBoxes = false;          // [render] culling_optimization
-    bool cullingChecks = false;      // [render] culling_checks
-    float smallShare = 0;            // [render] small_objects, as cullvolume::SmallShare: by turns, boxes this small for their distance go
     bool lensCounts = false;         // [debug] lens_counts, including By turns
     // Off unless the key is written by hand: not measured and not seen in a headset yet (PERFORMANCE.md "One present a pair").
     bool presentOnce = false;        // [game_patches] present_once

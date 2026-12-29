@@ -297,7 +297,8 @@ std::atomic<uint32_t> edgeCullingChanges{0};
 std::atomic<bool> turnsFromDrawnEye{true};
 std::atomic<int> turnsKeepOwn{3};   // ConfigureTurnsKeepOwn: 0 off, 1 near things only, 2 everywhere, 3 the game's effects, 4 near things and effects
 bool adaptiveGrid=false; // latched with the other settings before the eye passes
-bool quickTurn=false;    // [render] turn_passes, latched there too
+std::atomic<bool> turnAllPasses{false};   // ConfigureTurnAllPasses
+bool quickTurn=true;     // not turnAllPasses, latched there too
 std::atomic<float> turnsKeepGap{48},turnsKeepReach{96};   // ConfigureTurnsKeepNear: a 4096-wide eye's pixels
 std::atomic<float> turnsEffectsLevel{.02f},turnsEffectsReach{32};   // ConfigureTurnsKeepEffects: the layer's level; a 4096-wide eye's pixels
 std::atomic<bool> turnsSharp{true};   // ConfigureTurnsSharp: the pictures read Catmull-Rom (TurnWarp::Sharpen)
@@ -9206,7 +9207,7 @@ void LatchDrawnAreas(bool world) {
     const bool preview=settingsModel.open&&settingsModel.ready;
     const auto savedGraphics=vrsettings::Read();
     adaptiveGrid=world&&savedGraphics.values[settings::CullingOptimization]>.5f;
-    quickTurn=savedGraphics.values[settings::TurnPasses]>.5f;
+    quickTurn=!turnAllPasses.load(std::memory_order_relaxed);
     turnWarp.Quick(quickTurn);
     FreeLookCopies(savedGraphics.values[settings::SkyMemory]>.5f);
     const int level=EdgeCullingLevelFrom(preview?settingsModel.Get()[settings::LensCulling]:savedGraphics.values[settings::LensCulling]);
@@ -11671,6 +11672,7 @@ void PublishSewerPrompt(const sewerprompt::Target& target) {
 void PublishNpcTarget(const npcmenu::Npc& target) {
     std::lock_guard lock(npcTargetMutex);npcTarget=target;
 }
+void ConfigureTurnAllPasses(bool on) {turnAllPasses.store(on,std::memory_order_relaxed);}
 void ConfigureDeferredWait(bool on) {
     if(deferredWait.exchange(on)!=on)Say(on?"Frame OpenXR: GPU wait deferred until copy allocator reuse":"Frame OpenXR: conservative GPU wait before image release");
 }

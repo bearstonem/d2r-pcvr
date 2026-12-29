@@ -191,13 +191,9 @@ static const GoldenRow Golden[]={
     {"render.defer_gpu_wait",View::Frames,0,content::RowKind::Offer,"Defer GPU wait",0,0},
     {"render.foveation_see_through",View::Optimization,0,content::RowKind::Choice,"Effects quality",9,0},
     {"render.effects_proximity",View::Optimization,0,content::RowKind::Choice,"Proximity effect optimization",4,0},
-    {"render.fog_passes",View::Optimization,0,content::RowKind::Toggle,"Faster fog and sky",0,0},
-    {"render.sky_memory",View::Optimization,0,content::RowKind::Toggle,"Memory saver",0,0},   // inside Faster fog and sky's row
+    {"render.sky_memory",View::Optimization,0,content::RowKind::Toggle,"Memory saver",0,0},
     {"render.lens_culling",View::Optimization,1,content::RowKind::Choice,"Lens culling",9,0},
     {"render.culling_optimization",View::Optimization,1,content::RowKind::Toggle,"Culling optimization",0,0},
-    {"render.culling_checks",View::Optimization,1,content::RowKind::Toggle,"Faster checks",0,0},   // inside Culling optimization's row
-    {"render.small_objects",View::Optimization,1,content::RowKind::Choice,"Small objects",4,0},
-    {"render.turn_passes",View::Optimization,1,content::RowKind::Toggle,"Turned eye",0,0},
     {"sky.enabled",View::Environment,0,content::RowKind::Toggle,"Outdoor sky",0,0},
     {"fog.enabled",View::Environment,0,content::RowKind::Toggle,"Distance fog",0,0},
     {"fog.end",View::Environment,0,content::RowKind::Slider,"Fog distance",0,0},   // main's #366, drawn inside Distance fog's row
@@ -347,14 +343,12 @@ int main(int argc,char** argv){
         Check(besideOf(FogDistance)==Fog,"Fog distance beside Distance fog");
         Check(besideOf(SummonShoutVisual)==PlayerShoutVisual,"Friendly shout buffs beside Your shout buffs");
         Check(besideOf(BoneArmorVisual)==IceArmorVisual,"Bone Armor beside Ice Armor");
-        {   // Graphics > Optimization (owner 2026-12-27): his four rows in his order, and the later switches with them
+        {   // Graphics > Optimization (owner 2026-12-27): his four rows in his order, and Memory saver; only what is worth a switch (2026-12-29)
             const auto rows=L::RowsOf(View::Optimization,Defaults(),{});
-            const std::vector<Key> order={SeeThroughDetail,EffectsProximity,FogPasses,SkyMemory,LensCulling,CullingOptimization,CullingChecks,SmallObjects,TurnPasses};
+            const std::vector<Key> order={SeeThroughDetail,EffectsProximity,SkyMemory,LensCulling,CullingOptimization};
             Check(rows.count==int(order.size()),"Optimization: every switch shows");
             for(int i=0;i<int(order.size())&&i<rows.count;++i)Check(rows.keys[size_t(i)]==order[size_t(i)],"Optimization's rows in order");
-            for(Key k:{SeeThroughDetail,EffectsProximity,FogPasses,LensCulling,CullingOptimization,SmallObjects,TurnPasses})Check(besideOf(k)==-1,"a row of its own");
-            Check(besideOf(CullingChecks)==CullingOptimization,"Faster checks beside Culling optimization");
-            Check(besideOf(SkyMemory)==FogPasses,"Memory saver beside Faster fog and sky");
+            for(const Key k:order)Check(besideOf(k)==-1,"a row of its own");
         }
         Check(besideOf(CeilingTorches)==Ceiling,"Dungeon torchlight beside Dungeon ceilings");
         Check(besideOf(KillEffects)==WeaponBlood,"Kill effects beside Weapon stains (the Environment page is full)");
@@ -1071,7 +1065,7 @@ int main(int argc,char** argv){
             const auto page=L::Build(optimize,{},{});CheckLayout(page,"optimization");
             const auto* fps=FindRole(page,L::Role::ReadoutBox);
             Check(fps&&CountRole(page,L::Role::ReadoutBox)==1,"one FPS box on Optimization");
-            for(Key k:{SeeThroughDetail,EffectsProximity,FogPasses,LensCulling,CullingOptimization,SmallObjects,TurnPasses}){
+            for(Key k:{SeeThroughDetail,EffectsProximity,SkyMemory,LensCulling,CullingOptimization}){
                 const auto* label=FindRole(page,L::Role::Label,k);
                 Check(label&&fps&&!label->Has(L::Locked)&&label->rect.y+label->rect.h<=fps->rect.y,"its controls above the FPS box");
             }
@@ -1262,19 +1256,17 @@ int main(int argc,char** argv){
         in.card=HelpPerformance;const auto card=L::Build(m,{},in);
         Check(FindRole(card,L::Role::CardState)&&FindRole(card,L::Role::CardState)->text==GameVideoLine(in.game),"the readout's card names them too");
     }
-    {   // Small objects and Culling optimization turned on while playing: their rows say what they wait for.
-        Values v=Defaults();v[SmallObjects]=2;v[CullingOptimization]=1;
+    {   // Culling optimization turned on while playing: its row says what it waits for.
+        Values v=Defaults();v[SkyMemory]=1;v[CullingOptimization]=1;
         for(const bool on:{true,false})for(const bool restart:{true,false}){
-            if(!on)v[SmallObjects]=v[CullingOptimization]=0;
+            if(!on)v[SkyMemory]=v[CullingOptimization]=0;
             Model m;m.Open(Ready(v));L::Press(m,{Kind::Open,int(View::Optimization),-1},0);
             L::LayoutInput in;in.cullingRestart=restart;
             const auto page=L::Build(m,{},in);CheckLayout(page,"optimization, waiting for a restart");
-            for(Key k:{SmallObjects,CullingOptimization}){
-                const auto* label=FindRole(page,L::Role::Label,k);
-                Check(label&&(label->sub=="Restart the game to apply")==(on&&restart)&&label->Has(L::Warn)==(on&&restart),"on and not in the game yet: a restart is asked for, else nothing");
-            }
-            const auto* other=FindRole(page,L::Role::Label,TurnPasses);
-            Check(other&&other->sub.empty(),"the other switches need none");
+            const auto* label=FindRole(page,L::Role::Label,CullingOptimization);
+            Check(label&&(label->sub=="Restart the game to apply")==(on&&restart)&&label->Has(L::Warn)==(on&&restart),"on and not in the game yet: a restart is asked for, else nothing");
+            const auto* other=FindRole(page,L::Role::Label,SkyMemory);
+            Check(other&&other->sub.empty(),"the other switch needs none");
         }
     }
     {   // Warn lines come from the data (an override's warnWhen), not from Key checks in the layout.

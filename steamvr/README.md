@@ -779,26 +779,27 @@ change at a time to compare results.
 | Effects quality | How sharp flames, spells, smoke and rain look (`[render] foveation_see_through`). | Medium |
 | Proximity effect optimization | Far effects get less detail, close ones stay sharp: Off, Light, Medium, Heavy (`[render] effects_proximity`). | Light |
 | Lens culling | Leaves the edges your lenses hide undrawn, levels 1 to 8 (`[render] lens_culling`). | Off |
-| Faster fog and sky | Runs only the fog and sky passes something needs (`[render] fog_passes`). | Off |
-| Faster fog and sky: Memory saver | For graphics cards with little memory: unloads skies not in use, about 500 MB or more less while playing. It does not raise FPS by itself (`[render] sky_memory`). | Off |
+| Memory saver | For graphics cards with little memory: unloads skies not in use, about 500 MB or more less while playing. It does not raise FPS by itself (`[render] sky_memory`). | Off |
 | Culling optimization | One switch for the four savings below (`[render] culling_optimization`). | Off |
-| Faster checks | Culling optimization's corner check comes before the game's own box test; the same objects are drawn (`[render] culling_checks`). | Off |
-| Small objects | By turns, leaves out objects that look tiny from where you stand: Off, Light, Medium, Strong (`[render] small_objects`). | Off |
-| Turned eye | Skips work for the eye not drawn that ends up covered or empty (`[render] turn_passes`). | Off |
 
-Turning on Small objects or Culling optimization needs a restart of the game:
-their hook in the game's box test goes in only with the first world frame. For
-Culling optimization that is the corner models; its other parts start at once.
-The row says `Restart the game to apply` until then. Every other row, and turning
-any row off, applies at once; Memory saver builds the fog and
-sky effect again, and the first time the game can stand still for up to a minute. Off runs the code as it was before
-that row. The log names the values at each change: `Optimization page: ...`.
+Turning on Culling optimization needs a restart of the game for the corner
+models: their hook in the game's box test goes in only with the first world
+frame. Its other parts start at once. The row says `Restart the game to apply`
+until then. Every other row, and turning any row off, applies at once; Memory
+saver builds the fog and sky effect again, and the first time the game can stand
+still for up to a minute. The log names the values at each change:
+`Optimization page: ...`.
+
+Two savings are always on and have no row: only the fog and sky passes something
+needs run, and by turns no work is done for the eye not drawn that ends up
+covered or empty. `[render] fog_all_passes=1` and `turn_all_passes=1` run
+everything as before, to measure or to find a fault.
 
 `culling_optimization=1` turns these on together:
 
 | Part | When it works |
 | --- | --- |
-| Corner models | With Lens culling on, separate eye culls skip whole models outside rounded corners. |
+| Corner models | With Lens culling on, separate eye culls skip whole models outside rounded corners. The corners are asked before the game's own box test. |
 | Single-draw depth mask | With Lens culling on, By turns draws the corner mask once per reprojection grid. |
 | Shadow culling | By turns limits shadow casters even when Lens culling is off. |
 | Adaptive reprojection grid | By turns keeps up to four pixels per cell along each central axis, then six and eight toward the edges. |

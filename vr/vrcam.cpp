@@ -664,7 +664,7 @@ struct Settings {
     std::atomic<float> calibratedEyeM{0},calibratedArmSpanM{0};
     std::atomic<bool>  dlssPerEye{true};   // [render] dlss_per_eye: real stereo with DLSS - a DLSS instance of its own for each eye
     std::atomic<bool>  pairPerTick{false};  // AFR: both eyes drawn from one game frame (the frame drawn twice), not by turns
-    std::atomic<bool> fogPasses{false};         // [render] fog_passes
+    std::atomic<bool> fogPasses{true};          // off with [render] fog_all_passes=1
     std::atomic<bool> skyMemory{false};         // [render] sky_memory
     std::atomic<float> rightDtMs{0.01f};    // [stereo] right_dt_ms: the frame time the right pass of a pair gets (0 = none)
     std::atomic<bool>  bgFullSpeed{true};   // no Sleep(10) per frame while the game window is not in front
@@ -1219,13 +1219,17 @@ void DrawSamplerSetting(unsigned request, float seconds, const wchar_t* tasks, c
 void LoadSettings() {
     // One switch for four savings: the depth mask next, two with the [game_patches] below, the grid in LatchDrawnAreas.
     const bool cullingOptimization=IniF(L"render",L"culling_optimization",0)==1.f;
-    // Each its own switch on VR Settings > Graphics > Optimization; Off runs the code from before it.
-    g_set.fogPasses.store(IniF(L"render",L"fog_passes",0)==1.f);
+    // By hand only, to measure or to find a fault: 1 runs the code from before each saving. Not the old switches' keys
+    // (fog_passes, turn_passes): a file saved while those were Off by default would keep both savings off.
+    g_set.fogPasses.store(!IniB(L"render",L"fog_all_passes",false));
+#ifdef D2RVR_NATIVE_OPENXR
+    framevr::ConfigureTurnAllPasses(IniB(L"render",L"turn_all_passes",false));
+#endif
     if(const bool own=IniF(L"render",L"sky_memory",0)==1.f;g_set.skyMemory.exchange(own)!=own)g_skyCfgGen.fetch_add(1);   // the effect is built again (ApplySkyPictures)
     {   // which of them a stretch of the log was measured with
         static std::string told;
         std::string now;
-        for(const wchar_t* key:{L"lens_culling",L"culling_optimization",L"fog_passes",L"turn_passes",L"culling_checks",L"small_objects",L"sky_memory"}){
+        for(const wchar_t* key:{L"lens_culling",L"culling_optimization",L"sky_memory",L"fog_all_passes",L"turn_all_passes"}){
             if(!now.empty())now+=' ';
             for(const wchar_t* c=key;*c;++c)now+=char(*c);
             now+='='+std::to_string(int(IniF(L"render",key,0)));
@@ -1691,8 +1695,6 @@ void LoadSettings() {
         patches.cullOnce = IniB(L"game_patches", L"cull_once", true);
         patches.shadowView = cullingOptimization;
         patches.lensBoxes = cullingOptimization;
-        patches.smallShare = float(cullvolume::SmallShare(int(IniF(L"render", L"small_objects", 0))));
-        patches.cullingChecks = IniF(L"render", L"culling_checks", 0) == 1.f;
         patches.lensCounts = IniB(L"debug", L"lens_counts", false);
         patches.presentOnce = IniB(L"game_patches", L"present_once", false);   // off: to be measured (PERFORMANCE.md "One present a pair")
         patches.effectListenerGuard = IniB(L"game_patches", L"effect_listener_guard", true);   // a crash guard, not a render change (game_patches.h)
@@ -12333,7 +12335,7 @@ bool ImmunityWanted() {
 
 // The frame stamp strip (D2R_DepthFog.fx PS_Stamp): whenever the camera turns
 // with the head, so that FlatVR can place its screen at the pose of the frame.
-// Nobody reads it while this plugin draws for the headset itself: not drawn then ([render] fog_passes).
+// Nobody reads it while this plugin draws for the headset itself: not drawn then (but with [render] fog_all_passes=1).
 bool StampWanted() {
 #ifdef D2RVR_NATIVE_OPENXR
     if (g_set.fogPasses.load() && framevr::Active()) return false;
@@ -12638,7 +12640,7 @@ void OnFinishEffects(reshade::api::effect_runtime* rt, reshade::api::command_lis
     for (int s = 0; s < fxp::SizeCount; ++s) if (have(fxp::Size(s))) installed |= 1u << s;
     // By turns the game's interface is out of the picture: no mask of it to find. An effect without the Bare size
     // does not know HudMaskOn either and would read an old mask.
-    const bool fewer = g_set.fogPasses.load();   // [render] fog_passes
+    const bool fewer = g_set.fogPasses.load();
     bool interfaceOut = false;
 #ifdef D2RVR_NATIVE_OPENXR
     { uint32_t w = 0, h = 0; interfaceOut = fewer && (installed & 1u << fxp::Bare) && hud::TakenInterface(w, h) != 0; }
