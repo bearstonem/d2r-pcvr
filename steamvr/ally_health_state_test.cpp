@@ -42,6 +42,9 @@ int main(){
  // Network presence cannot introduce a player outside the actual party.
  remote.unitId=303;assert(allyhealthstate::Current(7001,now).count==2);
  assert(allyhealthstate::OwnedMercenary(7001,now)==404&&allyhealthstate::OwnedMercenary(9999,now)==0);
+ // Voice lines are played on the player's own mercenary, never another player's or none.
+ assert(allyhealthstate::MercenaryUnit(101)==at(0x5000)&&allyhealthstate::MercenaryUnit(303)==at(0x6000)&&
+        allyhealthstate::MercenaryUnit(202)==0&&allyhealthstate::MercenaryUnit(0)==0);
  // The client replica is not authoritative: server full life must win.
  allyhealthstate::PublishMerc({7001,now,404,100,100,0,0,0,false,true});
  assert(allyhealthstate::Current(7001,now).entries[1].health==100);
@@ -82,7 +85,7 @@ int main(){
  assert(allyhealthstate::Current(7001,GetTickCount64()).count==1);
  mercLife=70*256;mercMax=100*256;
  // Two owner matches are ambiguous: neither mercenary is shown.
- unit(0x7000,1,606,338,101);allyhealthstate::Clear();allyhealthstate::Capture(at(0x2000),7001,101);assert(allyhealthstate::Current(7001,GetTickCount64()).count==1);
+ unit(0x7000,1,606,338,101);assert(allyhealthstate::MercenaryUnit(101)==0);allyhealthstate::Clear();allyhealthstate::Capture(at(0x2000),7001,101);assert(allyhealthstate::Current(7001,GetTickCount64()).count==1);
  // Corrupt/cyclic monster hash cannot leak a partial mercenary result.
  put(0x5000+0x158,at(0x5000));allyhealthstate::Clear();allyhealthstate::Capture(at(0x2000),7001,101);assert(allyhealthstate::Current(7001,GetTickCount64()).count==1);
  stats=false;allyhealthstate::Clear();allyhealthstate::Capture(at(0x2000),7001,101);assert(allyhealthstate::Current(7001,GetTickCount64()).count==0);

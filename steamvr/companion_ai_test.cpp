@@ -237,9 +237,9 @@ int Hostiles(Hostile* out, int max, float range, float& heroX, float& heroY) {
 } // namespace melee
 
 namespace bowvr {
-int lastHeroSound = 0;
-bool PlayHeroSound(int sound) {
-    lastHeroSound = sound;
+int lastMercenarySound = 0;
+bool PlayMercenarySound(int sound) {
+    lastMercenarySound = sound;
     return true;
 }
 } // namespace bowvr

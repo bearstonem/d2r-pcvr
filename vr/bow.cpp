@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstring>
 #include "bow.h"
+#include "ally_health_state.h"
 #include "crossbow.h"
 #include "skeletons.h"
 #include "bow_signatures.h"
@@ -1341,6 +1342,13 @@ bool PlayHeroSound(int sound) {
     if(!soundIn||!originalMissileSound||sound<=0||!combat::LocalPlayerUnit(hero)||!combat::LocalPlayerId(id)||
        !Read(hero,h)||h[0]!=0||h[2]!=id)return false;
     originalMissileSound(sound,hero,0,0,false);return true;
+}
+bool PlayMercenarySound(int sound) {
+    uint32_t id=0;
+    if(!soundIn||!originalMissileSound||sound<=0||!combat::LocalPlayerId(id))return false;
+    const auto unit=allyhealthstate::MercenaryUnit(id);
+    if(!unit)return false;
+    originalMissileSound(sound,unit,0,0,false);return true;
 }
 void Update(const Gate& gate,uintptr_t hero) {
     bool visible=false;

@@ -23,6 +23,9 @@ bool SpellReady();
 // UI thread: one native sound (sounds.txt row) at the local client player,
 // through the game's own mixer and volume. False when unavailable.
 bool PlayHeroSound(int sound);
+// The same at the local player's mercenary. A voice line played at the hero is printed as
+// the hero's words ("Sorceress says: Help!"). False, and silent, when the mercenary has no client unit.
+bool PlayMercenarySound(int sound);
 // UI thread: a client-only visual made with projectiles::CreateVisual is retired
 // (the bow's client-tick kill) once GetTickCount64() reaches at. False when the
 // client hooks are missing or 16 are already waiting (it then stays).

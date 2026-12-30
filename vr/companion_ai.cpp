@@ -203,7 +203,7 @@ void __cdecl SyncBanksCallback(const PluginContext* ctx, void* token) noexcept {
 void __cdecl DistressSoundCallback(const PluginContext*, void* user) noexcept {
     const int sound = int(reinterpret_cast<uintptr_t>(user));
     if (sound > 0) {
-        const bool played = bowvr::PlayHeroSound(sound);
+        const bool played = bowvr::PlayMercenarySound(sound);
         char line[128];
         std::snprintf(line, sizeof line, "Frame companion AI: distress voice sound %d playback %s",
             sound, played ? "succeeded" : "FAILED");
@@ -214,7 +214,7 @@ void __cdecl DistressSoundCallback(const PluginContext*, void* user) noexcept {
 void __cdecl TacticalVoiceCallback(const PluginContext*, void* user) noexcept {
     const int sound = int(reinterpret_cast<uintptr_t>(user));
     if (sound > 0) {
-        const bool played = bowvr::PlayHeroSound(sound);
+        const bool played = bowvr::PlayMercenarySound(sound);
         char line[128];
         std::snprintf(line, sizeof line, "Frame companion AI: tactical voice sound %d playback %s",
             sound, played ? "succeeded" : "FAILED");
