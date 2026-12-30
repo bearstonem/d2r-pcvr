@@ -15,12 +15,21 @@ struct Sim {
 };
 int main() {
     {   // The rows.
-        Check(Row(D2RVR_TYPE_SWORD,false,false)==OneHandLarge&&Row(D2RVR_TYPE_SWORD,true,false)==TwoHandLarge,"a sword in one hand and two");
-        Check(Row(D2RVR_TYPE_DAGGER,false,false)==OneHandSmall&&Row(D2RVR_TYPE_WAND,false,false)==OneHandSmall,"small weapons");
-        Check(Row(D2RVR_TYPE_STAFF,false,false)==TwoHandSmall&&Row(D2RVR_TYPE_POLEARM,false,false)==TwoHandLarge,"shafts are two-handed whatever the flag says");
-        Check(Row(D2RVR_TYPE_SPEAR,false,true)==TwoHandThrust&&Row(D2RVR_TYPE_DAGGER,false,true)==OneHandThrust,"stabs");
+        Check(Row(D2RVR_TYPE_SWORD,false,false)==OneHand&&Row(D2RVR_TYPE_SWORD,true,false)==TwoHand,"a sword in one hand and two");
+        Check(Row(D2RVR_TYPE_DAGGER,true,true)==OneHand&&Row(D2RVR_TYPE_WAND,false,false)==OneHand,"small weapons");
+        Check(Row(D2RVR_TYPE_STAFF,false,false)==TwoHand&&Row(D2RVR_TYPE_POLEARM,false,false)==TwoHand,"shafts are two-handed whatever the flag says");
+        Check(Row(D2RVR_TYPE_SPEAR,false,true)==TwoHandThrust&&Row(D2RVR_TYPE_AXE,true,true)==TwoHandThrust,"two-handed stabs");
         for(uint32_t type:{D2RVR_TYPE_UNKNOWN,D2RVR_TYPE_UNARMED,D2RVR_TYPE_BOW,D2RVR_TYPE_CROSSBOW})
             Check(Row(type,false,false)==0&&Row(type,true,true)==0,"fists, bows and crossbows are silent");
+    }
+    {   // The game's own attack sounds for itself.
+        for(uint32_t mode:{7u,8u,11u,12u,13u,16u,18u})Check(NativeAttack(mode),"an attack, throw, kick or sequence");
+        for(uint32_t mode:{0u,1u,2u,3u,4u,5u,6u,9u,10u,17u,19u})Check(!NativeAttack(mode),"standing, walking, struck, casting, dead");
+    }
+    {   // Two weapons.
+        Pair p;Check(p.Sounds(1,0)&&!p.Sounds(1,1)&&!p.Sounds(1.05,1),"both at once: one swish");
+        Check(p.Sounds(1.2,1)&&p.Sounds(1.4,0)&&p.Sounds(1.45,0),"in turn, or the same hand: each its own");
+        Check(p.Sounds(.5,1),"a clock set back does not silence");
     }
     {   // The threshold.
         Sim s;s.Rest();

@@ -15,20 +15,37 @@ inline constexpr double MinGap=.18;     // between two sounds of one hand (s)
 inline constexpr double MaxStep=.1;     // a longer gap between poses starts afresh (s)
 inline float Threshold(float value){return std::isfinite(value)?std::max(value,MinSpeed):DefaultSpeed;}
 
-// sounds.txt rows: each is the first of a group the game picks a variant from, redirected to its HD group.
-inline constexpr int OneHandSmall=262,OneHandLarge=268,TwoHandSmall=274,TwoHandLarge=280,OneHandThrust=286,TwoHandThrust=292;
+// sounds.txt rows: each is the first of a group the game picks a variant from, redirected to its HD group. The game's
+// sound call takes no volume, so only its quiet swishes are used: these HD groups play at 108..142 of 255, the large
+// one-handed (268), stave (274) and one-handed stab (286) ones at 127..226, which stood out.
+inline constexpr int OneHand=262,TwoHand=280,TwoHandThrust=292;
 // The row for a weapon kind (D2RVR_TYPE_*); 0 = silent: fists, bows and crossbows.
 inline int Row(uint32_t type,bool twoHanded,bool thrust) {
     switch(type) {
         case D2RVR_TYPE_DAGGER:case D2RVR_TYPE_CLAW:case D2RVR_TYPE_WAND:case D2RVR_TYPE_ORB:
-        case D2RVR_TYPE_THROWING:case D2RVR_TYPE_JAVELIN:return thrust?OneHandThrust:OneHandSmall;
+        case D2RVR_TYPE_THROWING:case D2RVR_TYPE_JAVELIN:return OneHand;
         case D2RVR_TYPE_SWORD:case D2RVR_TYPE_AXE:case D2RVR_TYPE_MACE:case D2RVR_TYPE_SCEPTER:case D2RVR_TYPE_OTHER:
-            return twoHanded?(thrust?TwoHandThrust:TwoHandLarge):(thrust?OneHandThrust:OneHandLarge);
-        case D2RVR_TYPE_STAFF:return thrust?TwoHandThrust:TwoHandSmall;
-        case D2RVR_TYPE_SPEAR:case D2RVR_TYPE_POLEARM:return thrust?TwoHandThrust:TwoHandLarge;
+            if(!twoHanded)return OneHand;
+            [[fallthrough]];
+        case D2RVR_TYPE_STAFF:case D2RVR_TYPE_SPEAR:case D2RVR_TYPE_POLEARM:return thrust?TwoHandThrust:TwoHand;
         default:return 0;
     }
 }
+// The hero's own attack animation runs (PlrMode, unit+0xC): a trigger or button attack, whose swing sounds the game
+// plays itself. A skill cast by a physical strike (strike_skills.h) runs no animation and leaves the mode alone.
+inline bool NativeAttack(uint32_t mode) {
+    return mode==7||mode==8||(mode>=11&&mode<=16)||mode==18;   // A1, A2; throw, kick, S1-S4; a sequence (Frenzy, Double Swing)
+}
+// Two weapons swung as one make one swish; one after the other, each its own.
+class Pair {
+    double at=0;int hand=-1;
+public:
+    static constexpr double Together=.1;   // s
+    bool Sounds(double time,int by) {
+        if(hand>=0&&by!=hand&&time>=at&&time-at<Together)return false;
+        at=time;hand=by;return true;
+    }
+};
 
 struct Swing {float speed=0;bool thrust=false;};
 // One hand's weapon. hand and axis (grip to tip, unit) are in tracking space, so walking, turning the camera and
