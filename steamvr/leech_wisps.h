@@ -10,7 +10,8 @@
 // monster, and a soft glow comes in along the weapon that struck, from its tip down to the hand and on up the
 // arm: blood red for life, deep blue for mana, both when it gave both. Nothing flies between the two (owner:
 // "distracting seeing the actual leech trajectory ... less like a direct narrow stream, more like some energy
-// transfer"); the order they light in carries the eye. Soft by the shape of each wisp, never a blur pass, and
+// transfer"); the order they light in carries the eye. No two hits look the same (owner: "not stuck looking at
+// exact same animation for hours"): each draws its own shape, swirl, pace and strength once (Burst). Soft by the shape of each wisp, never a blur pass, and
 // over in half a second, so quick hits stay apart. In XR stage metres, the elemental hands' particles
 // (elemental_hands.h Particle, kind Leech), drawn by their renderer in one draw an eye, none while no wisp lives.
 //
@@ -37,36 +38,37 @@ inline bool From(float dx,float dz,math::Quat roomToWorld,math::Vec origin,float
 }
 class Wisps {
 public:
-    static constexpr unsigned MaxLive=48,One=9,Both=6;   // wisps of a hit that gave one kind, and of each kind when it gave both; a third are haze
+    static constexpr unsigned MaxLive=48,One=9,Both=6;   // wisps of a hit that gave one kind, and of each kind when it gave both; a third or less are haze
     static constexpr uint64_t BurstMs=90;     // a kind's hits closer together (a cleave) share a burst
     static constexpr uint64_t GapMs=250;     // a gap this long drops them (a load, a menu)
     static constexpr float Cover=.55f;       // Particle::blend: it hides this much of what its colour lies on, and lights the rest
     static constexpr float MaxStep=.05f;     // s: a longer frame steps this much
 private:
     struct Live {
-        math::Vec from{0,0,0};   // a haze's: where it lies
+        math::Vec from{0,0,0},drift{0,0,0};   // a haze's: where it lies, and how far it moves over its life (m)
         float place=-1;          // a glow's: 0 the weapon's tip .. 1 up the arm; below 0 a haze
         float age=0,lifetime=1,size=.03f,sway=0,phase=0,seed=0,intensity=1;   // age below 0: not out yet
+        float turn=3,slide=.31f,draw=.07f;   // how far it winds round (rad), slides toward the hero (Along's x) and is drawn out (m)
         uint32_t mana=0;int hand=0;bool second=false;   // second: on a bow, the other limb's
     };
     std::array<Live,MaxLive> live{};unsigned count=0;
     uint64_t at=0,session=0,burstAt[2]{};uint32_t random=0x6D2B79F5u;
     float Uniform(){random^=random<<13;random^=random>>17;random^=random<<5;return float(random>>8)*(1.f/16777216.f);}
     float Range(float a,float b){return a+(b-a)*Uniform();}
-    void Restart(uint64_t who,uint64_t now){const auto r=random;*this=Wisps{};random=r;session=who;at=now;}
+    void Restart(uint64_t who,uint64_t now){const auto r=random;*this=Wisps{};random=(r^uint32_t(now*2654435761u))|1u;session=who;at=now;}   // now: another game starts on other hits
     // On the weapon and the arm, wherever they are now: x 0 its tip, 1 the hand, 2 near the chest.
     static math::Vec Along(const Live& l,const Route& r,math::Vec chest,float x) {
         const auto tip=!r.weapon?r.hand:r.bow&&l.second?r.other:r.tip;
         x=std::clamp(x,0.f,2.f);
         return x<1?tip+(r.hand-tip)*x:r.hand+(chest-r.hand)*((x-1)*.9f);
     }
-    static float At(const Live& l,float u){return l.place*1.25f+u*.31f;}   // a glow slides on toward the hero as it ages
+    static float At(const Live& l,float u){return l.place*1.25f+u*l.slide;}   // a glow slides on toward the hero as it ages
     static math::Vec Where(const Live& l,const Route& r,math::Vec chest,float u) {
-        const math::Vec sway{std::cos(l.phase+u*3)*l.sway,std::sin(l.phase+u*3)*l.sway,0};
+        const math::Vec sway{std::cos(l.phase+u*l.turn)*l.sway,std::sin(l.phase+u*l.turn)*l.sway,0};
         if(l.place>=0)return Along(l,r,chest,At(l,u))+sway;
         const auto way=(r.weapon&&!r.bow?r.tip:r.hand)-l.from;   // a haze leans a little toward the weapon, and stays
         const float distance=std::sqrt(math::Dot(way,way));
-        return l.from+way*(distance>1e-3f?std::min(.12f,distance*.3f)*u/distance:0.f)+sway;
+        return l.from+way*(distance>1e-3f?std::min(.12f,distance*.3f)*u/distance:0.f)+l.drift*u+sway;
     }
 public:
     void Reset(){const auto r=random;*this=Wisps{};random=r;}
@@ -86,20 +88,28 @@ public:
             const unsigned gone=count+wanted-MaxLive;
             std::move(live.begin()+gone,live.begin()+count,live.begin());count-=gone;
         }
+        // This hit's own look, within what still reads as the same effect.
+        const float pace=Range(.80f,1.f),strength=Range(.75f,1.15f),scale=Range(.85f,1.1f),wide=Range(.6f,1.3f);
+        const math::Vec middle=from+math::Vec{Range(-.05f,.05f),Range(-.07f,.07f),0},drift{Range(-.03f,.03f),Range(-.02f,.03f),0};
+        const float start=Range(0,.15f),spread=Range(.10f,.16f),slide=Range(.25f,.42f),draw=Range(.045f,.10f);
+        const float winding=Range(.006f,.030f),turn=Range(2.f,6.f)*(Uniform()<.5f?-1.f:1.f),angle=Range(0,6.2831853f),lead=Range(-.04f,.04f);
+        const unsigned haze=each/3-(Uniform()<.4f?1:0),limb=Uniform()<.5f?1:0;
         for(uint32_t kind=0;kind<2;++kind) {
             if(!(kind?mana:life))continue;
+            const float wait=life&&mana?std::max(0.f,kind?lead:-lead):0.f;   // both: either colour may come first
             for(unsigned i=0;i<each&&count<MaxLive;++i) {
                 Live l;l.mana=kind;l.hand=into;
-                l.phase=Range(0,6.2831853f);l.seed=Uniform()*100;
-                const unsigned haze=each/3;
+                l.phase=angle+float(kind)*3.14159265f+Range(-.6f,.6f);l.seed=Uniform()*100;l.turn=turn;   // the two kinds on opposite sides
                 if(i<haze) {
-                    l.from=from+math::Vec{Range(-.07f,.07f),Range(-.10f,.10f),Range(-.05f,.05f)};
+                    l.from=middle+math::Vec{Range(-.07f,.07f)*wide,Range(-.10f,.10f)*(1.9f-wide),Range(-.05f,.05f)};l.drift=drift;
                     l.age=-Range(0,.05f);l.lifetime=Range(.28f,.34f);l.size=Range(.10f,.13f);l.sway=.02f;l.intensity=.30f;
                 } else {   // the tip lights first, the arm last
-                    l.second=((i-haze)&1)!=0;
-                    l.place=(float(i-haze)+Range(.2f,.8f))/float(each-haze);
-                    l.age=-(.09f+.16f*l.place);l.lifetime=Range(.25f,.29f);l.size=Range(.026f,.034f);l.sway=Range(.008f,.02f);l.intensity=.34f;
+                    l.second=((i-haze+limb)&1)!=0;
+                    l.place=start+(1-start)*(float(i-haze)+Range(.1f,.9f))/float(each-haze);
+                    l.age=-(.09f+spread*l.place);l.lifetime=Range(.24f,.29f);l.size=Range(.024f,.036f);l.sway=winding;l.intensity=.34f;
+                    l.slide=slide;l.draw=draw;
                 }
+                l.age=l.age*pace-wait;l.lifetime*=pace;l.size*=scale;l.intensity*=strength*Range(.85f,1.f);
                 live[count++]=l;
             }
         }
@@ -129,7 +139,7 @@ public:
             } else {   // drawn out along what it lies on
                 const auto along=Along(l,r,chest,At(l,u)+.1f)-Along(l,r,chest,At(l,u)-.1f);
                 const float length=std::sqrt(math::Dot(along,along));
-                if(length>1e-4f){p.v=along*(.07f/length);p.stretch=1;}
+                if(length>1e-4f){p.v=along*(l.draw/length);p.stretch=1;}
             }
             scene.drawn[scene.count++]=p;
         }

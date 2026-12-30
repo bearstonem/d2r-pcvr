@@ -47,15 +47,15 @@ int main() {
             for(unsigned k=0;k<scene.count;++k) {
                 const auto& p=scene.drawn[k];
                 Check(p.kind==elements::Leech&&p.blend>.5f&&p.blend<1,"see-through wisps: they partly cover, partly add light, drawn back to front");
-                Check(std::isfinite(p.p.x+p.p.y+p.p.z+p.v.x+p.v.y+p.v.z+p.size)&&p.life>0&&p.life<1&&p.size<.15f,"finite, small, aging");
+                Check(std::isfinite(p.p.x+p.p.y+p.p.z+p.v.x+p.v.y+p.v.z+p.size)&&p.life>0&&p.life<1&&p.size<.17f,"finite, small, aging");
                 if(p.size>.06f) {   // haze
-                    Check(Far(p.p,monster)<.35f,"the haze stays on the monster");
+                    Check(Far(p.p,monster)<.45f,"the haze stays on the monster");
                     if(hazeAt<0)hazeAt=i;
                     continue;
                 }
                 Check(std::min(Off(p.p,moving[0].tip,moving[0].hand),Off(p.p,moving[0].hand,chest))<.05f,"the glow stays on the weapon and the arm: nothing flies between");
                 hand=std::min(hand,Far(p.p,moving[0].hand));
-                if(tipAt<0&&Far(p.p,moving[0].tip)<.2f)tipAt=i;
+                if(tipAt<0&&Far(p.p,moving[0].tip)<.35f)tipAt=i;
                 if(armAt<0&&Far(p.p,chest)<.8f*Far(moving[0].hand,chest))armAt=i;
             }
         }
@@ -69,8 +69,8 @@ int main() {
         Check(w.Count()==2*Wisps::Both,"both kinds");
         w.Burst(7,at+Wisps::BurstMs/2,monster,1,true,true);
         Check(w.Count()==2*Wisps::Both,"a hit right after shares the burst");
-        for(int i=0;i<23;++i){at+=11;w.Step(7,at,routes,chest,scene);}   // 0.25 s: the last glow is out, the first haze not gone
-        Check(Of(scene,0)==Wisps::Both&&Of(scene,1)==Wisps::Both,"as many red as blue");
+        for(int i=0;i<11;++i){at+=11;w.Step(7,at,routes,chest,scene);}
+        Check(Of(scene,0)>0&&Of(scene,1)>0,"red and blue together");
         Wisps apart;
         apart.Burst(7,at,monster,0,true,false);apart.Burst(7,at+20,monster,0,false,true);
         Check(apart.Count()==2*Wisps::One,"mana right after life still shows");
@@ -92,7 +92,7 @@ int main() {
             at+=11;w.Step(7,at,bare,chest,scene);
             for(unsigned k=0;k<scene.count;++k) {
                 const auto& p=scene.drawn[k];
-                Check(p.size>.06f?Far(p.p,away)<.35f:Off(p.p,bare[0].hand,chest)<.05f,"on the monster or on the arm, never at a weapon that is not there");
+                Check(p.size>.06f?Far(p.p,away)<.45f:Off(p.p,bare[0].hand,chest)<.05f,"on the monster or on the arm, never at a weapon that is not there");
             }
         }
     }
@@ -108,10 +108,25 @@ int main() {
                 const auto& p=scene.drawn[k];
                 if(p.p.z<-5)continue;   // the haze
                 Check(std::min(Off(p.p,bow[1].tip,bow[1].other),Off(p.p,grip,chest))<.05f,"on the bow and the arm");
-                upper=upper||p.p.y>grip.y+.15f;lower=lower||p.p.y<grip.y-.15f;
+                upper=upper||p.p.y>grip.y+.10f;lower=lower||p.p.y<grip.y-.10f;
             }
         }
         Check(upper&&lower,"both limbs light");
+    }
+    {   // no two hits alike, each within the same limits; the same instant drawn twice (the other eye) the same
+        Wisps w;elements::Scene scene,again;uint64_t at=1000;
+        math::Vec last{};
+        for(int hit=0;hit<40;++hit) {
+            w.Burst(7,at,monster,0,true,false);
+            for(int i=0;i<10;++i){at+=11;w.Step(7,at,routes,chest,scene);}
+            w.Step(7,at,routes,chest,again);
+            Check(scene.count>0&&again.count==scene.count,"a hit shows, the same in both eyes");
+            for(unsigned k=0;k<scene.count;++k)Check(Far(scene.drawn[k].p,again.drawn[k].p)==0&&scene.drawn[k].size==again.drawn[k].size,"the same in both eyes");
+            Check(Far(scene.drawn[0].p,last)>1e-5f,"not the hit before");
+            last=scene.drawn[0].p;
+            for(int i=0;i<50;++i){at+=11;w.Step(7,at,routes,chest,scene);}
+            Check(!scene.Visible(),"gone before the next");
+        }
     }
     {   // dropped, refused
         Wisps w;elements::Scene scene;const float nan=std::numeric_limits<float>::quiet_NaN();

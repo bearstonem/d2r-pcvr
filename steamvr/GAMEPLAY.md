@@ -2317,7 +2317,8 @@ instead of a random one. Classic keeps the native roll.
   weapon that struck, from its tip into your hand and arm (the main hand for skills
   and throws; an arrow's runs in along both limbs of the bow into the hand that holds
   it): blood red for life, deep blue for mana, both when a hit gave both. Nothing flies
-  between the two. It is over in about half a second.
+  between the two. It is over in about half a second. Each hit draws its own haze shape,
+  swirl, pace, size and strength, so no two look the same.
   It shows what the hit really gave, so nothing at full life and mana, on a hit that
   carried no leech or on an undrainable monster. Hits within 0.09 s share one burst.
   At most 48 soft particles in one draw an eye, and no draw while none is about.
