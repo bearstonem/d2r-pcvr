@@ -134,6 +134,7 @@
 #include "../vr/settings_menu.h"
 #include "journal.h"
 #include "leather_menu.h"
+#include "durability_figure.h"
 #include "stats_button.h"
 #include "stats_scroll.h"
 #include "menu_drop.h"
@@ -1691,6 +1692,11 @@ bool SwapHandHoldsMenu(){return interactionConfigured&&interactionConfig.dominan
 // Save and Exit from the Options tab tore the level down under it (automap.cpp:636 assert,
 // then an access violation on the draw thread).
 bool leatherHudVitals=false;
+// The game's durability figure beside its mana orb (durability_figure.h), while a worn item is yellow or red: the
+// sprite's frames cached at install, the gear in panelatlas::Durability (0 none), and whether it is wanted now.
+std::vector<uint8_t> durabilityArt;
+uint32_t durabilityPainted=0;
+bool durabilityAtlasPending=false,durabilityImageReady=false,durabilityWanted=false;
 // Stash navigation plaques share the Character button's art and pointer path.
 bool stashArtReady=false,stashShown=false;
 bool stashTabHighlightReady=false;   // the active-tab mark painted into the static atlas
@@ -3263,6 +3269,11 @@ bool SetupStatic(DXGI_FORMAT eyeFormat) {
         return true;
     };
     put(PaintPointer(),Pointer);
+    durabilityArt.resize(durability::CacheBytes);
+    if(!ReadIconCache(L"durability.rgba",durabilityArt)||!durability::ValidCache(durabilityArt)) {
+        durabilityArt.clear();durabilityArt.shrink_to_fit();
+        Say("Frame leather: no durability figure cached (d2r_vr_icons\\durability.rgba, made by Setup); worn gear is not shown beside the menu");
+    }
     const bool compassPainted=put(compass::Paint(),Compass),gameplayPainted=put(PaintGameplay(),Gameplay);
     // The menu's leather: the game's own hide cached at install, else the stand-in.
     const bool leatherPainted=[&]{
@@ -6746,6 +6757,11 @@ void Input() {
         const bool vitalsWas=leatherHudVitals;
         leatherHudVitals=held&&interactionInput.vitalsLocation!=vitals::Location::Off;
         if(leatherHudVitals&&!vitalsWas)Say("Frame leather: the HUD held with the menu - life and mana");
+        const uint32_t gear=held&&!durabilityArt.empty()?gamestate::GearDurability():0;
+        const bool worn=durability::Worn(gear);
+        if(worn!=durabilityWanted){durabilityWanted=worn;if(worn)Say("Frame leather: worn gear - the durability figure beside the mana orb");}
+        if(worn&&gear!=durabilityPainted&&!durabilityAtlasPending&&atlasUploads.size()<3&&
+           UploadShared(panelatlas::Durability,durability::Compose(durabilityArt,gear),&durabilityAtlasPending))durabilityPainted=gear;
     }
     interactionInput.vitalsTilt=hudSettings.values[settings::VitalsTilt];
     interactionInput.criticalAlerts=hudSettings.values[settings::CriticalAlerts]>.5f;
@@ -12036,9 +12052,10 @@ void EndPair() {
             *p=false;
             if(!flushed){if(p==&interactionAtlasPending)interactionPaintValid=false;else if(p==&companionAtlasPending)companionPaintValid=false;else allyPaintValid=false;}
         }
-        for(auto* p:{&settingsAtlasPending,&bowLaserAtlasPending,&noticeAtlasPending,&glyphAtlasPending,&chatAtlasPending,&collectionAtlasPending,&identifyAtlasPending})if(*p) {
+        for(auto* p:{&settingsAtlasPending,&bowLaserAtlasPending,&noticeAtlasPending,&glyphAtlasPending,&chatAtlasPending,&collectionAtlasPending,&identifyAtlasPending,&durabilityAtlasPending})if(*p) {
             *p=false;
             if(p==&identifyAtlasPending){identifyImageReady=flushed;if(!flushed)identifyArt=identifyTried=0;}
+            else if(p==&durabilityAtlasPending){durabilityImageReady=flushed;if(!flushed)durabilityPainted=0;}
             else if(p==&chatAtlasPending)chatImageReady=flushed;else if(p==&settingsAtlasPending)settingsImageReady=flushed;
             else if(p==&bowLaserAtlasPending)bowLaserImageReady=flushed;
             else if(p==&glyphAtlasPending)glyphImageReady=flushed;
@@ -12404,6 +12421,13 @@ void EndPair() {
         const auto at=UiSurfacePose();const auto q=Q(at.orientation);
         if(interactionPaintValid&&sharedChain)
             motionQuad(hudVitals,XrPose({V(at.position)+math::Rotate(q,hud.vitals),q}),hud.vitalsWidth,hud.vitalsHeight,At(panelatlas::Interaction,{{512,768},{512,256}}),sharedChain);
+    }
+    // Beside its mana orb, the game's durability figure while a worn item is yellow or red (durability::Place).
+    XrCompositionLayerQuad durabilityQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    if(book.subImage.swapchain&&leatherMode&&durabilityWanted&&durabilityImageReady&&sharedChain) {
+        const auto spot=durability::Place(leather::HudPlaces(leatherMenuWidth.load(),UiHand(leather::Hand,handrole::System::LeatherMenu)==0));
+        const auto at=UiSurfacePose();const auto q=Q(at.orientation);
+        motionQuad(durabilityQuad,XrPose({V(at.position)+math::Rotate(q,spot.p),q}),spot.width,spot.height,Rect(panelatlas::Durability),sharedChain);
     }
     // Reset Skills & Stats, a hair in front of the Character page's lower right (MenuPointer).
     XrCompositionLayerQuad respecQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
@@ -13681,6 +13705,7 @@ void Shutdown(bool preserveResolution) {
     spellTrigger=0;for(auto& e:spellFree)e.Reset();spellFreeAt=-1;spellGripSince=-1;spellGripCast=false;spellGripsArmed.store(false);spellGate.Reset();
     bowLaserHue=-1;bowLaserAtlasPending=bowLaserImageReady=false;
     identifyArt=0;identifyTried=0;identifyAtlasPending=identifyImageReady=identifyShown=false;
+    durabilityPainted=0;durabilityAtlasPending=durabilityImageReady=durabilityWanted=false;
     noticeWatch={};noticeCards.Clear();noticeCard={};noticePaintRequest=noticeRequestedSequence=noticePaintedSequence=0;noticeAtlasPending=noticeImageReady=false;
     rubStream.Stop();for(auto& s:wipeStreams)s.Stop();weaponblood::rubSound.store(false);
     heartStream.Stop();heartPlaying=false;heartLevel.Reset();heartAt=0;

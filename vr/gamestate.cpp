@@ -46,6 +46,7 @@
 #include "../steamvr/native_panels.h"
 #include "../steamvr/npc_menu_clearance.h"
 #include "../steamvr/leather_menu.h"
+#include "../steamvr/durability_figure.h"
 #include "../steamvr/stats_button.h"
 #include "../steamvr/stats_scroll.h"
 #include "../steamvr/respec_button.h"
@@ -712,6 +713,7 @@ void Publish() {
     g_state->counter++;
 }
 
+std::atomic<uint32_t> g_gearDurability{0}; // GearDurability(), 0 with the held menu closed (UI thread)
 std::atomic<int32_t> g_leftDurability{-1}; // active-set left hand; -1 none/indestructible (UI thread)
 std::atomic<uint64_t> g_player{0};   // the local player's handle, as the SDK gives it (vrcam tries it as the hero unit)
 void CalibrateObjectLights();   // the Objects table's light fields, below
@@ -805,7 +807,7 @@ void __cdecl ReadItems(const PluginContext* ctx, void* token) noexcept {
         g_weapon.store(D2RVR_WEAPON_UNKNOWN);
         g_type.store(D2RVR_TYPE_UNKNOWN);
         g_held.store(0);
-        g_leftShield=false;g_shieldCode.store(0);
+        g_leftShield=false;g_shieldCode.store(0);g_gearDurability.store(0);
         g_potionHeld=0;g_potionCode[0]=0;g_potionCode[1]=0;
         {std::lock_guard lock(g_meleeEquipmentMutex);g_meleeEquipment={};}
         g_flails.store(0);
@@ -828,6 +830,7 @@ void __cdecl ReadItems(const PluginContext* ctx, void* token) noexcept {
     std::string other[2];
     uint32_t shieldVariant[2]{};
     int32_t leftDurability = -1;
+    uint32_t gear = g_leatherMenu.load() ? framevr::durability::Body() : 0;   // the held menu's durability figure
     for (int i = 0; i < 4; ++i) {
         const int loc = i < 2 ? 4 + i : 9 + i;
         ItemHandle item = InvalidItemHandle;
@@ -862,7 +865,23 @@ void __cdecl ReadItems(const PluginContext* ctx, void* token) noexcept {
         if (i < 2) { code[i] = CodeText(info.code); ownLoc[i] = info.bodyLocation; }
         else other[i - 2] = CodeText(info.code);
         if (i == 1) leftDurability = info.maximumDurability > 0 ? info.durability : -1;
+        if (gear && i < 2) {
+            using framevr::durability::Held;
+            const bool quiver = code[i].starts_with("aqv") || code[i].starts_with("cqv") || code[i].starts_with("aq2") || code[i].starts_with("cq2");
+            gear = framevr::durability::Set(gear, framevr::durability::PartOf(loc, quiver ? Held::Quiver : IsShield(code[i]) ? Held::Shield : Held::Weapon),
+                                            framevr::durability::LevelOf(info.durability, info.maximumDurability));
+        }
     }
+    if (gear)
+        for (const int loc : {1, 3, 8, 9, 10}) {
+            ItemHandle item = InvalidItemHandle;
+            if (g_inventory->getEquippedItem(ctx, player, loc, &item) != Inventory::Result::Success || item == InvalidItemHandle) continue;
+            Items::ItemInfo info{};
+            info.structSize = sizeof info;
+            if (g_items->getItemInfo(ctx, item, &info) == Items::Result::Success)
+                gear = framevr::durability::Set(gear, framevr::durability::PartOf(loc), framevr::durability::LevelOf(info.durability, info.maximumDurability));
+        }
+    g_gearDurability.store(gear);
     g_leftDurability.store(leftDurability);
     static uint32_t lastHands[2] = {}, lastOther[2] = {};
     static bool seen = false;
@@ -1532,6 +1551,7 @@ void CinemaTick(uint64_t now) {
 uint32_t MenuEpoch() { return g_menuEpoch.load(); }
 uint64_t LocalPlayer() { return g_player.load(); }
 int32_t LeftDurability() { return g_leftDurability.load(); }
+uint32_t GearDurability() { return g_leatherMenu.load() ? g_gearDurability.load() : 0; }
 // D2RLoader game-thread callback only: raise the active-set left-hand item's
 // durability back to `value` through the SDK's validated edit. Never lowers it,
 // never exceeds its maximum, ignores indestructible items.

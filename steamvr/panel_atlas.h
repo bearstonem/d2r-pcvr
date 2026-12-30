@@ -4,6 +4,7 @@
 #include "arcane_decay.h"
 #include "blood_screen.h"
 #include "bow_laser.h"
+#include "durability_figure.h"
 #include "glyph_trail.h"
 #include "grab_hint.h"
 #include "guard_strain.h"
@@ -132,6 +133,8 @@ constexpr int InteractionSize=1024;
 constexpr Region Allies{Collection.x+Collection.w+Gap,Collection.y,allyhealth::Width,allyhealth::Height};
 constexpr Region Interaction{0,Collection.y+Collection.h+Gap,InteractionSize,InteractionSize};
 constexpr Region Companions{Interaction.x+Interaction.w+Gap,Interaction.y,wriststatus::Width,wriststatus::Height};
+// Right of that: the durability figure beside the held menu's mana orb (durability_figure.h).
+constexpr Region Durability{Companions.x+Companions.w+Gap,Companions.y,durability::Width,durability::Height};
 constexpr int SharedWidth=2048,SharedHeight=Interaction.y+Interaction.h;
 
 constexpr bool Inside(Region r,int width,int height){return r.x>=0&&r.y>=0&&r.w>0&&r.h>0&&r.x+r.w<=width&&r.y+r.h<=height;}

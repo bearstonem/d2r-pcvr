@@ -576,7 +576,10 @@ the menu's art, on or past the hide - drops to the ground, as in flat D2R: the m
 controller menu's own Drop (X) for the item held (logs: `Frame panels: item let go outside the
 menu - X ...`, then whether it dropped; a pull off the menu that did not drop says why). The **life / mana / XP panel comes with it**,
 above the menu (unless its VR Settings location is Off); the minimap does not (the game's map
-is never kept open under a menu). Nothing else is drawn over it: quest and level-up cards wait until it
+is never kept open under a menu). While something you wear is nearly worn out (yellow, 80% of its
+durability gone) or broken (red), the game's own **durability figure** stands beside the mana orb;
+with everything sound it is not there. Setup caches its picture from your game (log without it:
+`Frame leather: no durability figure cached`). Nothing else is drawn over it: quest and level-up cards wait until it
 closes, and the wrist and palm displays themselves are hidden while a menu is open, as before.
 
 The menu's 16:9 band is on the hide, on the middle of its body, and the
