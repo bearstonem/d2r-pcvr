@@ -448,6 +448,7 @@ std::atomic<uint32_t> g_flails{0};   // bit 0: body location 4 holds a flail, bi
 std::atomic<bool> g_leftShield{false};
 std::mutex g_meleeEquipmentMutex;framevr::dualwield::Equipment g_meleeEquipment;
 std::vector<uint32_t> g_shieldTypes;
+std::vector<uint32_t> g_grimoireTypes;         // ItemTypes grim: the Warlock's off-hand book, no shield to the VR hands
 std::vector<uint32_t> g_potionTypes;            // ItemTypes tpot: the throwing potions (PotionHands)
 std::atomic<uint32_t> g_potionHeld{0};        // weaponskills::Held of the main arm (bits 0-7) and the off arm (8-15)
 std::atomic<uint32_t> g_potionCode[2];        // a potion's item code, for the bottle that flies (#292); 0 = none
@@ -504,6 +505,7 @@ void CalibrateTypes() {
         uint32_t index=0;
         if(TypeRow(Four(code),&index))g_shieldTypes.push_back(index);
     }
+    if(uint32_t index=0;TypeRow(Four("grim"),&index))g_grimoireTypes.push_back(index);
     if(uint32_t index=0;TypeRow(Four("tpot"),&index))g_potionTypes.push_back(index);
     for (const auto& k : kKinds) {
         uint32_t idx;
@@ -606,13 +608,15 @@ uint32_t KindOf(const std::string& code) {
     return 0;
 }
 
-bool IsShield(const std::string& code) {
+bool HasType(const std::string& code,const std::vector<uint32_t>& types) {
     if(code.size()!=4||g_typeOffset<0)return false;
     uint32_t size=0;const auto* row=ItemRow(Four(code.c_str()),&size);uint16_t type=0;
     if(!row||uint32_t(g_typeOffset)+sizeof type>size)return false;
     memcpy(&type,row+g_typeOffset,sizeof type);
-    return std::find(g_shieldTypes.begin(),g_shieldTypes.end(),type)!=g_shieldTypes.end();
+    return std::find(types.begin(),types.end(),type)!=types.end();
 }
+bool IsShield(const std::string& code) {return HasType(code,g_shieldTypes);}
+bool IsGrimoire(const std::string& code) {return HasType(code,g_grimoireTypes);}
 // A throwing potion by its item type (tpot); by its code when the types are unknown.
 bool IsThrowingPotion(const std::string& code) {
     if(code.size()!=4||g_typeOffset<0||g_potionTypes.empty())return framevr::weaponskills::ThrowingPotion(code);
@@ -962,9 +966,12 @@ void __cdecl ReadItems(const PluginContext* ctx, void* token) noexcept {
     // Flails reach their heads (weapon_reach.h): which hands hold one, and whether the kind's own item is one.
     g_flails.store((framevr::reach::FlailCode(code[0])?1u:0u)|(framevr::reach::FlailCode(code[1])?2u:0u)|(framevr::reach::FlailCode(code[from])?4u:0u));
     if (g_wsmOffset == -2 && g_typeOffset >= 0) CalibrateAttack();
-    {   // The melee attack cycle's weapon: nothing but shields in hand is hand-to-hand.
+    {   // The melee attack cycle's weapon: nothing but shields or a grimoire in hand is hand-to-hand.
+        // A Warlock's levitated two-handed weapon beside his grimoire is in one hand: its one-handed class
+        // (a two-handed sword's 1hs; a polearm, staff or spear has the same class either way).
+        const auto bare = [](const std::string& c) {return c.empty() || IsShield(c) || IsGrimoire(c);};
         int weapon = -1, wsm = 0;
-        if ((code[0].empty() || IsShield(code[0])) && (code[1].empty() || IsShield(code[1])))
+        if (bare(code[0]) && bare(code[1]))
             weapon = (int)framevr::attackspeed::Weapon::HandToHand;
         else AttackInputs(code[from], (two & D2RVR_TWO_HANDS_ON) != 0, weapon, wsm);
         g_attackWeapon.store(weapon);

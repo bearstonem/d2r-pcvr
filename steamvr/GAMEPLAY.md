@@ -1888,9 +1888,11 @@ favour either weapon, but never faster than native dual wield. The log reports
 `Frame dual wield speed:` per arm and `Frame dual wield beat:` (both arms and the
 shared beat) when their inputs change, and `native speed strokes=`/`unknown=` on
 `Frame dual wield:`; an unknown read keeps the UI thread's per-arm cycles (averaged
-WSM), averaged the same way. Double Swing, Frenzy and Double Throw sequences are not read yet. An unknown class or weapon class (including
-classes outside the original seven) leaves the cycle unknown, which does not
-gate hits. Unleashed restores unlimited free-swing contacts. The log
+WSM), averaged the same way. Double Swing, Frenzy and Double Throw sequences are not read yet. The Warlock has his own row
+(2026-12-30; sources in `attack_speed.h`). A two-handed sword levitated beside a
+grimoire is timed as a one-handed one, not yet checked against the game's own swing; a
+grimoire with no weapon is hand-to-hand. An unknown class or weapon class leaves the
+cycle unknown, which does not gate hits. Unleashed restores unlimited free-swing contacts. The log
 reports the cycle inputs (`Frame melee attack speed:`) and refused contacts
 (`too_soon`, `extra_targets` in `Frame melee:`). `[debug] melee_trace=1` adds one
 `Frame melee trace:` line per native attack and per refused stroke, with the

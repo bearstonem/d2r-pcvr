@@ -11,14 +11,17 @@
 //   EIAS     = floor(120*IAS / (120+IAS))
 //   AnimRate = floor(AnimationSpeed * (100 + EIAS - WSM + SIAS) / 100)
 //   frames   = ceil((FramesPerDirection - StartingFrame) * 256 / AnimRate) - 1
-// at 25 frames per second. Facts about the game's mechanics; no game data files.
+// at 25 frames per second. The Warlock (D2R's own class, not on the Basin): d2r.org's
+// breakpoint page (d2r.org/tools/breakpoints/warlock), read from the 3.4.95032 animation
+// data, and Warren1001's IAS calculator (github.com/Warren1001/IAS_Calculator, constants.js)
+// give the same lengths, both with no starting frame; no table measured in the game yet. Facts about the game's mechanics; no game data files.
 namespace framevr::attackspeed {
 enum class Weapon:uint8_t {HandToHand,OneHandSwing,OneHandThrust,TwoHandSwing,TwoHandThrust,Staff,Bow,Crossbow,Claw,Count};
 struct Animation {uint8_t frames=0,start=0;uint16_t speed=256;};
-inline constexpr int ClassCount=7;
+inline constexpr int ClassCount=8;
 inline constexpr int FramesPerSecond=25;
 // Rows are D2 class ids: 0 Amazon, 1 Sorceress, 2 Necromancer, 3 Paladin,
-// 4 Barbarian, 5 Druid, 6 Assassin. Columns follow Weapon. {0} = not usable.
+// 4 Barbarian, 5 Druid, 6 Assassin, 7 Warlock. Columns follow Weapon. {0} = not usable.
 inline constexpr Animation Table[ClassCount][int(Weapon::Count)]={
     {{13,1},{16,2},{15,2},{20,2},{18,2},{20,2},{14,0},{20,0},{}},             // Amazon
     {{16,1},{20,2},{19,2},{24,2},{23,2},{18,2},{17,0},{20,0},{}},             // Sorceress
@@ -27,6 +30,7 @@ inline constexpr Animation Table[ClassCount][int(Weapon::Count)]={
     {{12,0},{16,0},{16,0},{18,0},{19,0},{19,0},{15,0},{20,0},{}},             // Barbarian
     {{16,0},{19,0},{19,0},{21,0},{23,0},{17,0},{16,0},{20,0},{}},             // Druid
     {{11,0},{15,0},{15,0},{23,0},{23,0},{19,0},{16,0},{21,0},{11,0,208}},     // Assassin
+    {{16,0},{16,0},{16,0},{19,0},{21,0},{17,0},{17,0},{18,0},{}},             // Warlock
 };
 // Weapons.txt "wclass" codes (first three characters; storage pads the fourth).
 inline bool FromCode(const char code[3],Weapon& out) {
