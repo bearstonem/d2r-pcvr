@@ -101,6 +101,11 @@ void ConfigureBlockSound(int sound);
 // [gameplay] held_collision_sound: sounds.txt row played at the hero when the weapon knocks hard on the shield or the
 // other weapon, or an item strikes a wall or the floor (default 398 block_weapon_1, the block's metal clank); 0 is silent.
 void ConfigureHeldClankSound(int sound);
+// Swing sound (steamvr/swing_sound.h): the game's own swish at the hero when a hand's weapon is swung at `speed` m/s
+// or faster at its tip. [gameplay] swing_sound, swing_sound_speed.
+void ConfigureSwingSound(bool on,float speed);
+// One hand's posed weapon (D2RVR_TYPE_*), its length in metres, every frame it can strike. One thread only.
+void SwingSound(const framevr::melee::Sample& sample,uint32_t weaponType,bool twoHanded,float length);
 // [gameplay] parry_sound: sounds.txt row played at the hero on a parry; 0 is
 // silent. Changing it while in game plays the new sound once (audition).
 void ConfigureParrySound(int sound);
