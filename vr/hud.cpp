@@ -974,6 +974,7 @@ void SetMenuOpen(bool open) { g_menu.store(open); }
 void SetMapMode(int mode) { g_mapMode.store(mode); }
 void SetInterfaceScale(float s) { g_uiScale.store(std::clamp(s, 0.3f, 1.0f)); }
 bool LayerFound() { return g_layer.load() != 0; }
+uint64_t InterfaceLayer() { return g_layer.load(); }
 void SetWorkspaceBand(float top, float bottom) { g_bandTop.store(top); g_bandBottom.store(bottom); }
 void SetBoardClear(bool on) { g_boardClear.store(on); }
 void SetLogger(void (*log)(const char*)) { g_log = log; }

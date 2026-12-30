@@ -1004,6 +1004,34 @@ int main(int argc,char** argv){
             Check(t.Get()[TCrossCalibrate]==0&&t.Click({Kind::Apply}).changed==(ChangeMask{1}<<TCrossCalibrate),"the switch turns it Off, and Apply saves only it");
         }
     }
+    {   // Lens culling (edge_culling.h): Off by default, eight levels; its optimization, one switch. On Graphics > Optimization, each saved alone
+        const auto* all=content::RowOf(CullingOptimization);
+        Check(Defaults()[CullingOptimization]==0&&std::wstring(Definitions[CullingOptimization].section)==L"render"&&
+              std::wstring(Definitions[CullingOptimization].key)==L"culling_optimization"&&HelpText(CullingOptimization)[0]!=0&&
+              all&&all->kind==content::RowKind::Toggle&&all->page==View::Optimization&&std::strcmp(all->label,"Culling optimization")==0&&
+              Normalize(CullingOptimization,2)==0&&Normalize(CullingOptimization,1)==1,"Culling optimization: one switch, Off by default, a wrong value reads Off");
+        const auto* row=content::RowOf(LensCulling);
+        Check(Defaults()[LensCulling]==0&&std::wstring(Definitions[LensCulling].section)==L"render"&&
+              std::wstring(Definitions[LensCulling].key)==L"lens_culling"&&Definitions[LensCulling].max==8&&
+              HelpText(LensCulling)[0]!=0&&row&&row->page==View::Optimization&&row->optionCount==framevr::MaxEdgeCullingLevel+1&&
+              std::strcmp(row->label,"Lens culling")==0,"Lens culling: Off by default, 0 - 8, a name for every level, on Graphics > Optimization");
+        Check(Normalize(LensCulling,9)==0&&Normalize(LensCulling,2.5f)==0&&Normalize(LensCulling,-1)==0&&Normalize(LensCulling,8)==8,"a level that is none reads Off");
+        Model m;Snapshot ready;ready.ready=true;m.Open(ready);layout::Press(m,{Kind::Set,LensCulling,0,8},0);
+        Check(m.Get()[LensCulling]==8&&m.Click({Kind::Apply}).changed==(ChangeMask{1}<<LensCulling),"level 8, and Apply saves only it");
+        Model n;n.Open(ready);layout::Press(n,{Kind::Set,CullingOptimization,0,1},0);
+        Check(n.Get()[CullingOptimization]==1&&n.Click({Kind::Apply}).changed==(ChangeMask{1}<<CullingOptimization),"the switch, and Apply saves only it");
+        {   // Memory saver: Off by default, on the same page, saved alone.
+            const auto* its=content::RowOf(SkyMemory);
+            Check(Defaults()[SkyMemory]==0&&std::wstring(Definitions[SkyMemory].section)==L"render"&&std::wstring(Definitions[SkyMemory].key)==L"sky_memory"&&
+                  HelpText(SkyMemory)[0]!=0&&its&&its->page==View::Optimization&&its->kind==content::RowKind::Toggle&&!its->beside&&
+                  Normalize(SkyMemory,2)==0&&Normalize(SkyMemory,1)==1,"Memory saver: Off by default, a row of its own on Graphics > Optimization");
+            Model o;o.Open(ready);layout::Press(o,{Kind::Set,SkyMemory,0,1},0);
+            Check(o.Get()[SkyMemory]==1&&o.Click({Kind::Apply}).changed==(ChangeMask{1}<<SkyMemory),"and saved alone");
+        }
+        // The keys of switches taken out: a file still has them, saved Off, so no setting may read them again.
+        for(const auto& d:Definitions)for(const wchar_t* old:{L"fog_passes",L"turn_passes",L"culling_checks",L"small_objects"})
+            Check(std::wstring(d.key)!=old,"a taken out switch's key is not used again");
+    }
     {   // Hit direction glow (hit_indicator.h): On by default, [hud] hit_indicator, explained, its own change bit
         Check(Defaults()[HitIndicator]==1&&std::wstring(Definitions[HitIndicator].section)==L"hud"&&
               std::wstring(Definitions[HitIndicator].key)==L"hit_indicator"&&Definitions[HitIndicator].min==0&&Definitions[HitIndicator].max==1&&
@@ -1073,7 +1101,7 @@ int main(int argc,char** argv){
     {   // Left-handed (#307, hand_role.h): Off by default, experimental, a row of its own, saved alone
         Check(Defaults()[LeftHanded]==0&&std::wstring(Definitions[LeftHanded].section)==L"interactions"&&
               std::wstring(Definitions[LeftHanded].key)==L"left_handed"&&Definitions[LeftHanded].min==0&&Definitions[LeftHanded].max==1&&
-              HelpText(LeftHanded)[0]!=0&&LeftHanded<ChangeMask::Bits&&LeftHanded+1==HeldCollisions&&ControllerMenuSize<AllyHealthBars&&AllyHealthBars+1==DetachedMapPlacement&&GroundMapDistance+1==TeleportSkillAiming&&TeleportSkillAiming+1==LootBeamRuneMin&&LootBeamClassWarlock+1==LootBeamPopularNormal&&LootBeamPopularElite+1==GpuCrashReport&&AdvancedStats+1==HitIndicator&&HitIndicator+1==DeathCamera&&DeathCamera+1==DeathDrain&&DeathDrain+1==DeathSpotlight&&DeathSpotlight+1==WeaponBlood&&WeaponBlood+1==AllyBarStyle&&AllyBarStyle+1==AllyBarScope&&AllyBarScope+1==AllyWristScope&&AllyWristScope+1==WristPortraits&&WristPortraits+1==SeeThroughDetail&&SeeThroughDetail+1==GameMessagePanel&&GameMessagePanel+1==KillEffects&&KillEffects+1==MessageChat&&MessageChat+1==MessageGameInfo&&MessageGameInfo+1==MessageQuotes&&MessageQuotes+1==EffectsProximity&&EffectsProximity+1==CorpseBeam&&CorpseBeam==Count-1,
+              HelpText(LeftHanded)[0]!=0&&LeftHanded<ChangeMask::Bits&&LeftHanded+1==HeldCollisions&&ControllerMenuSize<AllyHealthBars&&AllyHealthBars+1==DetachedMapPlacement&&GroundMapDistance+1==TeleportSkillAiming&&TeleportSkillAiming+1==LootBeamRuneMin&&LootBeamClassWarlock+1==LootBeamPopularNormal&&LootBeamPopularElite+1==GpuCrashReport&&AdvancedStats+1==HitIndicator&&HitIndicator+1==DeathCamera&&DeathCamera+1==DeathDrain&&DeathDrain+1==DeathSpotlight&&DeathSpotlight+1==WeaponBlood&&WeaponBlood+1==AllyBarStyle&&AllyBarStyle+1==AllyBarScope&&AllyBarScope+1==AllyWristScope&&AllyWristScope+1==WristPortraits&&WristPortraits+1==SeeThroughDetail&&SeeThroughDetail+1==GameMessagePanel&&GameMessagePanel+1==KillEffects&&KillEffects+1==MessageChat&&MessageChat+1==MessageGameInfo&&MessageGameInfo+1==MessageQuotes&&MessageQuotes+1==EffectsProximity&&EffectsProximity+1==CorpseBeam&&CorpseBeam+1==LensCulling&&LensCulling+1==CullingOptimization&&CullingOptimization+1==SkyMemory&&SkyMemory==Count-1,
               "Left-handed: Off by default, [interactions] left_handed Off / On, explained, its own change bit, appended after the haptics (Weapons collide after it)");
         const auto* row=content::RowOf(LeftHanded);
         Check(row&&!row->beside&&row->page==View::Hands&&row->kind==content::RowKind::Toggle&&std::strcmp(row->label,"Left-handed (experimental)")==0&&
@@ -1280,7 +1308,7 @@ int main(int argc,char** argv){
             Check(RowEnabled(defaults,key)&&Normalize(key,0)==0&&defaults[key]==1,"aura controls default visible and allow explicit Off");
         }
         int rows=0;for(const auto& row:content::Menu().rows)if(row.page==View::Effects)++rows;
-        Check(rows==11,"Effects contains the effects quality, its proximity optimization, four protection, charges, two aura and two shout controls");
+        Check(rows==9,"Effects contains four protection, charges, two aura and two shout controls");
     }
     {
         const int index=content::KeyOfId("interactions.controller_menu_size");

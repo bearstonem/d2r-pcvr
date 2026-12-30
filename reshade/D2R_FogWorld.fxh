@@ -205,7 +205,7 @@ float3 DepthFogWorld(float4 pos, float2 uv, int eye)
             // light - a glow's edge beside a brazier stays, laid over the sky as below.
             const float k = rim ? 1.0 - smoothstep(0.15, 0.35, luma) : 1.0 - smoothstep(0.03, 0.08, luma);
             // The interface over the void keeps its own colour; its dark parts are the void.
-            const bool hud = uv.y >= HudTop && tex2Dlod(HudMaskSmp, float4(uv, 0, 0)).r > 0.0;
+            const bool hud = HudMaskOn && uv.y >= HudTop && tex2Dlod(HudMaskSmp, float4(uv, 0, 0)).r > 0.0;
             if (hud) return lerp(colour, sky + dither, k);
             // Anything else here was drawn without depth over the game's black void -
             // particles, grass, glows, the far trees of Kurast's docks. It is laid OVER

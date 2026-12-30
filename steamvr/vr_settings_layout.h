@@ -262,6 +262,7 @@ struct LayoutInput {
     GameVideo game{};
     PerformanceReadout performance{};
     framegen::Readout frameGen{};   // what OFXR Bridge is doing: the Frame generation row's sub line and card (hooks)
+    bool cullingRestart=false;      // hooks::StartsWithGame rows, when on, wait for the next start of the game
     std::string runtimeStatus;      // foveation / resolution status line (Performance readout)
     controllers::Labels detected{}; // "Detected: ..." under Button names; guide button names
     CalibrationView calibration{};
@@ -347,7 +348,7 @@ inline bool RowVisible(const content::ContentRow& r,const Values& values,const C
     return RowShown(r.key,values,context)&&content::ForCharacter(r,context);
 }
 // The pages with the frame times under their rows.
-inline bool HasReadout(View v){return v==View::Performance||v==View::Frames;}
+inline bool HasReadout(View v){return v==View::Performance||v==View::Frames||v==View::Optimization;}
 // Diagnostics: no frame times (Log slow frames writes to its log instead); always a box with whether the GPU crash
 // report and Log slow frames are logging now (2 lines), and under them the advanced stats while Show advanced stats is
 // ticked (up to 6 more lines; the draft's value: a tick shows at once, before Apply; never drawn in the game).
@@ -804,6 +805,7 @@ struct Builder {
             if(framegen::Warning(in.frameGen))flags|=Warn;
             return std::string("Now: ")+framegen::StateName(in.frameGen.state);
         }
+        if(in.cullingRestart&&v>.5f&&hooks::StartsWithGame(k)){flags|=Warn;return "Restart the game to apply";}
         if(r.warnWhen.text&&v>r.warnWhen.above){flags|=Warn;return r.warnWhen.text;}
         if(r.warn){flags|=Warn;return r.warn;}
         if(r.classes!=content::AllClasses&&c.heroClass<0)return ClassTag(r.classes);

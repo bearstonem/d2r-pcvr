@@ -27,11 +27,14 @@ resource_desc description{};
 bool bound=false;
 Kept latest;   // this present's copy, until taken
 Candidate lastPick;   // the last eye's, for the replay's right eye
-// Reset: the depths tracked at a resize, never picked again (until destroyed,
-// when the handle may name a new resource), and presents left with no copy.
+// Reset: the depths tracked at a resize, not picked again until destroyed (the
+// handle may then name a new resource) or readmitted, and presents left with no copy.
 constexpr int SettlePresents=4;
 std::array<uint64_t,64> retired{};
 int settle=0;
+// The retired ones still drawn to: tracked apart, never copied from here.
+Candidates barred;
+Readmission readmission;
 bool Retired(uint64_t handle) {
     if(!handle)return false;
     for(auto h:retired)if(h==handle)return true;
@@ -70,26 +73,31 @@ void Release() {
 void Destroyed(device* device,resource resource) {
     if(own)return;
     std::lock_guard lock(mutex);candidates.Destroy(uintptr_t(device),resource.handle);
+    if(Retired(resource.handle)){barred.Destroy(uintptr_t(device),resource.handle);readmission.Clear();}
     if(lastPick.resource==resource.handle)lastPick={};
     Unretire(resource.handle);
 }
 void DeviceDestroyed(device* device) {
     if(own)return;
-    std::lock_guard lock(mutex);candidates.Destroy(uintptr_t(device));lastPick={};retired.fill(0);
+    std::lock_guard lock(mutex);candidates.Destroy(uintptr_t(device));barred.Destroy(uintptr_t(device));readmission.Clear();lastPick={};retired.fill(0);
 }
 void RuntimeDestroyed(effect_runtime* rt) {
     std::lock_guard lock(mutex);OwnScope scope;
     candidates.Destroy(uintptr_t(rt->get_device()));
+    barred.Destroy(uintptr_t(rt->get_device()));readmission.Clear();
     if(runtime==rt){enabled=false;Release();}
 }
 void Reloaded(effect_runtime* rt) {
     std::lock_guard lock(mutex);if(runtime==rt)bound=false;
 }
 bool ApplyBarriers(bool filter,command_list* cl,uint32_t count,const resource* resources,const resource_usage* after) {
-    if(filter&&!candidates.MayTransition(count,resources))return false;
+    if(filter&&!candidates.MayTransition(count,resources)&&!barred.MayTransition(count,resources))return false;
     std::lock_guard lock(mutex);
     const auto device=uintptr_t(cl->get_device());
-    for(uint32_t i=0;i<count;++i)candidates.Barrier(device,resources[i].handle,uint32_t(after[i]));
+    for(uint32_t i=0;i<count;++i) {
+        candidates.Barrier(device,resources[i].handle,uint32_t(after[i]));
+        barred.Barrier(device,resources[i].handle,uint32_t(after[i]));
+    }
     return true;
 }
 #ifdef D2RVR_COMPARE_DEPTH_BARRIERS
@@ -167,8 +175,8 @@ void Observe(reshade::api::command_list* cl,uint32_t count,const reshade::api::r
     }
     if(!color)return;
     std::lock_guard lock(mutex);
-    if(Retired(depth.handle))return;   // an old-size target, still bound while the game retires it
-    candidates.Bind(uintptr_t(device),depth.handle,desc.texture.width,desc.texture.height,color);
+    // A retired one is an old-size target, still bound while the game lets it go, or one it kept.
+    (Retired(depth.handle)?barred:candidates).Bind(uintptr_t(device),depth.handle,desc.texture.width,desc.texture.height,color);
 }
 void Bind(reshade::api::effect_runtime* rt,reshade::api::command_list* cl,bool wanted,bool keep,bool reuse,float scale[2]) {
     std::lock_guard lock(mutex);OwnScope scope;
@@ -179,7 +187,15 @@ void Bind(reshade::api::effect_runtime* rt,reshade::api::command_list* cl,bool w
     runtime=rt;
     auto* device=rt->get_device();uint32_t w=0,h=0;rt->get_screenshot_width_and_height(&w,&h);
     auto best=candidates.Select(uintptr_t(device),w,h);
-    candidates.EndEye(uintptr_t(device));
+    const auto kept=barred.Select(uintptr_t(device),w,h);
+    candidates.EndEye(uintptr_t(device));barred.EndEye(uintptr_t(device));
+    if(settle>0||!track)readmission.Clear();
+    else if(const auto back=readmission.Present(best,kept,w,h)) {
+        // From the next present on it is tracked afresh, as any new target: nothing is copied from it here.
+        Unretire(back);barred.Destroy(uintptr_t(device),back);
+        if(logger){char line[192];std::snprintf(line,sizeof line,
+            "VR scene depth: the game kept depth target %llx after the resize; picking it again",(unsigned long long)back);logger(line);}
+    }
     if(settle>0) {   // just after a resize: gather the new targets' binds, copy nothing yet
         --settle;
         if(bound)rt->update_texture_bindings("D2RVR_DEPTH",{},{});
@@ -192,7 +208,7 @@ void Bind(reshade::api::effect_runtime* rt,reshade::api::command_list* cl,bool w
     if(!track||!cl||!best.resource) {
         if(bound)rt->update_texture_bindings("D2RVR_DEPTH",{},{});
         bound=false;
-        if(!track)candidates.Destroy(uintptr_t(device));
+        if(!track){candidates.Destroy(uintptr_t(device));barred.Destroy(uintptr_t(device));}
         return;
     }
     const auto source=resource{best.resource};
@@ -238,7 +254,7 @@ void Reset() {
     int count=0;
     candidates.ForEach([&](uintptr_t,uint64_t resource){Retire(resource);++count;});
     if(lastPick.resource){Retire(lastPick.resource);++count;}
-    candidates.Clear();lastPick={};latest={};settle=SettlePresents;
+    candidates.Clear();barred.Clear();readmission.Clear();lastPick={};latest={};settle=SettlePresents;
     if(logger){char line[160];std::snprintf(line,sizeof line,
         "VR scene depth: the game resized; %d depth target(s) retired, no copy for %d presents",count,SettlePresents);logger(line);}
 }
@@ -250,5 +266,5 @@ void Register(void (*log)(const char*)) {
     reshade::register_event<reshade::addon_event::destroy_effect_runtime>(&d2rvr::D3D12Only<&RuntimeDestroyed>::Call);
     reshade::register_event<reshade::addon_event::reshade_reloaded_effects>(&d2rvr::D3D12Only<&Reloaded>::Call);
 }
-void Shutdown(){std::lock_guard lock(mutex);OwnScope scope;enabled=false;latest={};lastPick={};settle=0;retired.fill(0);Release();candidates.Clear();}
+void Shutdown(){std::lock_guard lock(mutex);OwnScope scope;enabled=false;latest={};lastPick={};settle=0;retired.fill(0);Release();candidates.Clear();barred.Clear();readmission.Clear();}
 }

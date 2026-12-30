@@ -18,7 +18,7 @@
 //   setting off the menu. Table order is page order; .section is a title from
 //   SectionTable.
 // - At most 8 rows a page can show (title screen: every class row), 3 sections.
-// - Labels <= 26 characters (Skills go to the aimed monster: main's own 30),
+// - Labels <= 26 characters (Skills go to the aimed monster: main's own 30; Proximity effect optimization: 29),
 //   help <= 160, warn <= 56, option labels <= 14, sentence case, American
 //   spelling, one vocabulary across pages.
 // - Every help sentence is true of the code (vr_settings_help.h holds the long
@@ -258,6 +258,7 @@ inline constexpr ContentPage PageTable[]={
     {View::Warnings,"Warnings",Group::Interface,Icon::Survival,"Warnings when your life or mana runs low.",true},
     {View::Performance,"Performance",Group::Graphics,Icon::Performance,"Image detail and how far you see, with the last second's frame times below.",true},
     {View::Frames,"Frames",Group::Graphics,Icon::Fast,"How each frame is made: the eyes drawn, generated frames and the GPU wait.",true},
+    {View::Optimization,"Optimization",Group::Graphics,Icon::Optimization,"Settings that trade detail for speed. Apply one at a time and compare the FPS.",true},
     {View::Environment,"Environment",Group::Graphics,Icon::World,"Extra sights and sound the mod adds to the game world. Far objects: Graphics > Performance.",true},
     {View::Effects,"Effects",Group::Graphics,Icon::Effects,"Visual effects only: buffs and damage absorption remain active.",true},
     // The rail's last page. Not a group of its own: Presets, the groups and Gameplay's 6 pages already fill the rail's 12 rows.
@@ -314,8 +315,9 @@ inline constexpr ContentSection SectionTable[]={
     {View::Warnings,"Low life"},{View::Warnings,"Low mana"},{View::Warnings,"When hit"},
     {View::Performance,"Image"},{View::Performance,"Draw distance"},
     {View::Frames,"Frame generation"},
+    {View::Optimization,"Effects"},{View::Optimization,"Culling"},
     {View::Environment,"Sky and dungeons"},{View::Environment,"Glow and equipment"},
-    {View::Effects,"Fire, spells and weather"},{View::Effects,"Armor"},{View::Effects,"Auras and shouts"},
+    {View::Effects,"Armor"},{View::Effects,"Auras and shouts"},
     {View::Diagnostics,"Graphics card"},
 };
 
@@ -430,6 +432,18 @@ inline constexpr Option FoveationStrengthOptions[]={
     {2,"High","The same edge area, coarser."},
     {3,"Maximum","The coarsest edges and a smaller sharp center. The biggest saving."},
 };
+// [render] lens_culling 0 - 8 (edge_culling.h, EdgeCullingLevels).
+inline constexpr Option LensCullingOptions[]={
+    {0,"Off","The whole picture is drawn."},
+    {1,"Level 1","The picture is cut to what your headset shows, its corners a little rounded."},
+    {2,"Level 2","Rounder corners."},
+    {3,"Level 3","Rounder still."},
+    {4,"Level 4","About as round as a lens. Black may show at the edges."},
+    {5,"Level 5","Cuts into your view: black all around it."},
+    {6,"Level 6","A clearly smaller round view."},
+    {7,"Level 7","A small round view, to test the speed only."},
+    {8,"Level 8","A tiny round window, to test the most speed there is to gain."},
+};
 // [render] foveation_see_through (foveation_math.h SeeThroughRings).
 inline constexpr Option SeeThroughOptions[]={
     {0,"Full","Every flame, spell and raindrop fully sharp. The slowest."},
@@ -445,9 +459,9 @@ inline constexpr Option SeeThroughOptions[]={
 // [render] effects_proximity; the distances are foveation_math.h FarEffects.
 inline constexpr Option EffectsProximityOptions[]={
     {0,"Off","Effects keep their quality at any distance."},
-    {1,"Light","Lowers effect quality based on distance: a little from 8 m away, much more from 16 m. Closer effects stay sharp."},
-    {2,"Medium","Lowers effect quality based on distance: a little from 5 m away, much more from 10 m. Closer effects stay sharp."},
-    {3,"Heavy","Lowers effect quality based on distance: a little from 3 m away, much more from 6 m. Closer effects stay sharp."},
+    {1,"Light","A little less detail from 8 m away, much less from 16 m."},
+    {2,"Medium","A little less detail from 5 m away, much less from 10 m."},
+    {3,"Heavy","A little less detail from 3 m away, much less from 6 m."},
 };
 // [render] frame_generation 0 / 1 / 2, frame_generation_preset, frame_generation_scale (frame_generation.h).
 inline constexpr Option FrameGenOptions[]={
@@ -958,6 +972,21 @@ inline constexpr Override Overrides[]={
     {.id="render.defer_gpu_wait",.page=View::Frames,.section="Frame generation",.kind=RowKind::Offer,.label="Defer GPU wait",
      .help="Starts the next frame while the graphics card finishes the last; without it, about half the frame rate. Once on, the menu cannot turn it off.",
      .warn=DeferWarning,.recommended=1},
+    // Optimization: what trades picture detail or its hidden edges for speed (owner 2026-12-27).
+    // Shown in the world at once while the menu is open (foveation::PreviewSeeThrough).
+    {.id="render.foveation_see_through",.page=View::Optimization,.section="Effects",.kind=RowKind::Choice,.label="Effects quality",
+     .help="How sharp flames, spells, smoke and rain look. Lower is faster.",
+     FRAMEVR_OPTIONS(SeeThroughOptions)},
+    {.id="render.effects_proximity",.page=View::Optimization,.section="Effects",.kind=RowKind::Choice,.label="Proximity effect optimization",
+     .help="Lowers effect quality based on distance: the farther a flame, spell or smoke is, the less detail it gets. Close ones stay sharp.",
+     FRAMEVR_OPTIONS(EffectsProximityOptions)},
+    {.id="render.sky_memory",.page=View::Optimization,.section="Effects",.kind=RowKind::Toggle,.label="Memory saver",
+     .help="Frees about 500 MB of graphics memory, on any card. Helps most when it is full. Turning it On or Off may freeze the game for a while."},
+    {.id="render.lens_culling",.page=View::Optimization,.section="Culling",.kind=RowKind::Choice,.label="Lens culling",
+     .help="Can raise FPS when the graphics card is the limit. The lens shape is a guess: black edges mean too high. Streams and videos show black borders: turn it Off.",
+     FRAMEVR_OPTIONS(LensCullingOptions),.warnWhen={4.5f,"Cuts into your view: speed test"}},
+    {.id="render.culling_optimization",.page=View::Optimization,.section="Culling",.kind=RowKind::Toggle,.label="Culling optimization",
+     .help="Skips what is outside your view and does less work for the eye not drawn. Turning it On needs a game restart. Turn it Off if things vanish or flicker."},
     // Environment: Sky and dungeons
     {.id="sky.enabled",.page=View::Environment,.section="Sky and dungeons",.kind=RowKind::Toggle,.label="Outdoor sky",
      .help="Adds a sky above outdoor areas. It does not show more of the map."},
@@ -1003,13 +1032,6 @@ inline constexpr Override Overrides[]={
      .help="The world grays and a wave bends it as a boss, super unique, herald or unique falls. Bosses add heartbeats and a rumble.",
      .beside=true,.besideLabel="Kill effects"},
     // Graphics > Effects. Unknown recipients and enemy auras remain visible.
-    // Shown in the world at once while the menu is open (foveation::PreviewSeeThrough). Performance has no room for an 8th row.
-    {.id="render.foveation_see_through",.page=View::Effects,.section="Fire, spells and weather",.kind=RowKind::Choice,.label="Effects quality",
-     .help="How sharp flames, spells, smoke and rain look. Lower is faster.",
-     FRAMEVR_OPTIONS(SeeThroughOptions)},
-    {.id="render.effects_proximity",.page=View::Effects,.section="Fire, spells and weather",.kind=RowKind::Choice,.label="Optimization",
-     .help="Lowers effect quality based on distance: the farther a flame, spell or smoke is, the less detail it gets. Close ones stay sharp.",
-     FRAMEVR_OPTIONS(EffectsProximityOptions)},
     {.id="render.ice_armor_visual",.page=View::Effects,.section="Armor",.label="Ice Armor",.help="Choose your armor visuals. Protection stays active in every mode.",FRAMEVR_OPTIONS(IceArmorOptions)},
     // The right half of Ice Armor's row: the page's 8 rows are taken.
     {.id="render.bone_armor_visual",.page=View::Effects,.section="Armor",.kind=RowKind::Toggle,.label="Bone Armor",.help="On: forearm bones instead of the native orbit. Off: neither is shown. Damage absorption is unchanged.",.beside=true},
@@ -1568,10 +1590,10 @@ constexpr int SectionOf(View v,const char* title){
     int n=0;for(const auto& s:SectionTable)if(s.page==v){if(!title||SameText(s.title,title))return n;++n;}
     return -1;
 }
-// Lengths: labels 26 (the one long main label 30), help and hints 160, warn 56, option names 14.
+// Lengths: labels 26 (two long ones 30, each alone on its row), help and hints 160, warn 56, option names 14.
 constexpr bool TextsFit(){
     for(const auto& r:Overrides){
-        if(r.label&&(!Length(r.label)||Length(r.label)>(SameText(r.id,"gameplay.spell_lock")?30u:26u)))return false;
+        if(r.label&&(!Length(r.label)||Length(r.label)>(SameText(r.id,"gameplay.spell_lock")||SameText(r.id,"render.effects_proximity")?30u:26u)))return false;
         if(r.rowLabel&&(!Length(r.rowLabel)||Length(r.rowLabel)>26))return false;
         if(r.help&&(!Length(r.help)||Length(r.help)>160))return false;
         if(r.warn&&Length(r.warn)>56)return false;

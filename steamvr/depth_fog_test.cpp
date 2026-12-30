@@ -64,6 +64,7 @@ static const float3 CeilEye0=0, CeilEye1=0;
 static const float2 CeilHero0=0, CeilHero1=0;
 static const float CeilScale=10, CeilHeight=20, CeilHalo=1, HudTop=0, SkyTex=0, SkyBrightness=1;
 static const float SkyBlendDark=0, SkyBlendFar=300, SkyBlendLo=0.03, SkyBlendHi=0.22;   // [frontend] sky_blend: off here
+static const bool HudMaskOn=true;
 static const bool WispOn=false;   // [frontend] wisps: off here
 static const bool SkyEdgeFix=false;   // [frontend] sky_edges: off here
 static const bool SkyCutOn=false; static const float2 SkyCutDir=float2(0,1); static const float SkyCutRight=1e9, SkyCutLeft=1e9, SkyCutVoidRight=2, SkyCutVoidLeft=2, SkyCutFarRight=1e9, SkyCutFarAhead=1e9;   // [frontend] cut: off here

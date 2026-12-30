@@ -62,16 +62,24 @@ int main(int argc, char** argv) { try {
     Require(argc == 2, "expected D2R_DepthFog.fx path");
 
     // The rule.
-    Require(SizeFor(0) == Lean, "nothing optional wanted is the Lean size");
+    Require(SizeFor(0) == Bare, "nothing optional wanted is the Bare size");
+    Require(SizeFor(Outlines) == Marks && SizeFor(Sprites) == Lean && SizeFor(Sprites | Outlines) == Lean, "the marks in the world");
     Require(SizeFor(Sky) == Mask && SizeFor(ShaderCeiling) == Mask && SizeFor(Sky | ShaderCeiling) == Mask, "the sky and the shader ceiling read the mask");
+    Require(SizeFor(Sky, true) == Bare && SizeFor(Sky | Outlines, true) == Marks, "... unless the interface is out of the picture");
+    Require(SizeFor(ShaderCeiling, true) == Lean, "the shader ceiling keeps its height map");
     for (const uint32_t use : {uint32_t(HudShift), uint32_t(GamePieces), uint32_t(DebugLines), uint32_t(TableKey)}) {
-        Require(SizeFor(use) == Full, "a pass of its own needs the Full size");
+        Require(SizeFor(use) == Full && SizeFor(use, true) == Full, "a pass of its own needs the Full size");
         Require(SizeFor(use | Sky) == Full, "... with the sky too");
     }
-    Require(SizeFor(FrameStamp) == Lean && SizeFor(FrameStamp | Sky) == Mask, "the frame stamp is drawn at every size: it asks for none");
-    Require(Available(Lean, true, true) == Lean && Available(Mask, true, true) == Mask && Available(Full, true, true) == Full, "all sizes there");
-    Require(Available(Lean, false, false) == Full && Available(Mask, false, false) == Full, "an older effect has only the Full pair");
-    Require(Available(Lean, false, true) == Mask && Available(Mask, true, false) == Full, "the next larger size there is");
+    Require(SizeFor(FrameStamp) == Lean && SizeFor(FrameStamp | Sky) == Mask, "the frame stamp is drawn from the Lean size up");
+    // [render] fog_all_passes=1: the three sizes there were, whatever is marked.
+    Require(SizeFor(0, false, false) == Lean && SizeFor(Outlines, false, false) == Lean && SizeFor(Sprites, false, false) == Lean, "switched off, Lean is the smallest");
+    Require(SizeFor(Sky | Outlines, false, false) == Mask && SizeFor(TableKey, false, false) == Full, "... and the mask and the Full size as ever");
+    constexpr uint32_t every = (1u << SizeCount) - 1, older = 1u << Lean | 1u << Mask | 1u << Full;
+    for (int size = 0; size < SizeCount; ++size) Require(Available(Size(size), every) == size, "all sizes there");
+    Require(Available(Bare, older) == Lean && Available(Marks, older) == Lean && Available(Mask, older) == Mask, "an older effect without the two smallest");
+    Require(Available(Bare, 1u << Full) == Full && Available(Mask, 0) == Full, "an older effect has only the Full pair");
+    Require(Available(Lean, 1u << Mask | 1u << Full) == Mask && Available(Mask, 1u << Lean | 1u << Full) == Full, "the next larger size there is");
     char text[200];
     Describe(0, text, sizeof text);
     Require(!strcmp(text, "none"), "nothing optional reads none");
@@ -81,13 +89,13 @@ int main(int argc, char** argv) { try {
     Describe(~0u, tiny, sizeof tiny);   // never past the buffer
     Require(strlen(tiny) < sizeof tiny, "a short buffer is not overrun");
 
-    // The effect: the six techniques and nothing else.
+    // The effect: the ten techniques and nothing else.
     std::ifstream file(argv[1], std::ios::binary);
     Require(bool(file), "cannot read the effect");
     const auto noCr = [](std::string text) { text.erase(std::remove(text.begin(), text.end(), '\r'), text.end()); return text; };   // either line ending
     const std::string fx = noCr(std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()));
     const auto techniques = Techniques(fx);
-    Require(techniques.size() == size_t(SizeCount) * 2, "the effect has " + std::to_string(techniques.size()) + " techniques, not six");
+    Require(techniques.size() == size_t(SizeCount) * 2, "the effect has " + std::to_string(techniques.size()) + " techniques, not ten");
     const std::vector<const char*> maskPasses = {"PS_HudCopy", "PS_HudMask", "PS_HudStore", "PS_HudMaskStore"};
     const std::vector<const char*> fullPasses[2] = {{"PS_Hud", "PS_GameHud", "PS_Phantom", "PS_TableKey", "PS_Stamp"},
                                                     {"PS_HudR", "PS_GameHudR", "PS_PhantomR", "PS_TableKeyR", "PS_StampR"}};
@@ -116,6 +124,19 @@ int main(int argc, char** argv) { try {
             (size == Mask ? maskSize : leanSize).push_back(list.back());
         }
         Require(!HasAny(full.back(), {"PS_StampStrip"}) && Count(full.back(), "PS_Stamp") == 1, "the Full size keeps its own stamp pass, last");
+        // The two smallest: Lean less what each has no use for, order kept.
+        auto marksSize = leanSize;
+        std::erase_if(marksSize, [](const std::string& p) {
+            return p.find("ComputeShader = ") != std::string::npos ||
+                   HasAny(p, {"PS_HMapMerge", "PS_HMapStore", "PS_SupMerge", "PS_SupStore", "PS_HMapGenStore", "PS_Peaks", "PS_DomeSeeds",
+                              "PS_Immunity", "PS_TeleportArc", "PS_StampStrip", "PS_StampStripR"});
+        });
+        const auto bareSize = Without(marksSize, {"PS_GripTrace", "PS_GripTraceR", "PS_Outline", "PS_OutlineR"});
+        Require(techniques.at(Technique[Marks][eye]) == marksSize, std::string(Technique[Marks][eye]) + " is not Lean less the ceiling's, the sprites' and the stamp's passes");
+        Require(techniques.at(Technique[Bare][eye]) == bareSize, std::string(Technique[Bare][eye]) + " is not Marks less the outline pass and the grip's trace");
+        size_t writes = 0;
+        for (const auto& p : bareSize) writes += p.find("RenderTarget = ") == std::string::npos;
+        Require(writes == 1 && bareSize.back().find("RenderTarget = ") == std::string::npos, "the Bare size writes the picture once, last: one copy of it");
         Require(techniques.at(Technique[Mask][eye]) == maskSize, std::string(Technique[Mask][eye]) + " is not the full technique less the five feature passes");
         Require(techniques.at(Technique[Lean][eye]) == leanSize, std::string(Technique[Lean][eye]) + " is not the full technique less the nine optional passes");
     }
@@ -123,7 +144,7 @@ int main(int argc, char** argv) { try {
     {
         auto left = techniques.at(Technique[Full][0]);
         const auto& right = techniques.at(Technique[Full][1]);
-        const char* const kOwn[] = {"PS_VoidFog", "PS_TorchCands", "CS_RecordHeights", "PS_DepthFog", "PS_Outline", "PS_GripTrace", "VS_Immunity", "VS_TeleportArc", "VS_SkyEdge",
+        const char* const kOwn[] = {"PS_VoidFog", "PS_TorchCands", "CS_RecordHeights", "PS_DepthFog", "PS_Outline", "PS_GripTrace", "VS_Immunity", "VS_TeleportArc", "VS_DrawnArea", "VS_SkyEdge",
                                     "PS_Hud", "PS_GameHud", "PS_Phantom", "PS_TableKey", "PS_Stamp"};
         for (auto& p : left)
             for (const char* name : kOwn)
@@ -142,11 +163,17 @@ int main(int argc, char** argv) { try {
     Require(Count(all, "HudCurSmp") == 5 && Count(all, "HudPrevSmp") == 4 && Count(all, "HudMaskOldSmp") == 2, "the mask's own textures are read by the mask passes only");
     Require(Count(all, "SameInBothEyes(") == 2, "SameInBothEyes is PS_HudMask's alone");
     {   // the fog pass reads the mask only inside its sky / ceiling block
-        const size_t block = all.find("if (SkyOn || CeilOn) {"), read = all.find("tex2Dlod(HudMaskSmp, float4(uv, 0, 0)).r > 0.0;\n            if (hud)");
+        const size_t block = all.find("if (SkyOn || CeilOn) {"), read = all.find("const bool hud = HudMaskOn && uv.y >= HudTop && tex2Dlod(HudMaskSmp, float4(uv, 0, 0)).r > 0.0;\n            if (hud)");
         const size_t after = all.find("float3 litColour = colour;");
         Require(block != std::string::npos && read != std::string::npos && after != std::string::npos && block < read && read < after,
                 "the fog pass's read of the interface mask is no longer inside its SkyOn || CeilOn block");
     }
+    // The passes Marks and Bare leave out draw nothing under these switches.
+    Require(all.find("if (!OutlineOn && !RingOn && !BeamOn && !CorpseBeamOn && !BodyGlowOn && !TeleOn && !SparkOn && !SnowOn) return c;") != std::string::npos,
+            "Outline has a new switch: give it fxp::Outlines in vrcam's OnBeginEffects");
+    Require(all.find("if (!ImmunityOn || monster >= 24) return o;") != std::string::npos && all.find("if (!ArcOn || segment >= 15) return o;") != std::string::npos,
+            "the sprites draw only under their switches");
+    Require(all.find("if (!CeilOn || !CeilDome ||") != std::string::npos, "the height map is the shader ceiling's alone");
     // Each pass the smaller sizes leave out writes the picture back unchanged while its feature is off.
     Require(all.find("if (shift == 0.0 || uv.y < HudTop) return c;") != std::string::npos, "Hud passes through without a shift");
     Require(all.find("if (!TableKeyOn || DepthWidth() < 16) return c;") != std::string::npos, "TableKey passes through when off");
@@ -157,6 +184,6 @@ int main(int argc, char** argv) { try {
     Require(all.find("[branch] if (LabelsOn)") != std::string::npos && all.find("[branch] if (GameBarOn) p = ") != std::string::npos &&
             all.find("[branch] if (GameMapOn)") != std::string::npos, "GameHud draws only under its three switches");
 
-    printf("Effect sizes: Lean %d, Mask %d, Full %d passes an eye (was %d); pass lists and mask readers pinned\n", Passes[Lean], Passes[Mask], Passes[Full], PassesBefore);
+    printf("Effect sizes: Bare %d, Marks %d, Lean %d, Mask %d, Full %d passes an eye (was %d); pass lists and mask readers pinned\n", Passes[Bare], Passes[Marks], Passes[Lean], Passes[Mask], Passes[Full], PassesBefore);
     return 0;
 } catch (const std::exception& e) { fprintf(stderr, "effect-passes-test: %s\n", e.what()); return 1; } }

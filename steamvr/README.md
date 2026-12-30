@@ -243,7 +243,7 @@ mod's own game settings, `Saved Games\Diablo II Resurrected\mods\<mod>\Settings.
 which the game keeps apart from the unmodded game's
 `Saved Games\Diablo II Resurrected\Settings.json`.
 
-Graphics > Performance and Graphics > Frames hold the settings that change the frame rate, and under them
+Graphics > Performance, Frames and Optimization show the settings and below them
 the last second's frames as the render thread measured them: frames per
 second, the game's drawing (one eye by turns, both with Both eyes), its update,
 the mod's own work and the wait for the headset. It says whether the CPU's part
@@ -770,6 +770,154 @@ reduces angular pixel density. The owner reports the waypoint patches appear gon
 on Steam Frame, with a softer image; other scenes/headsets remain unverified.
 Set 0 to restore runtime-recommended projections. See the
 [OpenXR projection-view contract](https://registry.khronos.org/OpenXR/specs/1.0/man/html/XrCompositionLayerProjectionView.html).
+
+VR Settings > Graphics > Optimization has the same FPS box as Frames. Apply one
+change at a time to compare results.
+
+| Setting | What it does | Default |
+| --- | --- | --- |
+| Effects quality | How sharp flames, spells, smoke and rain look (`[render] foveation_see_through`). | Medium |
+| Proximity effect optimization | Far effects get less detail, close ones stay sharp: Off, Light, Medium, Heavy (`[render] effects_proximity`). | Light |
+| Lens culling | Leaves the edges your lenses hide undrawn, levels 1 to 8 (`[render] lens_culling`). | Off |
+| Memory saver | Frees about 500 MB of graphics memory while playing, by unloading skies not in use. Works on any card and helps most when its memory is full. It does not raise FPS by itself. Turning it On or Off may freeze the game for a while (`[render] sky_memory`). | Off |
+| Culling optimization | One switch for the four savings below (`[render] culling_optimization`). | Off |
+
+Turning on Culling optimization needs a restart of the game for the corner
+models: their hook in the game's box test goes in only with the first world
+frame. Its other parts start at once. The row says `Restart the game to apply`
+until then. Every other row, and turning any row off, applies at once; Memory
+saver builds the fog and sky effect again, and the first time the game can stand
+still for up to a minute. The log names the values at each change:
+`Optimization page: ...`.
+
+Two savings are always on and have no row: only the fog and sky passes something
+needs run, and by turns no work is done for the eye not drawn that ends up
+covered or empty. `[render] fog_all_passes=1` and `turn_all_passes=1` run
+everything as before, to measure or to find a fault.
+
+`culling_optimization=1` turns these on together:
+
+| Part | When it works |
+| --- | --- |
+| Corner models | With Lens culling on, separate eye culls skip whole models outside rounded corners. The corners are asked before the game's own box test. |
+| Single-draw depth mask | With Lens culling on, By turns draws the corner mask once per reprojection grid. |
+| Shadow culling | By turns limits shadow casters even when Lens culling is off. |
+| Adaptive reprojection grid | By turns keeps up to four pixels per cell along each central axis, then six and eight toward the edges. |
+
+The adaptive grid follows the source
+eye's image. Rounded source areas use five bands to avoid submitting cells
+in the far corners. The ordinary grid remains available if the adaptive
+pipeline is unavailable or either dimension is below 256 pixels.
+
+**Lens culling**
+(`[render] lens_culling`, 0 Off by default, 1 to 8) leaves the edges
+of each eye's picture undrawn. The game culls objects and clips pixels to the
+centered projection above, which is wider than each lens shows. Every level
+first narrows both to the headset's area: the field of view the runtime reports
+for that eye, plus four degrees on every side for the turn of the head between
+drawing and showing. It is read each frame, so every headset gets its own, and a
+change of eye distance is followed; when the reported values are not usable the
+whole picture is drawn. No runtime tells the round shape a lens shows inside
+that rectangle, so the rest is a guess the player sets:
+
+| Level | Corners rounded (share of the side) | Sides moved in | Cut from the headset's area |
+| --- | --- | --- | --- |
+| 1 | 35% | 0 | 3% |
+| 2 | 55% | 0 | 6% |
+| 3 | 75% | 0 | 12% |
+| 4 | 100%, an ellipse | 0 | 21% |
+| 5 | 100% | 15% | 43% |
+| 6 | 100% | 30% | 62% |
+| 7 | 100% | 45% | 76% |
+| 8 | 100% | 65% | 90% |
+
+Levels 5 to 8 cut into what the player sees and are there to measure how much
+speed there is to gain at most. All the numbers are one table,
+`EdgeCullingLevels` in `steamvr/edge_culling.h`. The projection and the
+submitted FOV stay the centered ones. The row shows at once in the world behind
+the open menu; closed without Apply, the saved level is back.
+
+**What it can gain:** the graphics card shades fewer pixels, and the
+game sends it fewer objects, from level 5 fewer still. The frame rate rises only when the graphics
+card is the limit; when the processor is, or the headset's refresh rate is
+already reached, it does not. The share of pixels culled is not the share of time
+saved: shadows and the game's passes over the whole picture cost the same.
+
+**Why the level is yours to choose:** a headset reports only the rectangle its view fits
+in. The round shape seen through the lens is a guess, and it differs by headset
+model, lens distance and face. A level that shows nothing on one can show black
+edges on another; then choose a lower one.
+
+**Streaming or recording: turn it Off.** The game's desktop window shows an
+eye's picture as it was drawn, so the black edges are in it at every level, 1
+too: the lens hides them, a monitor does not. Anything that captures that window
+has them. Recordings and casts made on the headset itself, such as Meta's, can
+show them too.
+
+- **Pixels, the rectangle:** the scissor of the game's depth-tested draws at the
+  eye's size or half of it and of the depth pass before them (`foveation.cpp`
+  `AreaScissor`), those drawn from a list on the graphics card
+  (`ExecuteIndirect`) too.
+- **Pixels, the round corners:** a scissor is one rectangle, so right after the
+  game clears an eye's depth, the corners are cleared to the nearest depth there
+  is (`ClearDepth`, at most 96 rectangles, 16 to a clear). Every later depth-tested draw
+  fails there before its pixels are shaded. A depth of 1 is read as the void
+  everywhere the mod reads the game's depth.
+- **The mod's own passes:** fog, sky and outline are drawn as that rounded shape
+  (`DrawnArea0/1`, `DrawnCorner0/1` in `D2R_DepthFog.fx`); by turns, so is the move
+  of the eye not drawn, which takes nothing from outside the shape. The
+  interface laid over it keeps to the rectangle.
+- **Objects:** the game tests each object's box against the camera's view times
+  projection; the hook of `cull_once` (`vr/game_patches.cpp`) narrows that matrix
+  to the rectangle, a little wider (`cullvolume::Crop`). By default the test is against flat
+  planes, so levels 1 to 4 cull the same objects, those outside the headset's
+  area, and only 5 to 8, whose sides move in, cull more. Both eyes from one frame
+  still share one cull, by a volume that holds both rectangles. Shadow casters
+  are culled separately against the light. Culling optimization
+  uses the eye rectangle to limit shadow receivers in By turns.
+  Lens culling requests the camera hook independently. With
+  `[game_patches] cull_once=0` each eye still culls separately.
+  With Culling optimization on, separate eye culls
+  also test four diagonal planes tangent to the rounded corners with a safety
+  margin. The extra hook only rejects boxes the camera job kept, before
+  gathering. Shared stereo culls retain the full combined rectangle.
+
+The game's glows drawn without a depth test but blended into the picture's light
+are clipped to the rectangle, not to its round corners. Its passes that fill a
+whole picture (light, bloom, tone) are not culled, so a flame's bloom can still
+be seen outside the area. What the graphics card draws from its own lists is
+clipped, not left out: its shapes outside the area are still worked out, though
+not shaded. The world behind the game's menus on their own panel (townsfolk, the
+leather menu, the quest log) is culled as in play, the menu itself never. Flat
+menus, movies, the death and end screens and the campfire are drawn whole.
+
+In the log, `Frame lens culling` names the level, each eye's field of view and
+the pixels culled at every change. The ten-second `presents/s` line ends with
+the level and the share of the pixels it was drawn at, so each level's frame
+rate can be read from one run, and with the draws into an eye's picture that
+were not clipped; `corners marked 0 times` there means the game's
+depth clear was not seen and only the rectangle was culled. The `cull_once 10 s`
+line compares models during a profile capture or with `[debug] lens_counts=1`
+(also counts corner rejections in By turns). One frame in 31 then uses
+the wide projection. Ordinary play keeps the narrower view every frame.
+
+`[debug] lens_gpu=1` logs GPU queue spans per eye and level, including By turns.
+Read the four times in the order printed. Scene includes the game's own post
+processing. Effects starts at ReShade's begin-effects event. Without that event
+the first span contains both. The turn includes its depth grids and hole fill.
+Timestamps include queue starvation. Each slot is read only after its existing
+copy fence completes. Busy slots skip samples. Disable for normal play.
+The same switch logs direct triangle lists in tracked world passes (including
+instances), counting indirect and other draws separately. These are submitted
+triangles, before clipping. Every 240 steady XR submission intervals the log
+gives median, p95, p99 and the count above the runtime's application period.
+These are application intervals, not a count of missed headset refreshes.
+
+For a comparison, leave `lens_counts=0`, keep the same pose, scene, resolution
+and foveation, and compare Off, 3 and 4 in both orders. Try Culling
+optimization separately. Among other things it replaces the stepped depth
+clears of each reprojection grid with a single depth draw. The game's own
+depth clear stays batched. Compare the first GPU span of the turned eye.
 
 `[render] defer_gpu_wait=1` is set by the installer; a missing key means 0, and
 VR Settings > Graphics > Performance and Frames offer it while it is off (see Eyes drawn per frame above). Image

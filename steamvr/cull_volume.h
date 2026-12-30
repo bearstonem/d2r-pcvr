@@ -13,6 +13,7 @@
 // inside another lies inside it whole: that is what Contains tests, and what the caller relies on before a
 // second eye's cull is left out. The combined matrix has no near plane (its z column is zero): what is nearer
 // than an eye's near plane is kept, never dropped.
+#include <emmintrin.h>
 #include <cmath>
 #include <cstddef>
 #include <initializer_list>
@@ -152,6 +153,37 @@ inline bool Combine(const Pyramid& a, const Pyramid& b, double margin, float out
     return true;
 }
 
+// Half the view of a cull matrix across and high, as tangents: what tells one camera from another. False when it is
+// no perspective view.
+inline bool HalfView(const float m[16], double out[2]) {
+    if (!m) return false;
+    const double w[3] = {m[3], m[7], m[11]}, ww = detail::Dot(w, w);
+    if (!(ww > 1e-12) || !std::isfinite(ww)) return false;
+    for (int k = 0; k < 2; ++k) {
+        double side[3] = {m[k], m[4 + k], m[8 + k]};
+        const double along = detail::Dot(side, w) / ww;
+        for (int i = 0; i < 3; ++i) side[i] -= along * w[i];
+        const double ss = detail::Dot(side, side);
+        if (!(ss > 1e-12) || !std::isfinite(ss)) return false;
+        out[k] = std::sqrt(ww / ss);
+    }
+    return true;
+}
+
+// The matrix of a rectangle of the picture: from lo to hi across (x) and high (y, up), each -1 to 1 over the whole.
+// Its near plane is the matrix's own. False (out untouched) when the rectangle is empty or not within the picture.
+inline bool Crop(const float m[16], const double lo[2], const double hi[2], float out[16]) {
+    if (!m || !lo || !hi || !out) return false;
+    for (int k = 0; k < 2; ++k) if (!(lo[k] >= -1.0) || !(hi[k] <= 1.0) || !(hi[k] - lo[k] > 0.1)) return false;
+    float r[16];
+    for (int i = 0; i < 16; ++i) { r[i] = m[i]; if (!std::isfinite(m[i])) return false; }
+    for (int k = 0; k < 2; ++k)
+        for (int i = 0; i < 4; ++i)
+            r[i * 4 + k] = float((2.0 * m[i * 4 + k] - (hi[k] + lo[k]) * double(m[i * 4 + 3])) / (hi[k] - lo[k]));
+    for (int i = 0; i < 16; ++i) out[i] = r[i];
+    return true;
+}
+
 // out = inverse(a) * b: what takes a's clip space to b's. For two eyes of one head it does not change as the
 // head moves. False when a cannot be inverted.
 inline bool Relation(const float a[16], const float b[16], double out[16]) {
@@ -207,4 +239,54 @@ inline bool BoxKept(const float m[16], const float lo[3], const float hi[3]) {
     return anyFront && sides == 0x3F;
 }
 
+// Four tangent planes in addition to the camera's four sides. In the cropped
+// picture the support of a rounded square along (+1,+1) is 2-2r+sqrt(2)r.
+// Pull each plane back to world space once. Keep a little extra for the stepped
+// depth mask and floating point error. A box crossing a plane always survives it.
+struct PlainLensPlanes {
+    double plane[4][4]{};
+    void Set(const float m[16], double r) {
+        const double support=2.0-(2.0-std::sqrt(2.0))*r+0.055;
+        for(int p=0;p<4;++p)for(int j=0;j<4;++j)
+            plane[p][j]=(p&1?1.0:-1.0)*m[4*j]+(p&2?1.0:-1.0)*m[4*j+1]-support*m[4*j+3];
+    }
+    bool Outside(const float* lo,const float* hi) const {
+        for(int i=0;i<3;++i)
+            if(!(lo[i]<=hi[i])||!std::isfinite(lo[i])||!std::isfinite(hi[i]))return false;
+        for(const auto& p:plane) {
+            double d=p[3];
+            for(int i=0;i<3;++i)d+=p[i]*(p[i]<0?hi[i]:lo[i]);
+            if(d>0.01)return true;
+        }
+        return false;
+    }
+};
+// The same four planes, two at a time, in doubles and in the order of the plain loop: the same answers.
+struct LensPlanes {
+    // [axis][plane]: a plane's factor for the box's low side, or for its high side where it is negative; 0 in the other.
+    double low[3][4]{}, high[3][4]{}, away[4]{};
+    void Set(const PlainLensPlanes& from) {
+        for(int p=0;p<4;++p) {
+            for(int i=0;i<3;++i) {
+                const double f=from.plane[p][i];
+                low[i][p]=f<0?0:f;
+                high[i][p]=f<0?f:0;
+            }
+            away[p]=from.plane[p][3];
+        }
+    }
+    bool Outside(const float* lo,const float* hi) const {
+        const __m128 l=_mm_setr_ps(lo[0],lo[1],lo[2],0),h=_mm_setr_ps(hi[0],hi[1],hi[2],0),zero=_mm_setzero_ps();
+        // a box the right way round, every number of it finite (times 0 is 0)
+        const __m128 sound=_mm_and_ps(_mm_cmple_ps(l,h),_mm_and_ps(_mm_cmpeq_ps(_mm_mul_ps(l,zero),zero),_mm_cmpeq_ps(_mm_mul_ps(h,zero),zero)));
+        if(_mm_movemask_ps(sound)!=15)return false;
+        for(int p=0;p<4;p+=2) {
+            __m128d d=_mm_loadu_pd(away+p);
+            for(int i=0;i<3;++i)
+                d=_mm_add_pd(d,_mm_add_pd(_mm_mul_pd(_mm_loadu_pd(low[i]+p),_mm_set1_pd(lo[i])),_mm_mul_pd(_mm_loadu_pd(high[i]+p),_mm_set1_pd(hi[i]))));
+            if(_mm_movemask_pd(_mm_cmpgt_pd(d,_mm_set1_pd(0.01))))return true;
+        }
+        return false;
+    }
+};
 }  // namespace cullvolume

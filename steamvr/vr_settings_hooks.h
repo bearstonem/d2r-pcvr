@@ -16,6 +16,8 @@ inline bool OfflineAdapterNotice(Key k){return k==OfflinePlayers;}
 inline bool ShowsDetectedControllers(Key k){return k==ControllerLabels;}
 // Frame generation: what OFXR Bridge is doing (main's Perf status line) on its row and card.
 inline bool ShowsFrameGenStatus(Key k){return k==FrameGeneration;}
+// Its corner models start with the game only (gamepatches::CullingNeedsRestart).
+inline bool StartsWithGame(Key k){return k==CullingOptimization;}
 // Why a row RowEnabled locks is locked.
 inline const char* LockedReason(Key k){return FrameGenRow(k)?"Needs Both":"Not available now";}
 // One line a page shows above its rows, or nullptr, naming the chips by their words. Frames: why

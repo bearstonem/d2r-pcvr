@@ -189,6 +189,11 @@ static const GoldenRow Golden[]={
     {"render.frame_generation_preset",View::Frames,0,content::RowKind::Choice,"NVIDIA flow quality",3,0},
     {"render.frame_generation_scale",View::Frames,0,content::RowKind::Choice,"NVIDIA flow scale",3,0},
     {"render.defer_gpu_wait",View::Frames,0,content::RowKind::Offer,"Defer GPU wait",0,0},
+    {"render.foveation_see_through",View::Optimization,0,content::RowKind::Choice,"Effects quality",9,0},
+    {"render.effects_proximity",View::Optimization,0,content::RowKind::Choice,"Proximity effect optimization",4,0},
+    {"render.sky_memory",View::Optimization,0,content::RowKind::Toggle,"Memory saver",0,0},
+    {"render.lens_culling",View::Optimization,1,content::RowKind::Choice,"Lens culling",9,0},
+    {"render.culling_optimization",View::Optimization,1,content::RowKind::Toggle,"Culling optimization",0,0},
     {"sky.enabled",View::Environment,0,content::RowKind::Toggle,"Outdoor sky",0,0},
     {"fog.enabled",View::Environment,0,content::RowKind::Toggle,"Distance fog",0,0},
     {"fog.end",View::Environment,0,content::RowKind::Slider,"Fog distance",0,0},   // main's #366, drawn inside Distance fog's row
@@ -200,17 +205,15 @@ static const GoldenRow Golden[]={
     {"light.radius_boost_pct",View::Environment,1,content::RowKind::Slider,"Light Radius boost",0,0},   // #440
     {"hud.weapon_blood",View::Environment,1,content::RowKind::Toggle,"Weapon stains",0,0},
     {"gameplay.boss_kill_moment",View::Environment,1,content::RowKind::Toggle,"Kill effects",0,0},   // boss_kill.h, drawn inside the Additional effects row
-    {"render.foveation_see_through",View::Effects,0,content::RowKind::Choice,"Effects quality",9,0},
-    {"render.effects_proximity",View::Effects,0,content::RowKind::Choice,"Optimization",4,0},
-    {"render.ice_armor_visual",View::Effects,1,content::RowKind::Choice,"Ice Armor",3,0},
-    {"render.bone_armor_visual",View::Effects,1,content::RowKind::Toggle,"Bone Armor",0,0},   // the right half of Ice Armor's row
-    {"render.cyclone_armor_visual",View::Effects,1,content::RowKind::Choice,"Cyclone Armor",3,0},
-    {"render.psychic_ward_mode",View::Effects,1,content::RowKind::Choice,"Psychic Ward",3,0},
-    {"render.assassin_charges_visual",View::Effects,1,content::RowKind::Choice,"Assassin charges",3,0},
-    {"render.player_aura_visual",View::Effects,2,content::RowKind::Choice,"Your auras",2,0},
-    {"render.summon_aura_visual",View::Effects,2,content::RowKind::Toggle,"Friendly auras",0,0},
-    {"render.player_shout_visual",View::Effects,2,content::RowKind::Choice,"Your shout buffs",2,0},
-    {"render.summon_shout_visual",View::Effects,2,content::RowKind::Toggle,"Friendly shout buffs",0,0},
+    {"render.ice_armor_visual",View::Effects,0,content::RowKind::Choice,"Ice Armor",3,0},
+    {"render.bone_armor_visual",View::Effects,0,content::RowKind::Toggle,"Bone Armor",0,0},   // the right half of Ice Armor's row
+    {"render.cyclone_armor_visual",View::Effects,0,content::RowKind::Choice,"Cyclone Armor",3,0},
+    {"render.psychic_ward_mode",View::Effects,0,content::RowKind::Choice,"Psychic Ward",3,0},
+    {"render.assassin_charges_visual",View::Effects,0,content::RowKind::Choice,"Assassin charges",3,0},
+    {"render.player_aura_visual",View::Effects,1,content::RowKind::Choice,"Your auras",2,0},
+    {"render.summon_aura_visual",View::Effects,1,content::RowKind::Toggle,"Friendly auras",0,0},
+    {"render.player_shout_visual",View::Effects,1,content::RowKind::Choice,"Your shout buffs",2,0},
+    {"render.summon_shout_visual",View::Effects,1,content::RowKind::Toggle,"Friendly shout buffs",0,0},
     {"debug.gpu_crash_report",View::Diagnostics,0,content::RowKind::Toggle,"GPU crash report",0,0},   // gpu_crash_report.h
     {"debug.log_slow_frames",View::Diagnostics,0,content::RowKind::Toggle,"Log slow frames",0,0},
     {"debug.advanced_stats",View::Diagnostics,0,content::RowKind::Toggle,"Show advanced stats",0,0},
@@ -318,7 +321,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==180,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains, the effects quality, the game message panel and its three kinds of lines, the kill effects, the proximity optimization and the corpse beam");
+        Check(tables.rowCount==183,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains, the effects quality, the game message panel and its three kinds of lines, the kill effects, the proximity optimization, the corpse beam, lens culling and its optimization");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};
@@ -327,7 +330,7 @@ int main(int argc,char** argv){
             {content::Group::Comfort,"Comfort",{"Moving","Body"}},
             {content::Group::Controls,"Controls",{"Hands","Vibration"}},
             {content::Group::Interface,"Interface",{"Wrist","Menus","Labels","Beams","Outlines","Warnings"}},
-            {content::Group::Graphics,"Graphics",{"Performance","Frames","Environment","Effects","Diagnostics"}}};
+            {content::Group::Graphics,"Graphics",{"Performance","Frames","Optimization","Environment","Effects","Diagnostics"}}};
         Check(std::size(content::GroupTable)==rail.size(),"five groups");
         for(size_t g=0;g<rail.size()&&g<std::size(content::GroupTable);++g){
             Check(content::GroupTable[g].id==rail[g].group&&std::string(content::GroupTable[g].name)==rail[g].name,std::string("group in order: ")+rail[g].name);
@@ -338,8 +341,15 @@ int main(int argc,char** argv){
         const auto besideOf=[&](Key k){for(size_t i=1;i<tables.rowCount;++i)if(tables.rows[i].key==k&&tables.rows[i].beside)return int(tables.rows[i-1].key);return -1;};
         Check(besideOf(LeatherMenu)==MenuDistance,"Hold menu beside Menu distance");
         Check(besideOf(FogDistance)==Fog,"Fog distance beside Distance fog");
-        Check(besideOf(SummonShoutVisual)==PlayerShoutVisual,"Friendly shout buffs beside Your shout buffs (the Effects page is full)");
-        Check(besideOf(BoneArmorVisual)==IceArmorVisual&&besideOf(EffectsProximity)==-1,"Bone Armor beside Ice Armor, Optimization on a row of its own (the Effects page is full)");
+        Check(besideOf(SummonShoutVisual)==PlayerShoutVisual,"Friendly shout buffs beside Your shout buffs");
+        Check(besideOf(BoneArmorVisual)==IceArmorVisual,"Bone Armor beside Ice Armor");
+        {   // Graphics > Optimization (owner 2026-12-27): his four rows in his order, and Memory saver; only what is worth a switch (2026-12-29)
+            const auto rows=L::RowsOf(View::Optimization,Defaults(),{});
+            const std::vector<Key> order={SeeThroughDetail,EffectsProximity,SkyMemory,LensCulling,CullingOptimization};
+            Check(rows.count==int(order.size()),"Optimization: every switch shows");
+            for(int i=0;i<int(order.size())&&i<rows.count;++i)Check(rows.keys[size_t(i)]==order[size_t(i)],"Optimization's rows in order");
+            for(const Key k:order)Check(besideOf(k)==-1,"a row of its own");
+        }
         Check(besideOf(CeilingTorches)==Ceiling,"Dungeon torchlight beside Dungeon ceilings");
         Check(besideOf(KillEffects)==WeaponBlood,"Kill effects beside Weapon stains (the Environment page is full)");
         {   // Their row: a common name and two named switches, each its own setting.
@@ -364,7 +374,7 @@ int main(int argc,char** argv){
         Check(L::FilterOf(LootBeamBrightness).count==4,"Loot beams with its 4 filter switches");
         Check(L::CountRows(View::LootBeams,Defaults(),{})==7,"Beams holds 7 rows, the corpse beam's last");
         int readouts=0;for(int v=0;v<int(View::Count);++v)if(L::HasReadout(View(v)))++readouts;
-        Check(readouts==2&&L::HasReadout(View::Performance)&&L::HasReadout(View::Frames),"the frame times on Performance and Frames, nowhere else");
+        Check(readouts==3&&L::HasReadout(View::Performance)&&L::HasReadout(View::Frames)&&L::HasReadout(View::Optimization),"three graphics pages show frame times");
         {   // Diagnostics: never the frame times (Log slow frames writes to its log); always the logs' state box, menu only
             Values v=Defaults();
             Check(!L::HasReadout(View::Diagnostics,v)&&L::ShowsStats(View::Diagnostics,v),"Diagnostics shows the logs' state by default, no frame times");
@@ -1050,7 +1060,15 @@ int main(int argc,char** argv){
             Check(RowShown(FrameGeneration,v,{}),"Frame generation never hides");
             Check(RowShown(FrameGenPreset,v,{})==(mode==2.f)&&RowShown(FrameGenScale,v,{})==(mode==2.f),"NVIDIA's rows only with the NVIDIA mode");
             for(Key k:{FrameGeneration,FrameGenPreset,FrameGenScale})Check(RowEnabled(v,k)==(stereo==0.f),"gray by turns, live with Both eyes");
-            Check(L::CountRows(View::Frames,v,{})==(mode==2.f?4:2)+(defer==0.f?1:0),"the control, its rows and the offer's row");
+            Check(L::CountRows(View::Frames,v,{})==(mode==2.f?4:2)+(defer==0.f?1:0),"the control, its rows and the offer");
+            Model optimize;optimize.Open(Ready(v));L::Press(optimize,{Kind::Open,int(View::Optimization),-1},0);
+            const auto page=L::Build(optimize,{},{});CheckLayout(page,"optimization");
+            const auto* fps=FindRole(page,L::Role::ReadoutBox);
+            Check(fps&&CountRole(page,L::Role::ReadoutBox)==1,"one FPS box on Optimization");
+            for(Key k:{SeeThroughDetail,EffectsProximity,SkyMemory,LensCulling,CullingOptimization}){
+                const auto* label=FindRole(page,L::Role::Label,k);
+                Check(label&&fps&&!label->Has(L::Locked)&&label->rect.y+label->rect.h<=fps->rect.y,"its controls above the FPS box");
+            }
             Model x;x.Open(Ready(v));L::Press(x,{Kind::Open,int(View::Frames),-1},0);
             for(int card:{-1,int(FrameGeneration),int(StereoRendering)}){
                 L::LayoutInput in;in.card=card;in.frameGen={framevr::framegen::State::Active,1,1,2,1,1,0,0,0};
@@ -1062,6 +1080,7 @@ int main(int argc,char** argv){
                 Check(eyes&&gen&&reason&&eyes->rect.y<reason->rect.y&&reason->rect.y<gen->rect.y,"the control, then the line, then the rows");
                 Check(gen&&gen->Has(L::Locked)==(stereo==1.f)&&(stereo==0.f||gen->sub=="Needs Both"),"a gray row says what it needs");
                 Check(!eyes||!eyes->Has(L::Locked),"the control itself is never gray");
+                Check(!FindRole(l,L::Role::Label,LensCulling),"lens culling is on Optimization, not here");
                 Check(CountRole(l,L::Role::ReadoutBox)==1&&(defer==0.f)==(FindRole(l,L::Role::Button,DeferGpuWait)!=nullptr),"the readout fits under them, with the offer while it is Off");
             }
         }
@@ -1236,6 +1255,19 @@ int main(int argc,char** argv){
         Check(note,"or that the game has not saved them yet");
         in.card=HelpPerformance;const auto card=L::Build(m,{},in);
         Check(FindRole(card,L::Role::CardState)&&FindRole(card,L::Role::CardState)->text==GameVideoLine(in.game),"the readout's card names them too");
+    }
+    {   // Culling optimization turned on while playing: its row says what it waits for.
+        Values v=Defaults();v[SkyMemory]=1;v[CullingOptimization]=1;
+        for(const bool on:{true,false})for(const bool restart:{true,false}){
+            if(!on)v[SkyMemory]=v[CullingOptimization]=0;
+            Model m;m.Open(Ready(v));L::Press(m,{Kind::Open,int(View::Optimization),-1},0);
+            L::LayoutInput in;in.cullingRestart=restart;
+            const auto page=L::Build(m,{},in);CheckLayout(page,"optimization, waiting for a restart");
+            const auto* label=FindRole(page,L::Role::Label,CullingOptimization);
+            Check(label&&(label->sub=="Restart the game to apply")==(on&&restart)&&label->Has(L::Warn)==(on&&restart),"on and not in the game yet: a restart is asked for, else nothing");
+            const auto* other=FindRole(page,L::Role::Label,SkyMemory);
+            Check(other&&other->sub.empty(),"the other switch needs none");
+        }
     }
     {   // Warn lines come from the data (an override's warnWhen), not from Key checks in the layout.
         Values v=Defaults();v[SmoothTurn]=1;v[TurnSpeed]=160;v[StereoRendering]=1;

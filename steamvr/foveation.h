@@ -1,4 +1,5 @@
 #pragma once
+#include "edge_culling.h"
 #include <cstdint>
 #include <vector>
 struct ID3D12Device;
@@ -21,6 +22,24 @@ void SetEffectAreas(int eye,std::vector<EffectArea> areas);
 // solid false: only the see-through draws take a rate this eye.
 void BeginEye(int eye,float centerX,float centerY,bool gazeDriven=false,bool solid=true);
 void EndWorld();
+// [render] lens_culling: the game clips its draws to the whole picture, the wide symmetric projection. This
+// narrows its depth-tested ones to the drawn area of the level chosen (edge_culling.h): the scissor to its rectangle, and
+// its round corners marked nearest in the depth buffer. Outside it the picture stays as the game cleared it, its void.
+// On cards without variable rate shading too.
+void SetEdgeCulling(bool on);
+bool EdgeCulling();
+void SetDrawnArea(int eye,const DrawnArea&,float across,float high);   // across, high: half the projection's view, as tangents
+// An eye's picture begins (after BeginEye or EndWorld, which ends it): the clipping goes on without an eye tracker's gaze too.
+void BeginEdgeCulledEye(int eye);
+// The target the game draws its interface into (0: none known): never clipped, a menu on its panel shows all of it.
+void SetInterfaceLayer(uint64_t resource);
+// The drawn area of the eye pass now begun, for the game's object culling (vr/game_patches.cpp): its rectangle, for objects
+// are culled against flat planes. other: the other eye's. False when it is the whole picture.
+struct EdgeCullArea {DrawnArea view;float across=0,high=0;};
+bool EdgeCullAreaNow(EdgeCullArea& out,bool other=false);
+// The drawn area as shares of the picture from the top left (left, top, right, bottom) and how round its corners are
+// (0 square, 1 all round), for the effect's DrawnArea0/1 and DrawnCorner0/1.
+void DrawnAreaOf(int eye,float out[4],float& corner);
 void Suspend(reshade::api::command_list*);
 void StopUploads();
 void Shutdown();
@@ -33,8 +52,10 @@ bool Available();
 // by the first reason they stayed at full quality. CoveredBlended: see-through
 // draws that took their own edge rate.
 enum Coverage {Covered,TargetMismatch,UnknownPipeline,NoPixelShader,NoDepthTest,Blended,Multisample,ViewportOther,CoveredBlended,CoverageCount};
-struct Stats {uint32_t shadedDraws=0,fullDraws=0;uint32_t world[CoverageCount]{};};
+// wholeNoDepth, wholeOther: with lens culling, draws into an eye's picture (or one of half its size) not clipped: without
+// a depth test, and for any other reason.
+struct Stats {uint32_t shadedDraws=0,fullDraws=0,edgeClippedDraws=0,cornersMarked=0,wholeNoDepth=0,wholeOther=0;uint32_t world[CoverageCount]{};};
 Stats TakeStats();
-// False while foveation and the see-through ladder are both off: its draw callbacks return early and count nothing.
+// False while foveation, the see-through ladder and lens culling are all off: its draw callbacks return early and count nothing.
 bool Counting();
 }

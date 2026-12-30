@@ -105,7 +105,8 @@ namespace hud { void SetWorkspaceBand(float top, float bottom); void SetBoardCle
                 void SetPointer(uint32_t mode); void SetPointerDepth(float base, float tilt, float curve, float topScale); int Anchor(int panel); void SetForearm(int panel, bool valid, const float elbow[3], const float wrist[3], const float across[3]);
                 void SetClassicView(bool on); void SetPictureZoom(float bar, float map); bool PictureWanted(); void SetPictureReady(bool ready);
                 bool PictureNow(int i, float box[4], uint64_t* srv); void SetPictureBarMoved(bool moved); void SetPictureBarOffset(float x, float y); void SetPictureMapMoved(bool moved); void SetPictureMapOffset(float x, float y);
-                void SetLabels(bool on); bool LabelsNow(float keepBar[4], float keepMap[4], uint64_t* srv); void SetUiMask(bool on); bool UiMaskNow(); }
+                void SetLabels(bool on); bool LabelsNow(float keepBar[4], float keepMap[4], uint64_t* srv); void SetUiMask(bool on); bool UiMaskNow();
+                uint64_t TakenInterface(uint32_t& width, uint32_t& height); }
 #include "d2rcam.h"
 #include "monster_bars.h"
 #ifdef D2RVR_NATIVE_OPENXR
@@ -116,6 +117,7 @@ namespace hud { void SetWorkspaceBand(float top, float bottom); void SetBoardCle
 #include "logging.h"
 #include "thread_stats.h"
 #include "draw_sampler_capture.h"   // [debug] draw_sampler: where the draw thread's time goes
+#include "../steamvr/cull_volume.h"
 #include "game_patches.h"           // [game_patches]: small changes to the game's render code, between frames
 #include "render_task_hooks.h"      // ... and its render task times: hooks put in by the first capture
 #endif
@@ -211,6 +213,8 @@ namespace gamestate {bool RunOnUi(D2RL::Threads::Callback callback);}
 #include "stereo_replay.h"
 #include "dlss_depth.h"
 #include "billboards.h"
+#include "sky_plan.h"
+#include "sky_memory.h"   // [render] sky_memory: only the sky pictures in use on the graphics card
 #include "aura_filter.h"
 #include "engine_units.h"
 #include "../shared/game_ceiling.h"
@@ -660,6 +664,8 @@ struct Settings {
     std::atomic<float> calibratedEyeM{0},calibratedArmSpanM{0};
     std::atomic<bool>  dlssPerEye{true};   // [render] dlss_per_eye: real stereo with DLSS - a DLSS instance of its own for each eye
     std::atomic<bool>  pairPerTick{false};  // AFR: both eyes drawn from one game frame (the frame drawn twice), not by turns
+    std::atomic<bool> fogPasses{true};          // off with [render] fog_all_passes=1
+    std::atomic<bool> skyMemory{false};         // [render] sky_memory
     std::atomic<float> rightDtMs{0.01f};    // [stereo] right_dt_ms: the frame time the right pass of a pair gets (0 = none)
     std::atomic<bool>  bgFullSpeed{true};   // no Sleep(10) per frame while the game window is not in front
     std::atomic<bool>  gameHeightFog{false};   // [render] game_height_fog: keep the game's own height fog (gamefog::)
@@ -1211,12 +1217,33 @@ void DrawSamplerSetting(unsigned request, float seconds, const wchar_t* tasks, c
 #endif
 
 void LoadSettings() {
+    // One switch for four savings: the depth mask next, two with the [game_patches] below, the grid in LatchDrawnAreas.
+    const bool cullingOptimization=IniF(L"render",L"culling_optimization",0)==1.f;
+    // By hand only, to measure or to find a fault: 1 runs the code from before each saving. Not the old switches' keys
+    // (fog_passes, turn_passes): a file saved while those were Off by default would keep both savings off.
+    g_set.fogPasses.store(!IniB(L"render",L"fog_all_passes",false));
+#ifdef D2RVR_NATIVE_OPENXR
+    framevr::ConfigureTurnAllPasses(IniB(L"render",L"turn_all_passes",false));
+#endif
+    if(const bool own=IniF(L"render",L"sky_memory",0)==1.f;g_set.skyMemory.exchange(own)!=own)g_skyCfgGen.fetch_add(1);   // the effect is built again (ApplySkyPictures)
+    {   // which of them a stretch of the log was measured with
+        static std::string told;
+        std::string now;
+        for(const wchar_t* key:{L"lens_culling",L"culling_optimization",L"sky_memory",L"fog_all_passes",L"turn_all_passes"}){
+            if(!now.empty())now+=' ';
+            for(const wchar_t* c=key;*c;++c)now+=char(*c);
+            now+='='+std::to_string(int(IniF(L"render",key,0)));
+        }
+        if(now!=told){told=now;LogF("Optimization page: %s",now.c_str());}
+    }
     #ifdef D2RVR_NATIVE_OPENXR
     framevr::profile::Request(GetPrivateProfileIntW(L"debug",L"profile_capture",0,g_iniPath));
     billboards::ConfigurePortalCenters(IniB(L"debug",L"portal_centers",true));
     aurafilter::CensusWanted().store(IniB(L"debug",L"effect_census",false));   // which particle effects are alive, every 10 s
     billboards::ConfigureBoneArmorHeight(IniF(L"render",L"bone_armor_height",-1));   // missing: default, just above the floor
     framevr::profile::ConfigureGpu(IniB(L"debug",L"profile_gpu",true));
+    framevr::profile::ConfigureLensGpu(IniB(L"debug",L"lens_gpu",false));
+    framevr::profile::ConfigureLensMask(cullingOptimization);
     framevr::profile::ConfigureHooks(IniB(L"debug",L"profile_hooks",true));
     framevr::profile::ConfigureSlow(IniB(L"debug",L"profile_slow",false));   // a capture by itself when the game turns slow
     framevr::ConfigureDeferredWait(IniB(L"render",L"defer_gpu_wait",false));
@@ -1666,6 +1693,9 @@ void LoadSettings() {
         patches.selectionWalk = IniB(L"game_patches", L"selection_walk", true);
         patches.shadowsOnce = IniB(L"game_patches", L"shadows_once", true);
         patches.cullOnce = IniB(L"game_patches", L"cull_once", true);
+        patches.shadowView = cullingOptimization;
+        patches.lensBoxes = cullingOptimization;
+        patches.lensCounts = IniB(L"debug", L"lens_counts", false);
         patches.presentOnce = IniB(L"game_patches", L"present_once", false);   // off: to be measured (PERFORMANCE.md "One present a pair")
         patches.effectListenerGuard = IniB(L"game_patches", L"effect_listener_guard", true);   // a crash guard, not a render change (game_patches.h)
         patches.uploadPoolKeep = IniB(L"game_patches", L"upload_pool_keep", true);   // particle upload pages kept through fights (PERFORMANCE.md)
@@ -12023,13 +12053,15 @@ bool g_registered = false;
 // present, and with a pair per game frame the right eye's present wrote it
 // before the GPU had run the left eye's effect - the left eye drew the right
 // eye's sky. A technique's state is read when its commands are recorded.
-// In three sizes (steamvr/effect_passes.h): [size][eye], exactly one of the six on while the effect runs - the
+// In five sizes (steamvr/effect_passes.h): [size][eye], exactly one of the ten on while the effect runs - the
 // smallest that draws everything wanted. [Full] is the pair the effect always had; an older .fx has only it.
 namespace fxp = framevr::effectpasses;
 reshade::api::effect_technique g_tech[fxp::SizeCount][2]{};
 // What this frame's uniforms switched on that the Lean size has no pass for (fxp::Use bits; OnBeginEffects), 0 when
 // the effect did not run: with what is wanted now it picks the next frame's size (OnFinishEffects).
 uint32_t g_usesDrawn = 0;
+// The size running this frame (OnBeginEffects): what its technique has no pass for is not asked for.
+fxp::Size g_sizeDrawn = fxp::Full;
 // The eye of the frame presented last (OnBeginEffects); the next is the other.
 int g_fxEye = 0;
 
@@ -12188,11 +12220,13 @@ void Forget(reshade::api::effect_runtime* rt) {
     for (auto& size : g_tech) size[0] = size[1] = {0};
     g_pieceBound[0] = g_pieceBound[1] = g_pieceBound[2] = 0;
     g_uniforms.clear();
+    skymemory::Rebind();
 }
 // Some size of the effect is on for this frame.
-bool EffectOn(reshade::api::effect_runtime* rt) {
-    for (const auto& size : g_tech)
-        for (const auto& t : size) if (t.handle && rt->get_technique_state(t)) return true;
+bool EffectOn(reshade::api::effect_runtime* rt, fxp::Size* on = nullptr) {   // on: the largest size that is
+    for (int s = fxp::SizeCount - 1; s >= 0; --s)
+        for (const auto& t : g_tech[s])
+            if (t.handle && rt->get_technique_state(t)) { if (on) *on = fxp::Size(s); return true; }
     return false;
 }
 
@@ -12301,7 +12335,13 @@ bool ImmunityWanted() {
 
 // The frame stamp strip (D2R_DepthFog.fx PS_Stamp): whenever the camera turns
 // with the head, so that FlatVR can place its screen at the pose of the frame.
-bool StampWanted() { return g_enabled.load() && g_afrBlock && g_set.stamps.load() && g_set.stampPixels.load(); }
+// Nobody reads it while this plugin draws for the headset itself: not drawn then (but with [render] fog_all_passes=1).
+bool StampWanted() {
+#ifdef D2RVR_NATIVE_OPENXR
+    if (g_set.fogPasses.load() && framevr::Active()) return false;
+#endif
+    return g_enabled.load() && g_afrBlock && g_set.stamps.load() && g_set.stampPixels.load();
+}
 
 bool FogWanted() {
     return !g_arcaneSky.load() && g_set.fogOn.load() && g_enabled.load() && !Overhead() && g_inWorld.load() && !WorldMenuBlocksEffects() &&
@@ -12409,6 +12449,11 @@ float DeathCameraCeiling(float floor,float standing,float upm) {
     return ceiling;
 }
 
+// [render] sky_memory: the effect is built with D2R_SKY_MEMORY 1, so the sky pictures come from skymemory.
+bool g_skyOwn = false;       // on the presenting thread, as the next
+int g_ceilPicture = 0;       // the slot of the ceiling the shader drew last, 0 none since the menu
+reshade::api::effect_runtime* g_effectsRan = nullptr;   // the runtime whose effects ran since its last present
+
 // The pictures of each act as the shader's preprocessor definitions; only what
 // differs is set, since every change recompiles the effect. True if it did.
 // Done here, after the effect pass, like the technique switch below.
@@ -12418,6 +12463,17 @@ bool ApplySkyPictures(reshade::api::effect_runtime* rt) {
     if (gen == applied) return false;
     applied = gen;
     bool set = false;
+    {   // left unset while Off: the effect's own default, and nothing is built again for it
+        g_skyOwn = g_set.skyMemory.load();
+        const char* want = g_skyOwn ? "1" : "0";
+        char have[16] = {}; size_t size = sizeof have;
+        const bool known = rt->get_preprocessor_definition_for_effect("D2R_DepthFog.fx", "D2R_SKY_MEMORY", have, &size);
+        if (known ? strcmp(have, want) != 0 : g_skyOwn) {
+            LogF("vrcam: sky memory %s: the fog and sky effect is built again", g_skyOwn ? "on" : "off");
+            rt->set_preprocessor_definition_for_effect("D2R_DepthFog.fx", "D2R_SKY_MEMORY", want);
+            set = true;
+        }
+    }
     {
         const char* want = g_arcaneSkyReady.load() ? "1" : "0";
         char have[16] = {}; size_t size = sizeof have;
@@ -12531,7 +12587,9 @@ void OnFinishEffects(reshade::api::effect_runtime* rt, reshade::api::command_lis
 #endif
     framevr::gripsurface::readback.End(rt,cl);
     if (const double b = pairtime::g_effBegin.exchange(0.0); b > 0.0) pairtime::g_effSum.store(pairtime::g_effSum.load() + pairtime::UsNow() - b);
+    g_effectsRan = nullptr;
     if (ApplySkyPictures(rt)) return;   // the effect reloads with the new pictures
+    g_effectsRan = rt;
     for (int s = 0; s < fxp::SizeCount; ++s)
         for (int e = 0; e < 2; ++e)
             if (!g_tech[s][e].handle) g_tech[s][e] = rt->find_technique("D2R_DepthFog.fx", fxp::Technique[s][e]);
@@ -12570,12 +12628,24 @@ void OnFinishEffects(reshade::api::effect_runtime* rt, reshade::api::command_lis
     if (StampWanted()) uses |= fxp::FrameStamp;
     if (g_skyPalette.load() >= 0 || g_arcaneSky.load()) uses |= fxp::Sky;
     if (CeilWanted() && !GameCeilingByGame()) uses |= fxp::ShaderCeiling;
+    // (the sparks, the snow and the corpse's glow come from g_usesDrawn, a frame after they begin)
+    if (!(uses & fxp::Outlines) && (OutlineWanted() || RingWanted() || BeamWanted() || CorpseBeamWanted())) uses |= fxp::Outlines;
+    if (!(uses & fxp::Sprites) && (ImmunityWanted() || TeleportArcWanted())) uses |= fxp::Sprites;
     // AFR: frames alternate, the next present is the other eye's. An older
     // shader without the right eye's technique keeps the left one for both;
     // one without the smaller sizes keeps the full one.
     const bool pair = g_tech[fxp::Full][1].handle != 0;
     const auto have = [&](fxp::Size s) { return g_tech[s][0].handle && (g_tech[s][1].handle || !pair); };
-    const fxp::Size size = fxp::Available(fxp::SizeFor(uses), have(fxp::Lean), have(fxp::Mask));
+    uint32_t installed = 0;
+    for (int s = 0; s < fxp::SizeCount; ++s) if (have(fxp::Size(s))) installed |= 1u << s;
+    // By turns the game's interface is out of the picture: no mask of it to find. An effect without the Bare size
+    // does not know HudMaskOn either and would read an old mask.
+    const bool fewer = g_set.fogPasses.load();
+    bool interfaceOut = false;
+#ifdef D2RVR_NATIVE_OPENXR
+    { uint32_t w = 0, h = 0; interfaceOut = fewer && (installed & 1u << fxp::Bare) && hud::TakenInterface(w, h) != 0; }
+#endif
+    const fxp::Size wantedSize = fxp::SizeFor(uses, interfaceOut, fewer), size = fxp::Available(wantedSize, installed);
     // The campfire's night alone: one technique for both eyes (it reads the depth alone).
     const int next = campfireNight ? 0 : AfrOn() && pair ? g_fxEye ^ 1 : 0;
     // the next frame's first: the effect never has none on in between
@@ -12593,7 +12663,7 @@ void OnFinishEffects(reshade::api::effect_runtime* rt, reshade::api::command_lis
             char names[200];
             fxp::Describe(uses, names, sizeof names);
             LogF("Frame effects: optional passes on: %s; %d passes per eye (was %d)%s", names, fxp::Passes[size], fxp::PassesBefore,
-                 size != fxp::SizeFor(uses) ? " - the installed D2R_DepthFog.fx is older and has no smaller size" : "");
+                 size != wantedSize ? " - the installed D2R_DepthFog.fx is older and has no smaller size" : "");
         }
     }
 }
@@ -12823,8 +12893,91 @@ void Take(reshade::api::effect_runtime* rt) {
 }
 }  // namespace shot
 
+// [render] sky_memory: what should be on the card here (sky_plan.h), handed on once a present.
+void SkyMemoryTick(reshade::api::effect_runtime* rt) {
+    if (g_effectsRan != rt) return;
+    g_effectsRan = nullptr;
+    static skymemory::Pictures wanted;
+    if (!g_skyOwn) { skymemory::Tick(rt, false, wanted, skymemory::BandA); return; }
+    skyplan::Place at;
+    at.sky = g_set.skyOn.load();
+    at.menu = g_campfire.load();
+    at.frontend = at.menu && g_frontend3d.load();
+    at.world = !at.menu && g_inWorld.load();
+    if (at.frontend) at.act = g_frontAct.load();
+    else if (at.world) {
+        const int pal = g_skyPalette.load();   // outdoors, an area of no known act: the default sky's
+        at.act = pal >= 0 ? kPalettes[pal].act : g_fogAct.load();
+    }
+    const bool frontSky = g_set.frontendSky.load(), fireSky = g_set.campfireSky.load() && g_set.campfirePano.load();
+    const uint32_t gen = g_skyCfgGen.load();
+    if (at.menu) g_ceilPicture = 0;   // in a game the last one stays: 5 MB, and a door may lead back
+    static int toldCeiling = -1;
+    static skyplan::Place toldAt;
+    static uint32_t toldGen = 0;
+    static int toldMenu = -1;
+    const int menu = (frontSky ? 1 : 0) | (fireSky ? 2 : 0);
+    if (at != toldAt || gen != toldGen || menu != toldMenu || g_ceilPicture != toldCeiling) {
+        toldAt = at; toldGen = gen; toldMenu = menu; toldCeiling = g_ceilPicture;
+        SkyAct acts[7];
+        std::string fronts[6], fire, ceiling;
+        AcquireSRWLockShared(&g_skyCfgLock);
+        for (int a = 1; a <= 6; ++a) acts[a] = g_skyAct[a];
+        for (int n = 1; n <= 5; ++n) fronts[n] = g_frontPanoFiles[n];
+        fire = g_campfirePanoFile;
+        if (g_ceilPicture > 0 && g_ceilPicture <= kCeilSlots && g_ceilSlotOk[g_ceilPicture]) ceiling = g_ceilSlot[g_ceilPicture];
+        ReleaseSRWLockShared(&g_skyCfgLock);
+        const auto path = [](const std::string& name) {   // as SkyFileExists looks for it
+            wchar_t w[1024];
+            if (!MultiByteToWideChar(CP_UTF8, 0, name.c_str(), -1, w, (int)std::size(w))) w[0] = 0;
+            std::wstring f = w;
+            if (!f.empty() && f.find(L':') == std::wstring::npos && f.rfind(L"//", 0) != 0 && f.rfind(L"\\\\", 0) != 0)
+                f = ReShadeDir() + L"reshade-shaders\\Textures\\" + f;
+            for (wchar_t& c : f) if (c == L'/') c = L'\\';
+            return f;
+        };
+        skyplan::Have have;
+        for (int a = 1; a <= 6; ++a) have.band[a] = acts[a].bandOk;
+        for (int n = 1; n <= 5; ++n) have.front[n] = frontSky && !fronts[n].empty();
+        const std::wstring firePath = path(fire);
+        have.campfire = fireSky && !firePath.empty() && GetFileAttributesW(firePath.c_str()) != INVALID_FILE_ATTRIBUTES;
+        const skyplan::Plan plan = skyplan::For(at, have);
+        const auto band = [&](int act) {
+            skymemory::Wanted w;
+            w.keep = act == skyplan::Keep;
+            if (act <= 0) return w;
+            const SkyAct& s = acts[act];
+            w.act = act;
+            w.pictures[0] = {path(s.band), 3072, 1024, 1};
+            if (s.capOk) w.pictures[1] = {path(s.cap), 1024, 1024, 1};
+            if (s.nightOk) { w.pictures[2] = {path(s.nightBand), 3072, 1024, 1}; w.pictures[3] = {path(s.nightCap), 1024, 1024, 1}; }
+            return w;
+        };
+        const auto pano = [&](bool on, const std::wstring& file, uint32_t width) {   // down to level 6, the smallest PanoSky reads
+            skymemory::Wanted w;
+            w.keep = plan.panos == skyplan::Keep;
+            if (plan.panos == 1 && on) w.pictures[0] = {file, width, width / 2, 7};
+            return w;
+        };
+        wanted[skymemory::BandA] = band(plan.a);
+        wanted[skymemory::BandB] = band(plan.b);
+        wanted[skymemory::Campfire] = pano(have.campfire, firePath, 8192);
+        for (int n = 1; n <= 5; ++n) wanted[size_t(skymemory::Front1 + n - 1)] = pano(have.front[n], path(fronts[n]), 4096);
+        skymemory::Wanted stone;   // the game's own ceilings use none of these pictures
+        if (!ceiling.empty()) { stone.act = g_ceilPicture; stone.pictures[0] = {path(ceiling), 1024, 1024, 11}; }
+        wanted[skymemory::Ceiling] = stone;
+    }
+    // what is in view before the rest
+    const skymemory::Group first = at.frontend && at.act >= 2 && at.act <= 5 ? skymemory::Group(skymemory::Front1 + at.act - 1)
+                                 : at.menu && !at.frontend ? skymemory::Campfire
+                                 : g_ceilPicture > 0 && skymemory::Act(skymemory::Ceiling) != g_ceilPicture ? skymemory::Ceiling
+                                 : at.act == 6 ? skymemory::BandB : skymemory::BandA;
+    skymemory::Tick(rt, true, wanted, first);
+}
+
 void OnReshadePresent(reshade::api::effect_runtime* rt) {
     shot::Take(rt);
+    SkyMemoryTick(rt);
 #ifdef D2RVR_NATIVE_OPENXR
     framevr::gpucrash::Watch(reinterpret_cast<ID3D12Device*>(rt->get_device()->get_native()));   // once a device
 #endif
@@ -12866,7 +13019,15 @@ void OnReshadePresent(reshade::api::effect_runtime* rt) {
 #endif
         if (!pairtime::g_drawThread.load()) pairtime::g_drawThread.store(GetCurrentThreadId());
 #ifdef D2RVR_NATIVE_OPENXR
-        LogF("vrcam: %.1f presents/s; thread utilization sampled asynchronously",n*1e6/(t-since));
+        {   // the lens culling level this frame rate was drawn at: each level's rate from one run
+            static uint32_t changes=0;const auto edges=framevr::EdgeCullingNow();
+            char culling[320]="";
+            if(edges.level||edges.changes!=changes)
+                snprintf(culling,sizeof culling,"; lens culling level %d%s, %.1f%% of the pixels culled (%u draws clipped, not clipped: %u without a depth test, %u others; corners marked %u times)",
+                    edges.level,edges.changes!=changes?" (changed during the sample)":"",100*edges.culled,f.edgeClippedDraws,f.wholeNoDepth,f.wholeOther,f.cornersMarked);
+            changes=edges.changes;
+            LogF("vrcam: %.1f presents/s; thread utilization sampled asynchronously%s",n*1e6/(t-since),culling);
+        }
         request=pairtime::threadStats.Submit(pairtime::g_drawThread.load());
 #else
         LogF("vrcam: %.1f presents/s; the game's busiest threads, %% of a core (present thread %lu): %s",
@@ -12915,7 +13076,8 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
         }
     }
     if (!g_tech[fxp::Full][0].handle) return;
-    if (!EffectOn(rt)) return;
+    if (!EffectOn(rt, &g_sizeDrawn)) return;
+    SetBool(rt, "HudMaskOn", g_sizeDrawn >= fxp::Mask);
     uint32_t uses = 0;   // fxp::Use bits: what the uniforms below switch on (g_usesDrawn)
     SetFloat(rt, "NearPlane", g_lastNear.load());
     SetFloat(rt, "FogStart", g_underground.load() ? g_set.fogCaveStart.load() : g_set.fogStart.load());
@@ -13031,6 +13193,12 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
     SetBool(rt, "ArcaneSkyOn", sky && arcane);
     SetBool(rt, "SkyOverRims", g_set.skyRims.load());
 #ifdef D2RVR_NATIVE_OPENXR
+    for (int e = 0; e < 2; ++e) {   // [render] lens_culling: the eye's drawn area (DrawnArea0/1, DrawnCorner0/1)
+        float area[4] = {0.0f, 0.0f, 1.0f, 1.0f}, corner = 0.0f;
+        if (framevr::Active()) framevr::foveation::DrawnAreaOf(AfrOn() ? e : eye, area, corner);
+        SetFloats(rt, e ? "DrawnArea1" : "DrawnArea0", area, 4);
+        SetFloat(rt, e ? "DrawnCorner1" : "DrawnCorner0", corner);
+    }
     {   // Lower detail at edges: the sky's share of it (D2R_Sky.fxh SkyEdge0/1), only in a picture for the headset's eyes
         const bool eyes = framevr::Active();
         for (int e = 0; e < 2; ++e) {
@@ -13352,6 +13520,7 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
             SetFloat(rt, "CeilBrightness", bright);
             SetFloat(rt, "CeilRelief", relief);
             SetFloat(rt, "CeilTexSlot", (float)slot);
+            if (slot > 0) g_ceilPicture = slot;
             SetFloat(rt, "CeilLightRadius", light * heroScale);   // by his Light Radius (#440)
             SetFloat(rt, "CeilHalo", g_set.ceilHalo.load());
             SetFloat(rt, "CeilWallDist", g_set.ceilWall.load());
@@ -13373,7 +13542,8 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
                 const int steps = g_set.ceilSteps.load();
                 rt->set_uniform_value_int(u, &steps, 1);
             }
-            SetBool(rt, "CeilTexOn", slot > 0);
+            // [render] sky_memory: the shader's own stone until the picture is there
+            SetBool(rt, "CeilTexOn", slot > 0 && (!g_skyOwn || skymemory::Act(skymemory::Ceiling) == slot));
         }
     }
     {   // from above: the labels on the tilted plane
@@ -13548,9 +13718,11 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
             }
         }
         SetBool(rt, "BodyGlowOn", corpseLit);
+        if (count > 0 || outlineBody || rings || beams || fallen.found || corpseLit) uses |= fxp::Outlines;
         const auto immunity = monsterimmunity::Latest(GetTickCount64());
         const bool immunityOn = ImmunityWanted() && view && immunity.count > 0;
         SetBool(rt, "ImmunityOn", immunityOn);
+        if (immunityOn) uses |= fxp::Sprites;
         float immunityPos[framevr::immunity::MaxMonsters][4] = {};
         float immunityPhase[framevr::immunity::MaxMonsters] = {};
         if (immunityOn) {
@@ -13579,6 +13751,7 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
             const auto arc = framevr::teleportarc::Current().Get();
             const bool arcOn = view && TeleportArcWanted();
             SetBool(rt, "ArcOn", arcOn);
+            if (arcOn) uses |= fxp::Sprites;
             float arcPts[framevr::teleportarc::Points][4] = {};
             if (arcOn)
                 for (int i = 0; i < framevr::teleportarc::Points; ++i) {
@@ -13604,7 +13777,8 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
         }
         {
             auto ray=framevr::gripsurface::Requested();
-            if(!rings||GetTickCount64()-ray.stamp>=100)ray={};
+            // Without its pass this frame (Bare: the circle has just begun) the texture holds an old hit.
+            if(!rings||g_sizeDrawn<fxp::Marks||GetTickCount64()-ray.stamp>=100)ray={};
             framevr::gripsurface::readback.Begin(rt,ray,{sv[0].hero[0],sv[0].hero[1],sv[0].hero[2]});
             const float origin[4]={ray.origin.x-sv[0].hero[0],ray.origin.y-sv[0].hero[1],ray.origin.z-sv[0].hero[2],ray.session?1.f:0.f};
             const float direction[3]={ray.direction.x,ray.direction.y,ray.direction.z};
@@ -13762,6 +13936,7 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
         AcquireSRWLockShared(&g_skyLock); sv[0] = g_skyView[0]; sv[1] = g_skyView[1]; ReleaseSRWLockShared(&g_skyLock);
         const bool on = g_campfire.load() && !g_frontend3d.load() && g_set.campfireSparks.load() && at && now - at < 2500 && sv[0].proj_ok && sv[0].axes_ok;
         SetBool(rt, "SparkOn", on);
+        if (on) uses |= fxp::Outlines;
         if (on) {
             for (int e = 0; e < 2; ++e) {
                 const SkyView& s = sv[e].axes_ok && sv[e].proj_ok ? sv[e] : sv[0];
@@ -13803,6 +13978,7 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
         AcquireSRWLockShared(&g_skyLock); sv[0] = g_skyView[0]; sv[1] = g_skyView[1]; ReleaseSRWLockShared(&g_skyLock);
         const bool on = scene && falling && g_set.campfireSnow.load() && sv[0].proj_ok && sv[0].axes_ok;
         SetBool(rt, "SnowOn", on);
+        if (on) uses |= fxp::Outlines;
         if (on) {
             for (int e = 0; e < 2; ++e) {
                 const SkyView& s = sv[e].axes_ok && sv[e].proj_ok ? sv[e] : sv[0];
@@ -13871,8 +14047,14 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
     SetFloat(rt, "SkySun", p.sun);
     SetFloat(rt, "SkyClouds", std::clamp(p.clouds * g_set.skyClouds.load(), 0.0f, 1.0f));
     SetFloat(rt, "SkyStars", p.stars);
-    AcquireSRWLockShared(&g_skyCfgLock); const SkyAct act = g_skyAct[p.act]; ReleaseSRWLockShared(&g_skyCfgLock);
-    SetFloat(rt, "SkyTex", act.bandOk ? (float)p.act : 0.0f);
+    AcquireSRWLockShared(&g_skyCfgLock); SkyAct act = g_skyAct[p.act]; ReleaseSRWLockShared(&g_skyCfgLock);
+    int shown = p.act;
+    if (g_skyOwn && act.bandOk) {   // [render] sky_memory: the act's own pictures, or the last act's until they are there
+        shown = skyplan::Shown(p.act, skymemory::Act(skymemory::BandA), skymemory::Act(skymemory::BandB), skymemory::Failed(p.act));
+        if (shown && shown != p.act) { AcquireSRWLockShared(&g_skyCfgLock); act = g_skyAct[shown]; ReleaseSRWLockShared(&g_skyCfgLock); }
+        else if (!shown) act.bandOk = false;
+    }
+    SetFloat(rt, "SkyTex", act.bandOk ? (float)shown : 0.0f);
     SetBool(rt, "SkyCapOn", act.capOk);
     // An act with a night picture: the picture itself goes dark (SkyNightMix), the
     // brightness stays; without one the day picture is dimmed.
@@ -13908,11 +14090,14 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
     SetFloat(rt, "SkyBlendLo", g_set.frontendSkyBlendLo.load());
     SetFloat(rt, "SkyBlendHi", std::max(g_set.frontendSkyBlendHi.load(), g_set.frontendSkyBlendLo.load() + 0.001f));
     // The campfire's panorama ([campfire] panorama): one picture round the scene, sky and mountains, in its own slot.
-    const bool pano = CampfireSky() && !g_frontend3d.load() && g_set.campfirePano.load();
+    // [render] sky_memory: a panorama not loaded yet leaves the sky to the act's band, or the drawn one.
+    const bool pano = CampfireSky() && !g_frontend3d.load() && g_set.campfirePano.load() &&
+                      (!g_skyOwn || skymemory::Loaded(skymemory::Campfire));
     // [frontend] pano_N: the act scene's own sky picture, if this act has the slot
     const int frontPanoAct = FrontendActReady() ? std::clamp(g_frontAct.load(), 0, 5) : 0;
     const bool frontPano = CampfireSky() && g_frontend3d.load() && frontPanoAct >= 1 &&
-                           g_set.frontendPano[frontPanoAct].load();
+                           g_set.frontendPano[frontPanoAct].load() &&
+                           (!g_skyOwn || skymemory::Loaded(skymemory::Group(skymemory::Front1 + frontPanoAct - 1)));
     SetBool(rt, "SkyPano", pano || frontPano);
     SetFloat(rt, "SkyPanoSlot", frontPano ? static_cast<float>(frontPanoAct) : 0.0f);   // its own texture (D2R_SKY_FRONT_N)
     if (frontPano) {
@@ -13963,9 +14148,13 @@ void TryRegister() {
 #ifdef D2RVR_NATIVE_OPENXR
     reshade::register_event<reshade::addon_event::reshade_reloaded_effects>(&d2rvr::D3D12Only<&Forget>::Call);
     reshade::register_event<reshade::addon_event::destroy_effect_runtime>(&d2rvr::D3D12Only<&Forget>::Call);   // its effects go with it
+    reshade::register_event<reshade::addon_event::destroy_effect_runtime>(&d2rvr::D3D12Only<&skymemory::RuntimeGone>::Call);
+    reshade::register_event<reshade::addon_event::destroy_device>(&d2rvr::D3D12Only<&skymemory::DeviceGone>::Call);
 #else
     reshade::register_event<reshade::addon_event::reshade_reloaded_effects>(&Forget);
     reshade::register_event<reshade::addon_event::destroy_effect_runtime>(&Forget);
+    reshade::register_event<reshade::addon_event::destroy_effect_runtime>(&skymemory::RuntimeGone);
+    reshade::register_event<reshade::addon_event::destroy_device>(&skymemory::DeviceGone);
 #endif
 #ifdef D2RVR_NATIVE_OPENXR
     reshade::register_event<reshade::addon_event::bind_render_targets_and_depth_stencil>(&d2rvr::D3D12Only<&renderscale::OnBind>::Call);
@@ -13985,6 +14174,7 @@ void TryRegister() {
 #endif
     hud::SetLogger(&Log);
     dlssmv::SetLogger(&Log);
+    skymemory::SetLogger(&Log);
     hud::Register();       // the interface's own layer: [hud] hide
 #ifdef D2RVR_NATIVE_OPENXR
     framevr::Register(&Log, +[](){return gamestate::MenuOpen()||!g_inWorld.load()||(g_campfire.load()&&g_campfireShown.load()&&g_set.campfireMenuBoard.load())||gamestate::CinemaPlaying();}, +[](){return g_inWorld.load();}, &gamestate::ToggleMenus);

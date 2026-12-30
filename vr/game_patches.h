@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <string>
 // [game_patches]: small changes to the game's own render code, each on for every install (no setting
 // in VR Settings or the shipped d2r_pcvr.ini; [game_patches] <name>=0 written there by hand takes one out, to tell
@@ -6,6 +7,7 @@
 // game_patch_signatures.h, what it writes in steamvr/game_patch_plan.h). Three more, on for every install
 // in the same way (PERFORMANCE.md "Once per pair"): selection_walk is a patch like
 // the others; shadows_once and cull_once are hooks that act in the second eye pass of a pair (EyePass below).
+// shadow_view works in those two's hooks, in a draw that stands alone (PERFORMANCE.md "shadow_view").
 // present_once (off unless written by hand; PERFORMANCE.md "One present a pair") holds back the first pass's desktop Present.
 // effect_listener_guard is no render change but a guard against a crash in the game's own effect code: a hook that
 // does not call the game's effect-ended listener for a handle that holds no effect (game_patch_signatures.h).
@@ -22,6 +24,10 @@ namespace gamepatches {
 // VR Settings > Diagnostics: the upload pools' last 10 s report (upload_pool_keep) in one line.
 std::string UploadPoolsLine();
 
+// The hook under Culling optimization's corner models did not go in with the first world frame, for it was off then:
+// they start with the next start of the game. VR Settings says so while it is on. Any thread.
+bool CullingNeedsRestart();
+
 struct Wanted {
     bool transparentFilter = true;    // [game_patches] transparent_filter
     bool profilerAccounting = true;   // [game_patches] profiler_accounting
@@ -30,6 +36,10 @@ struct Wanted {
     bool selectionWalk = true;       // [game_patches] selection_walk
     bool shadowsOnce = true;         // [game_patches] shadows_once
     bool cullOnce = true;            // [game_patches] cull_once
+    // An eye drawn on its own (by turns): casters whose shadow cannot fall in its picture are left out of the sun's shadow map.
+    bool shadowView = false;          // [render] culling_optimization
+    bool lensBoxes = false;          // [render] culling_optimization
+    bool lensCounts = false;         // [debug] lens_counts, including By turns
     // Off unless the key is written by hand: not measured and not seen in a headset yet (PERFORMANCE.md "One present a pair").
     bool presentOnce = false;        // [game_patches] present_once
     // On for every install: two Frozen Tundra crash reports (2026-11-08, 11-11) ended in the listener it guards.

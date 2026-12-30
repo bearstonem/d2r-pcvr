@@ -1,8 +1,10 @@
 // [game_patches]: see game_patches.h. Everything here but Configure and the hooks of the once-per-pair patches
 // runs on the draw thread, between frames; those hooks run inside an eye pass and say which thread each is on.
 #include <windows.h>
+#include <intrin.h>
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <iterator>
@@ -16,6 +18,11 @@
 #include "d2rcam.h"
 #include "../steamvr/game_patch_plan.h"
 #include "../steamvr/cull_volume.h"
+#include "../steamvr/shadow_view.h"
+#include "../steamvr/foveation.h"
+#include "../steamvr/profile.h"
+
+namespace headskip { int CountModels(bool on); }   // vr/head_skip.cpp
 
 namespace framevr {
 void* GameSwapchainNative();
@@ -314,6 +321,35 @@ bool HookIn(uint64_t rva, const uint16_t (&sig)[N], uint32_t bytes, Fn detour, F
     return bytes <= N && d2rsig::Hook(rva, expected, bytes, reinterpret_cast<void*>(detour), reinterpret_cast<void**>(original));
 }
 
+// --- shadow_view -----------------------------------------------------------------------------------------------
+// An eye drawn on its own (by turns) has a shadow map of its own each time, with every caster all round the hero in
+// it. In the hooks of cull_once and shadows_once: the main cull says what this pass's picture shows, the shadow
+// update which views were fitted, and the casters' cull then gets the sun's matrix with its sides moved in to what
+// the picture can show a shadow on (steamvr/shadow_view.h). A pair's map serves both eyes and stays the game's.
+Patch shadowView{"shadow_view"};
+std::atomic<bool> shadowViewOn{false};
+constexpr double ShadowViewAround = 16;       // world units round the eye whose casters all stay (a metre is 2 to 8)
+struct ShadowViewPass {                       // draw thread only; this pass's own, cleared where the next begins
+    bool seen = false;                        // the main cull ran: its matrix is in `eye`
+    uintptr_t passes = 0;                     // the shadow passes object the game has just fitted
+    float eye[16] = {};
+} shadowViewPass;
+
+// The cull matrix to use for the casters: false = the game's own.
+bool ShadowViewCrop(uintptr_t matrix, float out[16]) {
+    const ShadowViewPass& now = shadowViewPass;
+    if (!shadowViewOn.load(std::memory_order_relaxed) || !now.seen || !now.passes || !matrix ||
+        gamepatch::Pass(passNow.load(std::memory_order_relaxed)) != gamepatch::Pass::Alone) return false;
+    float sun[16], fitted[16], other[16];
+    std::memcpy(sun, reinterpret_cast<const void*>(matrix), sizeof sun);
+    std::memcpy(fitted, reinterpret_cast<const void*>(now.passes + ShadowViewMatrix), sizeof fitted);
+    if (std::memcmp(sun, fitted, sizeof sun)) return false;   // not the view the game fitted in this pass
+    const uintptr_t second = now.passes + ShadowViewSize;
+    const bool two = *reinterpret_cast<const uint8_t*>(second + ShadowViewOn) != 0;
+    if (two) std::memcpy(other, reinterpret_cast<const void*>(second + ShadowViewMatrix), sizeof other);
+    return shadowview::Crop(sun, two ? other : nullptr, now.eye, ShadowViewAround, out);
+}
+
 // --- shadows_once ----------------------------------------------------------------------------------------------
 Patch shadows{"shadows_once"};
 std::atomic<bool> shadowsOn{false};           // applied and wanted
@@ -344,12 +380,18 @@ uintptr_t ShadowUpdateHook(uintptr_t passes, uintptr_t settings, uintptr_t conte
         return 0;
     }
     if (on && pass == gamepatch::Pass::Second) shadowsOwnPasses.fetch_add(1, std::memory_order_relaxed);
+    shadowViewPass.passes = passes;
     return call(passes, settings, context, registry, camera, bounds);
 }
 
 uintptr_t ShadowKickHook(uintptr_t registry, uintptr_t list, uintptr_t matrix, uintptr_t d) {
     const Fn4 call = Original(originalShadowKick);
-    if (!shadowsKept.load(std::memory_order_acquire)) return call(registry, list, matrix, d);
+    if (!shadowsKept.load(std::memory_order_acquire)) {
+        alignas(16) float crop[16];
+        const bool cropped = ShadowViewCrop(matrix, crop);
+        shadowViewPass = {};
+        return call(registry, list, cropped ? reinterpret_cast<uintptr_t>(crop) : matrix, d);   // copied into the jobs, as the main cull's is
+    }
     shadowKicksOut.fetch_add(1, std::memory_order_relaxed);   // the list stays empty: the game's own test leaves the wait out
     return 0;
 }
@@ -435,15 +477,141 @@ bool cullRelationOk = false;                  // the second eye's matrix in term
 double cullRelation[16] = {};
 std::atomic<uint32_t> cullSkipped{0}, cullOutside{0}, cullNoVolume{0};
 
+// [render] lens_culling: the game culls objects to the camera's whole projection, the wide symmetric one. This
+// narrows a pass's cull to the eye's drawn area, the rectangle its pixels are clipped to (foveation.h EdgeCullAreaNow,
+// cullvolume::Crop), wider by CullMargin: a box culled for it has no pixel inside the scissor. Objects are culled against
+// flat planes, the rectangle's four sides: its round corners cull none, its sides moved in at the high levels do. Only the
+// camera's cull: the shadow casters have their own kick (shadows_once) and matrices.
+enum class Sample : uint8_t { None, Whole, Narrow };
+struct CullSampling {                         // draw thread only
+    uint32_t frame = 0;
+    bool whole = false;                       // this frame culls with the whole projection, to count what the drawn area culls more
+    Sample counting = Sample::None;           // what the models being counted were culled with
+    uint64_t models[2] = {};                  // drawn in the sampled frames: whole, narrow
+    uint32_t frames[2] = {}, narrowed = 0;
+    bool noCount = false;                     // head_skip's hook is not in
+} cullSampling;
+// One frame in this many. Odd, so by turns the samples take both eyes; the frame two later, of the same eye, is counted
+// to compare.
+constexpr uint32_t CullSampleEvery = 31;
+
+// The first kick of a frame: what the last sampled one drew is taken, and whether this one is counted chosen.
+void CullSample() {
+    CullSampling& s = cullSampling;
+    const uint32_t at = s.frame++ % CullSampleEvery;
+    const Sample next = at == 0 ? Sample::Whole : at == 2 ? Sample::Narrow : Sample::None;
+    s.whole = next == Sample::Whole;
+    if (s.counting == Sample::None && next == Sample::None) return;
+    const int models = headskip::CountModels(next != Sample::None);
+    if (s.counting != Sample::None) {
+        s.noCount = models < 0;
+        if (models >= 0) { const int k = s.counting == Sample::Whole ? 0 : 1; s.models[k] += uint32_t(models); ++s.frames[k]; }
+    }
+    s.counting = next;
+}
+void CullSampleStop() {
+    if (cullSampling.counting != Sample::None) headskip::CountModels(false);
+    cullSampling.counting = Sample::None;
+    cullSampling.whole = false;
+}
+
+// The camera of an eye with this view (half of it, as tangents), and no other.
+bool ViewIs(const float own[16], float across, float high, double half[2]) {
+    return cullvolume::HalfView(own, half) && std::fabs(half[0] - across) <= 0.01 * half[0] && std::fabs(half[1] - high) <= 0.01 * half[1];
+}
+
+// An eye's matrix (this pass's, or the other eye's) narrowed to its drawn area; false when it stays whole.
+bool NarrowToArea(const float own[16], bool lookAt, bool other, float out[16]) {
+    framevr::foveation::EdgeCullArea area;
+    if (!lookAt || cullSampling.whole || !framevr::foveation::EdgeCullAreaNow(area, other)) return false;
+    // Another camera than the eye's is left alone.
+    double half[2];
+    if (!ViewIs(own, area.across, area.high, half)) return false;
+    const auto step = [](int at) { return 2.0 * at / framevr::AreaSteps - 1.0; };
+    const double lo[2] = {std::fmax(-1.0, step(area.view.left) - CullMargin / half[0]), std::fmax(-1.0, -step(area.view.bottom) - CullMargin / half[1])},
+                 hi[2] = {std::fmin(1.0, step(area.view.right) + CullMargin / half[0]), std::fmin(1.0, -step(area.view.top) + CullMargin / half[1])};
+    return cullvolume::Crop(own, lo, hi, out);
+}
+
+// A job copies its camera matrix verbatim. Only that job's call into the box
+// test may use these planes. Never narrow a shared stereo volume or a shadow.
+using BoxFn = unsigned char (*)(const float*,const float*,const float*);
+BoxFn originalBox = nullptr;
+uintptr_t boxCaller = 0;
+std::atomic<bool> lensBoxes{false};
+std::atomic<bool> lensCounts{false};
+struct LensPass {
+    float matrix[16]{};
+    cullvolume::LensPlanes planes;
+    bool active=false;
+} lensPass;
+SRWLOCK lensLock=SRWLOCK_INIT;
+std::atomic<uint64_t> lensGeneration{0};
+std::atomic<uint32_t> cornerDrops{0};
+// corners: the matrix is narrowed to the eye's drawn area.
+void PublishLens(const float* matrix,bool corners=false) {
+    if(!originalBox)return;
+    framevr::foveation::EdgeCullArea area;
+    LensPass next;
+    if(matrix && corners && lensBoxes.load() && framevr::foveation::EdgeCullAreaNow(area,false) && area.view.corner>0) {
+        cullvolume::PlainLensPlanes plain;
+        plain.Set(matrix,area.view.Corner());
+        next.planes.Set(plain);
+        std::memcpy(next.matrix,matrix,sizeof next.matrix);
+        next.active=true;
+    }
+    AcquireSRWLockExclusive(&lensLock);
+    lensPass=next;
+    lensGeneration.fetch_add(1,std::memory_order_release);
+    ReleaseSRWLockExclusive(&lensLock);
+}
+// A box is kept when the game's test and ours both keep it, so either can be asked first. Ours is, the cheaper: what
+// lies behind the eye or past a corner is dropped without the game's eight corners.
+unsigned char LensBoxHook(const float* matrix,const float* lo,const float* hi) {
+    const auto test=Original(originalBox);
+    if(reinterpret_cast<uintptr_t>(_ReturnAddress())!=boxCaller)return test(matrix,lo,hi);
+    static thread_local struct {uint64_t seen=0;LensPass pass;} local;
+    if(local.seen!=lensGeneration.load(std::memory_order_acquire)) {
+        AcquireSRWLockShared(&lensLock);
+        local.pass=lensPass;
+        local.seen=lensGeneration.load(std::memory_order_relaxed);
+        ReleaseSRWLockShared(&lensLock);
+    }
+    const LensPass& pass=local.pass;
+    if(!pass.active || std::memcmp(matrix,pass.matrix,sizeof pass.matrix) || !pass.planes.Outside(lo,hi))return test(matrix,lo,hi);
+    // The count is of the boxes the game alone would have kept.
+    if(lensCounts.load(std::memory_order_relaxed) && test(matrix,lo,hi))cornerDrops.fetch_add(1,std::memory_order_relaxed);
+    return 0;
+}
+
 uintptr_t CullKickHook(uintptr_t registry, uintptr_t list, uintptr_t matrix, uintptr_t d) {
     const Fn4 call = Original(originalCullKick);
     const auto pass = gamepatch::Pass(passNow.load(std::memory_order_relaxed));
-    if (!cullOn.load(std::memory_order_relaxed) || pass == gamepatch::Pass::Alone || !matrix) { cullPair = {}; return call(registry, list, matrix, d); }
+    shadowViewPass = {};
+    if (matrix && pass == gamepatch::Pass::Alone && shadowViewOn.load(std::memory_order_relaxed)) {
+        std::memcpy(shadowViewPass.eye, reinterpret_cast<const void*>(matrix), sizeof shadowViewPass.eye);
+        shadowViewPass.seen = true;
+    }
+    const bool sharing = cullOn.load(std::memory_order_relaxed) && pass != gamepatch::Pass::Alone, edgeCulling = framevr::foveation::EdgeCulling();
+    if (pass != gamepatch::Pass::Second) {
+        if (edgeCulling && (framevr::profile::Active() || lensCounts.load())) CullSample();
+        else if (cullSampling.counting != Sample::None) CullSampleStop();
+    }
+    if (!matrix || (!sharing && !edgeCulling)) { PublishLens(nullptr); cullPair = {}; return call(registry, list, matrix, d); }
+    // own: the camera's matrix as it is; mine: narrowed to this eye's drawn area.
     float own[16], point[3];
+    alignas(16) float mine[16];
     std::memcpy(own, reinterpret_cast<const void*>(matrix), sizeof own);
     // Without a look-at point the game's shadow fit goes by the visible set's bounds, which a pass that does
     // not cull does not have: such a camera is culled per eye, as the game does.
     const bool lookAt = d2rcam::LookAtNow(point);
+    const bool narrow = NarrowToArea(own, lookAt, false, mine);
+    // Narrow the receivers, never test a caster against the lens itself.
+    if(narrow && shadowViewPass.seen)std::memcpy(shadowViewPass.eye,mine,sizeof mine);
+    if (narrow) ++cullSampling.narrowed; else std::memcpy(mine, own, sizeof mine);
+    const uintptr_t used = narrow ? reinterpret_cast<uintptr_t>(mine) : matrix;   // the kick copies it into its jobs
+    PublishLens(!sharing ? mine : nullptr, narrow);   // an eye's own matrix only, never the volume two eyes share
+    if (!sharing) { cullPair = {}; return call(registry, list, used, d); }
     if (pass == gamepatch::Pass::First) {
         cullPair = {};
         cullPair.first = true;
@@ -452,25 +620,26 @@ uintptr_t CullKickHook(uintptr_t registry, uintptr_t list, uintptr_t matrix, uin
             float other[16];
             alignas(16) float both[16];
             cullvolume::Apply(own, cullRelation, other);
-            const cullvolume::Pyramid mine = cullvolume::Decompose(own);
-            if (cullvolume::Combine(mine, cullvolume::Decompose(other), CullMargin, both) && cullvolume::Contains(both, mine)) {
+            NarrowToArea(other, lookAt, true, other);
+            const cullvolume::Pyramid eye = cullvolume::Decompose(mine);
+            if (cullvolume::Combine(eye, cullvolume::Decompose(other), CullMargin, both) && cullvolume::Contains(both, eye)) {
                 std::memcpy(cullPair.volume, both, sizeof both);
                 cullPair.combined = true;
                 return call(registry, list, reinterpret_cast<uintptr_t>(both), d);   // the kick copies it into its jobs
             }
         }
-        return call(registry, list, matrix, d);
+        return call(registry, list, used, d);
     }
     // Second: left out only when this eye's own pyramid is inside the volume the first pass culled with.
     const CullPair pair = cullPair;
     cullPair = {};
     cullRelationOk = pair.first && cullvolume::Relation(pair.left, own, cullRelation);
-    if (pair.combined && lookAt && cullvolume::Contains(pair.volume, cullvolume::Decompose(own))) {
+    if (pair.combined && lookAt && cullvolume::Contains(pair.volume, cullvolume::Decompose(mine))) {
         cullSkipped.fetch_add(1, std::memory_order_relaxed);   // the list stays empty: the game's own test leaves the wait out
         return 0;
     }
     (pair.combined ? cullOutside : cullNoVolume).fetch_add(1, std::memory_order_relaxed);
-    return call(registry, list, matrix, d);
+    return call(registry, list, used, d);
 }
 
 void ApplyCull() {
@@ -491,8 +660,9 @@ void ApplyCull() {
     }
     cullPair = {};
     cullRelationOk = false;
-    cullOn.store(true);
+    cullOn.store(cullOnce.wanted.load());
     cullOnce.state = State::Applied;
+    if (!cullOn.load()) return Say("Edge culling: camera hook ready, eyes culled separately");
     Say("cull_once applied: the first eye pass of a pair culls with one volume that holds both eyes' views, and the second, when its own view is "
         "inside that volume, does not cull again (hook at RVA " + Hex(CullKickRva) + "; 12 stretches of the game's code proven first). The first pair "
         "after this line, every other draw, and a second eye outside the volume are culled as the game does");
@@ -501,7 +671,25 @@ void ApplyCull() {
 void RemoveCull() {
     cullOn.store(false);
     cullOnce.state = State::Off;
-    Say("cull_once off: its hook stays in the game's code and passes every call through");
+    Say("Camera culling hook idle");
+}
+
+// --- shadow_view, in and out: it is part of the two patches' hooks above -----------------------------------------
+void ApplyShadowView() {
+    if (!shadowHooksIn || !cullHookIn) {
+        if (shadows.state == State::Waiting || cullOnce.state == State::Waiting) return;   // still looked for: again later
+        return Refuse(shadowView, "it needs the hooks of shadows_once and cull_once");
+    }
+    shadowViewPass = {};
+    shadowViewOn.store(true);
+    shadowView.state = State::Applied;
+    Say("shadow_view applied: an eye drawn on its own leaves out the shadow casters whose shadow cannot fall in its picture; the shadow map, its fit and a pair's casters stay the game's");
+}
+
+void RemoveShadowView() {
+    shadowViewOn.store(false);
+    shadowView.state = State::Off;
+    Say("shadow_view off: every caster round the hero is drawn into the shadow map again");
 }
 
 // --- present_once ----------------------------------------------------------------------------------------------
@@ -726,12 +914,29 @@ void Tally() {
                  "%u fitted and drew their own (no first pass of the pair seen, or a camera without a look-at point)", kept, kicks, collects, draws, own);
         Say(text);
     }
-    if (cullOn.load(std::memory_order_relaxed)) {
+    const bool geometry = cullHookIn && framevr::foveation::EdgeCulling();
+    if (cullOn.load(std::memory_order_relaxed) || geometry) {
         const uint32_t skipped = cullSkipped.exchange(0), outside = cullOutside.exchange(0), none = cullNoVolume.exchange(0);
         char text[320];
         snprintf(text, sizeof text, "cull_once 10 s: %u second passes not culled (inside the first's volume), %u culled their own "
                  "(%u outside the volume, %u with no volume from the first pass)", skipped, outside + none, outside, none);
-        Say(text);
+        std::string all = text;
+        CullSampling& s = cullSampling;
+        if (geometry) {
+            const double whole = s.frames[0] ? double(s.models[0]) / s.frames[0] : 0, narrow = s.frames[1] ? double(s.models[1]) / s.frames[1] : 0;
+            if (s.frames[0] && s.frames[1])
+                snprintf(text, sizeof text, "; lens_culling: %u passes culled to the drawn area, models drawn a frame %.0f, by the whole "
+                         "projection %.0f: %.0f culled (%u and %u frames counted)", s.narrowed, narrow, whole, whole - narrow, s.frames[1], s.frames[0]);
+            else
+                snprintf(text, sizeof text, "; lens_culling: %u passes culled to the drawn area, models not counted%s", s.narrowed,
+                         s.noCount ? " (the hook that counts them, [arms] head_skip_draws, is not in)" : "");
+            all += text;
+            if(originalBox && lensCounts.load())
+                all += "; corner boxes dropped " + std::to_string(cornerDrops.exchange(0));
+        }
+        for (int k = 0; k < 2; ++k) { s.models[k] = 0; s.frames[k] = 0; }
+        s.narrowed = 0;
+        Say(all);
     }
     if (presentOn.load(std::memory_order_relaxed)) {
         const uint32_t held = presentsHeld.exchange(0), made = presentsMade.exchange(0), out = presentWaitsOut.exchange(0), none = presentWaitsNone.exchange(0);
@@ -1370,6 +1575,7 @@ const Entry entries[] = {
     {&selection, &ApplySelection, &RemoveSelection},
     {&shadows, &ApplyShadows, &RemoveShadows},
     {&cullOnce, &ApplyCull, &RemoveCull},
+    {&shadowView, &ApplyShadowView, &RemoveShadowView},   // after the two whose hooks it is in
     {&presentOnce, &ApplyPresent, &RemovePresent},
     {&ended, &ApplyEnded, &RemoveEnded},
     {&poolKeep, &ApplyPoolKeep, &RemovePoolKeep},
@@ -1382,6 +1588,10 @@ const Entry entries[] = {
 std::atomic<bool> dirty{false};       // the settings changed, or something still waits for the game's code
 std::atomic<bool> configured{false};
 bool firstFrame = true;
+// The box test of the cull jobs runs on many threads, so it is hooked with the first world frame's patches or not at all:
+// boxWanted is what the saved settings said then.
+bool boxWanted = false;
+std::atomic<bool> boxMissed{false};
 uint32_t frames = 0;
 
 std::string Summary() {
@@ -1395,8 +1605,10 @@ std::string Summary() {
 }  // namespace
 
 void Configure(const Wanted& wanted) {
+    if(lensBoxes.exchange(wanted.lensBoxes)!=wanted.lensBoxes)dirty.store(true);
+    lensCounts.store(wanted.lensCounts);
     const bool want[] = {wanted.transparentFilter, wanted.profilerAccounting, wanted.drawDebugNames,
-                         wanted.selectionWalk, wanted.shadowsOnce, wanted.cullOnce, wanted.presentOnce, wanted.effectListenerGuard,
+                         wanted.selectionWalk, wanted.shadowsOnce, wanted.cullOnce, wanted.shadowView, wanted.presentOnce, wanted.effectListenerGuard,
                          wanted.uploadPoolKeep, wanted.paletteOnce, wanted.particleMeshGuard, wanted.popcornSimOnce,
                          wanted.popcornUpdateOnce};
     static_assert(std::size(want) == std::size(entries), "one wish per patch, in the entries' order");
@@ -1432,6 +1644,7 @@ void EyePass(Pass pass, bool betweenEyes) {
     if (pass == Pass::First) {
         shadowPair = {};
         cullPair = {};
+        shadowViewPass = {};
         if (paletteOn.load(std::memory_order_relaxed)) SayPalettes(GetTickCount64());
     }
     presentThread.store(GetCurrentThreadId(), std::memory_order_relaxed);
@@ -1441,8 +1654,12 @@ void EyePass(Pass pass, bool betweenEyes) {
 void KeepPresent() { presentPair.hold = false; }
 
 void BetweenFrames() {
+    // The camera hook has two independent users. Only cull_once may skip the second pass.
+    static bool lastEdges = false;
+    const bool edges = framevr::foveation::EdgeCulling();
+    if (lastEdges != edges) { lastEdges = edges; dirty.store(true); }
     if (presentOn.load(std::memory_order_relaxed)) PresentWatch();
-    if (shadowsOn.load(std::memory_order_relaxed) || cullOn.load(std::memory_order_relaxed) || presentOn.load(std::memory_order_relaxed) ||
+    if (edges || shadowsOn.load(std::memory_order_relaxed) || cullOn.load(std::memory_order_relaxed) || presentOn.load(std::memory_order_relaxed) ||
         endedOn.load(std::memory_order_relaxed)) Tally();
     if (meshGuardOn.load(std::memory_order_relaxed)) SayMeshGuard(GetTickCount64());
     if (popcornSimOn.load(std::memory_order_relaxed) || popcornUpdateOn.load(std::memory_order_relaxed)) SayPopcorn(GetTickCount64());
@@ -1451,9 +1668,20 @@ void BetweenFrames() {
     const bool look = firstFrame || frames++ % LookEvery == 0;   // what waits for the game's code: not every frame
     bool waiting = false;
     dirty.store(false);   // before the settings are read: a change after this point is seen on the next frame
+    if (firstFrame) {
+        boxWanted = lensBoxes.load();
+        boxMissed.store(!boxWanted);
+    }
+    static bool boxAttempted=false;
     for (const Entry& e : entries) {
         Patch& p = *e.patch;
-        const bool want = p.wanted.load();
+        const bool requested = p.wanted.load();
+        const bool want = requested || (&p == &cullOnce && (edges || (boxWanted && !boxAttempted)));
+        if (&p == &cullOnce && p.state == State::Applied && cullOn.exchange(requested) != requested) {
+            cullPair = {};
+            cullRelationOk = false;
+            Say(requested ? "Camera culling: share between eyes" : "Camera culling: separate eyes");
+        }
         if (want && p.state == State::Off) { p.looks = 0; p.state = State::Waiting; }
         if (want && p.state == State::Waiting && look) e.apply();
         else if (!want && p.state == State::Applied) e.remove();
@@ -1461,12 +1689,23 @@ void BetweenFrames() {
         if (firstFrame && !want) Say(std::string(p.key) + " off ([game_patches] " + p.key + "=0)");
         if (p.state == State::Waiting) waiting = true;
     }
+    // Right behind the camera hook, once. PublishLens gates subsequent eye passes. A switch first turned on later waits
+    // for the next start of the game (CullingNeedsRestart).
+    if(cullHookIn && boxWanted && !boxAttempted){
+        boxAttempted=true;
+        boxCaller=d2rsig::Addr(CullJobTestRva)+std::size(CullJobTestSig);
+        // First four complete instructions (3+7+3+4). Refusal keeps the rectangle.
+        Say(HookIn(CullBoxRva,CullBoxSig,17,&LensBoxHook,&originalBox)
+            ?"Edge culling: corner box test installed":"Edge culling: box hook refused, using rectangle");
+    }
     if (firstFrame) {
         firstFrame = false;
         Say("first frame: " + Summary());
     }
     if (waiting) dirty.store(true);
 }
+
+bool CullingNeedsRestart() { return boxMissed.load(std::memory_order_relaxed); }
 
 std::string UploadPoolsLine() {
     AcquireSRWLockShared(&poolLineLock);

@@ -85,6 +85,8 @@ static void Math() {
     std::puts("Turn homography and move passed: identity, yaw, pitch, relative turns, FOVs, world move, carried move");
 }
 
+static bool quick=true;   // TurnWarp::Quick of every pass below: main runs them all both ways
+
 // A device, a queue and one list to record on, run and wait for.
 struct Gpu {
     ComPtr<ID3D12Device> device;ComPtr<ID3D12CommandQueue> queue;ComPtr<ID3D12CommandAllocator> allocator;
@@ -135,8 +137,9 @@ struct Gpu {
         });
     }
     // The warp into `target` (RENDER_TARGET), read back.
-    std::vector<uint32_t> Warp(framevr::TurnWarp& warp,ID3D12Resource* source,ID3D12Resource* target,const std::array<float,9>& h,int slot,const framevr::TurnDepth* depth=nullptr,const framevr::TurnDepth* drawn=nullptr) {
-        return Drawn(target,[&]{Check(warp.Render(device.Get(),list.Get(),source,target,h,slot,depth,drawn),"render");});
+    std::vector<uint32_t> Warp(framevr::TurnWarp& warp,ID3D12Resource* source,ID3D12Resource* target,const std::array<float,9>& h,int slot,const framevr::TurnDepth* depth=nullptr,const framevr::TurnDepth* drawn=nullptr,const framevr::TurnDrawnAreas* areas=nullptr) {
+        warp.Quick(quick);
+        return Drawn(target,[&]{Check(warp.Render(device.Get(),list.Get(),source,target,h,slot,depth,drawn,areas),"render");});
     }
     // What `draw` recorded into `target` (RENDER_TARGET), read back.
     std::vector<uint32_t> Drawn(ID3D12Resource* target,const std::function<void()>& draw) {
@@ -173,10 +176,10 @@ static void Precompiled(Gpu& gpu) {
     framevr::TurnWarp first;
     const bool built=first.Initialize(gpu.device.Get(),DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,nullptr);
     worker.join();
-    Check(warmed&&built&&first.DepthReady()&&first.NearReady()&&first.EffectsReady()&&first.InterfaceReady()&&first.RimReady()&&first.TintReady()&&first.FadeReady(),"every pass is built beside a running compile");
+    Check(warmed&&built&&first.DepthReady()&&first.NearReady()&&first.EffectsReady()&&first.InterfaceReady()&&first.RimReady()&&first.TintReady()&&first.FadeReady()&&first.LookReady()&&first.ShockReady(),"every pass is built beside a running compile");
     framevr::TurnWarp next;
     Check(next.Initialize(gpu.device.Get(),DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,nullptr)&&next.DepthReady()&&next.NearReady()&&
-          next.EffectsReady()&&next.InterfaceReady()&&next.RimReady()&&next.TintReady()&&next.FadeReady(),"a later session builds every pass from the compiled code");
+          next.EffectsReady()&&next.InterfaceReady()&&next.RimReady()&&next.TintReady()&&next.FadeReady()&&next.LookReady()&&next.ShockReady(),"a later session builds every pass from the compiled code");
 }
 // The pass on the GPU: an 8x8 picture, the target typed or typeless as the runtime's may be.
 static void Turn(Gpu& gpu,bool typeless) {
@@ -245,6 +248,18 @@ static void Move(Gpu& gpu,bool typeless) {
     int slot=0;
     {   // a wall 4 units away: all of it 4 px to the left; the edge it leaves keeps the turn alone
         const auto depth=distances([](UINT){return 4.f;});moved.depth=depth.Get();
+        Check(warp.MaskReady(),"turn corner depth pipeline");
+        framevr::TurnDrawnAreas lens{};
+        lens.view={0,10,109,128,128};
+        const auto cleared=gpu.Warp(warp,source.Get(),target.Get(),Identity,slot^=1,&moved,nullptr,&lens);
+        lens.drawMask=true;
+        Check(cleared==gpu.Warp(warp,source.Get(),target.Get(),Identity,slot^=1,&moved,nullptr,&lens),"one depth draw matches corner clears");
+        // The turn comes after this eye's own grid, for what that left: nothing the turn alone draws is missing.
+        Check(warp.RestReady(),"the turn after the grid");
+        const auto alone=gpu.Warp(warp,source.Get(),target.Get(),Identity,slot^=1,nullptr,nullptr,&lens);
+        bool whole=true;
+        for(size_t i=0;i<alone.size();++i)whole&=(alone[i]==0xff000000u)==(cleared[i]==0xff000000u);
+        Check(whole,"the grid and the turn after it cover what the turn alone does, and the corners stay black");
         const auto out=gpu.Warp(warp,source.Get(),target.Get(),Identity,slot^=1,&moved);
         expect(out,0,56,4,"a wall 4 units away moves 4 px");
         expect(out,61,64,0,"the edge the wall leaves keeps the turn alone");
@@ -259,6 +274,11 @@ static void Move(Gpu& gpu,bool typeless) {
         expect(out,18,30,8,"the post moves 8 px and covers the wall behind it");
         expect(out,2,14,2,"the wall left of it moves 2 px");
         expect(out,46,56,2,"the wall right of it moves 2 px");
+        quick=!quick;
+        const auto other=gpu.Warp(warp,source.Get(),target.Get(),Identity,slot^=1,&moved);
+        quick=!quick;
+        bool alike=true;for(size_t i=0;i<out.size();++i)alike=alike&&Same(out[i],other[i]);
+        Check(alike,"the quick turn and the plain one draw the same picture");
     }
     {   // carried: the hero took the eye half a unit right. A hand 2 units away
         // (columns 24-39) went along and stays; the wall at 8 still moves 2 px
@@ -601,12 +621,52 @@ static void Sharpness(Gpu& gpu,bool typeless) {
     std::printf("Sharper read passed (%s target): more contrast at half a pixel, whole pixels exact, no ring at a step\n",typeless?"typeless":"typed");
 }
 
+// [render] lens_culling (TurnDrawnAreas): a picture drawn only in its left three quarters, turned. The drawn area is written,
+// the rest is black; past the drawn picture's drawn area its edge is drawn out, never the void outside it.
+static void DrawnAreas(Gpu& gpu,bool typeless) {
+    framevr::TurnWarp warp;
+    Check(warp.Initialize(gpu.device.Get(),DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,nullptr),"pipeline");
+    constexpr UINT side=64;
+    auto source=gpu.Texture(side,side,DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,D3D12_RESOURCE_FLAG_NONE,D3D12_RESOURCE_STATE_COPY_DEST);
+    auto target=gpu.Texture(side,side,typeless?DXGI_FORMAT_R8G8B8A8_TYPELESS:DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,D3D12_RESOURCE_STATE_RENDER_TARGET);
+    constexpr uint32_t grey=0xff808080u,none=0xff000000u,beyond=0xff0000ffu;
+    std::vector<uint32_t> texels(side*side);
+    for(UINT y=0;y<side;++y)for(UINT x=0;x<side;++x)texels[y*side+x]=x<48?grey:beyond;
+    gpu.Upload(source.Get(),texels,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    framevr::TurnDrawnAreas areas;areas.own=areas.drawn=areas.view={0,0,96,128};
+    const auto out=gpu.Warp(warp,source.Get(),target.Get(),{1,0,8.f/side, 0,1,0, 0,0,1},0,nullptr,nullptr,&areas);
+    bool same=true;
+    for(UINT y=0;y<side;++y)for(UINT x=0;x<side;++x)if(!Same(out[y*side+x],x<48?grey:none)) {
+        if(same)std::printf("drawn area: pixel %u,%u = %08x\n",x,y,out[y*side+x]);same=false;
+    }
+    Check(same,"only the drawn area is written, and nothing is taken from outside the drawn picture's");
+    // Its corners all round: the picture outside the ellipse is never taken, and the corners stay black.
+    const auto inside=[](UINT x,UINT y,float reach){const float a=(float(x)+.5f)/32-1,b=(float(y)+.5f)/32-1;return a*a+b*b<=reach*reach;};
+    auto round=gpu.Texture(side,side,DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,D3D12_RESOURCE_FLAG_NONE,D3D12_RESOURCE_STATE_COPY_DEST);
+    for(UINT y=0;y<side;++y)for(UINT x=0;x<side;++x)texels[y*side+x]=inside(x,y,1)?grey:beyond;
+    gpu.Upload(round.Get(),texels,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    areas.own=areas.drawn=areas.view={0,0,128,128,128};
+    const auto turned=gpu.Warp(warp,round.Get(),target.Get(),{1,0,8.f/side, 0,1,0, 0,0,1},1,nullptr,nullptr,&areas);
+    bool kept=true,cut=true;
+    for(UINT y=0;y<side;++y)for(UINT x=0;x<side;++x) {
+        const auto c=turned[y*side+x];
+        if(inside(x,y,1)?!Same(c,grey):!Same(c,grey)&&!Same(c,none)) {
+            if(kept)std::printf("round drawn area: pixel %u,%u = %08x\n",x,y,c);kept=false;
+        }
+        if(!inside(x,y,1.2f)&&!Same(c,none))cut=false;
+    }
+    Check(kept,"round corners: the shape is written whole, from inside the drawn picture's shape alone");
+    Check(cut,"round corners: they are black");
+    std::printf("Drawn area passed (%s target)\n",typeless?"typeless":"typed");
+}
+
 // The game's interface laid back over a picture (TurnWarp::Interface), as the
 // game's last pass lays it: picture * alpha + colour, in the picture's UNORM
 // encoding, its alpha kept; nothing laid where the layer is not.
 static void Lay(Gpu& gpu,bool typeless) {
     framevr::TurnWarp warp;
     Check(warp.Initialize(gpu.device.Get(),DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,nullptr)&&warp.InterfaceReady(),"the interface pass is built");
+    warp.Quick(quick);
     Check(framevr::UnormView(DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)==DXGI_FORMAT_R8G8B8A8_UNORM&&
           framevr::TypelessFamily(DXGI_FORMAT_B8G8R8A8_UNORM_SRGB)==DXGI_FORMAT_B8G8R8A8_TYPELESS&&
           framevr::TypelessFamily(DXGI_FORMAT_R16G16B16A16_FLOAT)==DXGI_FORMAT_UNKNOWN,"the interface's views");
@@ -650,7 +710,69 @@ static void Lay(Gpu& gpu,bool typeless) {
     std::printf("Interface GPU pass passed (%s target): blend, turned, outside the layer, sRGB refused\n",typeless?"typeless":"typed");
 }
 
+// Optional hardware comparison. Only the turn is timed, never the CPU wait,
+// texture upload or readback. Alternate AB and BA after warming both paths.
+static void LensBenchmark(Gpu& gpu) {
+    constexpr UINT side=1536;
+    constexpr auto format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    framevr::TurnWarp warp;
+    Check(warp.Initialize(gpu.device.Get(),format,nullptr)&&warp.DepthReady()&&warp.MaskReady(),"lens pipelines");
+    warp.Sharpen(true);
+    auto source=gpu.Texture(side,side,format,D3D12_RESOURCE_FLAG_NONE,D3D12_RESOURCE_STATE_COPY_DEST);
+    auto target=gpu.Texture(side,side,format,D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,D3D12_RESOURCE_STATE_RENDER_TARGET);
+    auto depth=gpu.Texture(side,side,DXGI_FORMAT_R32_FLOAT,D3D12_RESOURCE_FLAG_NONE,D3D12_RESOURCE_STATE_COPY_DEST);
+    std::vector<uint32_t> texels(side*side);
+    for(UINT i=0;i<side*side;++i)texels[i]=0xff000000u|(i*2654435761u);
+    gpu.Upload(source.Get(),texels,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    for(UINT i=0;i<side*side;++i)texels[i]=(i%side)/96%2?0x3e800000u:0x3e000000u;
+    gpu.Upload(depth.Get(),texels,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE|D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    framevr::TurnDepth moved;moved.depth=depth.Get();moved.format=DXGI_FORMAT_R32_FLOAT;moved.nearPlane=1;
+    moved.drawnFov=moved.nowFov={-.94248f,.94248f,-.95993f,.95993f};
+    moved.move=framevr::TurnMove({0,0,0},{0,0,0,1},{.05f,0,0},{0,0,0,1});
+    D3D12_QUERY_HEAP_DESC desc{};desc.Type=D3D12_QUERY_HEAP_TYPE_TIMESTAMP;desc.Count=2;
+    ComPtr<ID3D12QueryHeap> heap;
+    Check(gpu.device->CreateQueryHeap(&desc,IID_PPV_ARGS(&heap)),"queries",0);
+    UINT64 hz=0;Check(gpu.queue->GetTimestampFrequency(&hz),"frequency",0);
+    auto data=gpu.Buffer(16,D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
+    Check(warp.AdaptiveReady(),"adaptive grid pipeline");
+    for(bool on:{false,true})for(bool adaptive:{false,true})for(int level:{3,4}){
+        quick=on;
+        const framevr::DrawnArea area{0,14,109,128,level==3?96:128};
+        framevr::TurnDrawnAreas lens{area,area,area};
+        lens.adaptiveGrid=adaptive;
+        const auto reference=gpu.Warp(warp,source.Get(),target.Get(),framevr::TurnIdentity,0,&moved,nullptr,&lens);
+        lens.drawMask=true;
+        Check(reference==gpu.Warp(warp,source.Get(),target.Get(),framevr::TurnIdentity,0,&moved,nullptr,&lens),"1536 mask parity");
+        std::vector<double> samples[2];
+        for(int i=0;i<240;++i){
+            const int path=(i^(i>>1))&1;
+            lens.drawMask=path!=0;
+            gpu.Record([&]{
+                gpu.list->EndQuery(heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0);
+                Check(warp.Render(gpu.device.Get(),gpu.list.Get(),source.Get(),target.Get(),framevr::TurnIdentity,0,&moved,nullptr,&lens),"timed turn");
+                gpu.list->EndQuery(heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,1);
+                gpu.list->ResolveQueryData(heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0,2,data.Get(),0);
+            });
+            void* p=nullptr;D3D12_RANGE read{0,16},empty{};
+            Check(data->Map(0,&read,&p),"sample",0);
+            UINT64 ts[2];std::memcpy(ts,p,16);data->Unmap(0,&empty);
+            Check(hz&&ts[1]>=ts[0],"ordered timestamps");
+            if(i>=40)samples[path].push_back((ts[1]-ts[0])*1000.0/hz);
+        }
+        for(int j=0;j<2;++j){
+            auto& s=samples[j];std::sort(s.begin(),s.end());
+            std::printf("%s, level %d %s grid %s: %zu turns, median %.4f ms, p95 %.4f ms\n",on?"turn_all_passes=0":"turn_all_passes=1",level,adaptive?"adaptive":"fixed",j?"draw":"clears",s.size(),(s[49]+s[50])/2,s[94]);
+        }
+    }
+}
+
 int main(int argc,char** argv) {try {
+    if(argc>1&&!std::strcmp(argv[1],"--lens-benchmark")){Gpu gpu;LensBenchmark(gpu);return 0;}
     const bool typeless=argc>1&&!std::strcmp(argv[1],"--typeless");
-    Math();Gpu gpu;Precompiled(gpu);Turn(gpu,typeless);Move(gpu,typeless);KeepNear(gpu,typeless);KeepEffects(gpu,typeless);Rims(gpu,typeless);Sharpness(gpu,typeless);Lay(gpu,typeless);return 0;
+    Math();Gpu gpu;Precompiled(gpu);
+    for(bool on:{true,false}){
+        quick=on;std::printf("[render] turn_all_passes=%d\n",on?0:1);
+        Turn(gpu,typeless);Move(gpu,typeless);KeepNear(gpu,typeless);KeepEffects(gpu,typeless);Rims(gpu,typeless);Sharpness(gpu,typeless);DrawnAreas(gpu,typeless);Lay(gpu,typeless);
+    }
+    return 0;
 }catch(const std::exception& e){std::fprintf(stderr,"%s\n",e.what());return 1;}}

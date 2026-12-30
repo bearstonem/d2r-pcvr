@@ -1,9 +1,12 @@
 // [game_patches] cull_once: the volume that holds both eyes' views (cull_volume.h).
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
+#include <vector>
 #include "cull_volume.h"
 
 using namespace cullvolume;
@@ -220,13 +223,136 @@ void Refusals() {
                 over0[3] = {-500, -500, -500}, over1[3] = {500, 500, 500};
     assert(BoxKept(ahead, in0, in1) && !BoxKept(ahead, out0, out1) && !BoxKept(ahead, back0, back1) && BoxKept(ahead, over0, over1));
 }
+
+// [render] lens_culling: a view narrowed to a rectangle of its picture. A point is in the narrowed view exactly when
+// it is in the picture and inside the rectangle; a box the narrowed view culls has no point there.
+void AreaGeometry() {
+    Rng rng{91};
+    double view[16], proj[16], both[16];
+    float m[16], narrow[16];
+    int kept = 0, culled = 0;
+    for (int n = 0; n < 400; ++n) {
+        const double at[3] = {rng.In(-500, 500), rng.In(-20, 20), rng.In(-500, 500)};
+        View(at, rng.In(-3, 3), rng.In(-0.8, 0.8), rng.In(-0.3, 0.3), view);
+        Projection(-1.376, 1.376, -1.428, 1.428, 0.1, proj);
+        Mul(view, proj, both); ToFloat(both, m);
+        double half[2];
+        assert(HalfView(m, half) && std::fabs(half[0] - 1.376) < 1e-3 && std::fabs(half[1] - 1.428) < 1e-3);
+        const double lo[2] = {rng.In(-1, -0.3), rng.In(-1, -0.3)}, hi[2] = {rng.In(0.3, 1), rng.In(0.3, 1)};
+        assert(Crop(m, lo, hi, narrow) && Decompose(narrow).ok);
+        for (int k = 0; k < 40; ++k) {
+            const double p[3] = {at[0] + rng.In(-60, 60), at[1] + rng.In(-60, 60), at[2] + rng.In(-60, 60)};
+            const float b0[3] = {float(p[0] - 1), float(p[1] - 1), float(p[2] - 1)}, b1[3] = {float(p[0] + 1), float(p[1] + 1), float(p[2] + 1)};
+            double c[4];
+            for (int j = 0; j < 4; ++j) c[j] = p[0] * m[j] + p[1] * m[4 + j] + p[2] * m[8 + j] + m[12 + j];
+            const double e = 1e-3 * std::fabs(c[3]) + 1e-3;
+            const bool inside = c[3] > e && c[0] > lo[0] * c[3] + e && c[0] < hi[0] * c[3] - e && c[1] > lo[1] * c[3] + e && c[1] < hi[1] * c[3] - e &&
+                                c[2] < c[3] - e;
+            if (inside) { assert(Sees(narrow, p) && BoxKept(narrow, b0, b1)); ++kept; }
+            if (BoxKept(m, b0, b1) && !BoxKept(narrow, b0, b1)) { assert(!inside); ++culled; }
+        }
+    }
+    assert(kept > 500 && culled > 100);
+    const double all0[2] = {-1, -1}, all1[2] = {1, 1}, past[2] = {1.1, 1}, none[2] = {-0.95, 1};
+    assert(Crop(m, all0, all1, narrow));
+    for (int i = 0; i < 16; ++i) assert(narrow[i] == m[i]);
+    narrow[0] = 9;
+    assert(!Crop(m, all0, past, narrow) && !Crop(m, all0, none, narrow) && !Crop(nullptr, all0, all1, narrow) && narrow[0] == 9);
+    const float zero[16] = {};
+    double half[2];
+    assert(!HalfView(zero, half) && !HalfView(nullptr, half));
+}
+struct Box { float lo[3], hi[3]; };
+void Camera(Rng& rng, float m[16], double at[3]) {
+    double view[16], proj[16], both[16];
+    for (int i = 0; i < 3; ++i) at[i] = i == 1 ? rng.In(-20, 20) : rng.In(-3000, 3000);
+    View(at, rng.In(-3, 3), rng.In(-0.8, 0.8), rng.In(-0.3, 0.3), view);
+    Projection(-1.376, 1.376, -1.428, 1.428, 0.1, proj);
+    Mul(view, proj, both); ToFloat(both, m);
+}
+Box Near(Rng& rng, const double at[3]) {
+    Box b;
+    for (int i = 0; i < 3; ++i) {
+        const double c = at[i] + rng.In(-60, 60), size = rng.In(0, 5);
+        b.lo[i] = float(c - size); b.hi[i] = float(c + size);
+    }
+    return b;
+}
+// The corner planes two at a time give the plain loop's answer for every box, broken ones too. So asking them before the
+// game's own test (vr/game_patches.cpp LensBoxHook) or after it comes to the same: a box is kept
+// when both keep it.
+void Corners() {
+    Rng rng{20261229};
+    int out = 0, in = 0;
+    for (int n = 0; n < 400; ++n) {
+        float m[16]; double at[3];
+        Camera(rng, m, at);
+        LensPlanes planes; PlainLensPlanes plain;
+        plain.Set(m, rng.In(0.05, 1)); planes.Set(plain);
+        for (int k = 0; k < 200; ++k) {
+            const Box b = Near(rng, at);
+            const bool want = plain.Outside(b.lo, b.hi);
+            assert(planes.Outside(b.lo, b.hi) == want);
+            ++(want ? out : in);
+        }
+        const float odd[] = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(), 1e38f, -1e38f};
+        for (const float v : odd) for (int i = 0; i < 6; ++i) {
+            Box b = Near(rng, at);
+            (i < 3 ? b.lo[i] : b.hi[i - 3]) = v;
+            assert(planes.Outside(b.lo, b.hi) == plain.Outside(b.lo, b.hi));
+        }
+    }
+    assert(out > 5000 && in > 5000);
+}
+// --benchmark: a box's time with the box test first (then the plain corners for what it keeps) and with the corners
+// first (then the box test), as the game runs it. BoxKept stands in for the game's own test: the two compare, neither is the game's.
+void Benchmark() {
+    Rng rng{7};
+    float m[16]; double at[3];
+    Camera(rng, m, at);
+    LensPlanes planes; PlainLensPlanes plain;
+    plain.Set(m, 1); planes.Set(plain);
+    std::vector<Box> boxes;
+    for (int i = 0; i < 4096; ++i) boxes.push_back(Near(rng, at));
+    volatile int sink = 0;
+    double best[2] = {1e9, 1e9};
+    for (int turn = 0; turn < 400; ++turn) {
+        const int way = (turn ^ turn >> 1) & 1;
+        const auto start = std::chrono::steady_clock::now();
+        int kept = 0;
+        for (const Box& b : boxes)
+            kept += way ? !planes.Outside(b.lo, b.hi) && BoxKept(m, b.lo, b.hi) : BoxKept(m, b.lo, b.hi) && !plain.Outside(b.lo, b.hi);
+        const double ns = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - start).count() / double(boxes.size());
+        sink = sink + kept;
+        best[way] = std::fmin(best[way], ns);
+    }
+    std::printf("Box test, 4096 boxes round the eye, best of 200: box test first %.1f ns a box, corners first %.1f ns\n", best[0], best[1]);
+}
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc > 1 && !std::strcmp(argv[1], "--benchmark")) { Benchmark(); return 0; }
+    const float lens[16]={1,0,0,0,0,1,0,0,0,0,0,-1,0,0,0,0};
+    PlainLensPlanes planes;
+    for(double r:{.35,.55,.75,1.0}) {
+        planes.Set(lens,r);
+        for(int i=0;i<4096;++i) {
+            const double a=i*6.28318530718/4096;
+            const auto edge=[&](double v){return float(std::copysign(1-r,v)+r*v);};
+            const float p[]={edge(std::cos(a)),edge(std::sin(a)),-1};
+            assert(!planes.Outside(p,p));
+        }
+        const float corner[]={.99f,.99f,-1}, center[]={0,0,-1};
+        assert(planes.Outside(corner,corner));
+        assert(!planes.Outside(center,corner));
+        assert(!planes.Outside(corner,center));
+    }
+    Corners();
+    AreaGeometry();
     Pyramids();
     Volumes();
     Relations();
     Refusals();
-    std::puts("cull volume: a matrix's pyramid, the volume of two eyes (points and boxes either eye keeps), the second eye from the pair before, and refusals passed");
+    std::puts("cull volume: a matrix's pyramid, the volume of two eyes (points and boxes either eye keeps), the second eye from the pair before, a view narrowed to the drawn area, and refusals passed");
     return 0;
 }

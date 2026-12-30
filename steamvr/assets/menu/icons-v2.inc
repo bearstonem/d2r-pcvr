@@ -93,6 +93,13 @@ static const IconLayer Icon_performance[]={
     {'S',0,0,"M18.5 14h11c-1 2.6-3 4.6-5.5 7.6-2.5-3-4.5-5-5.5-7.6zM17.6 37.6h12.8c-1.2-3.4-3.8-5.8-6.4-5.8s-5.2 2.4-6.4 5.8z"},
     {'D',0,0,"M24 22v9"},
 };
+// A speed gauge with its needle in the fast part: the Optimization page.
+static const IconLayer Icon_optimization[]={
+    {'S',0,0,"M7.1 42.1A22 22 0 1 1 40.9 42.1L35.5 37.6A15 15 0 1 0 12.5 37.6z"},
+    {'D',0,0,"M3 28h5M8.8 12.8l3.6 3.6M24 7v5M45 28h-5"},
+    {'S',0,0,"M21.2 25.2L36.8 15.2L26.8 30.8z"},
+    {'S',0,0,"M19 28a5 5 0 1 0 10 0a5 5 0 1 0 -10 0z"},
+};
 static const IconLayer Icon_controls[]={
     {'H',0,0,"M15 12.5h18c5.6 0 8.8 3.5 9.9 8.8l2 9.8c.9 4.4-3.2 7.2-6.5 4.7l-5.9-4.9H15.5l-5.9 4.9c-3.3 2.5-7.4-.3-6.5-4.7l2-9.8C6.2 16 9.4 12.5 15 12.5zM13.3 18.5h3.4v4h4v3.4h-4v4h-3.4v-4h-4v-3.4h4zM32 17.6a2.4 2.4 0 1 0 0 4.8 2.4 2.4 0 1 0 0-4.8zM36.6 22.4a2.4 2.4 0 1 0 0 4.8 2.4 2.4 0 1 0 0-4.8zM27.4 22.4a2.4 2.4 0 1 0 0 4.8 2.4 2.4 0 1 0 0-4.8z"},
 };
@@ -248,4 +255,5 @@ static const IconDef IconDefs[]={
     {"effects",Icon_effects,4},
     {"lootBeam",Icon_lootBeam,3},
     {"microphone",Icon_microphone,3},
+    {"optimization",Icon_optimization,4},
 };

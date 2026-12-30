@@ -202,7 +202,7 @@
 #include "gpu_crash_report.h"            // Diagnostics: graphics memory and the GPU crash report's state
 #include "slow_frame_log.h"              // Log slow frames: d2r-slow-frames.log, its own file
 #include "../cleanroom/pools/pools.h"    // Diagnostics: the game's renderer and entity pools in use
-namespace gamepatches { std::string UploadPoolsLine(); }   // vr/game_patches.cpp: the upload pools' last 10 s
+namespace gamepatches { std::string UploadPoolsLine(); bool CullingNeedsRestart(); }   // vr/game_patches.h: the upload pools' last 10 s; what waits for the next start
 
 namespace gamestate {bool CinemaPlaying();}
 namespace gamedraw {bool Now(uint32_t* serial);}   // vrcam: inside the game's draw of the world; false outside one
@@ -291,8 +291,14 @@ std::atomic<bool> lateWaitWanted{false};
 // [render] frame_generation_bridge_log: OFXR Bridge's own flight log, from its next start.
 std::atomic<bool> frameGenBridgeLog{false};
 std::atomic<bool> symmetricProjection{true};
+std::atomic<int> edgeCullingLevel{0};   // EdgeCullingNow: the level drawn, the share it culls, how often it changed
+std::atomic<float> edgeCullingShare{0};
+std::atomic<uint32_t> edgeCullingChanges{0};
 std::atomic<bool> turnsFromDrawnEye{true};
 std::atomic<int> turnsKeepOwn{3};   // ConfigureTurnsKeepOwn: 0 off, 1 near things only, 2 everywhere, 3 the game's effects, 4 near things and effects
+bool adaptiveGrid=false; // latched with the other settings before the eye passes
+std::atomic<bool> turnAllPasses{false};   // ConfigureTurnAllPasses
+bool quickTurn=true;     // not turnAllPasses, latched there too
 std::atomic<float> turnsKeepGap{48},turnsKeepReach{96};   // ConfigureTurnsKeepNear: a 4096-wide eye's pixels
 std::atomic<float> turnsEffectsLevel{.02f},turnsEffectsReach{32};   // ConfigureTurnsKeepEffects: the layer's level; a 4096-wide eye's pixels
 std::atomic<bool> turnsSharp{true};   // ConfigureTurnsSharp: the pictures read Catmull-Rom (TurnWarp::Sharpen)
@@ -885,6 +891,7 @@ struct SettingsPicture {
     bool popoverArmed=false;   // an open popover's options take presses (Model::PopoverGuardMs after it opened)
     uint64_t performance=0;settings::GameVideo gameVideo{};framegen::Readout frameGen{};   // the readout pages'
     uint64_t diagnostics=0;   // Diagnostics' advanced stats: their serial, a new one a second while shown
+    bool cullingRestart=false;   // LayoutInput::cullingRestart
     bool operator==(const SettingsPicture&)const=default;
 };
 settings::layout::Layout settingsLayout;   // the layout of the picture shown
@@ -1507,6 +1514,8 @@ std::array<EyeWorld,2> viewWorld{};   // each eye's this frame
 bool keepTurns=false;
 std::array<ComPtr<ID3D12Resource>,2> turnImages;
 std::array<bool,2> turnKept{};
+// [render] lens_culling: each eye's drawn area this frame (LatchDrawnAreas), and that of its kept picture.
+std::array<DrawnArea,2> eyeAreas{},turnAreas{};
 bool turnImagesFailed=false,turnWarpTried=false;
 DXGI_FORMAT turnFormat=DXGI_FORMAT_UNKNOWN;
 TurnWarp turnWarp;
@@ -1731,6 +1740,106 @@ struct GpuProfile {
     unsigned started=0,effects=0,resolved=0,eye=0;
     bool failed=false;
 } gpuProfile;
+// Optional measurements for By turns as well as stereo. Never wait for a
+// sample. A slot belongs to its copy fence until that fence has completed.
+struct LensTimers {
+    struct Slot {
+        ComPtr<ID3D12CommandAllocator> allocator;
+        ComPtr<ID3D12GraphicsCommandList> start;
+        uint64_t pending=0;
+        int level=0;
+        bool split=false;
+    } slots[4]; // drawn L/R, turned L/R
+    ComPtr<ID3D12QueryHeap> heap;
+    ComPtr<ID3D12Resource> data;
+    uint64_t hz=0;
+    int current=-1;
+    bool unavailable=false;
+    static constexpr int stride=5;
+    bool Init(){
+        if(unavailable)return false;
+        if(heap)return true;
+        unavailable=true;
+        D3D12_HEAP_PROPERTIES props{};props.Type=D3D12_HEAP_TYPE_READBACK;
+        D3D12_RESOURCE_DESC desc{};desc.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;
+        desc.Width=4*stride*sizeof(uint64_t);desc.Height=desc.DepthOrArraySize=desc.MipLevels=1;
+        desc.SampleDesc.Count=1;desc.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        D3D12_QUERY_HEAP_DESC q{};q.Type=D3D12_QUERY_HEAP_TYPE_TIMESTAMP;q.Count=4*stride;
+        if(FAILED(queue->GetTimestampFrequency(&hz))||!hz||
+           FAILED(device->CreateCommittedResource(&props,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&data)))||
+           FAILED(device->CreateQueryHeap(&q,IID_PPV_ARGS(&heap))))return false;
+        for(int i=0;i<2;++i){
+            auto& s=slots[i];
+            if(FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&s.allocator)))||
+               FAILED(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,s.allocator.Get(),nullptr,IID_PPV_ARGS(&s.start)))||
+               FAILED(s.start->Close()))return false;
+        }
+        unavailable=false;return true;
+    }
+    void Mark(ID3D12GraphicsCommandList* list,int i,int n){
+        list->EndQuery(heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,i*stride+n);
+    }
+    bool Begin(int i,ID3D12GraphicsCommandList* turn=nullptr){
+        if(!profile::LensGpu()||!fence||!queue||!device||!Init())return false;
+        auto& s=slots[i];
+        if(s.pending){
+            const auto done=fence->GetCompletedValue();
+            if(done==UINT64_MAX||done<s.pending)return false;
+            const size_t offset=i*stride*sizeof(uint64_t);
+            D3D12_RANGE read{offset,offset+stride*sizeof(uint64_t)},empty{0,0};
+            void* p=nullptr;
+            if(FAILED(data->Map(0,&read,&p)))return false;
+            uint64_t t[stride];std::memcpy(t,static_cast<char*>(p)+offset,sizeof t);data->Unmap(0,&empty);
+            if(std::is_sorted(t,t+stride)){
+                const double ms=1000.0/hz;
+                char line[240];
+                std::snprintf(line,sizeof line,"Frame lens GPU: level %d eye %d %s %.3f %.3f %.3f %.3f ms",
+                    s.level,i&1,i>=2?"turn/interface+copy/belt/elements":s.split?"scene/effects/prepare/copy+overlays":"scene+effects/unsplit/prepare/copy+overlays",
+                    (t[1]-t[0])*ms,(t[2]-t[1])*ms,(t[3]-t[2])*ms,(t[4]-t[3])*ms);
+                Say(line);
+            }
+        }
+        s.pending=UINT64_MAX; // abandoned recordings are never recycled without a fence
+        s.level=edgeCullingLevel.load();s.split=false;
+        if(turn){Mark(turn,i,0);return true;}
+        if(FAILED(s.allocator->Reset())||FAILED(s.start->Reset(s.allocator.Get(),nullptr)))return false;
+        Mark(s.start.Get(),i,0);
+        if(FAILED(s.start->Close()))return false;
+        ID3D12CommandList* lists[]={s.start.Get()};queue->ExecuteCommandLists(1,lists);
+        current=i;return true;
+    }
+    void Finish(ID3D12GraphicsCommandList* list,int i){
+        Mark(list,i,4);
+        list->ResolveQueryData(heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,i*stride,stride,data.Get(),i*stride*sizeof(uint64_t));
+    }
+} lensTimers;
+
+// Application submissions, distinct from desktop presents. Never combine
+// different levels, rendering modes, periods or a trip through the menu.
+struct LensPacing {
+    std::array<double,240> intervals{};
+    double previous=0,period=0;
+    unsigned n=0,late=0;
+    int level=-1,mode=-1;
+    void Add(double now,double budget,int at,int rendering,bool playing){
+        if(!playing||budget<=0||at!=level||mode!=rendering||std::abs(period-budget)>.1){
+            previous=0;n=late=0;period=budget;level=at;mode=rendering;
+            if(!playing||budget<=0)return;
+        }
+        const double dt=now-previous;
+        const bool valid=previous>0&&dt>0;
+        previous=now;
+        if(!valid)return;
+        intervals[n++]=dt;
+        if(dt>budget)++late;
+        if(n<intervals.size())return;
+        std::sort(intervals.begin(),intervals.end());
+        char line[240];
+        std::snprintf(line,sizeof line,"Frame lens pacing: level %d mode %d over %u XR submit intervals: median %.3f p95 %.3f p99 %.3f max %.3f ms; %u above %.3f ms",
+            level,mode,n,(intervals[119]+intervals[120])*.5,intervals[227],intervals[237],intervals.back(),late,budget);
+        Say(line);n=late=0;
+    }
+} lensPacing;
 FlatVRAfrEye* afr=nullptr;
 HANDLE afrHandle=nullptr;
 
@@ -1948,6 +2057,12 @@ void StartGpuEye(unsigned eye) {
     ID3D12CommandList* lists[]={p.commands[eye].Get()};queue->ExecuteCommandLists(1,lists);p.started|=1u<<eye;
 }
 void ProfileEffects(reshade::api::effect_runtime* rt,reshade::api::command_list* cl,reshade::api::resource_view,reshade::api::resource_view) {
+    const int i=lensTimers.current;
+    if(i>=0&&pairDrawing&&gameSwapchain&&!lensTimers.slots[i].split&&
+       rt->get_current_back_buffer().handle==gameSwapchain->get_current_back_buffer().handle){
+        lensTimers.Mark(reinterpret_cast<ID3D12GraphicsCommandList*>(cl->get_native()),i,1);
+        lensTimers.slots[i].split=true;
+    }
     auto& p=gpuProfile;
     if(!profile::Active()||!pairDrawing||!(p.started&(1u<<p.eye))||!gameSwapchain||
        rt->get_current_back_buffer().handle!=gameSwapchain->get_current_back_buffer().handle)return;
@@ -5364,6 +5479,7 @@ void SettingsPointer(bool grip) {
     wanted.gameVideo=readoutView?game:settings::GameVideo{};
     wanted.frameGen=readoutView?FrameGenNow(now):framegen::Readout{};   // what OFXR Bridge is doing, under the frame times
     wanted.diagnostics=statsView?diagnosticsSerial:0;
+    wanted.cullingRestart=gamepatches::CullingNeedsRestart();
     if(!(wanted==settingsPainted)&&now>=settingsPaintAt&&!settingsPaintRequest&&settingsPaintGuard.CanRequest()){
         char resolutionStatus[160];resolution::Describe(resolutionStatus,sizeof resolutionStatus,{width,height});
         SettingsPaintJob job;job.model=settingsModel;
@@ -5371,6 +5487,7 @@ void SettingsPointer(bool grip) {
         in.hover=settingsHover;in.pressed=settingsPressed;in.card=wanted.card;in.cardArmed=wanted.cardArmed;in.nowMs=ms;
         in.monoAudio=monoAudio;in.game=game;in.performance=fresh?performance:settings::PerformanceReadout{};in.frameGen=wanted.frameGen;
         if(statsView)in.diagnostics=diagnosticsLines;
+        in.cullingRestart=wanted.cullingRestart;
         in.runtimeStatus=readoutView?resolutionStatus:descriptions[status];in.detected=detectedControllers;
         settingsPaintRequest=settingsPainter.Submit(std::move(job));
         settingsRequested=wanted;settingsPaintAt=now+100;
@@ -9080,6 +9197,49 @@ bool SettleFrame() {
     if(!waited.shouldRender)render=false;   // drawn for nothing: the frame ends without the eyes
     return true;
 }
+void FreeLookCopies(bool on);
+// [render] lens_culling: each eye's drawn area, from the field of view the runtime reports for that eye this frame.
+// world: the game world fills the eyes, behind its menus on their own panel too; a flat menu's or a movie's picture is
+// always drawn whole.
+void LatchDrawnAreas(bool world) {
+    const auto fov=[](const XrFovf& f){return math::Fov{f.angleLeft,f.angleRight,f.angleDown,f.angleUp};};
+    // While VR Settings is open its row shows at once in the world behind it, before Apply; closed without Apply, the saved level is back.
+    const bool preview=settingsModel.open&&settingsModel.ready;
+    const auto savedGraphics=vrsettings::Read();
+    adaptiveGrid=world&&savedGraphics.values[settings::CullingOptimization]>.5f;
+    quickTurn=!turnAllPasses.load(std::memory_order_relaxed);
+    turnWarp.Quick(quickTurn);
+    FreeLookCopies(savedGraphics.values[settings::SkyMemory]>.5f);
+    const int level=EdgeCullingLevelFrom(preview?settingsModel.Get()[settings::LensCulling]:savedGraphics.values[settings::LensCulling]);
+    foveation::SetEdgeCulling(level>0);
+    std::array<DrawnArea,2> areas{};
+    for(int i=0;i<2;++i) {
+        if(valid)areas[i]=EdgeCulledArea(fov(allyRuntimeViews[i].fov),fov(views[i].fov),level);
+        eyeAreas[i]=world?areas[i]:DrawnArea{};
+        const auto& f=views[i].fov;
+        foveation::SetDrawnArea(i,eyeAreas[i],(std::tan(f.angleRight)-std::tan(f.angleLeft))/2,(std::tan(f.angleUp)-std::tan(f.angleDown))/2);
+    }
+    if(edgeCullingLevel.exchange(level)!=level)edgeCullingChanges.fetch_add(1);
+    edgeCullingShare.store(1-(eyeAreas[0].Share()+eyeAreas[1].Share())/2);
+    if(!valid)return;
+    // At a level kept for a second, and when the headset's field of view changes, at most every 10 s. Never on: nothing.
+    static int seenLevel=0,toldLevel=0;static std::array<DrawnArea,2> toldAreas{};static ULONGLONG seenAt=0,toldAt=0;
+    const auto now=GetTickCount64();
+    if(level!=seenLevel){seenLevel=level;seenAt=now;}
+    if(now-seenAt<1000||(toldLevel==level&&(level==0||toldAreas==areas||now-toldAt<10000)))return;
+    toldLevel=level;toldAreas=areas;toldAt=now;
+    if(!level){Say("Frame lens culling: off ([render] lens_culling)");return;}
+    for(int i=0;i<2;++i) {
+        const auto h=fov(allyRuntimeViews[i].fov),d=fov(views[i].fov);
+        const auto degrees=[](float a){return a*(180/3.14159265f);};
+        const double all=double(width)*height,culled=all*(1-areas[i].Share());
+        char line[400];
+        std::snprintf(line,sizeof line,"Frame lens culling: level %d of %d ([render] lens_culling); %s eye, degrees left right down up: headset reports %.1f %.1f %.1f %.1f, drawn %.1f %.1f %.1f %.1f; culls %.0f of %.0f pixels (%.1f%%)%s",
+            level,MaxEdgeCullingLevel,i?"right":"left",degrees(h.left),degrees(h.right),degrees(h.down),degrees(h.up),degrees(d.left),degrees(d.right),degrees(d.down),degrees(d.up),
+            culled,all,all>0?100*culled/all:0.,PlausibleFov(h)?"":" - not a usable field of view, the whole projection is drawn");
+        Say(line);
+    }
+}
 bool Begin(bool pair=false) {
     if(!session||frame) return frame;
     ++frameSerial;
@@ -9213,6 +9373,7 @@ bool Begin(bool pair=false) {
             for(auto& view:views)view.fov={f.left,f.right,f.up,f.down};
         }
         if(replayPair)ReplayRight();
+        LatchDrawnAreas(loaded&&!panelMode&&!deathMenuMode&&!endScreenMode&&!cinemaMode&&!campfirePointer.load()&&!replayPair);
         static int lastProjectionMode=-1;
         if(lastProjectionMode!=int(centered)) {
             const auto& f=views[0].fov;char b[192];
@@ -9249,6 +9410,7 @@ bool Begin(bool pair=false) {
         }
         if(panelMode)PlaceMainMenu();
     }
+    if(!valid)LatchDrawnAreas(false);
     timing.locateMs=Milliseconds()-locateStart;
     const double inputStart=Milliseconds();Input();timing.inputMs=Milliseconds()-inputStart;return true;
 }
@@ -9499,12 +9661,12 @@ bool KeepLayer(ID3D12GraphicsCommandList* list,ID3D12Resource* layer,int eye) {
     return true;
 }
 // The interface over target (in `state`, and left in it): TurnWarp::Interface.
-bool LayInterface(ID3D12GraphicsCommandList* list,ID3D12Resource* layer,ID3D12Resource* target,const std::array<float,9>& homography,int at,D3D12_RESOURCE_STATES state) {
+bool LayInterface(ID3D12GraphicsCommandList* list,ID3D12Resource* layer,ID3D12Resource* target,const std::array<float,9>& homography,int at,D3D12_RESOURCE_STATES state,const DrawnArea* areas=nullptr) {
     D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     b.Transition={target,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,state,D3D12_RESOURCE_STATE_RENDER_TARGET};
     const bool moved=state!=D3D12_RESOURCE_STATE_RENDER_TARGET;
     if(moved)list->ResourceBarrier(1,&b);
-    const bool laid=turnWarp.Interface(device.Get(),list,layer,target,homography,at);
+    const bool laid=turnWarp.Interface(device.Get(),list,layer,target,homography,at,false,areas);
     std::swap(b.Transition.StateBefore,b.Transition.StateAfter);
     if(moved)list->ResourceBarrier(1,&b);
     return laid;
@@ -9686,7 +9848,11 @@ bool TurnEye(int i) {
     const bool bossLook=BossLookWanted();  // or a kill's
     const bool layered=(layerKept[i]||plate||look||bossLook)&&TurnTarget(image);
     turnWarp.Sharpen(turnsSharp.load());turnWarp.Fill(turnsFill.load());turnWarp.Rims(turnsRims.load());
-    const bool turned=turnWarp.Render(device.Get(),e.commands.Get(),turnImages[i].Get(),layered?turnTarget.Get():image,h,i,moving,fromDrawn);
+    const TurnDrawnAreas areas{turnAreas[i],turnAreas[i^1],eyeAreas[i],profile::LensMask(),
+        adaptiveGrid};
+    const bool timeTurn=lensTimers.Begin(i+2,e.commands.Get());
+    const bool turned=turnWarp.Render(device.Get(),e.commands.Get(),turnImages[i].Get(),layered?turnTarget.Get():image,h,i,moving,fromDrawn,&areas);
+    if(timeTurn)lensTimers.Mark(e.commands.Get(),i+2,1);
     if(turnCapture.left>0){auto& c=turnCapture;c.noted=true;c.fromDrawn=fromDrawn;c.moved=moving;c.other=other;c.own=depth;c.turn=h;}
     for(UINT k=0;k<kept;++k)std::swap(b[k].Transition.StateBefore,b[k].Transition.StateAfter);
     e.commands->ResourceBarrier(kept,b);
@@ -9700,7 +9866,7 @@ bool TurnEye(int i) {
             here.ok=w.valid&&w.upm>0&&GetTickCount64()-w.at<250;
             LayBossLook(e.commands.Get(),turnTarget.Get(),i,here,D3D12_RESOURCE_STATE_RENDER_TARGET);
         }
-        if(layerKept[i])LayInterface(e.commands.Get(),turnLayers[i].Get(),turnTarget.Get(),h,i*2,D3D12_RESOURCE_STATE_RENDER_TARGET);
+        if(layerKept[i])LayInterface(e.commands.Get(),turnLayers[i].Get(),turnTarget.Get(),h,i*2,D3D12_RESOURCE_STATE_RENDER_TARGET,&eyeAreas[i]);
         if(plate)LayDeathPlate(e.commands.Get(),turnTarget.Get(),i,D3D12_RESOURCE_STATE_RENDER_TARGET);
         D3D12_RESOURCE_BARRIER c[2]{};
         for(auto& x:c){x.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;x.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;}
@@ -9710,12 +9876,14 @@ bool TurnEye(int i) {
         for(auto& x:c)std::swap(x.Transition.StateBefore,x.Transition.StateAfter);
         e.commands->ResourceBarrier(2,c);
     }
+    if(timeTurn)lensTimers.Mark(e.commands.Get(),i+2,2);
     // The belt's potion models, left out of the kept images (Copy), drawn fresh
     // at this eye's pose: moved with the depth behind them they flickered and
     // smeared (owner, 2026-10-19). The eye's copy fence was waited above.
     if(turned&&interactionInput.active&&potionModels.Ready())
         potionModels.Render(e.commands.Get(),image,unsigned(i),{V(now.pose.position),Q(now.pose.orientation)},
             {now.fov.angleLeft,now.fov.angleRight,now.fov.angleDown,now.fov.angleUp},potionScene,eyes[i^1].copied?ArmorSceneDepth(unsigned(i^1)):potions::SceneDepth{});
+    if(timeTurn)lensTimers.Mark(e.commands.Get(),i+2,3);
     // The elemental hands likewise: Copy draws them after the image is kept.
     if(turned&&!panelMode&&!spatialMode&&!settingsModel.open&&interactionInput.active&&
        elements::Current(elementalScene,gamestate::LocalPlayer(),GetTickCount64()))
@@ -9738,9 +9906,11 @@ bool TurnEye(int i) {
         elementalRenderer.Render(e.commands.Get(),image,unsigned(i),{V(now.pose.position),Q(now.pose.orientation)},
             {now.fov.angleLeft,now.fov.angleRight,now.fov.angleDown,now.fov.angleUp},wipeDustScene);
     if(turned)LayVisorTint(e.commands.Get(),shown,i,canvas);
+    if(timeTurn)lensTimers.Finish(e.commands.Get(),i+2);
     if(!Hr(e.commands->Close(),"close turn list")||!turned){failed=true;return false;}
     ID3D12CommandList* lists[]={e.commands.Get()};queue->ExecuteCommandLists(1,lists);
     if(!SignalCopy("signal turn fence")){failed=true;return false;}
+    if(timeTurn)lensTimers.slots[i+2].pending=fenceValue;
     e.copyFence=fenceValue;
     if(moving)++turnCounts.moved;else ++turnCounts.turned;
     if(fromDrawn)++turnCounts.drawn;
@@ -9956,6 +10126,23 @@ bool DeathEyeUv(int eye,math::Vec world,float& u,float& v,float& depth) {
     return true;
 }
 std::array<ComPtr<ID3D12Resource>,2> deathLookCopy;   // each eye's picture, read while the death screen's or a kill's look is drawn over it
+ULONGLONG deathLookUsed=0;   // when one was last drawn from
+// [render] sky_memory: 30 s after the last use both are freed, once the graphics card is past everything sent until then.
+// The next death or kill makes them again, as the first one does. Off: they stay to Shutdown.
+void FreeLookCopies(bool on) {
+    static uint64_t after=0;static bool waiting=false;
+    if(!on||(!deathLookCopy[0]&&!deathLookCopy[1])||GetTickCount64()-deathLookUsed<30000||unsignalledCopy){waiting=false;return;}
+    if(!waiting){waiting=true;after=fenceValue;return;}
+    if(!CopyComplete(after))return;
+    waiting=false;
+    double bytes=0;
+    for(auto& copy:deathLookCopy)if(copy) {
+        const auto d=copy->GetDesc();
+        bytes+=double(d.Width)*d.Height*4;
+        copy.Reset();
+    }
+    char line[160];std::snprintf(line,sizeof line,"Frame memory saver: the death screen's and boss kills' eye copies freed, about %.0f MB",bytes/1048576);Say(line);
+}
 bool DeathLookWanted() {return deathMenuMode&&deathCorpseOk&&deathCorpseUpm>0;}
 // target in `state` (and left so): an eye's picture, UNORM-compatible. The
 // world drained and darkened round the killer's pool.
@@ -9975,7 +10162,7 @@ bool LayDeathLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye
        DeathEyeUv(eye,killer.position+math::Vec{0,deathlook::PoolUpM*upm,0},u,v,depth)){k[2]=1;k[4]=u;k[5]=v;k[6]=deathlook::PoolM*upm/depth;}
     if(!(k[0]>0||k[1]*k[2]>0))return false;
     const auto desc=target->GetDesc();
-    auto& copy=deathLookCopy[eye&1];
+    auto& copy=deathLookCopy[eye&1];deathLookUsed=GetTickCount64();
     if(copy) {
         const auto c=copy->GetDesc();
         if(c.Width!=desc.Width||c.Height!=desc.Height||c.Format!=desc.Format){if(!WaitGpu())return false;copy.Reset();}
@@ -10041,7 +10228,7 @@ bool LayBossLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,
         if(wave.bend>0){q[2]=wave.radiusM*metre;q[3]=wave.widthM*metre;q[6]=wave.bend*q[3];q[7]=wave.bend;}
     }
     const auto desc=target->GetDesc();
-    auto& copy=deathLookCopy[eye&1];
+    auto& copy=deathLookCopy[eye&1];deathLookUsed=GetTickCount64();
     if(copy) {
         const auto c=copy->GetDesc();
         if(c.Width!=desc.Width||c.Height!=desc.Height||c.Format!=desc.Format){if(!WaitGpu())return false;copy.Reset();}
@@ -10141,6 +10328,7 @@ bool LayDeathPlate(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int ey
     t.Transition={target,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,state,D3D12_RESOURCE_STATE_RENDER_TARGET};
     const bool moved=state!=D3D12_RESOURCE_STATE_RENDER_TARGET;
     if(moved)list->ResourceBarrier(1,&t);
+    plateWarp.Quick(quickTurn);
     const bool laid=plateWarp.Interface(device.Get(),list,deathPlate.Get(),target,homography,(eye&1)*2+int(frameSerial&1),true);   // the death dim round it lifted out: the plate alone
     std::swap(t.Transition.StateBefore,t.Transition.StateAfter);
     if(moved)list->ResourceBarrier(1,&t);
@@ -10170,6 +10358,12 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     barriers[0].Transition.pResource=src;barriers[0].Transition.StateBefore=D3D12_RESOURCE_STATE_PRESENT;barriers[0].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE;
     barriers[1].Transition.pResource=dest;barriers[1].Transition.StateBefore=D3D12_RESOURCE_STATE_RENDER_TARGET;barriers[1].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_DEST;
     if(gpu)e.commands->EndQuery(gpuProfile.heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,eye*5+3);
+    const bool timeEye=lensTimers.current==int(eye);
+    lensTimers.current=-1;
+    if(timeEye){
+        if(!lensTimers.slots[eye].split)lensTimers.Mark(e.commands.Get(),eye,1);
+        lensTimers.Mark(e.commands.Get(),eye,2);
+    }
     e.commands->ResourceBarrier(2,barriers);
     // Kept before the game's interface and the belt's potion models go over
     // the picture: neither is in the scene's depth, so by turns the eye not
@@ -10182,6 +10376,7 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     if(weaponblood::enabled.load(std::memory_order_relaxed))
         wipeDust.Step(gamestate::LocalPlayer(),GetTickCount64(),wipeDustScene);
     turnKept[eye]=keepTurns&&KeepTurn(e.commands.Get(),src,int(eye),D3D12_RESOURCE_STATE_COPY_SOURCE);
+    turnAreas[eye]=eyeAreas[eye];
     // and where the game's effects were in it (TurnDepth::keepEffects)
     if(keepDepth&&turnDepths[eye].ok)KeepEffects(e.commands.Get(),int(eye));else turnWarp.ForgetEffects(int(eye));
     // The death screen's look, on the world only: under the game's interface and the killer's plate.
@@ -10193,11 +10388,12 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     uint32_t layerWidth=0,layerHeight=0;
     auto* layer=reinterpret_cast<ID3D12Resource*>(hud::TakenInterface(layerWidth,layerHeight));
     layerKept[eye]=layer&&turnKept[eye]&&KeepLayer(e.commands.Get(),layer,int(eye));
-    if(layer&&!LayInterface(e.commands.Get(),layerKept[eye]?turnLayers[eye].Get():layer,src,TurnIdentity,int(eye)*2,D3D12_RESOURCE_STATE_COPY_SOURCE)) {
+    if(layer&&!LayInterface(e.commands.Get(),layerKept[eye]?turnLayers[eye].Get():layer,src,TurnIdentity,int(eye)*2,D3D12_RESOURCE_STATE_COPY_SOURCE,&eyeAreas[eye])) {
         layersFailed=true;layerKept={};
         Say("Frame OpenXR: by turns - the game's interface could not be laid back; from the next frame it stays in the picture");
     }
     if(deathMenuMode)LayDeathPlate(e.commands.Get(),src,int(eye),D3D12_RESOURCE_STATE_COPY_SOURCE);
+    if(timeEye)lensTimers.Mark(e.commands.Get(),eye,3);
     e.commands->CopyResource(dest,src);
     const bool pairLeft=!turnFrame&&mirrorSupported&&eyes[0].acquired&&eyes[0].copied;
     if(eye==1&&mirrorMono&&(pairLeft||(turnFrame&&turnKept[0]))) {
@@ -10258,9 +10454,11 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
         e.commands->ResolveQueryData(gpuProfile.heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,eye*5,5,gpuProfile.readback.Get(),eye*5*sizeof(uint64_t));
         gpuProfile.resolved|=1u<<eye;
     }
+    if(timeEye)lensTimers.Finish(e.commands.Get(),eye);
     if(!Hr(e.commands->Close(),"close copy list"))return false;
     ID3D12CommandList* lists[]={e.commands.Get()};queue->ExecuteCommandLists(1,lists);
     if(!SignalCopy("signal copy fence"))return false;
+    if(timeEye)lensTimers.slots[eye].pending=fenceValue;
     e.copyFence=fenceValue;
     timing.copySubmitMs[eye]+=Milliseconds()-copyStart;
     e.copied=true;return true;
@@ -11474,6 +11672,7 @@ void PublishSewerPrompt(const sewerprompt::Target& target) {
 void PublishNpcTarget(const npcmenu::Npc& target) {
     std::lock_guard lock(npcTargetMutex);npcTarget=target;
 }
+void ConfigureTurnAllPasses(bool on) {turnAllPasses.store(on,std::memory_order_relaxed);}
 void ConfigureDeferredWait(bool on) {
     if(deferredWait.exchange(on)!=on)Say(on?"Frame OpenXR: GPU wait deferred until copy allocator reuse":"Frame OpenXR: conservative GPU wait before image release");
 }
@@ -11487,6 +11686,7 @@ void ConfigureSlowFrameLog(bool on) {
                                            :"Frame diagnostics: slow frames no longer logged");
 }
 void ConfigureSymmetricProjection(bool on) {symmetricProjection.store(on);}
+EdgeCullingState EdgeCullingNow() {return {edgeCullingLevel.load(),edgeCullingShare.load(),edgeCullingChanges.load()};}
 void QueuePlayerNotice(const char* text){std::lock_guard lock(pendingNoticeMutex);pendingNotice=text?text:"";}
 std::atomic<bool> steadyPlaces{true};
 void ConfigureSteadyPlaces(bool on) {
@@ -11586,6 +11786,8 @@ void BeginEye(int eye) {
     if(!Active()){foveation::EndWorld();return;}
     profile::BeginEye(eye&1);
     StartGpuEye(eye&1);
+    lensTimers.current=-1;
+    if(pairDrawing&&render&&valid&&!panelMode&&!replayPair)lensTimers.Begin(eye&1);
     const auto& f=views[eye&1].fov;
     const float l=std::tan(f.angleLeft),r=std::tan(f.angleRight),d=std::tan(f.angleDown),u=std::tan(f.angleUp);
     if(eyeTracking.load()) {
@@ -11597,6 +11799,8 @@ void BeginEye(int eye) {
     // The added sky follows the same center.
     if(eyeTracking.load())foveation::SetSkyCenter(eye&1,gazeCenters[eye&1].x,gazeCenters[eye&1].y,true,gazeValid);
     else foveation::SetSkyCenter(eye&1,-l/(r-l),u/(u-d),false,true);
+    foveation::SetInterfaceLayer(hud::InterfaceLayer());
+    foveation::BeginEdgeCulledEye(eye&1);
 }
 void ResetHeight() {
     std::lock_guard lock(mutex);
@@ -12623,6 +12827,10 @@ void EndPair() {
         }
     }
     timing.submitMs=returned-start;timing.layers=count;
+    if(profile::LensGpu())
+        lensPacing.Add(returned,timing.displayPeriodMs,edgeCullingLevel.load(),turn?1:0,
+            render&&valid&&!failed&&!panelMode&&!settingsModel.open&&XR_SUCCEEDED(submitted));
+    else if(lensPacing.previous)lensPacing={};
     timing.pipelines=pipelineCreates.exchange(0);timing.maxPipelineMs=maxPipelineMs.exchange(0);
     lastTiming=timing;frame=false;
 }
@@ -13488,7 +13696,7 @@ void Shutdown(bool preserveResolution) {
     for(auto& e:eyes){if(e.chain&&pDestroySwapchain)pDestroySwapchain(e.chain);e={};}
     mirrorSupported=mirrorMono=false;
     stainedWeaponVisible.store(false,std::memory_order_relaxed);
-    turnFrame=keepTurns=keepDepth=false;lastEyes={};viewBase={{{0,0,0,1},{0,0,0,1}}};viewWorld={};turnDepths={};turnCounts={};turnImages={};turnKept={};turnImagesFailed=turnWarpTried=false;turnWarp={};
+    turnFrame=keepTurns=keepDepth=false;lastEyes={};viewBase={{{0,0,0,1},{0,0,0,1}}};viewWorld={};turnDepths={};turnCounts={};turnImages={};turnKept={};eyeAreas={};turnAreas={};turnImagesFailed=turnWarpTried=false;turnWarp={};
     turnLayers={};layerKept={};turnTarget.Reset();layersFailed=false;deathPlate.Reset();plateWarp={};plateWarpTried=false;plateFollow={};deathLookCopy={};fadeCanvas.Reset();fadeCanvasFailed=false;deathCorpseOk=false;placesKept={};placesKeptCount=0;
     turnCapture.left=0;turnCapture.buffer.Reset();turnCapture.size=0;turnCapture.list.Reset();turnCapture.allocator.Reset();
     for(auto& s:handSpaces){if(s&&pDestroySpace)pDestroySpace(s);s=XR_NULL_HANDLE;}
@@ -13507,6 +13715,8 @@ void Shutdown(bool preserveResolution) {
     if(fenceEvent)CloseHandle(fenceEvent);fenceEvent=nullptr;
     fence.Reset();queue.Reset();device.Reset();fenceValue=0;unsignalledCopy=false;
     gpuProfile={};
+    lensTimers={};
+    lensPacing={};
     foveation::Shutdown();
     tracking.Close();pad.Close();actions.Close();
     if(afr)UnmapViewOfFile(afr);if(afrHandle)CloseHandle(afrHandle);afr=nullptr;afrHandle=nullptr;gameSwapchain=nullptr;gameSwapchainNative.store(nullptr);

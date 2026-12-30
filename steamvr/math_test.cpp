@@ -2,6 +2,7 @@
 #include "input.h"
 #include "hero_selection.h"
 #include "foveation_math.h"
+#include "edge_culling.h"
 #include "sky_edge.h"
 #include "../cleanroom/camera/mat4.h"
 #include <cstdio>
@@ -166,5 +167,68 @@ int main() {
     expect(!d2rcam::m4::ProjectToPixels(behind,labelView,labelProj,1920,1080,pixel));
     expect(!d2rcam::m4::ProjectToPixels(tooNear,labelView,labelProj,1920,1080,pixel));
     expect(!d2rcam::m4::ProjectToPixels(badPoint,labelView,labelProj,1920,1080,pixel));
+    {   // lens_culling: a Quest 3-like pair, drawn centred: the drawn area is narrower on the inner side and at the top, whole on the outer side and at the bottom
+        using framevr::DrawnArea;using framevr::HeadsetArea;
+        const auto rad=[&](float d){return d*pi/180;};
+        const Fov left{rad(-54),rad(40),rad(-55),rad(44)},right{rad(-40),rad(54),rad(-55),rad(44)};
+        const auto drawn=EnclosingSymmetricFov(left,right);
+        const DrawnArea a=HeadsetArea(left,drawn),b=HeadsetArea(right,drawn);
+        expect(a.left==0&&a.right<framevr::AreaSteps&&a.top>0&&a.bottom==framevr::AreaSteps);
+        expect(b.right==framevr::AreaSteps&&b.left==framevr::AreaSteps-a.right&&b.top==a.top&&b.bottom==a.bottom);
+        expect(a.Share()>.70f&&a.Share()<.80f);
+        // Every ray of the headset's view, and the margin, is inside.
+        const float x=(std::tan(left.right+framevr::HeadsetMargin)-std::tan(drawn.left))/(std::tan(drawn.right)-std::tan(drawn.left));
+        const float y=(std::tan(drawn.up)-std::tan(left.up+framevr::HeadsetMargin))/(std::tan(drawn.up)-std::tan(drawn.down));
+        expect(float(a.right)/framevr::AreaSteps>=x-1e-4f&&float(a.top)/framevr::AreaSteps<=y+1e-4f);
+        expect(DrawnArea::Unpack(a.Pack())==a&&DrawnArea::Unpack(DrawnArea{}.Pack()).Whole());
+        // Drawn as the headset reports it, or nothing usable reported: everything.
+        expect(HeadsetArea(left,left).Whole()&&HeadsetArea({0,0,0,0},drawn).Whole()&&HeadsetArea({NAN,rad(40),rad(-55),rad(44)},drawn).Whole());
+        expect(HeadsetArea({rad(54),rad(-40),rad(-55),rad(44)},drawn).Whole());
+        const auto p=framevr::PixelsOf(a,0,0,1536,1536);
+        expect(p.left==0&&p.right==a.right*12&&p.top==a.top*12&&p.bottom==1536);
+        expect(framevr::Common({0,0,1000,1000},p)==framevr::AreaPixels{0,p.top,1000,1000});
+        expect(framevr::Common({1500,0,1536,1536},p)==framevr::AreaPixels{});
+        // The levels: Off is the whole picture, 1 to 4 the headset's rectangle with rounder corners, 5 to 8 inside it, each less.
+        using framevr::EdgeCulledArea;
+        expect(EdgeCulledArea(left,drawn,0).Whole()&&EdgeCulledArea(left,drawn,9).Whole()&&EdgeCulledArea({0,0,0,0},drawn,8).Whole());
+        expect(framevr::MaxEdgeCullingLevel==8&&framevr::EdgeCullingLevelFrom(8)==8&&framevr::EdgeCullingLevelFrom(9)==0&&
+               framevr::EdgeCullingLevelFrom(-1)==0&&framevr::EdgeCullingLevelFrom(1.5f)==0&&framevr::EdgeCullingLevelFrom(NAN)==0);
+        float share=a.Share();
+        for(int level=1;level<=framevr::MaxEdgeCullingLevel;++level) {
+            const DrawnArea v=EdgeCulledArea(left,drawn,level),w=EdgeCulledArea(right,drawn,level);
+            expect(v.Share()<share&&v.Share()>0&&v.corner>0&&!v.Whole()&&DrawnArea::Unpack(v.Pack())==v);share=v.Share();
+            const bool sameSides=v.left==a.left&&v.top==a.top&&v.right==a.right&&v.bottom==a.bottom;
+            expect(sameSides==(level<=4)&&v.left>=a.left&&v.top>=a.top&&v.right<=a.right&&v.bottom<=a.bottom);
+            expect(w.left==framevr::AreaSteps-v.right&&w.right==framevr::AreaSteps-v.left&&w.top==v.top&&w.bottom==v.bottom&&w.corner==v.corner);
+            // Straight ahead is drawn by both.
+            expect(v.left<64&&v.right>64&&w.left<64&&w.right>64);
+            // The corners' rectangles: no pixel inside the curve is in one, none twice, and together nearly all that is outside.
+            const auto box=framevr::PixelsOf(v,0,0,512,512);const auto corners=framevr::CornersOf(v,0,0,512,512);
+            framevr::CornerCache<framevr::AreaPixels> cache;
+            const auto& cached=cache.Get(v,0,0,512,512);
+            expect(cached.count==corners.count&&cached.rects==corners.rects);
+            cache.Get(v,4,0,256,256);
+            expect(&cached==&cache.Get(v,0,0,512,512));
+            const float cx=float(v.left+v.right)*2,cy=float(v.top+v.bottom)*2,rx=float(v.right-v.left)*2,ry=float(v.bottom-v.top)*2,c=v.Corner();
+            expect(corners.count>0&&corners.count<=int(corners.rects.size()));
+            long long marked=0,wrong=0;
+            for(int i=0;i<corners.count;++i) {
+                const auto& r=corners.rects[size_t(i)];
+                expect(r.left>=box.left&&r.top>=box.top&&r.right<=box.right&&r.bottom<=box.bottom&&r.left<r.right&&r.top<r.bottom);
+                marked+=(long long)(r.right-r.left)*(r.bottom-r.top);
+                for(int j=0;j<i;++j)expect(framevr::Common(r,corners.rects[size_t(j)])==framevr::AreaPixels{});
+                for(int y=r.top;y<r.bottom;++y)for(int x=r.left;x<r.right;++x) {
+                    const float px=std::max(std::fabs((float(x)+.5f-cx)/rx)-(1-c),0.f)/c,py=std::max(std::fabs((float(y)+.5f-cy)/ry)-(1-c),0.f)/c;
+                    if(px*px+py*py<1)++wrong;
+                }
+            }
+            int cleared=0;   // every rectangle once, in order, never more in a clear than a driver takes
+            framevr::ClearInParts(corners.count,[&](int first,int count){expect(first==cleared&&count>0&&count<=framevr::RectsPerClear);cleared+=count;});
+            expect(cleared==corners.count);
+            const float outside=rx*2*ry*2*(1-pi/4)*c*c;
+            expect(wrong==0&&float(marked)>outside*.8f&&float(marked)<=outside);
+        }
+        expect(framevr::CornersOf(a,0,0,512,512).count==0);
+    }
     std::puts("OpenXR camera math passed");
 }

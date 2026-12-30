@@ -1,5 +1,6 @@
 #pragma once
 #include "frame_math.h"
+#include "edge_culling.h"
 #include "visor_tint.h"
 #include "weapon_surface.h"
 #include <array>
@@ -151,6 +152,11 @@ inline constexpr uint32_t TurnNearBlock=16;
 // light and lightens the label boxes.
 inline constexpr std::array<float,9> TurnIdentity{1,0,0, 0,1,0, 0,0,1};
 
+// [render] lens_culling: the drawn areas the pictures were drawn with (edge_culling.h). `own`: this eye's older one,
+// `drawn`: the drawn eye's, `view`: this eye's now. Outside its drawn area a picture is the game's
+// void: nothing is taken from there, and nothing outside `view` is written but black.
+struct TurnDrawnAreas {DrawnArea own,drawn,view;bool drawMask=false,adaptiveGrid=false;};
+
 class TurnWarp {
     struct BloodUpload {
         std::shared_ptr<const weaponblood::Mesh> mesh;
@@ -159,7 +165,14 @@ class TurnWarp {
     std::vector<BloodUpload> bloodBuffers[2];
     Microsoft::WRL::ComPtr<ID3D12RootSignature> root,depthRoot;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> pipeline,depthPipeline,layerPipeline,bloodPipeline;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> maskPipeline;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> restPipeline;   // the turn where this eye's own grid drew nothing
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> adaptivePipeline;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> plainDepthPipeline,plainAdaptivePipeline,plainLayerPipeline;   // as they were, without Quick
+    bool quick=false;   // Quick
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> sourceHeap,targetHeap,depthHeap;
+    Microsoft::WRL::ComPtr<ID3D12Resource> gridIndices,gridUpload;   // a row of the grids' cells: 16-bit indices, and what they are copied from
+    bool gridCopied=false;
     Microsoft::WRL::ComPtr<ID3D12Resource> depthTarget;   // this eye's grid's own depth test, the target's size (R32 typeless: read by the next)
     Microsoft::WRL::ComPtr<ID3D12Resource> drawnDepthTarget;   // the drawn eye's grid's
     Microsoft::WRL::ComPtr<ID3D12Resource> ownTurned;   // the target as this eye's grid left it (TurnDepth::keep)
@@ -198,6 +211,9 @@ public:
     bool Initialize(ID3D12Device*,DXGI_FORMAT format,void (*log)(const char*));
     bool Ready() const {return pipeline!=nullptr;}
     bool DepthReady() const {return depthPipeline!=nullptr;}
+    bool RestReady() const {return restPipeline!=nullptr;}
+    bool MaskReady() const {return maskPipeline!=nullptr;}
+    bool AdaptiveReady() const {return adaptivePipeline!=nullptr;}
     bool NearReady() const {return spreadPipeline!=nullptr;}
     bool EffectsReady() const {return effectsPipeline!=nullptr&&spreadPipeline!=nullptr;}
     // The game's effects layer as the eye `slot` was drawn this frame: its two
@@ -212,10 +228,14 @@ public:
     // With depth (and DepthReady) the eye is moved as well, and with `drawn`
     // the drawn eye's picture laid over it; false only when nothing was drawn.
     bool Render(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12Resource* source,ID3D12Resource* target,
-                const std::array<float,9>& homography,int slot,const TurnDepth* depth=nullptr,const TurnDepth* drawn=nullptr);
+                const std::array<float,9>& homography,int slot,const TurnDepth* depth=nullptr,const TurnDepth* drawn=nullptr,const TurnDrawnAreas* areas=nullptr);
     // The pictures, turned, moved and laid over, read Catmull-Rom (the
     // default) or bilinear ([stereo] turns_sharp): from the next pass on.
     void Sharpen(bool on){sharp=on;}
+    // On unless [render] turn_all_passes=1. The same picture with less work: the turn only where this eye's own
+    // grid left something, four vertices a cell, and the interface read in full only where it has something. Off: as before
+    // each of the three. From the next pass on.
+    void Quick(bool on){quick=on;}
     // The strips beside near things the drawn eye's picture did not reach:
     // where this eye's own picture there is something nearer since gone, what
     // is behind beside them instead (the default; [stereo] turns_fill).
@@ -235,7 +255,7 @@ public:
     // shows; its least covered corner is taken as that backdrop and lifted out,
     // so only what was drawn over it is laid (the death camera's killer plate).
     bool Interface(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12Resource* layer,ID3D12Resource* target,
-                   const std::array<float,9>& homography,int at,bool backdrop=false);
+                   const std::array<float,9>& homography,int at,bool backdrop=false,const DrawnArea* area=nullptr);   // area: only inside that drawn area
     unsigned Blood(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12Resource*,DXGI_FORMAT,ID3D12Resource*,unsigned,
                const std::vector<weaponblood::Draw>&);
     // The death screen's look (death_look.h) over target (RENDER_TARGET; the

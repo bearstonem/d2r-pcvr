@@ -15,10 +15,17 @@ void Register(LogFn log, PanelFn wantsPanel, PanelFn inWorld, PanelFn toggleMenu
 // Called by the owning window's WndProc, without the transport/render lock.
 bool HandleWindowFocusMessage(void* window,uint32_t message,uint64_t token,int64_t deadline);
 void ConfigureDeferredWait(bool enabled);
+// [render] turn_all_passes: 1 = by turns, the eye not drawn is made with every pass, as before the savings (TurnWarp::Quick).
+void ConfigureTurnAllPasses(bool on);
 // [debug] log_slow_frames (VR Settings > Graphics > Diagnostics > Log slow frames): NoteFrame logs a headset
 // frame of SlowFrameMs or more, with where its time went; at most a line a second, the rest counted into it.
 void ConfigureSlowFrameLog(bool enabled);
 void ConfigureSymmetricProjection(bool enabled);
+// [render] lens_culling (edge_culling.h), as drawn now, for the log beside the frame rate: the level (0 Off),
+// the share of both eyes' pixels it culls (0 while a menu's or a movie's picture is drawn whole), and how often the level
+// has changed.
+struct EdgeCullingState {int level=0;float culled=0;uint32_t changes=0;};
+EdgeCullingState EdgeCullingNow();
 // Any thread: the mod's own words on the notice card at the next headset frame (TellPlayer), e.g. a game folder set up
 // by an older Setup (setup_generation.h).
 void QueuePlayerNotice(const char* text);

@@ -19,7 +19,7 @@ Fixed and eye-tracked foveation left every blended draw at full quality across
 the whole eye, so rain, smoke and fire paid the full price where the solid
 world was already at 2x2 or 4x4. Blended, depth-tested, single-sample draws now
 take a rate image of their own: `[render] foveation_see_through`, VR Settings >
-Graphics > Effects > Effects quality (Full to Max speed). It is a ladder of its
+Graphics > Optimization > Effects quality (Full to Max speed). It is a ladder of its
 own, whatever the solid world's rate (`SeeThroughRings`, foveation_math.h):
 0 full quality, 1 and 2 2x2 edges, 3 2x2 then 4x4, 4 4x4 edges (default),
 5 and 6 a smaller sharp centre, 7 2x2 in the centre too, 8 4x4 everywhere. It
@@ -27,7 +27,7 @@ is read live, and shown before Apply while VR Settings is open. Draws with
 alpha to coverage or logic operations stay at full quality. It works with Lower
 detail at edges off as well: then only see-through draws take a rate.
 
-**Optimization** (`[render] effects_proximity`, the row under Effects quality;
+**Proximity effect optimization** (`[render] effects_proximity`, the row under Effects quality;
 Light by default). Effects far away take 2x2 pixels at least from a first
 distance and 4x4 from a second: Light 8 and 16 m, Medium 5 and 10 m, Heavy 3
 and 6 m (`FarEffects`, foveation_math.h). Closer ones keep Effects quality, and
@@ -1005,6 +1005,35 @@ Log: `Frame game patches: cull_once applied: ...`, then every ten seconds
 while on `cull_once 10 s: N second passes not culled (inside the first's
 volume), M culled their own (A outside the volume, B with no volume from the
 first pass)`. A stays 0 unless the eyes' relation changes from pair to pair.
+
+### shadow_view: by turns, only the shadows the picture can show
+
+By turns each frame draws one eye, so `shadows_once` has no second pass to save
+and every frame fits, culls and draws a shadow map of its own. The game keeps
+every caster inside that map, all round the hero, although an eye sees about a
+quarter to a half of the ground the map covers.
+
+A caster and the place its shadow falls on have the same x and y in the sun's
+view; they differ only along the light. So `steamvr/shadow_view.h` takes the
+part of the map's box that is inside the eye's pyramid, finds the rectangle
+round it in the sun's x and y, adds a margin (2% of the map's width a side) and
+everything within 16 units of the eye, and gives the casters' cull the sun's
+matrix with its sides moved in to that rectangle. The rectangle never reaches
+past the map's own sides. The map, its fit, its resolution and the shading are
+not changed. The negative light's casters come from the same cull, so what that
+view needs is worked out in its own space and added.
+
+It is done in the hooks of `cull_once` (this pass's own matrix) and
+`shadows_once` (the fitted views, and the casters' cull), and needs both in the
+game's code. The game's matrix is used as it is in a pair (its map serves both
+eyes), when the sun's view is not a parallel one, when the matrix is not the one
+fitted in the same pass, and when the rectangle is more than 90% of the map.
+
+With lens culling the receiver pyramid uses the widened lens rectangle.
+The caster itself can still lie outside that rectangle. Keep the 16-unit
+neighbourhood and both lights. Area alone does not predict time saved.
+
+It is one of the four parts of `[render] culling_optimization=1` (Off by default). Look for `shadow_view applied`.
 
 ### Measuring them
 
@@ -2502,3 +2531,226 @@ take work out of them; none changes what is drawn in VR:
 
 The gain is an estimate from reading the code, about 0.1 ms a pass on the draw
 thread; it has not been measured, in a headset or otherwise.
+
+## By turns: the mod's own GPU work after the scene, December 28
+
+What the mod does on the GPU between the game's last draw and the headset: the
+effect (fog, sky, marks), the kept copies, the eye not drawn. Each part below is
+a commit of its own. The gains named are estimates from the pixels and bytes
+saved; none has been measured. `[debug] lens_gpu=1` logs the parts these
+change, `Frame lens GPU: ... scene/effects/prepare/copy+overlays` for the eye
+drawn and `... turn/interface+copy/belt/elements` for the one that is not.
+
+Always on since December 29; they were switches on VR Settings > Graphics >
+Optimization before. By hand, `[render] fog_all_passes=1` (the smaller sizes of
+the effect) and `turn_all_passes=1` (the turn after the grid, the empty
+interface, four vertices a cell) run the code from before each, at once. The old
+keys `fog_passes` and `turn_passes` are not read: they were saved as 0 wherever
+the settings were.
+
+### Smaller sizes of the effect
+
+The headset logs show the sky's size of `D2R_DepthFog.fx` (Mask) outdoors, and
+Lean elsewhere. Both draw passes that change nothing in ordinary play, and
+ReShade copies the whole picture for the pass after each one that writes it:
+five copies a frame.
+
+- The four passes that find the game's interface in the picture are for a picture
+  with the interface in it. By turns the interface is taken out before the
+  effect and laid back after it, so there is nothing to find. They are left out
+  then (`SizeFor(uses, interfaceOut)`), and `HudMaskOn` tells the fog pass not to
+  read the old mask.
+- The frame stamp is read by FlatVR alone. It is not drawn while this plugin
+  draws for the headset itself.
+- `Bare` (11 passes, one copy) draws the fog, the sky and the lights. `Marks`
+  (13 passes, two copies) adds the outline pass: outlines, circles, beams.
+  Immunity sprites, Teleport's arc and the shader ceiling still take Lean (25).
+
+A mark that begins without a wish known a frame before (campfire sparks, snow)
+starts one frame later. The shaders themselves are the same; only which passes
+run changes. The log line `Frame effects: optional passes on: ...` names the
+size: 11 passes in a quiet place, 13 with an outline.
+
+### The turn after this eye's own grid
+
+The eye not drawn was read twice for nearly every pixel: turned whole, then
+covered by its own grid moved with the depth. Each read is Catmull-Rom, nine
+texture reads. The grid now goes first and the turn fills what it left, by a
+depth test (`restPipeline`): the void, and the edge the move uncovers. The
+pixels are the same ones as before. Without a depth of its own that frame, or
+without the pipeline, the turn goes first and whole as it did.
+
+`turn-warp-test --lens-benchmark` times exactly this pair of passes at 1536.
+
+### The interface layer where it is empty
+
+The interface is laid over both eyes every frame, a pass over the whole picture
+from a 16-bit float layer, nine reads a pixel. Nearly all of it is empty. The
+four texels round the point are read first now; where they are the same, that is
+the answer (the sharp read never leaves the range of those four), and where they
+are empty nothing is blended. Text and icons read as before.
+
+### Four vertices a cell
+
+Each cell of the two grids was six vertices, and in the drawn eye's grid each
+vertex reads the depth in five places for its whole cell. A cell is four
+vertices now, with an index buffer of one row that every row of the grid reuses
+(an instance is a row). A third of the vertex work goes; the triangles and what
+each vertex computes are the same. The cells stay separate: neighbours do not
+share vertices, for a cell across an edge is drawn as two layers.
+
+Looked at and left: a compute pass that works out each cell once (another
+target, a barrier and a wait before the draw, for what the vertices read in one
+gather each), and drawing the second layer only where a cell has an edge (needs
+that pass and an indirect draw).
+
+`turn-warp-test --lens-benchmark` covers this eye's own grid.
+
+With `turn_all_passes=1` the old passes run from pipelines of their own.
+`turn-warp-test` runs every check both ways and compares the two pictures;
+`--lens-benchmark` prints both.
+
+### Shadow reuse, taken out
+
+Keeping the sun's shadow map for one frame more in By turns never happened in the
+measured builds: the two eyes never asked for the same casters. A version that
+would have reused it was written and taken out before it ran. It leaves out one of
+the game's own draws after its casters were collected, and shows a map drawn in an
+earlier frame. What the game does with those casters, and whether it made the map
+anew in between, the mod cannot see, so a crash could not be ruled out.
+(`shadows_once` is another thing: there the second eye collects nothing either.)
+
+## At the game's cull step, December 28
+
+Estimates from the code; none has been measured.
+
+### The corner planes before the game's box test
+
+With Culling optimization on, `LensBoxHook` stands on the box test of the game's
+cull jobs. The game's test is eight corners times a matrix, ours four planes. A
+box is kept only when both keep it, so the order is free, and the planes are
+asked first (a switch of its own, Faster checks, until December 29): what lies
+behind the eye or past a rounded corner never reaches the game's test. `LensPlanes::Outside` works two planes at a time in
+SSE2, which every x64 processor has, in the same order as the plain loop, so it
+gives the same answer to the last bit (`cull-volume-test` compares them). It is
+for PCs the processor limits. `cull-volume-test --benchmark` times both orders
+without the game.
+
+The hook on the box test goes in with the patches of the first world frame, when
+Culling optimization is on then, and never later: cull jobs run
+it on many threads, and whether D2RLoader's hook minds a thread that is inside it
+cannot be seen from here. Turned on later, it waits for the next start of the
+game and VR Settings says so (`gamepatches::CullingNeedsRestart`). Off passes every
+call through.
+
+### Small objects, taken out
+
+A switch that left out objects of a few pixels at the same test (December 28)
+showed no gain in the headset on December 29, and far items and arrows went
+missing. It was taken out the same day; its key `small_objects` is not read.
+
+### Comparing the switches
+
+Stand still at one place, One by turns, and change one row at a time: Off, On,
+Off again. The log names the values at each change (`Optimization page: ...`).
+Give each about 30 seconds, for the ten-second lines to belong to one state.
+
+| Row | What to read |
+| --- | --- |
+| `fog_all_passes` (ini) | `[debug] lens_gpu=1`: `effects`; `Frame effects:` names the passes |
+| `turn_all_passes` (ini) | `[debug] lens_gpu=1`: `turn` and `interface+copy`; `turn-warp-test --lens-benchmark` |
+| `culling_optimization` | the page's CPU time and `scene`; `[debug] lens_counts=1` for the count, then 0 |
+
+## Particles outside the view, December 28
+
+Looked into, not built.
+
+- The game calls its box test from one place, its own objects' cull jobs
+  (`BoxCaller`). Whether particles have a cull of their own is not known.
+  PopcornFX keeps exact bounds for each group of particles it draws together
+  and lets the game refuse a group by them while it collects draws (`LateCull`;
+  its Unreal plugin does so). Only the game's code tells whether D2R does.
+- The mod knows each emitter's origin, not its size, and one group can hold
+  several emitters' particles. An origin outside the view says nothing sure.
+- `effect.isRenderingEnabled`, which hides the auras, is the wrong switch for
+  it: PopcornFX ties it to every renderer of an effect, lights too, so a torch
+  behind the player would stop lighting the wall in front.
+- The simulation must go on. A paused emitter freezes, and carries on from there
+  when seen again; a cast or a hit that should have ended goes on late, and the
+  game listens for effects ending (`effect_listener_guard`). Emitters are also
+  simulated in groups, so there is little to skip for one.
+
+To tell whether the game culls them already: stand by many effects, take a
+`draw_sampler` capture with `draw_sampler_tasks=Popcorn CollectDrawCalls` facing
+them and another facing away. Far less time facing away means it does. If not,
+the place for it is that group test, with the lens planes, for the eye alone.
+
+## Sky pictures in graphics memory, December 28
+
+`[render] sky_memory`, Off by default, VR Settings > Graphics > Optimization >
+Memory saver. It saves graphics memory and nothing else. Sizes are worked out
+from the textures' declared sizes; nothing here has been measured.
+
+ReShade loads every texture with a file when it builds the effect, and keeps it:
+
+| Pictures | Graphics memory |
+| --- | --- |
+| Six skies (five acts and act 5's snow), day and night, band and cap | 192 MB |
+| The menu's acts 2 to 5, with their smaller levels | 171 MB |
+| The campfire's panorama, with its smaller levels | 171 MB |
+
+With the switch on, the effect is built with `D2R_SKY_MEMORY` 1. Its sky textures
+have a semantic and no file, and `vr/sky_memory.cpp` puts the pictures there.
+`vr/sky_plan.h` says which:
+
+- In a game, caves too: the act's four pictures, 32 MB; act 5 and its snow
+  together, 64 MB. No panorama.
+- In the menus: every panorama and act 1's sky, about 373 MB, so that going
+  through the menu's acts loads nothing.
+- On a loading screen, or in an area of no known act: what was there.
+
+One thread below normal priority reads the files, one group after another, and
+copies them to the card on a copy queue of its own. The game's queue does not
+wait for that. The pictures before stay until the new ones are on the card, and
+all four of an act change places together between two frames. Freed ones are kept
+for 16 presents more, and then until the card has nothing left to do. A picture
+that cannot be loaded, for want of memory too, is not tried again there: the last
+sky or the one the shader draws stays. While ReShade builds effects nothing is
+changed.
+
+What is left to see:
+
+- A change of act: the last act's sky for as long as the loading takes, most of
+  it behind the loading screen. ReShade waits for the card once at the change,
+  about a frame.
+- Back in the menu, and at the first start: the last act's sky, or the one the
+  shader draws, until the panorama is there. The campfire's picture is the
+  largest.
+- The switch itself: ReShade builds the effect again on the render thread. On
+  the 4 GB laptop a build took 50 to 60 seconds. ReShade keeps what it built, so
+  going back and forth is quicker after the first time.
+
+To compare: Diagnostics > Show advanced stats > Graphics memory, at one place in
+a game, Off and On, a few seconds after the sky is there. The log says what is on
+the card at each change: `vrcam: sky memory: act 2 loaded in ... ms; ... MB of
+pictures on the card`. On a card over its budget Windows may already have moved
+unused pictures out, so the number can fall by less there.
+
+### Ceiling pictures and full-size copies under the same switch
+
+What else the mod kept after an area was left, and what the switch does now:
+
+| Kept | Graphics memory | With Memory saver |
+| --- | --- | --- |
+| Eight pictures for the ceilings the shader draws | 43 MB | One, 5 MB, and only where the shader draws the ceiling. By default the game draws them, so none |
+| Two eye-sized copies for the death screen and boss kills | 4 bytes a pixel: about 50 MB for two eyes of 2500 x 2600 | Freed 30 s after their last use |
+
+The game-drawn ceilings (15 kinds, about 4 MB of textures each) stay loaded until
+the game is left, with the switch too. Letting one go in the middle of a game
+could free something the game still uses, and nothing in the code rules that out.
+
+What is left to see: where the shader draws the ceiling, its own plain stone
+shows until the picture is loaded.
+
+The log names each: `ceiling picture ... loaded`,
+`Frame memory saver: ... freed`.

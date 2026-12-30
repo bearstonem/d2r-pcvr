@@ -30,6 +30,10 @@ struct Scope {
 static_assert(int(Count)==int(hookmetrics::MemoryRead)); // shared callback prefix
 void Request(uint32_t sequence);
 void ConfigureGpu(bool enabled);
+void ConfigureLensGpu(bool enabled);
+bool LensGpu();
+void ConfigureLensMask(bool enabled);
+bool LensMask();
 void ConfigureHooks(bool enabled); // latched at the next requested capture
 void ConfigureSlow(bool enabled); // [debug] profile_slow: a capture by itself when the game turns slow; off by default
 bool GpuEnabled();

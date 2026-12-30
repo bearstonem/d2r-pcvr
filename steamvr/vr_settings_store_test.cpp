@@ -358,6 +358,30 @@ int main(){
         Check(saved.values[FoveationStrength]==level&&Int(path,L"render",L"foveation_strength")==level&&
               saved.values[Foveation]==2&&Int(path,L"custom",L"keep")==12345,"foveation strength survives reload without changing the mode");
     }
+    Check(saved.values[LensCulling]==0&&saved.values[CullingOptimization]==0,"profiles without the keys cull no edges");
+    for(int on:{1,0}){
+        model.Open(saved);model.Set(CullingOptimization,float(on));request=model.Click({Kind::Apply});
+        Check(request.changed==(ChangeMask{1}<<CullingOptimization)&&vrsettings::Submit(request)&&vrsettings::Poll(name),"save the culling optimization alone");
+        saved=vrsettings::Read();
+        Check(saved.values[CullingOptimization]==on&&Int(path,L"render",L"culling_optimization")==on&&
+              saved.values[LensCulling]==0,"the culling optimization survives reload without changing the level");
+    }
+    // A file from when the page had more switches: their keys load without trouble and stay as they are.
+    Check(WritePrivateProfileStringW(L"render",L"fog_passes",L"0",name)&&WritePrivateProfileStringW(L"render",L"turn_passes",L"1",name)&&
+          WritePrivateProfileStringW(L"render",L"culling_checks",L"1",name)&&WritePrivateProfileStringW(L"render",L"small_objects",L"3",name),"write the switches taken out");
+    for(int on:{1,0}){
+        model.Open(saved);model.Set(SkyMemory,float(on));request=model.Click({Kind::Apply});
+        Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"save Memory saver");
+        saved=vrsettings::Read();
+        Check(saved.values[SkyMemory]==on&&Int(path,L"render",L"sky_memory")==on&&saved.values[CullingOptimization]==0&&
+              Int(path,L"render",L"small_objects")==3,"it survives reload and changes no other");
+    }
+    for(int level:{8,0}){
+        model.Open(saved);model.Set(LensCulling,float(level));request=model.Click({Kind::Apply});
+        Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"save lens culling");
+        saved=vrsettings::Read();
+        Check(saved.values[LensCulling]==level&&Int(path,L"render",L"lens_culling")==level,"the lens culling level survives reload");
+    }
     Check(saved.values[StereoRendering]==1,"profiles without the key go by turns");
     for(int turns:{0,1}){
         model.Open(saved);
