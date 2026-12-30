@@ -175,6 +175,7 @@
 #include "weapon_blood.h"
 #include "wipe_dust.h"
 #include "leech_wisps.h"
+#include "bow_bash.h"
 #include "turn_capture.h"
 #include "dxgi_views.h"
 #include "scene_depth.h"
@@ -9789,7 +9790,7 @@ void LayVisorTint(ID3D12GraphicsCommandList* list,ID3D12Resource* image,int eye,
     b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_RENDER_TARGET;
     list->ResourceBarrier(1,b);
 }
-// Leeched life and mana down the weapon that struck and into the hero (leech_wisps.h), before an eye is drawn.
+// Leeched life and mana, on the monster and down the weapon that struck (leech_wisps.h), before an eye is drawn.
 void StepLeech() {
     const bool fresh=leechNew.exchange(false);
     if(!fresh&&!leechWisps.Count()){if(leechScene.count)leechScene.count=0;return;}
@@ -9801,7 +9802,7 @@ void StepLeech() {
         math::Vec from{};
         if(note.at&&now>=note.at&&now-note.at<=250&&in.tracked[note.hand]&&
            leech::From(note.dx,note.dz,w.base,w.origin,w.eyeHeight,w.upm,from)) {
-            leechWisps.Burst(session,now,from,in.hand[note.hand].p,note.hand,note.life,note.mana);
+            leechWisps.Burst(session,now,from,note.hand,note.life,note.mana);
             static bool told=false;
             if(!told&&leechWisps.Count()){told=true;Say(elementalRenderer.Sprites()?"Frame leech wisps: first leech shown":
                 "Frame leech wisps: the spell textures are missing, so none show (run Update / repair)");}
@@ -9809,12 +9810,20 @@ void StepLeech() {
     }
     leech::Route routes[2];
     for(int h=0;h<2;++h){routes[h].hand=in.hand[h].p;routes[h].tracked=in.tracked[h];}
-    if(in.stage.known) {   // each weapon as it strikes (HeldColliders' poses); a bow's runs along its limbs, so only its hand
+    if(in.stage.known) {   // each weapon as it strikes (HeldColliders' poses)
         const bool bow=gamestate::WeaponType()==D2RVR_TYPE_BOW;
-        std::lock_guard lock(bottleWeaponMutex);
-        for(int h=0;h<2;++h) {
-            const auto& held=bottleWeapons[size_t(h)];
-            if(held.valid&&now>=held.at&&now-held.at<=100&&!(bow&&h==1)){routes[h].tip=in.stage.Room(held.blade.tip);routes[h].weapon=true;}
+        {
+            std::lock_guard lock(bottleWeaponMutex);
+            for(int h=0;h<2;++h) {
+                const auto& held=bottleWeapons[size_t(h)];
+                if(held.valid&&now>=held.at&&now-held.at<=100&&!(bow&&h==1)){routes[h].tip=in.stage.Room(held.blade.tip);routes[h].weapon=true;}
+            }
+        }
+        // A bow's limbs run both ways from the grip along its attachment's +Y (bow_bash.h). Not known: its hand and arm alone.
+        skel::MeleeWeaponPose pose;
+        if(bow&&skel::MeleeWeapon(pose,1)) {
+            const auto limb=math::Rotate(math::Conjugate(in.stage.base),math::Vec{pose.axis[0],pose.axis[1],pose.axis[2]})*bowbash::HalfLengthM;
+            routes[1].tip=routes[1].hand+limb;routes[1].other=routes[1].hand-limb;routes[1].weapon=routes[1].bow=true;
         }
     }
     leechWisps.Step(session,now,routes,in.head.p-math::Vec{0,leech::ChestDrop,0},leechScene);

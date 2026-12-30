@@ -1,7 +1,8 @@
-// Life and mana leech's wisps (leech_wisps.h): where they start in the room, red and blue counted, along the
-// weapon and the hand into the hero wherever they go, bounded, sharing a burst, gone in half a second, dropped on a gap, a lost hand or
-// another hero. No Direct3D.
+// Life and mana leech's wisps (leech_wisps.h): the monster's place in the room, a haze on it and a glow along the
+// weapon and the arm wherever they go, in that order, nothing between; red and blue counted, bounded, sharing a burst,
+// gone in half a second, dropped on a gap, a lost hand or another hero. No Direct3D.
 #include "leech_wisps.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -10,6 +11,8 @@
 using namespace framevr;
 static void Check(bool value,const std::string& message){if(!value){std::fprintf(stderr,"FAIL: %s\n",message.c_str());std::exit(1);}}
 static float Far(math::Vec a,math::Vec b){const auto d=a-b;return std::sqrt(math::Dot(d,d));}
+// How far a point lies from the line a to b.
+static float Off(math::Vec p,math::Vec a,math::Vec b){const auto d=b-a;return Far(p,a+d*std::clamp(math::Dot(p-a,d)/math::Dot(d,d),0.f,1.f));}
 static unsigned Of(const elements::Scene& scene,uint32_t colour){unsigned n=0;for(unsigned i=0;i<scene.count;++i)n+=scene.drawn[i].frame==colour;return n;}
 int main() {
     using leech::Wisps;
@@ -29,14 +32,14 @@ int main() {
         Check(std::fabs(back.x)<1e-3f&&back.z<-1.7f,"the body's turn is taken out");
         Check(!leech::From(0,-8,straight,{0,1.6f,0},6.4f,0,at)&&!leech::From(std::numeric_limits<float>::quiet_NaN(),0,straight,{0,0,0},6,4,at),"no scale or a bad place: none");
     }
-    {   // a life leech: monster, weapon, hand, hero, wherever they are now
+    {   // a life leech: a haze on the monster, a glow from the weapon's tip to the arm, wherever they are now
         Wisps w;elements::Scene scene;uint64_t at=5000;
         w.Step(7,at,routes,chest,scene);
         Check(!scene.Visible(),"nothing to draw without a leech");
-        w.Burst(7,at,monster,routes[0].hand,0,true,false);
+        w.Burst(7,at,monster,0,true,false);
         Check(w.Count()==Wisps::One,"one kind");
         leech::Route moving[2]={routes[0],routes[1]};
-        float tip=9,hand=9,home=9,first=0;unsigned most=0;
+        int hazeAt=-1,tipAt=-1,armAt=-1;float hand=9;unsigned most=0;
         for(int i=0;i<50;++i) {   // 0.55 s
             at+=11;moving[0].hand.x+=.002f;moving[0].tip.x+=.002f;w.Step(7,at,moving,chest,scene);
             most=std::max(most,scene.count);
@@ -44,54 +47,81 @@ int main() {
             for(unsigned k=0;k<scene.count;++k) {
                 const auto& p=scene.drawn[k];
                 Check(p.kind==elements::Leech&&p.blend>.5f&&p.blend<1,"see-through wisps: they partly cover, partly add light, drawn back to front");
-                Check(std::isfinite(p.p.x+p.p.y+p.p.z+p.v.x+p.v.y+p.v.z+p.size)&&p.life>0&&p.life<1&&p.size<.04f,"finite, small, aging");
-                if(first==0)first=Far(p.p,moving[0].hand);
-                tip=std::min(tip,Far(p.p,moving[0].tip));hand=std::min(hand,Far(p.p,moving[0].hand));
-                if(p.life>.9f)home=std::min(home,Far(p.p,chest));
+                Check(std::isfinite(p.p.x+p.p.y+p.p.z+p.v.x+p.v.y+p.v.z+p.size)&&p.life>0&&p.life<1&&p.size<.15f,"finite, small, aging");
+                if(p.size>.06f) {   // haze
+                    Check(Far(p.p,monster)<.35f,"the haze stays on the monster");
+                    if(hazeAt<0)hazeAt=i;
+                    continue;
+                }
+                Check(std::min(Off(p.p,moving[0].tip,moving[0].hand),Off(p.p,moving[0].hand,chest))<.05f,"the glow stays on the weapon and the arm: nothing flies between");
+                hand=std::min(hand,Far(p.p,moving[0].hand));
+                if(tipAt<0&&Far(p.p,moving[0].tip)<.2f)tipAt=i;
+                if(armAt<0&&Far(p.p,chest)<.8f*Far(moving[0].hand,chest))armAt=i;
             }
         }
-        Check(most>=Wisps::One/2&&first>.8f,"they start at the monster");
-        Check(tip<.15f&&hand<.15f,"pass the weapon's tip and the hand");
-        Check(home<.15f,"and end in the hero");
+        Check(most>=Wisps::One/2,"most show at once");
+        Check(hazeAt>=0&&tipAt>hazeAt&&armAt>tipAt&&hand<.15f,"the monster first, then the weapon's tip, the hand, the arm last");
         Check(w.Count()==0&&!scene.Visible(),"all within 0.55 s");
     }
     {   // both kinds at once, shared bursts, quick hits
         Wisps w;elements::Scene scene;uint64_t at=9000;
-        w.Burst(7,at,monster,routes[1].hand,1,true,true);
+        w.Burst(7,at,monster,1,true,true);
         Check(w.Count()==2*Wisps::Both,"both kinds");
-        w.Burst(7,at+Wisps::BurstMs/2,monster,routes[1].hand,1,true,true);
+        w.Burst(7,at+Wisps::BurstMs/2,monster,1,true,true);
         Check(w.Count()==2*Wisps::Both,"a hit right after shares the burst");
-        for(int i=0;i<15;++i){at+=11;w.Step(7,at,routes,chest,scene);}
+        for(int i=0;i<23;++i){at+=11;w.Step(7,at,routes,chest,scene);}   // 0.25 s: the last glow is out, the first haze not gone
         Check(Of(scene,0)==Wisps::Both&&Of(scene,1)==Wisps::Both,"as many red as blue");
         Wisps apart;
-        apart.Burst(7,at,monster,routes[0].hand,0,true,false);apart.Burst(7,at+20,monster,routes[0].hand,0,false,true);
+        apart.Burst(7,at,monster,0,true,false);apart.Burst(7,at+20,monster,0,false,true);
         Check(apart.Count()==2*Wisps::One,"mana right after life still shows");
         for(int i=0;i<40;++i) {   // a leech every 90 ms, longer than any lives
-            w.Burst(7,at,monster,routes[1].hand,1,true,true);
+            w.Burst(7,at,monster,1,true,true);
             Check(w.Count()>=2*Wisps::Both&&w.Count()<=Wisps::MaxLive,"the latest hit shows, and the number stays bounded");
             for(int k=0;k<9;++k){at+=10;w.Step(7,at,routes,chest,scene);}
         }
         Wisps full;
-        for(int i=0;i<9;++i)full.Burst(7,20000+i*Wisps::BurstMs,monster,routes[0].hand,0,true,true);
+        for(int i=0;i<9;++i)full.Burst(7,20000+i*Wisps::BurstMs,monster,0,true,true);
         Check(full.Count()<=Wisps::MaxLive,"bounded without a step");
     }
-    {   // a far monster's start near the hand; no weapon: straight to the hand
+    {   // a far monster (an arrow's): its haze on it, the glow at home; no weapon: on the hand and the arm alone
         Wisps w;elements::Scene scene;uint64_t at=1000;
         leech::Route bare[2]={routes[0],routes[1]};bare[0].weapon=false;bare[0].tip={50,50,50};
-        w.Burst(7,at,{0,1.1f,-20},bare[0].hand,0,false,true);
-        for(int i=0;i<20;++i){at+=11;w.Step(7,at,bare,chest,scene);
-            for(unsigned k=0;k<scene.count;++k)Check(Far(scene.drawn[k].p,bare[0].hand)<leech::MaxReach+.5f,"never farther than the reach, nor to a weapon that is not there");}
+        const math::Vec away{0,1.1f,-20};
+        w.Burst(7,at,away,0,false,true);
+        for(int i=0;i<40;++i) {
+            at+=11;w.Step(7,at,bare,chest,scene);
+            for(unsigned k=0;k<scene.count;++k) {
+                const auto& p=scene.drawn[k];
+                Check(p.size>.06f?Far(p.p,away)<.35f:Off(p.p,bare[0].hand,chest)<.05f,"on the monster or on the arm, never at a weapon that is not there");
+            }
+        }
+    }
+    {   // a bow: in from both limbs' ends to the grip, then up the arm
+        Wisps w;elements::Scene scene;uint64_t at=1000;
+        leech::Route bow[2]={routes[0],routes[1]};
+        const auto grip=bow[1].hand;bow[1].tip=grip+math::Vec{0,.55f,0};bow[1].other=grip-math::Vec{0,.55f,0};bow[1].bow=true;
+        w.Burst(7,at,{0,1.1f,-9},1,true,true);
+        bool upper=false,lower=false;
+        for(int i=0;i<50;++i) {
+            at+=11;w.Step(7,at,bow,chest,scene);
+            for(unsigned k=0;k<scene.count;++k) {
+                const auto& p=scene.drawn[k];
+                if(p.p.z<-5)continue;   // the haze
+                Check(std::min(Off(p.p,bow[1].tip,bow[1].other),Off(p.p,grip,chest))<.05f,"on the bow and the arm");
+                upper=upper||p.p.y>grip.y+.15f;lower=lower||p.p.y<grip.y-.15f;
+            }
+        }
+        Check(upper&&lower,"both limbs light");
     }
     {   // dropped, refused
         Wisps w;elements::Scene scene;const float nan=std::numeric_limits<float>::quiet_NaN();
-        const auto hand=routes[0].hand;
         leech::Route lost[2]={routes[0],routes[1]};lost[0].tracked=false;
-        w.Burst(7,1000,monster,hand,0,true,false);
+        w.Burst(7,1000,monster,0,true,false);
         w.Step(7,1010,lost,chest,scene);Check(w.Count()==0,"a lost hand drops its wisps");
-        w.Burst(7,2000,monster,hand,0,true,false);w.Step(7,2000+Wisps::GapMs+1,routes,chest,scene);Check(w.Count()==0,"a gap drops them");
-        w.Burst(7,3000,monster,hand,0,true,false);w.Step(8,3010,routes,chest,scene);Check(w.Count()==0,"another hero's frame drops them");
-        w.Burst(0,4000,monster,hand,0,true,false);w.Burst(8,4000,monster,hand,2,true,false);
-        w.Burst(8,4000,monster,hand,0,false,false);w.Burst(8,4000,{nan,0,0},hand,0,true,false);
+        w.Burst(7,2000,monster,0,true,false);w.Step(7,2000+Wisps::GapMs+1,routes,chest,scene);Check(w.Count()==0,"a gap drops them");
+        w.Burst(7,3000,monster,0,true,false);w.Step(8,3010,routes,chest,scene);Check(w.Count()==0,"another hero's frame drops them");
+        w.Burst(0,4000,monster,0,true,false);w.Burst(8,4000,monster,2,true,false);
+        w.Burst(8,4000,monster,0,false,false);w.Burst(8,4000,{nan,0,0},0,true,false);
         Check(w.Count()==0,"no hero, no hand, no leech or a bad place: none");
     }
     std::puts("leech wisps: ok");

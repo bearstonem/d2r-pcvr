@@ -256,15 +256,12 @@ float4 PS(Pixel i):SV_Target {
         float falloff=saturate(1-dot(puff,puff));
         alpha=saturate((.38+.62*v)*falloff*falloff*q.intensity*(1-life)*.85);
         color=lerp(float3(.51,.39,.27),float3(.32,.092,.043),saturate(1-life*3));
-    } else if(q.kind==Leech) {   // leeched life or mana (leech_wisps.h): a faint, soft-edged streak of the game's wisp, mostly see-through
-        const float tail=uv.y;   // 0 its head, 1 the tail's end
-        float2 at=uv;at.x+=.12*tail*sin(tail*5+q.seed-t*7);
-        const float side=(at.x-.5)*2/lerp(1.0,.6,tail);
-        const float across=saturate(1-side*side);
-        const float body=across*across*smoothstep(0,.4,tail)*(1-tail)*1.7;   // no edge anywhere: its blur, at no cost
-        v=body*(.45+.75*wisp.Sample(edge,cell(at,uint(q.seed)%4,2,2)));
-        alpha=saturate(v*.60*q.intensity*saturate(life*5)*saturate((1-life)*4));
-        color=q.frame==0?lerp(float3(.20,.004,.003),float3(.60,.016,.010),saturate(v)):lerp(float3(.008,.020,.20),float3(.04,.13,.74),saturate(v));
+    } else if(q.kind==Leech) {   // leeched life or mana (leech_wisps.h): a faint puff of the game's wisp, no edge anywhere: its blur, at no cost
+        float2 d=uv*2-1;d.x+=.18*sin(d.y*2.5+q.seed-t*3);
+        const float falloff=saturate(1-dot(d,d));
+        v=falloff*falloff*(.70+.45*wisp.Sample(edge,cell(uv,uint(q.seed)%4,2,2)));
+        alpha=saturate(v*q.intensity*smoothstep(0,.3,life)*smoothstep(0,.45,1-life));
+        color=q.frame==0?lerp(float3(.24,.005,.004),float3(.62,.018,.011),saturate(v)):lerp(float3(.010,.028,.26),float3(.04,.14,.76),saturate(v));
     } else if(q.kind==Flake||q.kind==Chunk) {   // snowflakes in the left column, ice chunks in the right
         const float twinkle=.7+.3*sin(t*9+q.seed*7);
         v=flakes.Sample(edge,cell(uv,q.frame*2+(q.kind==Chunk?1:0),2,4)).a*q.intensity*fade*twinkle;
