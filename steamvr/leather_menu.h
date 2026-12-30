@@ -325,6 +325,91 @@ public:
     }
 };
 
+// A weapon swing while the menu is held (AutoClose, below). Watched on the hand that
+// does not hold the menu, by the grip's own speed: turning the wrist to point the laser hardly moves the grip, a swing carries it.
+// SwingPath of travel, all of it at SwingSpeed or faster, is a swing; a lost hand, a gap in
+// the frames or `held` (an item on the cursor, a laser drag, VR Settings) starts over.
+// True once a swing, then not for SwingAgain seconds: the game takes a moment to close.
+constexpr float SwingSpeed=2.5f,SwingPath=.25f;
+constexpr double SwingSettle=.4,SwingAgain=1.;
+struct SwingInput {
+    double time=0;
+    bool open=false,tracked=false,held=false,velocityKnown=false;
+    math::Vec hand{},velocity{};   // room metres, metres a second
+};
+class SwingClose {
+    bool was=false;double previous=0,quietUntil=0;math::Vec last{};float path=0;
+    static float Size(math::Vec v){return std::sqrt(v.x*v.x+v.y*v.y+v.z*v.z);}
+public:
+    void Reset(){*this=SwingClose{};}
+    void Rearm(){quietUntil=0;}   // the swing closed nothing: the next one counts at once
+    bool Step(const SwingInput& in) {
+        if(!in.open||!std::isfinite(in.time)){Reset();return false;}
+        if(!previous)quietUntil=in.time+SwingSettle;   // just opened: the hand may still be on its way
+        const double dt=in.time-previous;previous=in.time;
+        const bool usable=in.tracked&&!in.held&&std::isfinite(in.hand.x)&&std::isfinite(in.hand.y)&&std::isfinite(in.hand.z);
+        if(!usable){was=false;path=0;return false;}
+        const bool follows=was&&dt>1e-4&&dt<=.1;
+        const float moved=follows?Size(in.hand-last):0;
+        was=true;last=in.hand;
+        if(!follows||in.time<quietUntil){path=0;return false;}
+        const float speed=in.velocityKnown?Size(in.velocity):moved/float(dt);
+        if(!(speed>=SwingSpeed)){path=0;return false;}
+        // The travel the speed accounts for: a recentred room moves the hand further than that.
+        path+=std::min(moved,speed*float(dt)*1.5f);
+        if(path<SwingPath)return false;
+        path=0;quietUntil=in.time+SwingAgain;return true;
+    }
+};
+
+// The menu forgotten in a lowered hand closes itself (Piotrek, 2026-12-30: "Players put their
+// wrists down and forget menu is on and they cannot hit": no strike, shot or throw runs under
+// a menu): after `seconds` with the wrist down, or at once on a swing while it is down. With
+// the wrist up neither closes it. Down: the hand DownBelow under the eyes or lower and the
+// menu DownAway off the way the head looks, so a menu read low in the lap is not down; a little
+// less of either keeps it down. A hand hanging at the side is often lost by the headset's
+// cameras: a lost hand stays as it was last seen.
+// [interactions] leather_auto_close: the seconds (0.5 to 10), 0 never, swings included.
+constexpr float DefaultAutoClose=2,MinAutoClose=.5f,MaxAutoClose=10;
+constexpr float DownBelow=.55f,UpAbove=.50f;             // metres under the eyes
+constexpr float DownAway=.8192f,UpToward=.8660f;         // cosines: 35 and 30 degrees off the look
+inline float NormalizeAutoClose(float seconds) {
+    if(!std::isfinite(seconds))return DefaultAutoClose;
+    return seconds<=0?0:std::clamp(seconds,MinAutoClose,MaxAutoClose);
+}
+enum class Closing {None,Swing,Down};
+struct AutoCloseInput {
+    SwingInput swing;            // the other hand; swing.open and swing.held stand for both ways
+    bool tracked=false;          // the hand that holds the menu
+    math::Vec head{},hand{},menu{};math::Quat look{0,0,0,1};
+    float seconds=DefaultAutoClose;
+};
+class AutoClose {
+    SwingClose swing;bool down=false;double since=0;
+public:
+    void Reset(){*this=AutoClose{};}
+    bool Down() const{return down;}
+    Closing Step(const AutoCloseInput& in) {
+        const double now=in.swing.time;
+        if(!in.swing.open||!(in.seconds>0)||!std::isfinite(now)){Reset();return Closing::None;}
+        if(in.tracked) {
+            const float below=in.head.y-in.hand.y;
+            const auto to=in.menu-in.head,ahead=math::Rotate(in.look,{0,0,-1});
+            const float distance=std::sqrt(to.x*to.x+to.y*to.y+to.z*to.z);
+            const float facing=distance>1e-3f?(to.x*ahead.x+to.y*ahead.y+to.z*ahead.z)/distance:1;
+            const bool is=below>=(down?UpAbove:DownBelow)&&facing<=(down?UpToward:DownAway);   // false for a nonfinite pose
+            if(is&&!down)since=now;
+            down=is;
+        }
+        const bool swung=swing.Step(in.swing);
+        if(!down){if(swung)swing.Rearm();return Closing::None;}
+        if(in.swing.held){since=now;return Closing::None;}   // the wait starts over once the hands are free
+        if(swung){since=now;return Closing::Swing;}
+        if(now-since<in.seconds)return Closing::None;
+        since=now;return Closing::Down;   // still open after as long again (the game refused): asked again
+    }
+};
+
 // The stand-in hide, used when the install-time cache of the game's own hide
 // is missing: mottled brown, darker toward a ragged edge, a stitched border.
 // RGBA, rows top first; transparent outside the hide.

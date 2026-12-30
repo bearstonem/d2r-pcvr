@@ -1657,6 +1657,9 @@ menudrop::Drop menuDrop;
 // back by reaching over left shoulder and pressing grab"): the same reach that takes it out
 // (leather::Reach), watched while it is held; off with Dominant hand = Left, as the reach out is.
 leather::Reach leatherStow;
+// The held menu closes itself in a lowered hand ([interactions] leather_auto_close, leather::AutoClose).
+leather::AutoClose leatherAuto;
+std::atomic<float> leatherAutoClose{leather::DefaultAutoClose};
 // Left-handed play (hand_role.h, #307). Inside this file every hand index is a ROLE (0 main, 1 off):
 // motionInput, handAim, handVelocity, the pad, the engines, MotionPulse. The physical hand (0 right,
 // 1 left) appears only where the hardware or the body does: the OpenXR paths and spaces (hands,
@@ -6564,6 +6567,29 @@ void Input() {
             const auto rot=math::Multiply(undo,Q(loc.pose.orientation));
             float* dest=i==0?s.rightHand:s.leftHand;dest[0]=p.x;dest[1]=p.y;dest[2]=p.z;
             float* r=i==0?s.rightRot:s.leftRot;r[0]=rot.x;r[1]=rot.y;r[2]=rot.z;r[3]=rot.w;
+        }
+    }
+    {   // The held menu forgotten in a lowered hand: closed after a while, or at once by the weapon hand's
+        // swing (leather::AutoClose). That swing does not strike; the ones after the menu has closed do.
+        const int menuRole=UiRole(leather::Hand,handrole::System::LeatherMenu),swingRole=1-menuRole;
+        leather::AutoCloseInput in;auto& swing=in.swing;
+        swing.time=motionInput.time;swing.open=leatherMode;
+        swing.tracked=motionInput.tracked[swingRole];swing.hand=motionInput.hand[swingRole].p;
+        swing.velocityKnown=handVelocityKnown[swingRole];swing.velocity=handVelocity[swingRole];
+        swing.held=mouseDown||rightMouseDown||settingsOwned||settingsChord||gamestate::CursorItemHeld();
+        in.tracked=motionInput.tracked[menuRole]&&motionHeadTracked&&leatherHolder.Placed();
+        in.head=motionInput.head.p;in.look=motionInput.head.q;in.hand=motionInput.hand[menuRole].p;
+        in.menu=leatherHolder.Get().menu.p;in.seconds=leatherAutoClose.load();
+        const auto closing=leatherAuto.Step(in);
+        if(closing!=leather::Closing::None) {
+            const bool swung=closing==leather::Closing::Swing,queued=gamestate::StowLeatherMenu();
+            if(queued) {
+                if(swung)for(int role=0;role<2;++role)MotionPulse(role,haptics::Category::Interaction,.6f,90000000);
+                else MotionPulse(menuRole,haptics::Category::Interaction,.25f,35000000);
+            }
+            char line[160];std::snprintf(line,sizeof line,"Frame leather: %s with the wrist down - %s",
+                swung?"a swing":"left open",queued?"closing the menu":"the game's UI thread refused to close the menu");
+            Say(line);
         }
     }
     CalibrationInput();
@@ -12909,7 +12935,8 @@ bool LeftHandedWanted(){return leftHandedWanted.load(std::memory_order_relaxed);
 int HandSide(int role){return PhysicalHand(role);}
 int HandRole(int physical){return RoleHand(physical);}
 void ConfigureBottlePhysics(bool on){bottlePhysics=on;}
-void ConfigureLeatherMenu(bool on,float menuWidth,float tilt,bool world,bool backdrop,bool hide) {
+void ConfigureLeatherMenu(bool on,float menuWidth,float tilt,bool world,bool backdrop,bool hide,float autoClose) {
+    leatherAutoClose=leather::NormalizeAutoClose(autoClose);
     leatherOn=on;leatherHide=hide;leatherMenuWidth=leather::NormalizeMenuWidth(menuWidth);leatherTilt=leather::NormalizeTilt(tilt);leatherWorld=world;leatherBackdrop=backdrop;
 }
 bool LeatherMenuWorld(){return leatherShown.load();}

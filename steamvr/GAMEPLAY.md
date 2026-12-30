@@ -549,7 +549,13 @@ neck and legs reach past your fist. The hide follows the hand whether or not
 you hold the grip, until the menu closes (Right B, its close button, putting it
 **back over your left shoulder** - reach there and grip again, the way it came out - or
 anything that closes the native menu); then it is gone. Putting it away leaves it open
-while an item is on the cursor (log: `Frame leather: put away over the left shoulder`). Below the menu's hint row sits a
+while an item is on the cursor (log: `Frame leather: put away over the left shoulder`). **It also closes itself
+when you forget it in a lowered hand**, since nothing can be hit while a menu is open: after 2 seconds with
+the wrist down, or at once, with a buzz in both controllers, when you swing your weapon while it is down
+(that first swing does not strike, the next ones do). Down means the hand about hip height and the menu
+out of where you look, so reading it held low is fine, and with the wrist up neither closes it. Not while an
+item is on the cursor or being dragged (log: `Frame leather: left open with the wrist down - closing the
+menu`, or `a swing with the wrist down`). Below the menu's hint row sits a
 small stone **Advanced Stats** button (three gold bars), the same one the room
 panel shows when the leather is off: laser + trigger sends the game one View
 press, a button VR controllers lack (log:
@@ -616,6 +622,7 @@ leather_menu_width=0.57  ; the menu across, metres (0.30 to 0.90); the hide is s
 leather_tilt=0      ; degrees leaned back toward you from the quest log's angle (-45 to 60)
 leather_world=1     ; 0: the old black backdrop behind the leather (if the eyes disagree)
 leather_backdrop=0  ; 1: keep the game's translucent dim under the menu on the hide
+leather_auto_close=2  ; seconds with the wrist down until the menu closes itself (0.5 to 10); 0: never, swings included
 ```
 
 The log notes `Frame leather: the game's hide, ...` (or `... the painted
@@ -1155,6 +1162,7 @@ leather_menu_width=0.57
 leather_tilt=0
 leather_world=1
 leather_backdrop=0
+leather_auto_close=2
 ```
 
 `vitals_location` and `navigation_location`: `0` Wrist, `1` Palm, `2` Either,
