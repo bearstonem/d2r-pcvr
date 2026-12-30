@@ -10416,7 +10416,7 @@ void MeleeContactHand(int hand) {
     // no melee weapon; its lane runs only while the input thread marks the string not drawn (bowBash).
     const bool bow=hand==1&&gamestate::WeaponType()==D2RVR_TYPE_BOW;
     if(!g_enabled.load()||!g_inWorld.load()||ThirdPerson()||Overhead()||!g_eyeOk.load()||
-       gamestate::MenuOpen()||!skel::MeleeWeapon(pose,hand)||(!pose.weaponType&&!bow)||pose.worldEpoch!=g_meleeTurnEpoch.load()||
+       (gamestate::MenuOpen()&&!(hand==0&&framevr::MenuMelee()))||!skel::MeleeWeapon(pose,hand)||(!pose.weaponType&&!bow)||pose.worldEpoch!=g_meleeTurnEpoch.load()||
        !framevr::MeleeSample(pose.poseStamp,sample,hand)||sample.bowBash!=bow) {
         melee::CancelWeapon(hand);framevr::BottleWeapon(hand,nullptr);return;
     }

@@ -551,8 +551,9 @@ you hold the grip, until the menu closes (Right B, its close button, putting it
 anything that closes the native menu); then it is gone. Putting it away leaves it open
 while an item is on the cursor (log: `Frame leather: put away over the left shoulder`). **It also closes itself
 when you forget it in a lowered hand**, since nothing can be hit while a menu is open: after 2 seconds with
-the wrist down, or at once, with a buzz in both controllers, when you swing your weapon while it is down
-(that first swing does not strike, the next ones do). Down means the hand about hip height and the menu
+the wrist down, or at once, with a buzz in both controllers, when you swing your weapon or hit something with
+it while it is down. That first swing strikes too: with the wrist down the main hand's melee weapon works under
+the open menu. A bow, a throw or a spell from a trigger works once the menu has closed. Down means the hand about hip height and the menu
 out of where you look, so reading it held low is fine, and with the wrist up neither closes it. Not while an
 item is on the cursor or being dragged (log: `Frame leather: left open with the wrist down - closing the
 menu`, or `a swing with the wrist down`). Below the menu's hint row sits a

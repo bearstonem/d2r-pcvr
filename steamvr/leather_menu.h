@@ -380,12 +380,13 @@ inline float NormalizeAutoClose(float seconds) {
 enum class Closing {None,Swing,Down};
 struct AutoCloseInput {
     SwingInput swing;            // the other hand; swing.open and swing.held stand for both ways
+    bool struck=false;           // its weapon hit something under the menu (transport menuMelee): a swing too
     bool tracked=false;          // the hand that holds the menu
     math::Vec head{},hand{},menu{};math::Quat look{0,0,0,1};
     float seconds=DefaultAutoClose;
 };
 class AutoClose {
-    SwingClose swing;bool down=false;double since=0;
+    SwingClose swing;bool down=false;double since=0,askedUntil=0;
 public:
     void Reset(){*this=AutoClose{};}
     bool Down() const{return down;}
@@ -404,7 +405,7 @@ public:
         const bool swung=swing.Step(in.swing);
         if(!down){if(swung)swing.Rearm();return Closing::None;}
         if(in.swing.held){since=now;return Closing::None;}   // the wait starts over once the hands are free
-        if(swung){since=now;return Closing::Swing;}
+        if((swung||in.struck)&&now>=askedUntil){since=now;askedUntil=now+SwingAgain;return Closing::Swing;}
         if(now-since<in.seconds)return Closing::None;
         since=now;return Closing::Down;   // still open after as long again (the game refused): asked again
     }

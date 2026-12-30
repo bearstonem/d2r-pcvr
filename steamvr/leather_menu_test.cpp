@@ -335,6 +335,9 @@ int main(){
         Auto a;a.Move(0,60);a.Lower();a.Move(0,170);Check(a.g.Down()&&!a.downs,"down, not yet two seconds");
         a.Move(0,20);Check(a.downs==1&&!a.swings,"two seconds down: closed, once");
         Auto s;s.Move(0,60);s.Lower();s.Move(0,5);s.Move(4,12);Check(s.swings==1&&!s.downs,"a swing with the wrist down: closed at once");
+        Auto hit;hit.Move(0,60);hit.Lower();hit.Move(0,5);hit.in.struck=true;hit.Move(0,1);Check(hit.swings==1,"a hit by the wrist alone closes it as a swing does");
+        hit.Move(0,30);Check(!hit.swings,"more hits while the game closes it ask nothing more");
+        Auto raised;raised.in.struck=true;raised.Move(0,90);Check(!raised.swings&&!raised.downs,"no hit counts with the wrist up");
         Auto back;back.Move(0,60);back.Lower();back.Move(0,150);back.Up();back.Move(0,5);back.Lower();back.Move(0,150);
         Check(!back.downs,"raised in between: the two seconds start over");
         Auto lap;lap.Lower();lap.in.look=leather::AboutX(-1.3f);lap.Move(0,900);Check(!lap.g.Down()&&!lap.downs,"held low but looked at: not down");
