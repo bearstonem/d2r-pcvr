@@ -21,15 +21,15 @@ using Mask=uint16_t(*)(uintptr_t,int,int,int,int);
 using Level=int(*)(uintptr_t);
 Create original=nullptr;
 std::mutex mutex;
-struct Facing {uint64_t session=0,at=0;float x=0,y=0;} facing;
+framevr::portalplacement::Facing facing;
 template<class T>bool Read(uintptr_t p,T& v){return p>=0x10000&&framevr::ReadMemory(&v,reinterpret_cast<void*>(p),sizeof v);}
 int OnCreate(uintptr_t game,uintptr_t player,uintptr_t room,int x,int y,int destination,uintptr_t* output,int kind,int skipSearch,int bypassTown) {
-    Facing f;{std::lock_guard lock(mutex);f=facing;}
+    framevr::portalplacement::Facing f;{std::lock_guard lock(mutex);f=facing;}
     uint32_t local=0,header[3]{};uintptr_t path=0;uint32_t xy[2]{};
     const auto now=GetTickCount64();
     const bool town=destination==1||destination==40||destination==75||destination==103||destination==109;
     if(kind==59&&output&&!skipSearch&&!bypassTown&&town&&offlinedifficulty::Offline()&&
-       f.session&&f.session==gamestate::LocalPlayer()&&now>=f.at&&now-f.at<=250&&
+       f.Current(gamestate::LocalPlayer(),now)&&
        combat::LocalPlayerId(local)&&Read(player,header)&&header[0]==0&&header[2]==local&&
        Read(player+0x38,path)&&Read(path,xy)){
         const float px=xy[0]/65536.f,py=xy[1]/65536.f;
@@ -66,7 +66,10 @@ int OnCreate(uintptr_t game,uintptr_t player,uintptr_t room,int x,int y,int dest
 }
 }
 void Publish(uint64_t session,float x,float y,bool active){
-    std::lock_guard lock(mutex);facing=active?Facing{session,GetTickCount64(),x,y}:Facing{};
+    std::lock_guard lock(mutex);facing.Publish(session,GetTickCount64(),x,y,active);
+}
+void Hold(uint64_t session){
+    std::lock_guard lock(mutex);facing.Hold(session,GetTickCount64());
 }
 void Install(){
     if(original)return;

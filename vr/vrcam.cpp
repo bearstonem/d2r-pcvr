@@ -3588,7 +3588,10 @@ bool VrViewInner(const d2rcam::WorldView& in, float out[16]) {
     if (!g_inWorld.load()) return false;
 #ifdef D2RVR_NATIVE_OPENXR
     if (g_campfire.load()) return CampfireView(in, out);
-    if(gamestate::MenuOpen()&&!framevr::SpatialMenu())return false; // ordinary flat UI panel
+    if(gamestate::MenuOpen()&&!framevr::SpatialMenu()){ // ordinary flat UI panel
+        if(FullBody()&&!ThirdPerson())portalplacement::Hold(gamestate::LocalPlayer()); // a portal scroll or tome can be used in it
+        return false;
+    }
 #endif
     if (TopStereoOn()&&!gamestate::DeathMenuOpen()) return TopStereoView(in, out);
     if (!g_enabled.load() || !in.lookAtValid) return false;
@@ -3622,7 +3625,8 @@ bool VrViewInner(const d2rcam::WorldView& in, float out[16]) {
     fwd = Facing(heading, down);
     ahead = Facing(heading, 0.0f);
     right = {cosf(heading), 0.0f, -sinf(heading)};
-    portalplacement::Publish(gamestate::LocalPlayer(),ahead.x,ahead.z,FullBody()&&!ThirdPerson()&&!gamestate::MenuOpen());
+    // With a menu open too: scrolls and tomes are used from the inventory.
+    portalplacement::Publish(gamestate::LocalPlayer(),ahead.x,ahead.z,FullBody()&&!ThirdPerson());
     const V3 up0 = d2rcam::m4::Cross(right, fwd);
     const float roll = TargetRoll() * d2r;               // + = the right ear down
     up = up0 * cosf(roll) + right * sinf(roll);

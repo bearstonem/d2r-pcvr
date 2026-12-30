@@ -21,5 +21,18 @@ int main(){
     Check(!Choose(100,100,0,0,free,clear,out,room),"invalid heading must not guess");
     Check(!Choose(100,100,std::numeric_limits<float>::quiet_NaN(),0,free,clear,out,room),"nonfinite heading refused");
     Check(!Choose(0,100,1,0,free,clear,out,room),"invalid location refused");
+    Facing facing;
+    Check(!facing.Current(7,1000),"no heading before a view");
+    facing.Hold(7,1000);
+    Check(!facing.Current(7,1000),"a menu cannot invent a heading");
+    facing.Publish(7,1000,0,1,true);
+    Check(facing.Current(7,1000+Facing::FreshMs)&&!facing.Current(7,1001+Facing::FreshMs),"a heading expires without a view");
+    Check(!facing.Current(8,1000),"another session's heading refused");
+    for(uint64_t now=1100;now<=9000;now+=100)facing.Hold(7,now);
+    Check(facing.Current(7,9000)&&facing.x==0&&facing.y==1,"a flat menu keeps the heading from before it");
+    facing.Hold(8,9000);
+    Check(!facing.Current(7,9000)&&!facing.Current(8,9000),"a new session does not inherit the heading");
+    facing.Publish(7,9000,1,0,true);facing.Publish(7,9000,1,0,false);
+    Check(!facing.Current(7,9000),"other views leave native placement");
     std::puts("Portal placement headings, collision fallback, native displacement and invalid input checks passed");
 }
