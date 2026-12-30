@@ -77,6 +77,7 @@ static const GoldenRow Golden[]={
     {"turn.snap",View::Moving,0,content::RowKind::Stepper,"Snap turn angle",0,0},
     {"turn.speed",View::Moving,0,content::RowKind::Slider,"Smooth turn speed",0,0},
     {"gameplay.run_speed_pct",View::Moving,1,content::RowKind::Slider,"Movement speed",0,12},   // main's #308: Walk, Base run, Run 10..90%, Full run
+    {"gameplay.comfort_vignette_pct",View::Moving,1,content::RowKind::Slider,"Comfort vignette",0,1},   // 2026-12-30
     {"gameplay.death_camera",View::Moving,2,content::RowKind::Toggle,"Lift and follow killer",0,0},   // 2026-12-12: the death cam can be turned off
 
     {"interactions.seated",View::Body,0,content::RowKind::Toggle,"Seated play",0,0},
@@ -321,7 +322,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==183,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains, the effects quality, the game message panel and its three kinds of lines, the kill effects, the proximity optimization, the corpse beam, lens culling and its optimization");
+        Check(tables.rowCount==184,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains, the effects quality, the game message panel and its three kinds of lines, the kill effects, the proximity optimization, the corpse beam, lens culling and its optimization, the comfort vignette");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};

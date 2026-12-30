@@ -349,6 +349,9 @@ template<class Work> auto ForAtlas(Work work,int width,int height) {
 blood::Engine bloodScreen;
 blood::Output bloodOutput;
 visortint::Ease bloodTint,dangerTint;
+// The comfort vignette (comfort_vignette.h, LayVignette): its strength, % (0 = Off), and how far it has closed, 0..1.
+comfort::Motion comfortMotion;
+float comfortPercent=0,comfortClosed=0;
 // Arcane Decay: subtle spectral peripheral warning when mana is low.
 arcane::Controller arcaneController;
 arcane::Output arcaneOutput;
@@ -7105,6 +7108,14 @@ void Input() {
         if(bool warm=false;!turnWarpTried&&turnCompiler.Take(turnWarmId,warm)&&warm) {
             turnWarpTried=true;turnWarp.Initialize(device.Get(),turnFormat,&Say);
         }
+        // Comfort vignette: with VR Settings open its row shows at once, as you move behind the menu. Off: nothing runs.
+        comfortPercent=settingsModel.open&&settingsModel.ready?settingsModel.Get()[settings::ComfortVignette]:hudSettings.values[settings::ComfortVignette];
+        if(comfortPercent>0) {
+            if(turnWarpTried)turnWarp.PrepareVignette(device.Get(),&Say);   // before the first step, not in it
+            const bool placed=stageWorld.valid&&interactionInput.at>=stageWorld.at&&interactionInput.at-stageWorld.at<=250;
+            comfortClosed=comfortMotion.Step(interactionInput.time,{placed,stageWorld.origin,stageWorld.hero,stageWorld.base,stageWorld.upm},
+                interactionInput.head.p,hudSettings.values[settings::SmoothTurn]>.5f);
+        } else comfortClosed=0;
         in.enabled=hudSettings.values[settings::BloodVisor]>.5f;
         // The character-selection campfire also renders a world, but has no player.
         in.world=inWorld&&inWorld()&&gamestate::LocalPlayer()&&!campfirePointer.load();
@@ -9777,6 +9788,15 @@ void LayVisorTint(ID3D12GraphicsCommandList* list,ID3D12Resource* image,int eye,
     b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_RENDER_TARGET;
     list->ResourceBarrier(1,b);
 }
+// The comfort vignette over an eye's finished picture (RENDER_TARGET, and left so), under the blood and the glows.
+void LayVignette(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye) {
+    if(!(comfortClosed>0)||!VisorShown()||(cinemaMode&&!spatialMode))return;   // Off or standing still: nothing
+    const auto fov=[](const XrView& v){return math::Fov{v.fov.angleLeft,v.fov.angleRight,v.fov.angleDown,v.fov.angleUp};};
+    comfort::Constants ring{};
+    if(!comfort::Make(comfortPercent,comfortClosed,fov(views[eye&1]),fov(views[0]),fov(views[1]),ring))return;
+    if(!turnWarpTried){turnWarpTried=true;turnWarp.Initialize(device.Get(),turnFormat,&Say);}
+    if(turnWarp.PrepareVignette(device.Get(),&Say))turnWarp.Vignette(device.Get(),list,target,ring,&eyeAreas[eye&1]);
+}
 bool BossLookWanted();
 bool LayBossLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,const EyeWorld& world,D3D12_RESOURCE_STATES state);
 bool TurnEye(int i) {
@@ -9905,7 +9925,7 @@ bool TurnEye(int i) {
        elements::Current(wipeDustScene,gamestate::LocalPlayer(),GetTickCount64()))
         elementalRenderer.Render(e.commands.Get(),image,unsigned(i),{V(now.pose.position),Q(now.pose.orientation)},
             {now.fov.angleLeft,now.fov.angleRight,now.fov.angleDown,now.fov.angleUp},wipeDustScene);
-    if(turned)LayVisorTint(e.commands.Get(),shown,i,canvas);
+    if(turned){LayVignette(e.commands.Get(),image,i);LayVisorTint(e.commands.Get(),shown,i,canvas);}
     if(timeTurn)lensTimers.Finish(e.commands.Get(),i+2);
     if(!Hr(e.commands->Close(),"close turn list")||!turned){failed=true;return false;}
     ID3D12CommandList* lists[]={e.commands.Get()};queue->ExecuteCommandLists(1,lists);
@@ -10448,6 +10468,7 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
         elementalRenderer.Render(e.commands.Get(),dest,eye,{V(v.pose.position),Q(v.pose.orientation)},
             {v.fov.angleLeft,v.fov.angleRight,v.fov.angleDown,v.fov.angleUp},wipeDustScene);
     }
+    LayVignette(e.commands.Get(),dest,int(eye));
     LayVisorTint(e.commands.Get(),shown,int(eye),canvas);
     if(gpu){
         e.commands->EndQuery(gpuProfile.heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,eye*5+4);
@@ -13685,6 +13706,7 @@ void Shutdown(bool preserveResolution) {
     rubStream.Stop();for(auto& s:wipeStreams)s.Stop();weaponblood::rubSound.store(false);
     heartStream.Stop();heartPlaying=false;heartLevel.Reset();heartAt=0;
     guardStrain.Reset();strainOutput={};strainShadow={};
+    comfortMotion={};comfortPercent=comfortClosed=0;
     if(staticChain&&pDestroySwapchain)pDestroySwapchain(staticChain);staticChain=pointerChain=leatherChain=XR_NULL_HANDLE;staticMaster.Reset();stashArtReady=stashShown=false;stashInput.Reset();stashPad=0;statsIconReady=statsShown=statsLit=false;grabHintReady=grabHintSigns=false;
     if(aimSpace&&pDestroySpace)pDestroySpace(aimSpace);aimSpace=XR_NULL_HANDLE;
     if(leftAimSpace&&pDestroySpace)pDestroySpace(leftAimSpace);leftAimSpace=XR_NULL_HANDLE;

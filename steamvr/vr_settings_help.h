@@ -39,6 +39,7 @@ inline const char* WrittenHelpText(int id) {
         case SmoothTurn:return "On turns continuously with the right stick at Smooth turn speed. Off turns in steps using Snap turn angle. Choose whichever feels more comfortable.";
         case Snap:return "How far each right-stick flick turns you when Smooth turning is Off. Smaller angles give finer steps. Release the stick between snap turns.";
         case TurnSpeed:return "How quickly the right stick rotates your view when Smooth turning is On, in degrees per second. Lower values turn more slowly. This does not affect snap turns.";
+        case ComfortVignette:return "Darkens the edges of your view while you walk, are carried by a skill or turn smoothly, and clears when you stop. This can ease motion sickness. A higher strength is darker and reaches farther in. Snap turns, teleports and your own steps and head turns do not show it. Off by default. Shown behind the menu as you move; Apply keeps it.";
         case Waist:return "Distance from your eyes down to the potion belt in standing mode. Lower this value to raise the belt. Seated belt position uses its own raised placement.";
         case BeltForward:return "Moves the potion belt forward from your estimated torso. Increase it if the belt is too close to your body; decrease it if you have to reach too far.";
         case Foveation:return "Shades the edges of the view at reduced quality to save GPU time. Foveation strength sets how much.";
