@@ -1248,6 +1248,7 @@ void ResolveContacts(const Request* batch,size_t n,const Server& local,uintptr_t
                         // durability. TLS redirects only THIS invocation's target.
                         const bool rolls=combat::NativeRolls(attackRating.load());
                         const uint32_t swing=combat::PhysicalSwing(header[2]);   // its damage may be scaled (riposte, attack rating, recovery)
+                        combat::StrikeHand(hand);
                         // Unleashed: each further creature this stroke lands on takes less.
                         float cleave=1;bool cleaveTracked=false;
                         if(const float step=cleaveStep.load(std::memory_order_relaxed);step>0&&!attackSpeed.load()) {

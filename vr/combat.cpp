@@ -121,6 +121,7 @@ ApplyDamageFn originalApplyDamage=nullptr;bool applyDamageIn=false;std::atomic<b
 // This game thread is inside a physical swing's native attack on this monster
 // (melee.cpp), and inside its damage application with this record.
 constexpr uint32_t NoSwing=UINT32_MAX;
+thread_local int strikeHand=0;   // that swing's hand (StrikeHand)
 thread_local uint32_t swingTarget=NoSwing;thread_local uintptr_t damageRecord=0;
 thread_local int damageFlag=-1;   // that application's 44CE80 flag: 0 melee, else missile/spell (-1 none)
 // Riposte: a parry opens a window for one stronger hit on the parried monster.
@@ -758,6 +759,7 @@ void ClearRecordDots(uintptr_t record) {
     clear(record+0x24);clear(record+0x28);
     if(cleared)++dotCleared;
 }
+void NoteLeech(uintptr_t attacker,uintptr_t defender,int life,int mana);
 uint64_t DamageEffects(uintptr_t game,uintptr_t attacker,uintptr_t defender,uintptr_t record) {
     bool wouldMiss=false;
     if(record) {
@@ -777,13 +779,22 @@ uint64_t DamageEffects(uintptr_t game,uintptr_t attacker,uintptr_t defender,uint
     }
     // Leech diagnostics: the game's leech runs on the probed record; the hero's mana and
     // life just before and after it say what it actually gave (nothing else runs in between).
-    if(!leechProbe.open||leechProbe.reached)return originalEffects(game,attacker,defender,record);
-    leechProbe.reached=true;leechProbe.wouldMiss=wouldMiss;
-    if(int32_t physical=0;Read(record+0x18,physical))lastStealPhysical=physical;
+    // The wisps (NoteLeech) ask the same of every hit of a player's that still carries steal here, after
+    // the gates: a swing, a trigger hit, an arrow or a throw.
+    const bool probed=leechProbe.open&&!leechProbe.reached;
+    int32_t steal[2]{};uint32_t striker=~0u;
+    const bool drawn=record&&Read(record+0x120,steal)&&(steal[0]>0||steal[1]>0)&&Read(attacker,striker)&&striker==0;
+    if(!probed&&!drawn)return originalEffects(game,attacker,defender,record);
+    if(probed) {
+        leechProbe.reached=true;leechProbe.wouldMiss=wouldMiss;
+        if(int32_t physical=0;Read(record+0x18,physical))lastStealPhysical=physical;
+    }
     const auto stat=GetStatFn(&unitstats::GetStat);
     const int mana=stat(attacker,8,0),life=stat(attacker,6,0);
     const uint64_t result=originalEffects(game,attacker,defender,record);
-    leechProbe.mana=StatGain(mana,stat(attacker,8,0));leechProbe.life=StatGain(life,stat(attacker,6,0));
+    const int manaGain=StatGain(mana,stat(attacker,8,0)),lifeGain=StatGain(life,stat(attacker,6,0));
+    if(probed){leechProbe.mana=manaGain;leechProbe.life=lifeGain;}
+    if(drawn&&(lifeGain||manaGain))NoteLeech(attacker,defender,lifeGain,manaGain);
     return result;
 }
 uint64_t MonsterOnHit(uintptr_t game,uintptr_t monster) {
@@ -1102,6 +1113,14 @@ void NoteIncomingHit(uintptr_t attacker,uintptr_t defender,uintptr_t damage,bool
     }
     if(!from&&!GridPosition(attacker,ax,az))return;
     framevr::HitFrom(source,a[0]==3,(ax-px)*.5f,(az-pz)*.5f);   // GridPosition is in half cells
+}
+// Leech, seen (steamvr/leech_wisps.h): the local hero's hit gave life or mana back (256ths of a point), so
+// none at full life and mana. Another player's hit in a hosted game shows nothing here.
+void NoteLeech(uintptr_t attacker,uintptr_t defender,int life,int mana) {
+    uint32_t id=0,a[3]{};float ax=0,az=0,dx=0,dz=0;
+    if(remotePlayer||!LocalPlayerId(id)||!Read(attacker,a)||a[0]!=0||a[2]!=id||
+       !GridPosition(attacker,ax,az)||!GridPosition(defender,dx,dz))return;
+    framevr::Leeched(dx-ax,dz-az,life>0,mana>0,swingTarget!=NoSwing?strikeHand:0);
 }
 uint64_t ObservedDamage(uintptr_t game,uintptr_t attacker,uintptr_t defender,int flag,uintptr_t damage){
  uint32_t player=0,d[3]{};int before=0;
@@ -1681,6 +1700,7 @@ float GameVolume() {
     if(volume<0||!known||CompareFileTime(&a.ftLastWriteTime,&seen)){if(known)seen=a.ftLastWriteTime;volume=GameCombatVolume();}
     return volume;
 }
+void StrikeHand(int hand) {strikeHand=hand==1?1:0;}
 uint32_t PhysicalSwing(uint32_t target) {
     const auto was=swingTarget;swingTarget=target;swingChance=-1;swingClean=false;
     if(target!=NoSwing)lastSwingVerdict=-1;   // a new swing's verdict (the restoring call keeps it for the trace)

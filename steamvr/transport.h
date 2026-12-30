@@ -287,6 +287,10 @@ bool GuardBroken(); // thread-safe; guard strain is full (broken) this frame
 // Thread-safe (the game thread): a monster (or its missile, missile=true) took the local player's life. source:
 // its unit id; dx, dy: its grid position less the player's, in grid cells. Shows the hit indicator's glow.
 void HitFrom(uint32_t source,bool missile,float dx,float dy);
+// Life and mana leech, seen (leech_wisps.h; VR Settings > Graphics > Effects > Life and mana leech). Game
+// thread: a hit of the local hero's gave life, mana or both back. dx, dz: from the hero to the struck
+// monster, in the world's units; hand: the one that swung (0 main, 1 off), 0 for anything but a swing.
+void Leeched(float dx,float dz,bool life,bool mana,int hand);
 void ShieldParryMiss(); // thread-safe; a parry swing that missed buzzes the left controller softly
 // Thread-safe, every guard tick: shield eligible (first person, shield, no menu) and raised.
 void ShieldGuardState(bool eligible,bool raised);

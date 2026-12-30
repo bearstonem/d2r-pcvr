@@ -214,6 +214,7 @@ static const GoldenRow Golden[]={
     {"render.summon_aura_visual",View::Effects,1,content::RowKind::Toggle,"Friendly auras",0,0},
     {"render.player_shout_visual",View::Effects,1,content::RowKind::Choice,"Your shout buffs",2,0},
     {"render.summon_shout_visual",View::Effects,1,content::RowKind::Toggle,"Friendly shout buffs",0,0},
+    {"gameplay.leech_wisps",View::Effects,2,content::RowKind::Toggle,"Life and mana leech",0,0},   // leech_wisps.h
     {"debug.gpu_crash_report",View::Diagnostics,0,content::RowKind::Toggle,"GPU crash report",0,0},   // gpu_crash_report.h
     {"debug.log_slow_frames",View::Diagnostics,0,content::RowKind::Toggle,"Log slow frames",0,0},
     {"debug.advanced_stats",View::Diagnostics,0,content::RowKind::Toggle,"Show advanced stats",0,0},

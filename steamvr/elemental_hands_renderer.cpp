@@ -157,7 +157,7 @@ SamplerState tiled:register(s0);
 SamplerState edge:register(s1);
 static const float Tau=6.2831853;
 // The kinds (elemental_hands.h Kind).
-static const uint Flame=0,Ember=1,Glow=2,Smoke=3,Arc=4,Bolt=5,Spark=6,Mist=7,Flake=8,Chunk=9,Orb=10,Flare=11,Core=12,Plasma=13,PsychicMist=14,WhiteMist=15,ChargeOrb=16,Grit=17,Dust=18;
+static const uint Flame=0,Ember=1,Glow=2,Smoke=3,Arc=4,Bolt=5,Spark=6,Mist=7,Flake=8,Chunk=9,Orb=10,Flare=11,Core=12,Plasma=13,PsychicMist=14,WhiteMist=15,ChargeOrb=16,Grit=17,Dust=18,Leech=19;
 float3 rotate(float4 q,float3 p){return p+2*cross(q.xyz,cross(q.xyz,p)+q.w*p);}
 struct Pixel {float4 position:SV_Position;float2 uv:TEXCOORD0;nointerpolation uint index:TEXCOORD1;};
 Pixel VS(uint vertex:SV_VertexID,uint instance:SV_InstanceID) {
@@ -256,6 +256,15 @@ float4 PS(Pixel i):SV_Target {
         float falloff=saturate(1-dot(puff,puff));
         alpha=saturate((.38+.62*v)*falloff*falloff*q.intensity*(1-life)*.85);
         color=lerp(float3(.51,.39,.27),float3(.32,.092,.043),saturate(1-life*3));
+    } else if(q.kind==Leech) {   // leeched life or mana (leech_wisps.h): a thin, ragged streak, dark at its edges, no glow
+        const float tail=uv.y;   // 0 its head, 1 the tail's end
+        float2 at=uv;at.x+=.10*tail*sin(tail*7+q.seed-t*9);
+        const float side=(at.x-.5)*2/lerp(.9,.25,tail);
+        const float body=saturate(1-side*side)*smoothstep(0,.12,tail)*(1-tail*tail);
+        v=body*(.55+.75*wisp.Sample(edge,cell(at,uint(q.seed)%4,2,2)));
+        alpha=saturate(v*1.3*q.intensity*saturate(life*6)*saturate((1-life)*8));
+        const float core=smoothstep(.40,1.0,v)*(1-tail);
+        color=q.frame==0?lerp(float3(.10,.004,.003),float3(.55,.022,.012),core):lerp(float3(.006,.014,.10),float3(.05,.16,.72),core);
     } else if(q.kind==Flake||q.kind==Chunk) {   // snowflakes in the left column, ice chunks in the right
         const float twinkle=.7+.3*sin(t*9+q.seed*7);
         v=flakes.Sample(edge,cell(uv,q.frame*2+(q.kind==Chunk?1:0),2,4)).a*q.intensity*fade*twinkle;
@@ -363,7 +372,7 @@ void UploadSprites(ID3D12Device* device,ID3D12CommandQueue* queue,const std::vec
 }
 // The particles' upload ring: each Render takes the next of RingSlots, so a pass still on the GPU (the
 // other eye's, a frame or two before) is never written over.
-constexpr unsigned RingSlots=48; // elemental hands + two armor mists + charges, both eyes in flight
+constexpr unsigned RingSlots=48; // elemental hands + two armor mists + charges + wipe dust + leech wisps, both eyes in flight
 constexpr size_t SlotBytes=MaxDrawn*sizeof(Particle);
 struct Renderer::Impl {
     ComPtr<ID3D12Device> device;
