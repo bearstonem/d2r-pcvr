@@ -43,8 +43,8 @@ int main() {
             Check(Of(scene,1)==0,"life alone is never blue");
             for(unsigned k=0;k<scene.count;++k) {
                 const auto& p=scene.drawn[k];
-                Check(p.kind==elements::Leech&&p.blend==1,"matte wisps: they cover, never add light");
-                Check(std::isfinite(p.p.x+p.p.y+p.p.z+p.v.x+p.v.y+p.v.z+p.size)&&p.life>0&&p.life<1&&p.size<.02f,"finite, small, aging");
+                Check(p.kind==elements::Leech&&p.blend>.5f&&p.blend<1,"see-through wisps: they partly cover, partly add light, drawn back to front");
+                Check(std::isfinite(p.p.x+p.p.y+p.p.z+p.v.x+p.v.y+p.v.z+p.size)&&p.life>0&&p.life<1&&p.size<.04f,"finite, small, aging");
                 if(first==0)first=Far(p.p,moving[0].hand);
                 tip=std::min(tip,Far(p.p,moving[0].tip));hand=std::min(hand,Far(p.p,moving[0].hand));
                 if(p.life>.9f)home=std::min(home,Far(p.p,chest));

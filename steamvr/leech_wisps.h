@@ -6,9 +6,10 @@
 #include <cstdint>
 
 // Life and mana leech, seen (owner, 2026-12-30): the game plays its own leech animation on the hero, whom
-// the headset stands inside of. Instead a hit that gave life or mana back draws a few dark wisps out of the
+// the headset stands inside of. Instead a hit that gave life or mana back draws a few faint wisps out of the
 // struck monster, down the weapon that struck and on up the arm into the hero: blood red for life, deep blue
-// for mana, wound round each other when it gave both. Matte and thin, as drawn blood, never sparks, and over
+// for mana, wound round each other when it gave both. Soft and see-through, as the game's own (owner: "too solid
+// and condensed ... transparent ... more blurry"): the softness is in each wisp's edges, never a blur pass. Over
 // in half a second, so quick hits stay apart (owner: "have to move through a weapon into the player. Make it
 // fast too"). In XR stage metres, the elemental hands' particles (elemental_hands.h
 // Particle, kind Leech), drawn by their renderer in one draw an eye, and none while no wisp lives.
@@ -39,6 +40,7 @@ public:
     static constexpr unsigned MaxLive=48,One=10,Both=6;   // wisps of a hit that gave one kind, and of each kind when it gave both
     static constexpr uint64_t BurstMs=90;     // a kind's hits closer together (a cleave) share a burst
     static constexpr uint64_t GapMs=250;     // a gap this long drops them (a load, a menu)
+    static constexpr float Cover=.75f;       // Particle::blend: it hides this much of what its colour lies on, and lights the rest
     static constexpr float MaxStep=.05f;     // s: a longer frame steps this much
 private:
     struct Live {
@@ -91,10 +93,10 @@ public:
             if(!(kind?mana:life))continue;
             for(unsigned i=0;i<each&&count<MaxLive;++i) {
                 Live l;l.mana=kind;l.hand=into;
-                l.from=from+math::Vec{Range(-.10f,.10f),Range(-.16f,.16f),Range(-.10f,.10f)};
+                l.from=from+math::Vec{Range(-.16f,.16f),Range(-.22f,.22f),Range(-.12f,.12f)};
                 l.side=math::Vec{Range(-1,1),Range(-.2f,1),Range(-1,1)}*bow;
-                l.age=-Range(0,.10f);l.lifetime=Range(.32f,.42f);
-                l.size=Range(.010f,.018f);l.swirl=Range(.012f,.026f);l.phase=float(kind)*3.14159265f+Range(-.6f,.6f);   // the two kinds on opposite sides
+                l.age=-Range(0,.12f);l.lifetime=Range(.32f,.42f);
+                l.size=Range(.018f,.029f);l.swirl=Range(.026f,.052f);l.phase=float(kind)*3.14159265f+Range(-.9f,.9f);   // the two kinds on opposite sides
                 l.seed=Uniform()*100;l.intensity=Range(.75f,1.f);
                 live[count++]=l;
             }
@@ -117,14 +119,14 @@ public:
             if(l.age<=0||scene.count>=elements::MaxDrawn)continue;
             const float u=l.age/l.lifetime;
             elements::Particle p;
-            p.kind=elements::Leech;p.frame=l.mana;p.blend=1;p.aspect=.8f;
+            p.kind=elements::Leech;p.frame=l.mana;p.blend=Cover;p.aspect=1;
             p.p=Way(l,r,chest,u);p.life=u;p.seed=l.seed;p.intensity=l.intensity;
-            p.size=l.size*(1-.35f*u);
+            p.size=l.size*(1-.55f*u*u);   // smaller near the eyes, where a quad costs most
             // Drawn out along its way, longer the faster it goes; the head leads.
             const float back=std::max(0.f,u-.06f);
             const auto step=p.p-Way(l,r,chest,back);
             const float moved=std::sqrt(math::Dot(step,step));
-            if(moved>1e-4f){p.v=step*(std::clamp(moved*1.2f,.03f,.14f)/moved);p.stretch=1;}
+            if(moved>1e-4f){p.v=step*(std::clamp(moved*1.2f,.03f,.14f-.06f*u)/moved);p.stretch=1;}
             scene.drawn[scene.count++]=p;
         }
         count=kept;
