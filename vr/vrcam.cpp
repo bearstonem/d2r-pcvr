@@ -215,6 +215,7 @@ namespace gamestate {bool RunOnUi(D2RL::Threads::Callback callback);}
 #include "billboards.h"
 #include "sky_plan.h"
 #include "sky_memory.h"   // [render] sky_memory: only the sky pictures in use on the graphics card
+#include "area_memory.h"   // [render] area_unload: the game lets go of old areas on a full graphics card
 #include "aura_filter.h"
 #include "engine_units.h"
 #include "../shared/game_ceiling.h"
@@ -666,6 +667,7 @@ struct Settings {
     std::atomic<bool>  pairPerTick{false};  // AFR: both eyes drawn from one game frame (the frame drawn twice), not by turns
     std::atomic<bool> fogPasses{true};          // off with [render] fog_all_passes=1
     std::atomic<bool> skyMemory{false};         // [render] sky_memory
+    std::atomic<bool> areaUnload{false};        // [render] area_unload
     std::atomic<float> rightDtMs{0.01f};    // [stereo] right_dt_ms: the frame time the right pass of a pair gets (0 = none)
     std::atomic<bool>  bgFullSpeed{true};   // no Sleep(10) per frame while the game window is not in front
     std::atomic<bool>  gameHeightFog{false};   // [render] game_height_fog: keep the game's own height fog (gamefog::)
@@ -1226,10 +1228,11 @@ void LoadSettings() {
     framevr::ConfigureTurnAllPasses(IniB(L"render",L"turn_all_passes",false));
 #endif
     if(const bool own=IniF(L"render",L"sky_memory",0)==1.f;g_set.skyMemory.exchange(own)!=own)g_skyCfgGen.fetch_add(1);   // the effect is built again (ApplySkyPictures)
+    g_set.areaUnload.store(IniF(L"render",L"area_unload",0)==1.f);
     {   // which of them a stretch of the log was measured with
         static std::string told;
         std::string now;
-        for(const wchar_t* key:{L"lens_culling",L"culling_optimization",L"sky_memory",L"fog_all_passes",L"turn_all_passes"}){
+        for(const wchar_t* key:{L"lens_culling",L"culling_optimization",L"sky_memory",L"area_unload",L"fog_all_passes",L"turn_all_passes"}){
             if(!now.empty())now+=' ';
             for(const wchar_t* c=key;*c;++c)now+=char(*c);
             now+='='+std::to_string(int(IniF(L"render",key,0)));
@@ -12980,6 +12983,15 @@ void OnReshadePresent(reshade::api::effect_runtime* rt) {
     SkyMemoryTick(rt);
 #ifdef D2RVR_NATIVE_OPENXR
     framevr::gpucrash::Watch(reinterpret_cast<ID3D12Device*>(rt->get_device()->get_native()));   // once a device
+    {   // [render] area_unload: the area by its biome, read anew only when the game set one
+        static int gen = -1;
+        static char area[96] = {};
+        if (const int now = int(g_biomeGen.load()); now != gen) {
+            gen = now;
+            AcquireSRWLockShared(&g_biomeLock); memcpy(area, g_biome, sizeof area); ReleaseSRWLockShared(&g_biomeLock);
+        }
+        areamemory::Tick(reinterpret_cast<ID3D12Device*>(rt->get_device()->get_native()), g_set.areaUnload.load(), area);
+    }
 #endif
     const double t = pairtime::UsNow();
     pairtime::g_presentAt.store(t);
@@ -14175,6 +14187,7 @@ void TryRegister() {
     hud::SetLogger(&Log);
     dlssmv::SetLogger(&Log);
     skymemory::SetLogger(&Log);
+    areamemory::SetLogger(&Log);
     hud::Register();       // the interface's own layer: [hud] hide
 #ifdef D2RVR_NATIVE_OPENXR
     framevr::Register(&Log, +[](){return gamestate::MenuOpen()||!g_inWorld.load()||(g_campfire.load()&&g_campfireShown.load()&&g_set.campfireMenuBoard.load())||gamestate::CinemaPlaying();}, +[](){return g_inWorld.load();}, &gamestate::ToggleMenus);

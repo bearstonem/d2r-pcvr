@@ -56,6 +56,7 @@ add_library(d2rl-pcvr SHARED vr/vrcam.cpp vr/dlss_mv.cpp vr/skeletons.cpp vr/gam
 target_sources(d2rl-pcvr PRIVATE vr/dlss_depth.cpp)
 target_sources(d2rl-pcvr PRIVATE vr/billboards.cpp)
 target_sources(d2rl-pcvr PRIVATE vr/sky_memory.cpp)   # [render] sky_memory
+target_sources(d2rl-pcvr PRIVATE vr/area_memory.cpp)   # [render] area_unload
 target_sources(d2rl-pcvr PRIVATE vr/head_shadow.cpp)   # the head kept for its shadow, the eye's cut
 target_sources(d2rl-pcvr PRIVATE vr/spatial_audio.cpp)   # head-relative sound
 target_include_directories(d2rl-pcvr PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shared ${FLATVR_SHARED_DIR} ${RESHADE_SDK_INCLUDE} ${BODYWALK_SRC})
