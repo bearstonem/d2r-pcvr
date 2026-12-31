@@ -376,6 +376,12 @@ int main(){
         Check(saved.values[SkyMemory]==on&&Int(path,L"render",L"sky_memory")==on&&saved.values[CullingOptimization]==0&&
               Int(path,L"render",L"small_objects")==3,"it survives reload and changes no other");
     }
+    for(int on:{1,0}){
+        model.Open(saved);model.Set(InterfaceOptimization,float(on));request=model.Click({Kind::Apply});
+        Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"save Interface optimization");
+        saved=vrsettings::Read();
+        Check(saved.values[InterfaceOptimization]==on&&Int(path,L"render",L"interface_optimization")==on&&saved.values[SkyMemory]==0,"it survives reload and changes no other");
+    }
     for(int level:{8,0}){
         model.Open(saved);model.Set(LensCulling,float(level));request=model.Click({Kind::Apply});
         Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"save lens culling");

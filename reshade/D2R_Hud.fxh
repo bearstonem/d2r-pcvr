@@ -123,10 +123,10 @@ float4 FadedLabel(float4 l)
 float4 GameLabels(float2 uv, float eyeSign)
 {
     const float2 flat = uv - float2(eyeSign * HudShift, 0.0);
-    if (Kept(flat)) return tex2Dlod(GameLayerSmp, float4(flat, 0, 0));
+    if (Kept(flat)) return GameLayer(flat);
     const float2 src = uv - float2(eyeSign * (LabelBase + LabelTilt * uv.y), 0.0);
     if (src.x < 0.0 || src.x > 1.0 || Kept(src)) return float4(0.0, 0.0, 0.0, 1.0);
-    float4 l = tex2Dlod(GameLayerSmp, float4(src, 0, 0));
+    float4 l = GameLayer(src);
     if (LabelAlpha < 0.999) l = FadedLabel(l);
     if (PlateAlpha < 0.999 && InBox(src, PlateBox)) l = float4(l.rgb * PlateAlpha, 1.0 - (1.0 - saturate(l.a)) * PlateAlpha);
     return l;
@@ -138,7 +138,7 @@ float4 GameLabels(float2 uv, float eyeSign)
 bool InterfaceLit(float2 uv, float eyeSign)
 {
     if (!LabelsOn && !UiMaskOn) return false;
-    float4 l = tex2Dlod(GameLayerSmp, float4(uv, 0, 0));
+    float4 l = GameLayer(uv);
     if (LabelsOn) l = GameLabels(uv, eyeSign);
     return l.a < 0.5 && max(l.r, max(l.g, l.b)) > 0.04;
 }

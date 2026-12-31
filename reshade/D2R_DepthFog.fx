@@ -134,6 +134,16 @@ float Fbm(float2 p)
 // (UiMaskOn): labels over the void were fogged with the particles (2026-10-04).
 texture2D GameLayerTex : D2R_GAME_LAYER;
 sampler2D GameLayerSmp { Texture = GameLayerTex; AddressU = CLAMP; AddressV = CLAMP; MinFilter = POINT; MagFilter = POINT; };
+// [render] interface_optimization: by turns the right eye's copy has a texture of its own, which the transport keeps as
+// it is for the eye's next turn instead of copying it again. A second binding: ReShade waits for the GPU at each change of one.
+texture2D GameLayerRightTex : D2R_GAME_LAYER_RIGHT;
+sampler2D GameLayerRightSmp { Texture = GameLayerRightTex; AddressU = CLAMP; AddressV = CLAMP; MinFilter = POINT; MagFilter = POINT; };
+uniform bool GameLayerRight < hidden = true; > = false;   // this frame's copy is in GameLayerRightTex
+float4 GameLayer(float2 uv)
+{
+    [branch] if (GameLayerRight) return tex2Dlod(GameLayerRightSmp, float4(uv, 0, 0));
+    return tex2Dlod(GameLayerSmp, float4(uv, 0, 0));
+}
 uniform bool UiMaskOn < hidden = true; > = false;
 uniform bool UiMaskOff <
     ui_label = "Ignore the interface mask (test)";

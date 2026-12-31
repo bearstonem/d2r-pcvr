@@ -244,7 +244,7 @@ float4 PS_Fire(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
         [unroll] for (int x = 0; x < 4; ++x) {
             const float2 p = (corner + float2(x, y) * 4.0 + 2.0) * float2(BUFFER_RCP_WIDTH, BUFFER_RCP_HEIGHT);
             float s = p.y < 0.88 ? Fireness(tex2Dlod(FogColorSmp, float4(p, 0, 0)).rgb) : 0.0;
-            if (UiMaskOn) s *= saturate(tex2Dlod(GameLayerSmp, float4(p, 0, 0)).a);
+            if (UiMaskOn) s *= saturate(GameLayer(p).a);
             sum += s;
             if (s > best) { best = s; at = p; }
         }

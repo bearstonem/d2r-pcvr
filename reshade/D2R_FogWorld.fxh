@@ -320,7 +320,7 @@ float3 DepthFog(float4 pos, float2 uv, int eye)
 {
     const float3 fogged = DepthFogWorld(pos, uv, eye);
     [branch] if (!UiMaskOn || UiMaskOff) return fogged;
-    const float ui = 1.0 - saturate(tex2Dlod(GameLayerSmp, float4(uv, 0, 0)).a);
+    const float ui = 1.0 - saturate(GameLayer(uv).a);
     return lerp(fogged, tex2D(FogColorSmp, uv).rgb, ui);
 }
 float3 PS_DepthFog(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target { return DepthFog(pos, uv, 0); }
