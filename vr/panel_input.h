@@ -27,4 +27,6 @@ bool ControllerAction(void (*action)(void*),void*); // synchronous native bindin
 // begins. Only used when D2RLoader owns the panel dispatch and refuses a hook over it (1.4.0): it marks the laser's
 // pointer messages in place of the dispatch hook's scope.
 void BeginUiMessage(const char* target,const char* command);
+
+bool SwitchedToMouse(); // Returns true if the game has switched from controller to mouse since the last call.
 }
