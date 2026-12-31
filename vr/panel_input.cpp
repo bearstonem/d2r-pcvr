@@ -562,4 +562,18 @@ void Install() {
         }
     }
 }
+
+bool SwitchedToMouse()
+{
+    // return false right away if the mod has not finished installing its hooks.
+    if (!ready.load(std::memory_order_acquire))
+    {
+        return false;
+    }
+    static bool wasController = false;
+    const bool controller = isController();
+    const bool switched = wasController && !controller;
+    wasController = controller;
+    return switched;
+}
 }

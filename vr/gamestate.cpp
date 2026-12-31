@@ -763,6 +763,9 @@ void ProbeStashWidgets(const PluginContext* ctx) {
 // On the UI thread: the two hands of the active set.
 void QueueMenuSurvey(const char* panel);   // below: the menu survey
 void RunMenuSurvey();
+void CloseFrameAfterMouseSwitch(const PluginContext* ctx);
+// ReadItems reads the player's weapons, items and open menus from the game, about five times a second.
+// Tick() asks D2RLoader to run it on the UI thread, the only thread that may call the game's menu functions.
 void __cdecl ReadItems(const PluginContext* ctx, void* token) noexcept {
     g_uiThread.store(GetCurrentThreadId(),std::memory_order_relaxed);
     {std::lock_guard lock(g_readMutex);if(!g_readTicket.Claim(reinterpret_cast<uintptr_t>(token)))return;}
@@ -784,6 +787,13 @@ void __cdecl ReadItems(const PluginContext* ctx, void* token) noexcept {
 #ifdef D2RVR_NATIVE_OPENXR
     respec::Poll();   // Reset Skills & Stats: the minted token's native use (respec.cpp)
     panelinput::MaintainWorldController(havePlayer,g_menu.load()!=0);
+    const bool switchedToMouse = panelinput::SwitchedToMouse();
+
+    // Clicking with the PC mouse closes the VR menu, but the game doesn't tell the mod that all of it closed.
+    // If we don't mark the rest as closed, the mod thinks a menu is still open. This prevents the menu from
+    // being opened again and the player is stuck in menu mode which can't be exited and will be unable to
+    // hit enemies.
+    if (havePlayer && switchedToMouse)CloseFrameAfterMouseSwitch(ctx);
     MaintainToolbar(ctx);
     ReadAdvancedStats();
     ReadNoticeTexts();
@@ -1733,6 +1743,23 @@ void QueueMenuSurvey(const char* panel) {
     if(!panel||!*panel||g_menuSurvey.size()>=16)return;
     g_menuSurvey.push_back({panel,GetTickCount64()+300});
 }
+void CloseFrameAfterMouseSwitch(const PluginContext* ctx) {
+    // UISwitcher is the row of menu tabs, ControllerOverlay is the border around the menu.
+    for (const char* part : { "UISwitcher","ControllerOverlay" }) {
+
+        // Skip if the name is not in the list of open menus.
+        if (!g_panels.count(part))continue;
+
+        // Create a message to close the panel specified by part.
+        SharedEvents::UiMessageEvent closed{};
+        closed.structSize = sizeof closed;
+        closed.target = "PanelManager";
+        closed.command = "ClosePanel";
+        closed.text = part;
+        OnUiMessage(ctx, &closed, nullptr);
+    }
+}
+
 void RunMenuSurvey() {
     if(g_menuSurvey.empty()||!g_widgets||!g_widgets->findPanel||!g_widgets->getWidgetRect)return;
     static std::set<std::string> told;
