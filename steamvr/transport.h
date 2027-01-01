@@ -125,7 +125,7 @@ void ConfigureLeatherMenu(bool on,float menuWidth,float tilt,bool world,bool bac
 // Any thread: the tabbed menu is on the leather with the world kept round it, so
 // the world's effects (sky, fog, cave ceiling) stay on as for the spatial menus.
 bool LeatherMenuWorld();   // also: the left stick walks while the leather is out (vrcam DirectWalkNow)
-// Any thread: the menu is forgotten in a lowered hand (leather::AutoClose), so the main hand's weapon strikes
+// Any thread: the menu is open but not looked at (leather::AutoClose), so the main hand's weapon strikes
 // though the menu is still open; the swing closes it. Only for the main hand's melee gates.
 bool MenuMelee();
 void PublishSewerPrompt(const sewerprompt::Target&); // Values only; XR follows no game pointers.

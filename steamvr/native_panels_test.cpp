@@ -415,6 +415,22 @@ int main(){
         p.buttons=menus::LeftBumper|menus::LeftStick;filtered=gate.Step(menus::Mode::Native,1,p);
         Check(shortcut.Update(filtered.buttons&menus::LeftStick,1),"fresh chord can close the inventory menu");
     }
+    {   // The menu on the leather comes and goes under a walk: the sticks carry on, nothing else does.
+        menus::ReleaseGate gate;menus::Pad p;
+        gate.Step(menus::Mode::World,0,{},true);
+        p.ly=30000;p.rx=30000;p.ry=5000;p.rt=255;p.buttons=menus::B;
+        gate.Step(menus::Mode::World,0,p,true);
+        auto out=gate.Step(menus::Mode::World,1,p,true);
+        Check(out.ly==30000&&out.rx==30000&&!out.rt&&!out.buttons,"the menu opens while walking: the walk and the turn carry on, a held trigger does not");
+        out=gate.Step(menus::Mode::Native,1,p,true);Check(out.ly==30000,"on the leather");
+        out=gate.Step(menus::Mode::Native,2,p,true);Check(out.ly==30000,"closed, its surface not gone yet");
+        out=gate.Step(menus::Mode::World,2,p,true);Check(out.ly==30000&&out.rx==30000&&!out.rt&&!out.buttons,"back in the world: still walking");
+        p.rx=0;p.ry=30000;out=gate.Step(menus::Mode::Native,3,p,true);Check(out.ly==30000&&!out.ry,"the turn stick pushed up must be let go");
+        out=gate.Step(menus::Mode::Native,4,p,false);Check(!out.ly,"another menu: the walk stops");
+        out=gate.Step(menus::Mode::World,5,p,true);Check(!out.ly,"and a stick held through it must be let go");
+        gate.Step(menus::Mode::World,5,{},true);gate.Suspend();
+        out=gate.Step(menus::Mode::World,5,p,true);Check(!out.ly,"a suspended gate carries nothing");
+    }
     menus::Pad held;held.buttons=menus::A|menus::RightBumper;held.rt=255;held.lx=20000;
     input.Step(menus::Mode::World,0,{});
     Check(input.Step(menus::Mode::World,0,held).rt==255,"fresh world attack available");

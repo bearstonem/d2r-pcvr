@@ -1657,13 +1657,13 @@ menudrop::Drop menuDrop;
 // back by reaching over left shoulder and pressing grab"): the same reach that takes it out
 // (leather::Reach), watched while it is held; off with Dominant hand = Left, as the reach out is.
 leather::Reach leatherStow;
-// The held menu closes itself in a lowered hand ([interactions] leather_auto_close, leather::AutoClose).
+// The held menu closes itself when it is not looked at ([interactions] leather_auto_close, leather::AutoClose).
 leather::AutoClose leatherAuto;
 std::atomic<float> leatherAutoClose{leather::DefaultAutoClose};
 // The swing that closes the forgotten menu strikes too (Piotrek, 2026-12-30: "wrist down and attack so
 // that attack is immediately recognized and menu off"). The game takes a few frames to close it and the
 // stroke detector (melee_contact.h) 80 ms more to trust a hand it was not watching, which outlasts a
-// swing: so with the wrist down the main hand's weapon is followed, and strikes, under the open menu,
+// swing: so while the menu is not looked at the main hand's weapon is followed, and strikes, under the open menu,
 // and on until the ordinary gameplay hands are back (MenuMeleeBridge seconds at most).
 // menuMeleeAt: when it last was so (MenuMelee, any thread). leatherHeld: an item or VR Settings, no strikes.
 constexpr double MenuMeleeBridge=.5;
@@ -6358,7 +6358,10 @@ void Input() {
         else if(!taken&&now-bothSince>=500){taken=true;uiShotWanted.store(true);Say("Frame panels: UI screenshot requested (both grips held)");}
     }
     const bool modUi=settingsModel.open||bodyCalibration.Active()||calibrationRelease.blocked;
-    auto controls=menuControls.Step(modUi?menus::Mode::Blocked:nativeUi?menus::Mode::Native:menus::Mode::World,inputEpoch,physical);
+    // The sticks walk and turn in the world and with the menu on the leather alike: held as the menu comes or
+    // goes, they carry on (Piotrek, 2027-01-01: "you should continue your movement like nothing happened").
+    const bool sticksMove=!modUi&&(!nativeUi||(leatherMode&&leatherShown.load()));
+    auto controls=menuControls.Step(modUi?menus::Mode::Blocked:nativeUi?menus::Mode::Native:menus::Mode::World,inputEpoch,physical,sticksMove);
     // The laser's pad (MenuPointer, SettingsPointer): RT and RB are the laser hand's own trigger and grip
     // (click, grab) and LT and LB the other hand's (Ctrl, the context click). The laser is the main hand's
     // (handrole::System::Laser, mirrored since phase 2), so this is the pad as it is; were the laser pinned
@@ -6578,7 +6581,7 @@ void Input() {
             float* r=i==0?s.rightRot:s.leftRot;r[0]=rot.x;r[1]=rot.y;r[2]=rot.z;r[3]=rot.w;
         }
     }
-    {   // The held menu forgotten in a lowered hand: closed after a while, or at once by the weapon hand's
+    {   // The held menu left open and not looked at: closed after a while, or at once by the weapon hand's
         // swing (leather::AutoClose) or its weapon's hit. That swing strikes as well (menuMelee).
         const int menuRole=UiRole(leather::Hand,handrole::System::LeatherMenu),swingRole=1-menuRole;
         leather::AutoCloseInput in;auto& swing=in.swing;
@@ -6587,8 +6590,9 @@ void Input() {
         swing.velocityKnown=handVelocityKnown[swingRole];swing.velocity=handVelocity[swingRole];
         swing.held=mouseDown||rightMouseDown||settingsOwned||settingsChord||gamestate::CursorItemHeld();
         leatherHeld=swing.held;in.struck=std::exchange(leatherStruck,false);
-        in.tracked=motionInput.tracked[menuRole]&&motionHeadTracked&&leatherHolder.Placed();
-        in.head=motionInput.head.p;in.look=motionInput.head.q;in.hand=motionInput.hand[menuRole].p;
+        in.used=pointerHit&&(Float(trigger,swingRole)>.2f);
+        in.tracked=motionHeadTracked&&leatherHolder.Placed();
+        in.head=motionInput.head.p;in.look=motionInput.head.q;
         in.menu=leatherHolder.Get().menu.p;in.seconds=leatherAutoClose.load();
         const auto closing=leatherAuto.Step(in);
         if(closing!=leather::Closing::None) {
@@ -6597,8 +6601,8 @@ void Input() {
                 if(swung)for(int role=0;role<2;++role)MotionPulse(role,haptics::Category::Interaction,.6f,90000000);
                 else MotionPulse(menuRole,haptics::Category::Interaction,.25f,35000000);
             }
-            char line[160];std::snprintf(line,sizeof line,"Frame leather: %s with the wrist down - %s",
-                swung?"a swing":"left open",queued?"closing the menu":"the game's UI thread refused to close the menu");
+            char line[160];std::snprintf(line,sizeof line,"Frame leather: %s without looking at the menu - %s",
+                swung?"a swing":"a while",queued?"closing it":"the game's UI thread refused to close it");
             Say(line);
         }
     }
@@ -8794,9 +8798,9 @@ void Input() {
         melee::Sample sample;
         sample.time=motionInput.time;sample.hand=motionInput.hand[0];sample.epoch=meleeEpoch;
         const bool handsLive=motionInput.active&&motionOutput.meleeContact;
-        {   // The main hand's weapon under the menu held in a lowered hand (menuMelee above): not the off hand's,
+        {   // The main hand's weapon under the menu while it is not looked at (menuMelee above): not the off hand's,
             // which holds the menu, nor with the trigger pulled, as in play.
-            const bool under=leatherMode&&leatherAuto.Down()&&!leatherHeld;
+            const bool under=leatherMode&&leatherAuto.Away()&&!leatherHeld;
             if(under)menuMeleeUntil=motionInput.time+MenuMeleeBridge;
             const bool after=!spatialMode&&!panelMode&&!interactionOutput.block&&motionInput.time<menuMeleeUntil;
             menuMelee=(under||after)&&motionControls.load()&&gameplayChain&&motionHeadTracked&&!settingsOwned&&!settingsChord&&

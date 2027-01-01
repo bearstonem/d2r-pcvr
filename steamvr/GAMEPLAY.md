@@ -550,13 +550,14 @@ you hold the grip, until the menu closes (Right B, its close button, putting it
 **back over your left shoulder** - reach there and grip again, the way it came out - or
 anything that closes the native menu); then it is gone. Putting it away leaves it open
 while an item is on the cursor (log: `Frame leather: put away over the left shoulder`). **It also closes itself
-when you forget it in a lowered hand**, since nothing can be hit while a menu is open: after 2 seconds with
-the wrist down, or at once, with a buzz in both controllers, when you swing your weapon or hit something with
-it while it is down. That first swing strikes too: with the wrist down the main hand's melee weapon works under
-the open menu. A bow, a throw or a spell from a trigger works once the menu has closed. Down means the hand about hip height and the menu
-out of where you look, so reading it held low is fine, and with the wrist up neither closes it. Not while an
-item is on the cursor or being dragged (log: `Frame leather: left open with the wrist down - closing the
-menu`, or `a swing with the wrist down`). Below the menu's hint row sits a
+when you stop looking at it**, since nothing can be hit while a menu is open: after 2 seconds of looking
+elsewhere, wherever your hand is, or at once, with a buzz in both controllers, when you swing your weapon or hit
+something with it meanwhile. That first swing strikes too: while you look elsewhere the main hand's melee weapon
+works under the open menu. A bow, a throw or a spell from a trigger works once the menu has closed. Looking
+elsewhere means the menu's middle 30 degrees or more off the way your head points; look at it and neither closes
+it. Nor while an item is on the cursor or being dragged, and a trigger pull on the menu starts the 2 seconds over
+(log: `Frame leather: a while without looking at the menu - closing it`, or `a swing without ...`). **Walking and
+turning carry on** as the menu opens or closes: no need to let go of the stick. Below the menu's hint row sits a
 small stone **Advanced Stats** button (three gold bars), the same one the room
 panel shows when the leather is off: laser + trigger sends the game one View
 press, a button VR controllers lack (log:
@@ -623,7 +624,7 @@ leather_menu_width=0.57  ; the menu across, metres (0.30 to 0.90); the hide is s
 leather_tilt=0      ; degrees leaned back toward you from the quest log's angle (-45 to 60)
 leather_world=1     ; 0: the old black backdrop behind the leather (if the eyes disagree)
 leather_backdrop=0  ; 1: keep the game's translucent dim under the menu on the hide
-leather_auto_close=2  ; seconds with the wrist down until the menu closes itself (0.5 to 10); 0: never, swings included
+leather_auto_close=2  ; seconds of not looking at the menu until it closes itself (0.5 to 10); 0: never, swings included
 ```
 
 The log notes `Frame leather: the game's hide, ...` (or `... the painted

@@ -362,52 +362,53 @@ public:
     }
 };
 
-// The menu forgotten in a lowered hand closes itself (Piotrek, 2026-12-30: "Players put their
+// The menu left open and not looked at closes itself (Piotrek, 2026-12-30: "Players put their
 // wrists down and forget menu is on and they cannot hit": no strike, shot or throw runs under
-// a menu): after `seconds` with the wrist down, or at once on a swing while it is down. With
-// the wrist up neither closes it. Down: the hand DownBelow under the eyes or lower and the
-// menu DownAway off the way the head looks, so a menu read low in the lap is not down; a little
-// less of either keeps it down. A hand hanging at the side is often lost by the headset's
-// cameras: a lost hand stays as it was last seen.
+// a menu; 2027-01-01: "sometimes you just wont put your hand down but you kind of stop looking
+// at it and then it should disappear after those 2 sec"): after `seconds` of looking elsewhere,
+// wherever the hand is, or at once on a swing meanwhile. Looked at, neither closes it. Looking
+// elsewhere: the menu's middle AwayCos off the way the head looks, or further; BackCos of it
+// again is looking back. A trigger pull on the menu is using it: the wait starts over, and for
+// a menu just opened and not looked at yet it is twice as long. A lost hand leaves the menu
+// where it was last held (Holder), and that is where it is looked for.
 // [interactions] leather_auto_close: the seconds (0.5 to 10), 0 never, swings included.
 constexpr float DefaultAutoClose=2,MinAutoClose=.5f,MaxAutoClose=10;
-constexpr float DownBelow=.55f,UpAbove=.50f;             // metres under the eyes
-constexpr float DownAway=.8192f,UpToward=.8660f;         // cosines: 35 and 30 degrees off the look
+constexpr float AwayCos=.8660f,BackCos=.9063f;           // 30 and 25 degrees off the look
 inline float NormalizeAutoClose(float seconds) {
     if(!std::isfinite(seconds))return DefaultAutoClose;
     return seconds<=0?0:std::clamp(seconds,MinAutoClose,MaxAutoClose);
 }
-enum class Closing {None,Swing,Down};
+enum class Closing {None,Swing,Unseen};
 struct AutoCloseInput {
     SwingInput swing;            // the other hand; swing.open and swing.held stand for both ways
     bool struck=false;           // its weapon hit something under the menu (transport menuMelee): a swing too
-    bool tracked=false;          // the hand that holds the menu
-    math::Vec head{},hand{},menu{};math::Quat look{0,0,0,1};
+    bool used=false;             // the trigger is pulled with the laser on the menu
+    bool tracked=false;          // the head, with the menu placed
+    math::Vec head{},menu{};math::Quat look{0,0,0,1};
     float seconds=DefaultAutoClose;
 };
 class AutoClose {
-    SwingClose swing;bool down=false;double since=0,askedUntil=0;
+    SwingClose swing;bool away=false,seen=false;double since=0,askedUntil=0;
 public:
     void Reset(){*this=AutoClose{};}
-    bool Down() const{return down;}
+    bool Away() const{return away;}
     Closing Step(const AutoCloseInput& in) {
         const double now=in.swing.time;
         if(!in.swing.open||!(in.seconds>0)||!std::isfinite(now)){Reset();return Closing::None;}
         if(in.tracked) {
-            const float below=in.head.y-in.hand.y;
             const auto to=in.menu-in.head,ahead=math::Rotate(in.look,{0,0,-1});
             const float distance=std::sqrt(to.x*to.x+to.y*to.y+to.z*to.z);
             const float facing=distance>1e-3f?(to.x*ahead.x+to.y*ahead.y+to.z*ahead.z)/distance:1;
-            const bool is=below>=(down?UpAbove:DownBelow)&&facing<=(down?UpToward:DownAway);   // false for a nonfinite pose
-            if(is&&!down)since=now;
-            down=is;
+            const bool is=facing<=(away?BackCos:AwayCos);   // false for a nonfinite pose
+            if(is&&!away)since=now;
+            away=is;seen=seen||!is;
         }
         const bool swung=swing.Step(in.swing);
-        if(!down){if(swung)swing.Rearm();return Closing::None;}
-        if(in.swing.held){since=now;return Closing::None;}   // the wait starts over once the hands are free
+        if(!away){if(swung)swing.Rearm();return Closing::None;}
+        if(in.swing.held||in.used){since=now;return Closing::None;}   // the wait starts over once the hands are free
         if((swung||in.struck)&&now>=askedUntil){since=now;askedUntil=now+SwingAgain;return Closing::Swing;}
-        if(now-since<in.seconds)return Closing::None;
-        since=now;return Closing::Down;   // still open after as long again (the game refused): asked again
+        if(now-since<in.seconds*(seen?1:2))return Closing::None;
+        since=now;return Closing::Unseen;   // still open after as long again (the game refused): asked again
     }
 };
 

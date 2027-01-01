@@ -7740,6 +7740,8 @@ template <int I> DWORD WINAPI XDetour(DWORD idx, XINPUT_STATE* s) {
         // A panel can open/close between XR publication and this poll. Require
         // the same context AND UI epoch before accepting either kind of pad.
         const bool allowed=!tagged||framevr::menus::Allowed(report.reserved[0],report.reserved[1],gamestate::MenuEpoch(),nativeUi,framevr::SettingsOpen());
+        static std::atomic<ULONGLONG> agreedAt{0};const auto polled=GetTickCount64();   // the last report taken
+        if(idx==0&&allowed)agreedAt.store(polled);
         if(!allowed||nativeUi||framevr::SettingsOpen()) {
             if(idx==0){SequenceSkillPad(s,false);InteractButton(false,ActionsHeld());}
             // The menu held in the hand (the world kept): the left stick walks (DirectWalkNow) and the
@@ -7748,7 +7750,11 @@ template <int I> DWORD WINAPI XDetour(DWORD idx, XINPUT_STATE* s) {
             const float turn=held&&mirror&&g_set.rightTurn.load()?s->Gamepad.sThumbRX/32767.0f:0.f;
             if(!allowed||framevr::SettingsOpen())s->Gamepad={};
             else if(held){s->Gamepad.sThumbLX=s->Gamepad.sThumbLY=0;s->Gamepad.sThumbRX=s->Gamepad.sThumbRY=0;}
-            if(idx==0){g_aHeld.store(false);g_skillHeld.store(false);g_rightX.store(turn);}
+            // As the held menu comes or goes the report and the game disagree for a few polls: the turn goes on
+            // through them (a snap turn would take a drop to 0 for a fresh push and turn again).
+            const bool keepTurn=!allowed&&!framevr::SettingsOpen()&&(!gamestate::MenuOpen()||gamestate::LeatherMenuOpen())&&
+                polled-agreedAt.load()<100;
+            if(idx==0){g_aHeld.store(false);g_skillHeld.store(false);if(!keepTurn)g_rightX.store(turn);}
             // Native menu buttons/sticks bypass gameplay action translation
             // and camera-relative movement. Laser reports are already empty.
             return r;

@@ -313,45 +313,49 @@ int main(){
         shut.in.open=true;Check(shut.Move(4,30)==0,"nor in the moment it opens");
         Swing bad;bad.in.hand.y=NAN;Check(bad.Move(4,30)==0,"a nonfinite hand is no swing");
     }
-    // Forgotten in a lowered hand: closed after two seconds, or at once by a swing.
+    // Left open and not looked at: closed after two seconds, or at once by a swing, wherever the hand is.
     {
         using leather::Closing;
         struct Auto {
-            leather::AutoClose g;leather::AutoCloseInput in;int swings=0,downs=0;
-            Auto(){in.swing.time=5;in.swing.open=in.swing.tracked=in.swing.velocityKnown=in.tracked=true;in.head={0,1.7f,0};in.swing.hand={.3f,1.2f,-.3f};Up();}
-            void Up(){in.hand={-.25f,1.3f,-.4f};in.menu={.05f,1.35f,-.45f};in.look=leather::AboutX(-.6f);}
-            void Lower(){in.hand={-.25f,.9f,-.05f};in.menu={-.1f,.9f,-.2f};in.look={0,0,0,1};}
+            leather::AutoClose g;leather::AutoCloseInput in;int swings=0,closed=0;
+            Auto(){in.swing.time=5;in.swing.open=in.swing.tracked=in.swing.velocityKnown=in.tracked=true;in.head={0,1.7f,0};in.swing.hand={.3f,1.2f,-.3f};
+                in.menu={.05f,1.4f,-.45f};Look();Move(0,60);}
+            void Look(){in.look=leather::AboutX(-.5f);}              // down at the menu held in front
+            void Ahead(){in.look={0,0,0,1};}                         // over it, the hand where it was: 34 degrees off
             void Move(float speed,int frames) {
-                swings=downs=0;
+                swings=closed=0;
                 while(frames--) {
                     in.swing.time+=1./90;in.swing.hand.x+=speed/90;in.swing.velocity={speed,0,0};
-                    const auto c=g.Step(in);swings+=c==Closing::Swing;downs+=c==Closing::Down;
+                    const auto c=g.Step(in);swings+=c==Closing::Swing;closed+=c==Closing::Unseen;
                 }
             }
         };
-        Auto up;up.Move(0,900);Check(!up.g.Down()&&!up.downs,"the wrist up: it stays open");
-        up.Move(4,12);Check(!up.swings&&!up.downs,"a swing with the wrist up leaves it open");
-        up.Lower();up.Move(4,12);Check(up.swings==1,"lowered right after: the next swing closes it at once");
-        Auto a;a.Move(0,60);a.Lower();a.Move(0,170);Check(a.g.Down()&&!a.downs,"down, not yet two seconds");
-        a.Move(0,20);Check(a.downs==1&&!a.swings,"two seconds down: closed, once");
-        Auto s;s.Move(0,60);s.Lower();s.Move(0,5);s.Move(4,12);Check(s.swings==1&&!s.downs,"a swing with the wrist down: closed at once");
-        Auto hit;hit.Move(0,60);hit.Lower();hit.Move(0,5);hit.in.struck=true;hit.Move(0,1);Check(hit.swings==1,"a hit by the wrist alone closes it as a swing does");
+        Auto read;read.Move(0,900);Check(!read.g.Away()&&!read.closed,"looked at: it stays open");
+        read.Move(4,12);Check(!read.swings&&!read.closed,"a swing while looking at it leaves it open");
+        read.Ahead();read.Move(4,12);Check(read.swings==1,"looking away right after: the next swing closes it at once");
+        Auto low;low.in.menu={-.1f,.9f,-.2f};low.in.look=leather::AboutX(-1.3f);low.Move(0,900);Check(!low.closed,"held low and looked at: it stays open");
+        Auto a;a.Ahead();a.Move(0,170);Check(a.g.Away()&&!a.closed,"looking over it, not yet two seconds");
+        a.Move(0,20);Check(a.closed==1&&!a.swings,"two seconds with the hand still up: closed, once");
+        Auto s;s.Ahead();s.Move(0,5);s.Move(4,12);Check(s.swings==1&&!s.closed,"a swing while looking elsewhere: closed at once");
+        Auto hit;hit.Ahead();hit.Move(0,5);hit.in.struck=true;hit.Move(0,1);Check(hit.swings==1,"a hit by the wrist alone closes it as a swing does");
         hit.Move(0,30);Check(!hit.swings,"more hits while the game closes it ask nothing more");
-        Auto raised;raised.in.struck=true;raised.Move(0,90);Check(!raised.swings&&!raised.downs,"no hit counts with the wrist up");
-        Auto back;back.Move(0,60);back.Lower();back.Move(0,150);back.Up();back.Move(0,5);back.Lower();back.Move(0,150);
-        Check(!back.downs,"raised in between: the two seconds start over");
-        Auto lap;lap.Lower();lap.in.look=leather::AboutX(-1.3f);lap.Move(0,900);Check(!lap.g.Down()&&!lap.downs,"held low but looked at: not down");
-        Auto item;item.Lower();item.in.swing.held=true;item.Move(0,900);Check(!item.downs,"not with an item on the cursor");
-        item.in.swing.held=false;item.Move(0,170);Check(!item.downs,"let go: the two seconds start then");
-        item.Move(0,20);Check(item.downs==1,"and then it closes");
-        Auto lost;lost.Lower();lost.Move(0,5);lost.in.tracked=false;lost.Up();lost.Move(0,190);Check(lost.downs==1,"a hand lost at the side is still down");
-        Auto off;off.Lower();off.in.seconds=0;off.Move(0,900);off.Move(4,12);Check(!off.downs&&!off.swings,"0: never");
-        Auto shut;shut.Lower();shut.in.swing.open=false;shut.Move(0,900);Check(!shut.downs,"nothing with the menu closed");
-        Auto bad;bad.Lower();bad.in.hand.y=NAN;bad.Move(0,900);Check(!bad.downs,"a nonfinite hand is not down");
+        Auto seen;seen.in.struck=true;seen.Move(0,90);Check(!seen.swings&&!seen.closed,"no hit counts while it is looked at");
+        Auto back;back.Ahead();back.Move(0,150);back.Look();back.Move(0,5);back.Ahead();back.Move(0,150);
+        Check(!back.closed,"a look at it in between: the two seconds start over");
+        Auto item;item.Ahead();item.in.swing.held=true;item.Move(0,900);Check(!item.closed,"not with an item on the cursor");
+        item.in.swing.held=false;item.Move(0,170);Check(!item.closed,"let go: the two seconds start then");
+        item.Move(0,20);Check(item.closed==1,"and then it closes");
+        Auto used;used.Ahead();used.Move(0,150);used.in.used=true;used.Move(0,3);used.in.used=false;used.Move(0,150);Check(!used.closed,"a trigger pull on it starts them over");
+        Auto fresh;fresh.g.Reset();fresh.Ahead();fresh.Move(0,350);Check(!fresh.closed,"just opened and not looked at yet: twice as long");
+        fresh.Move(0,20);Check(fresh.closed==1,"then it closes too");
+        Auto lost;lost.Ahead();lost.Move(0,5);lost.in.tracked=false;lost.Look();lost.Move(0,190);Check(lost.closed==1,"a lost head keeps looking where it did");
+        Auto off;off.Ahead();off.in.seconds=0;off.Move(0,900);off.Move(4,12);Check(!off.closed&&!off.swings,"0: never");
+        Auto shut;shut.Ahead();shut.in.swing.open=false;shut.Move(0,900);Check(!shut.closed,"nothing with the menu closed");
+        Auto bad;bad.Ahead();bad.in.menu.y=NAN;bad.Move(0,900);Check(!bad.closed,"a nonfinite menu is not looked away from");
         Check(leather::NormalizeAutoClose(NAN)==2&&leather::NormalizeAutoClose(-1)==0&&leather::NormalizeAutoClose(0)==0&&
               leather::NormalizeAutoClose(.1f)==.5f&&leather::NormalizeAutoClose(99)==10&&leather::NormalizeAutoClose(3)==3,"leather_auto_close is kept in range");
     }
-    std::puts("Leather menu: forgotten in a lowered hand it closes, after two seconds or at once on a swing (travel at speed, one per second; not pointing, drags, lost hands or jumps)");
+    std::puts("Leather menu: not looked at it closes, after two seconds or at once on a swing (travel at speed, one per second; not pointing, drags, lost hands or jumps)");
     std::puts("Leather menu: left-handed, the mirror image in the right hand (strap, held HUD, shoulder reach)");
     std::puts("Leather menu: tabbed menu and cube on the sheet, world panels in the room, Right B fallback (unanswered presses, pages only, drags), premultiplied hide, 16:9 band, stand-in and cached hide layouts, cache file, strap at the menu edge and tilt, held/lost hand, left-shoulder grip with fresh-press/dwell/tracking guards, stand-in hide passed");
 }

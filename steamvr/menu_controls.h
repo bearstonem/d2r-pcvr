@@ -30,14 +30,24 @@ inline uint16_t WorldButtons(const Pad& p){return p.buttons&(B|Y);}
 
 // Each held control must be released before it can act in a new context. A
 // held grip does not prevent a newly pressed face button or the other stick.
+// moves: the sticks walk and turn here (the world, or the menu on the leather with the
+// world round it). From one such context to another a stick in use stays in use; the turn
+// stick only while it is pushed sideways, its up and down meaning other things in each.
 class ReleaseGate {
     uint32_t phase=0,epoch=0;
     uint16_t buttons=0xffff;
-    bool lt=true,rt=true,left=true,right=true;
+    bool lt=true,rt=true,left=true,right=true,moved=false;
 public:
-    void Suspend(){phase=0;buttons=0xffff;lt=rt=left=right=true;}
-    Pad Step(Mode mode,uint32_t version,Pad p) {
-        if(phase!=uint32_t(mode)||epoch!=version){Suspend();phase=uint32_t(mode);epoch=version;}
+    void Suspend(){phase=0;moved=false;buttons=0xffff;lt=rt=left=right=true;}
+    Pad Step(Mode mode,uint32_t version,Pad p,bool moves=false) {
+        if(phase!=uint32_t(mode)||epoch!=version) {
+            const bool carry=moved&&moves,walking=carry&&!left,
+                turning=carry&&!right&&std::abs(int(p.rx))>std::abs(int(p.ry));
+            Suspend();phase=uint32_t(mode);epoch=version;
+            if(walking)left=false;
+            if(turning)right=false;
+        }
+        moved=moves;
         buttons&=p.buttons;p.buttons&=~buttons;
         if(p.lt<=25)lt=false;if(lt)p.lt=0;
         if(p.rt<=25)rt=false;if(rt)p.rt=0;
