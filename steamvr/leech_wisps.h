@@ -44,19 +44,37 @@ constexpr float FullShare=.25f,LeastStrength=.2f;
 inline float Strength(float share) {
     return std::isfinite(share)&&share>0?std::clamp(std::sqrt(share/FullShare),LeastStrength,1.f):0.f;
 }
+// What the eyes see, for the limit on what the wisps may cover (Wisps::MaxCover): the head, one eye's view in
+// tangents (its edges the wider of the two eyes') and that eye's whole picture in them.
+struct Sight {interaction::Pose head;float side=1.376f,up=.966f,down=1.428f,picture=5.3f;};
 class Wisps {
 public:
-    static constexpr unsigned MaxLive=72;
-    // The wisps of a hit of one kind: 10 for 1%, 13 for 5%, 20 for 25%.
-    static constexpr unsigned Each(float strength){return strength>0?8u+unsigned(strength*12.f+.5f):0u;}
+    // The most of an eye's picture the quads cover together, overlap counted each time: what the graphics card
+    // pays for. Past it all of them shrink together, however many hits and however near.
+    static constexpr float MaxCover=.048f;   // 5% with what Share rounds off
+    static constexpr float MaxOne=.011f;     // and one wisp of the strongest hit, a weak one's less: near the eyes it stays this small
+    static constexpr unsigned MaxLive=20;
+    // The wisps of a hit of one kind: 5 for 1%, 6 for 5%, 8 for 25%, with both kinds two thirds of each: few and wide, so soft. Its strength is mostly light (intensity), which costs nothing.
+    static constexpr unsigned Each(float strength){return strength>0?4u+unsigned(strength*4.f+.5f):0u;}
     static constexpr uint64_t BurstMs=90;     // a kind's hits closer together (a cleave) add up into the next burst
     static constexpr uint64_t GapMs=250;     // a gap this long drops them (a load, a menu)
-    static constexpr float Cover=.75f;       // Particle::blend: it hides this much of what its colour lies on, and lights the rest
+    static constexpr float Cover=.60f;       // Particle::blend: it hides this much of what its colour lies on, and lights the rest
     static constexpr float MaxStep=.05f;     // s: a longer frame steps this much
+    static constexpr float TailWidth=.7f;    // its quad at the tail, of its width at the head (elemental_hands_renderer.cpp VS)
+    // The part of an eye's picture the quad covers, as the renderer draws it (narrower to its tail: TailWidth).
+    static float Share(const elements::Particle& p,const Sight& s) {
+        const auto d=math::Rotate(math::Conjugate(s.head.q),p.p-s.head.p);
+        const float ahead=-d.z,far=std::sqrt(math::Dot(d,d)),edge=p.size*3+.05f;   // edge: the quad's reach and the eye's own place
+        if(ahead<-edge||d.x>ahead*s.side+edge*2||-d.x>ahead*s.side+edge*2||d.y>ahead*s.up+edge*2||-d.y>ahead*s.down+edge*2)return 0;   // out of view: no pixel
+        const float z=std::max(ahead,std::max(far*.5f,.08f));
+        const auto to=p.p-s.head.p;const auto across=p.v-to*(math::Dot(p.v,to)/std::max(far*far,1e-6f));
+        const float half=p.size+std::sqrt(math::Dot(across,across))*p.stretch*.5f;
+        return 2*(1+TailWidth)*p.size*p.aspect*half*std::max(far,.08f)/(z*z*z)/std::max(s.picture,.5f);
+    }
 private:
     struct Live {
         math::Vec from{0,0,0},side{0,0,0};   // where it starts, and how far its way bows out (m)
-        float age=0,lifetime=1,size=.02f,swirl=0,phase=0,turn=9,seed=0,intensity=1;   // age below 0: not out yet
+        float age=0,lifetime=1,size=.02f,swirl=0,phase=0,turn=9,seed=0,intensity=1,most=MaxOne;   // age below 0: not out yet
         uint32_t mana=0;int hand=0;bool second=false;   // second: on a bow, by the other limb
     };
     struct Owed {float share=0;math::Vec from{0,0,0};int hand=0;};   // what hits too close after a burst gave
@@ -84,7 +102,9 @@ private:
     }
     void Draw(math::Vec from,int into,float life,float mana) {
         const float strength[2]={Strength(life),Strength(mana)};
-        const unsigned each[2]={Each(strength[0]),Each(strength[1])},wanted=each[0]+each[1];
+        unsigned each[2]={Each(strength[0]),Each(strength[1])};
+        if(each[0]&&each[1])for(auto& n:each)n=(n*2+1)/3;
+        const unsigned wanted=each[0]+each[1];
         // Full: the oldest, nearly home, make room, so the latest hit always shows and the number never grows.
         if(count+wanted>MaxLive) {
             const unsigned gone=std::min(count,count+wanted-MaxLive);
@@ -100,8 +120,8 @@ private:
                 Live l;l.mana=kind;l.hand=into;l.second=(i&1)!=0;
                 l.from=from+math::Vec{Range(-.14f,.14f)*wide,Range(-.20f,.20f)*(2-wide),Range(-.08f,.08f)};
                 l.side=bow+math::Vec{Range(-.05f,.05f),Range(-.03f,.05f),Range(-.05f,.05f)};
-                l.age=-Range(0,.16f+.08f*s)*pace-wait;l.lifetime=Range(.46f,.54f)*pace;   // more of them come over a longer time
-                l.size=Range(.85f,1.15f)*(.030f+.030f*s);l.intensity=Range(.9f,1.1f)*(.66f+.30f*s);
+                l.age=-(float(i)+Uniform())/float(each[kind])*(.14f+.18f*s)*pace-wait;l.lifetime=Range(.46f,.54f)*pace;   // more of them come over a longer time
+                l.size=Range(.85f,1.15f)*(.062f+.032f*s);l.most=MaxOne*(.40f+.60f*s);l.intensity=Range(.92f,1.08f)*(.56f+.48f*s);
                 l.swirl=Range(.020f,.034f)*swirl*(.8f+.6f*s);l.turn=turn;
                 l.phase=angle+float(kind)*3.14159265f+Range(-.9f,.9f);   // the two kinds on opposite sides
                 l.seed=Uniform()*100;
@@ -132,14 +152,14 @@ public:
     }
     // Ages them and writes what the renderer draws. routes: each hand's now; a lost hand drops its wisps.
     // chest: where they enter the hero now.
-    void Step(uint64_t who,uint64_t now,const Route (&routes)[2],math::Vec chest,elements::Scene& scene) {
+    void Step(uint64_t who,uint64_t now,const Route (&routes)[2],math::Vec chest,const Sight& sight,elements::Scene& scene) {
         scene.hands={};scene.count=0;scene.chargeOnly=true;   // chargeOnly: drawn with no spell hand
         scene.session=who;scene.at=now;scene.time=float(now%60000)/1000.f;
         if(!who||who!=session||(at&&(now<at||now-at>GapMs)))Restart(who,now);
         const float dt=std::min(float(now-at)/1000.f,MaxStep);
         at=now;
         for(int kind=0;kind<2;++kind)if(Due(kind,now)){const auto o=owed[kind];Give(now,kind==0,kind==1,o.from,o.hand);}
-        unsigned kept=0;
+        unsigned kept=0;float covered=0;
         for(unsigned i=0;i<count;++i) {
             auto l=live[i];l.age+=dt;
             const auto& r=routes[l.hand];
@@ -149,18 +169,25 @@ public:
             const float u=l.age/l.lifetime;
             const auto start=l.from-chest;const float metres=std::sqrt(math::Dot(start,start)),on=OnWeapon(metres);
             elements::Particle p;
-            p.kind=elements::Leech;p.frame=l.mana;p.blend=Cover;p.aspect=1;
+            p.kind=elements::Leech;p.frame=l.mana;p.blend=Cover;p.aspect=1.1f;
             p.p=Way(l,r,chest,on,u);p.life=u;p.seed=l.seed;p.intensity=l.intensity;
             const auto off=p.p-chest;
             // Larger far off, or an arrow's would not be seen; smaller near the eyes, where a quad costs most.
-            p.size=l.size*std::clamp(std::sqrt(math::Dot(off,off))/.95f,.75f,5.f);
+            p.size=l.size*std::clamp(std::sqrt(math::Dot(off,off))/.95f,.75f,3.5f);
             // Drawn out along its way, longer the faster it goes; the head leads.
             const auto step=p.p-Way(l,r,chest,on,std::max(0.f,u-.06f));
             const float moved=std::sqrt(math::Dot(step,step));
-            if(moved>1e-4f){p.v=step*(std::clamp(moved*.9f,p.size*1.2f,p.size*3.5f)/moved);p.stretch=1;}
-            scene.drawn[scene.count++]=p;
+            if(moved>1e-4f){p.v=step*(std::clamp(moved*.9f,p.size*.8f,p.size*2.2f)/moved);p.stretch=1;}
+            float share=Share(p,sight);
+            if(share<=0)continue;
+            if(share>l.most){const float k=std::sqrt(l.most/share);p.size*=k;p.v=p.v*k;share=l.most;}
+            covered+=share;scene.drawn[scene.count++]=p;
         }
         count=kept;
+        if(covered>MaxCover) {
+            const float k=std::sqrt(MaxCover/covered);
+            for(unsigned i=0;i<scene.count;++i){scene.drawn[i].size*=k;scene.drawn[i].v=scene.drawn[i].v*k;}
+        }
     }
 };
 }

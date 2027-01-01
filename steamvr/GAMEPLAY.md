@@ -2316,12 +2316,13 @@ instead of a random one. Classic keeps the native roll.
   life or mana draws soft wisps out of the monster, down the weapon that struck and up
   your arm into you (the main hand for skills and throws; an arrow's come in by both
   limbs of the bow): blood red for life, deep blue for mana, wound together when a hit
-  gave both. The share of your whole life (or mana) it gave sets how many, how large and
-  how bright they are: 1 % is small but plain, 5 % about half way, 25 % or more the most.
-  It is over in 0.6 to 0.9 s, and no two look the same.
+  gave both. The share of your whole life (or mana) it gave sets how bright, how large
+  and how many they are: 1 % is small but plain, 5 % about half way, 25 % or more the most.
+  It is over in 0.6 to 1 s, and no two look the same.
   It shows what the hit really gave, so nothing at full life and mana, on a hit that
   carried no leech or on an undrainable monster. Hits within 0.09 s add up.
-  At most 72 soft particles in one draw an eye, and no draw while none is about.
+  At most 20 soft particles in one draw an eye, and no draw while none is about. Together
+  they never cover more than 5 % of an eye's picture (overlap counted): past it all shrink.
   They use the game's effect textures the installer prepares and are drawn over the
   picture, so scenery in front does not hide them. It plays in your own games
   (offline or hosted), for your own hits. Log: `Frame leech wisps:`.

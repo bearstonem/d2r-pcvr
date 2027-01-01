@@ -181,7 +181,9 @@ Pixel VS(uint vertex:SV_VertexID,uint instance:SV_InstanceID) {
     up=dot(up,up)>1e-8?normalize(up):float3(0,1,0);
     float3 right=normalize(cross(view,up));up=cross(right,view);
     if(turned){const float s=sin(q.rotation),k=cos(q.rotation);const float3 r=right*k+up*s;up=up*k-right*s;right=r;}
-    const float3 p=centre+right*c.x*halfWidth+up*c.y*halfHeight;
+    float wide=c.x;
+    if(q.kind==Leech&&c.y<0){wide*=.7;o.uv.x=wide*.5+.5;}   // narrower to its tail: no empty corners drawn (leech_wisps.h TailWidth)
+    const float3 p=centre+right*wide*halfWidth+up*c.y*halfHeight;
     o.position=mul(float4(p,1),projection);
     return o;
 }
@@ -256,15 +258,14 @@ float4 PS(Pixel i):SV_Target {
         float falloff=saturate(1-dot(puff,puff));
         alpha=saturate((.38+.62*v)*falloff*falloff*q.intensity*(1-life)*.85);
         color=lerp(float3(.51,.39,.27),float3(.32,.092,.043),saturate(1-life*3));
-    } else if(q.kind==Leech) {   // leeched life or mana (leech_wisps.h): a soft streak, its head bright, no hard edge: its blur, at no cost
+    } else if(q.kind==Leech) {   // leeched life or mana (leech_wisps.h): a soft, see-through streak that fades out to every side: its blur, at no cost
         const float tail=uv.y;   // 0 its head, 1 the tail's end
-        float2 at=uv;at.x+=.12*tail*sin(tail*5+q.seed-t*7);
-        const float side=(at.x-.5)*2/lerp(1.0,.6,tail);
+        const float side=(uv.x*2-1-.16*tail*sin(tail*5+q.seed-t*7))/lerp(1.0,.54,tail);   // never past the quad's own edge
         const float across=saturate(1-side*side);
-        const float body=across*across*smoothstep(0,.45,tail)*(1-tail)*1.75;
-        v=body*(.80+.50*wisp.Sample(edge,cell(at,uint(q.seed)%4,2,2)));   // the game's wisp is mostly empty: it only roughens the streak
-        alpha=saturate(v*q.intensity*saturate(life*6)*saturate((1-life)*5));
-        color=q.frame==0?lerp(float3(.35,.006,.005),float3(1.0,.055,.030),saturate(v)):lerp(float3(.014,.045,.40),float3(.08,.30,1.0),saturate(v));
+        const float body=across*across*pow(saturate(4*tail*(1-tail)),1.5);
+        v=body*(.90+.5*wisp.SampleBias(edge,cell(uv,uint(q.seed)%4,2,2),3));   // the game's wisp from its smaller, blurred copies: cheaper to read as well
+        alpha=saturate(v*.45)*saturate(life*6)*saturate((1-life)*5);
+        color=(q.frame==0?lerp(float3(.6,.010,.007),float3(1.35,.045,.025),saturate(v)):lerp(float3(.02,.07,.65),float3(.09,.32,1.4),saturate(v)))*q.intensity;   // over 1: bright, yet still see-through
     } else if(q.kind==Flake||q.kind==Chunk) {   // snowflakes in the left column, ice chunks in the right
         const float twinkle=.7+.3*sin(t*9+q.seed*7);
         v=flakes.Sample(edge,cell(uv,q.frame*2+(q.kind==Chunk?1:0),2,4)).a*q.intensity*fade*twinkle;
