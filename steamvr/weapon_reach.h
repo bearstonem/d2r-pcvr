@@ -31,13 +31,13 @@ constexpr float FlailLength=.9f;
 
 // m: an Assassin's claws, grip to tip. Two claws come with their plain kind and used to reach 28 cm; a single claw's
 // kind carries the grip's key bits above its low byte (vr/vrcam.cpp) and used to get the default 65 cm.
-constexpr float TwoClawsLength=.9f,OneClawLength=1.f;
+constexpr float ClawLength=.65f;
 
 // The capsule for a weapon kind (D2RVR_TYPE_*), held in both hands or not, a flail or not.
 inline Capsule Contact(uint32_t kind,bool twoHandsOn,bool flail) {
     Capsule c;
     if(flail){c.length=FlailLength;return c;}
-    if((kind&0xFFu)==D2RVR_TYPE_CLAW){c.length=kind>0xFFu?OneClawLength:TwoClawsLength;return c;}
+    if((kind&0xFFu)==D2RVR_TYPE_CLAW){c.length=ClawLength;return c;}
     switch(kind) {
         case D2RVR_TYPE_UNARMED:c.length=.04f;c.radius=.08f;break;
         case D2RVR_TYPE_DAGGER:case D2RVR_TYPE_ORB:c.length=.28f;break;
