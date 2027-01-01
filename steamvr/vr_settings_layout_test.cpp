@@ -192,6 +192,7 @@ static const GoldenRow Golden[]={
     {"render.foveation_see_through",View::Optimization,0,content::RowKind::Choice,"Effects quality",9,0},
     {"render.effects_proximity",View::Optimization,0,content::RowKind::Choice,"Proximity effect optimization",4,0},
     {"render.sky_memory",View::Optimization,0,content::RowKind::Toggle,"Memory saver",0,0},
+    {"render.interface_optimization",View::Optimization,0,content::RowKind::Toggle,"Faster sky and labels",0,0},
     {"render.lens_culling",View::Optimization,1,content::RowKind::Choice,"Lens culling",9,0},
     {"render.culling_optimization",View::Optimization,1,content::RowKind::Toggle,"Culling optimization",0,0},
     {"sky.enabled",View::Environment,0,content::RowKind::Toggle,"Outdoor sky",0,0},
@@ -321,7 +322,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==183,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains, the effects quality, the game message panel and its three kinds of lines, the kill effects, the proximity optimization, the corpse beam, lens culling and its optimization");
+        Check(tables.rowCount==184,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains, the effects quality, the game message panel and its three kinds of lines, the kill effects, the proximity optimization, the corpse beam, lens culling and its optimization, the interface optimization");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};
@@ -343,9 +344,9 @@ int main(int argc,char** argv){
         Check(besideOf(FogDistance)==Fog,"Fog distance beside Distance fog");
         Check(besideOf(SummonShoutVisual)==PlayerShoutVisual,"Friendly shout buffs beside Your shout buffs");
         Check(besideOf(BoneArmorVisual)==IceArmorVisual,"Bone Armor beside Ice Armor");
-        {   // Graphics > Optimization (owner 2026-12-27): his four rows in his order, and Memory saver; only what is worth a switch (2026-12-29)
+        {   // Graphics > Optimization (owner 2026-12-27): his four rows in his order, Memory saver and Faster sky and labels; only what is worth a switch (2026-12-29)
             const auto rows=L::RowsOf(View::Optimization,Defaults(),{});
-            const std::vector<Key> order={SeeThroughDetail,EffectsProximity,SkyMemory,LensCulling,CullingOptimization};
+            const std::vector<Key> order={SeeThroughDetail,EffectsProximity,SkyMemory,InterfaceOptimization,LensCulling,CullingOptimization};
             Check(rows.count==int(order.size()),"Optimization: every switch shows");
             for(int i=0;i<int(order.size())&&i<rows.count;++i)Check(rows.keys[size_t(i)]==order[size_t(i)],"Optimization's rows in order");
             for(const Key k:order)Check(besideOf(k)==-1,"a row of its own");
@@ -1065,7 +1066,7 @@ int main(int argc,char** argv){
             const auto page=L::Build(optimize,{},{});CheckLayout(page,"optimization");
             const auto* fps=FindRole(page,L::Role::ReadoutBox);
             Check(fps&&CountRole(page,L::Role::ReadoutBox)==1,"one FPS box on Optimization");
-            for(Key k:{SeeThroughDetail,EffectsProximity,SkyMemory,LensCulling,CullingOptimization}){
+            for(Key k:{SeeThroughDetail,EffectsProximity,SkyMemory,InterfaceOptimization,LensCulling,CullingOptimization}){
                 const auto* label=FindRole(page,L::Role::Label,k);
                 Check(label&&fps&&!label->Has(L::Locked)&&label->rect.y+label->rect.h<=fps->rect.y,"its controls above the FPS box");
             }

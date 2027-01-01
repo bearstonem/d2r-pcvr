@@ -52,6 +52,7 @@ static const float3 OutlineEye0=float3(-.1,0,0),OutlineEye1=float3(.1,0,0);
 static const bool UpsideDown=false,UiMaskOff=false;
 #define UiMaskOn (samples[fixture].control.z>0)
 #define GameLayerSmp 0
+#define GameLayer(at) tex2Dlod(GameLayerSmp,float4(at,0,0))
 #define ImmunityGlowSmp 1
 #define tex2Dlod(s,uv) ((s)==0?float4(0,0,0,1-samples[fixture].control.z):samples[fixture].sample.zzzz)
 float DepthWidth(){return 256;}

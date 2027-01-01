@@ -60,7 +60,7 @@ float4 PS_Immunity(ImmunityVertex i) : SV_Target
     const float d = DepthAt(UpsideDown ? float2(uv.x,1-uv.y) : uv).x;
     const float scene = d > 0 ? NearPlane / max(d,1e-6) : 1e7;
     float fade = saturate((scene-i.depth) / max(ImmunityShape.z*.25,1e-3));
-    if (UiMaskOn && !UiMaskOff) fade *= saturate(tex2Dlod(GameLayerSmp,float4(uv,0,0)).a);
+    if (UiMaskOn && !UiMaskOff) fade *= saturate(GameLayer(uv).a);
     const float2 q = i.uv * 2 - 1;
     // Fade the card edge even with a texture: no square bounds on a bright background.
     float shape = pow(saturate(1-dot(q,q)),2);

@@ -489,8 +489,17 @@ void ZoomedUv(const rect& r, float ax, float ay, float z, uint32_t w, uint32_t h
 
 // The interface left over, copied whole for the labels' plane (local: FlatVR never sees it). Under g_lock.
 struct Labels { resource tex{}; resource_view srv{}; uint32_t w = 0, h = 0; bool fresh = true;
-                bool on = false; float keep[2][4] = {}; ULONGLONG at = 0; };
+                bool on = false; float keep[2][4] = {}; ULONGLONG at = 0;
+                int eye = -1; };   // the eye whose interface it holds for the transport (PairInterface), -1 none
 Labels g_lab;
+// [render] interface_optimization, by turns: the right eye's copy in a texture of its own, so each eye's stays as its
+// last pass drew it until it draws again, and the transport needs no copy of the copy. Only tex, srv, w, h, fresh and eye
+// are used here; on, keep and at are g_lab's for either.
+Labels g_labRight;
+bool g_labInRight=false;                 // the last copy went to g_labRight. Under g_lock
+std::atomic<int> g_pairEye{-1};          // the eye being drawn while the two are used, -1 with the switch off
+std::atomic<bool> g_rightReadable{false};// the installed effect can read the right eye's (SetRightLayerReadable)
+const Labels& LastCopy(){return g_labInRight?g_labRight:g_lab;}   // g_lock held
 std::atomic<bool> uiActive{false},workspaceActive{false};
 bool uiCaptured=false;
 // While the native menu is wanted on a board: how often the interface's layer was cleared, how
@@ -499,27 +508,27 @@ std::atomic<uint32_t> g_diagClears{0},g_diagEnds{0},g_diagCopies{0};
 std::atomic<int> uiEye{0};
 int32_t uiCrop[4]{};
 
-bool CopyLayer(command_list* cl, resource layer, uint32_t w, uint32_t h) {
+bool CopyLayer(command_list* cl, resource layer, uint32_t w, uint32_t h, Labels& to) {
     device* dev = cl->get_device();
-    if (!g_lab.tex.handle || g_lab.w != w || g_lab.h != h) {
-        if (g_lab.tex.handle) g_retired.push_back({g_lab.tex, g_lab.srv, nullptr, g_frames});   // the effect may still read it
-        g_lab.tex = {}; g_lab.srv = {}; g_lab.fresh = true;
+    if (!to.tex.handle || to.w != w || to.h != h) {
+        if (to.tex.handle) g_retired.push_back({to.tex, to.srv, nullptr, g_frames});   // the effect may still read it
+        to.tex = {}; to.srv = {}; to.fresh = true; to.eye = -1;
         const resource_desc d(w, h, 1, 1, format::r16g16b16a16_float, 1, memory_heap::default_,
                               resource_usage::copy_dest | resource_usage::shader_resource);
-        if (!dev->create_resource(d, nullptr, resource_usage::copy_dest, &g_lab.tex)) { g_lab.tex = {}; return false; }
-        if (!dev->create_resource_view(g_lab.tex, resource_usage::shader_resource, resource_view_desc(format::r16g16b16a16_float), &g_lab.srv)) {
-            dev->destroy_resource(g_lab.tex); g_lab.tex = {}; g_lab.srv = {};
+        if (!dev->create_resource(d, nullptr, resource_usage::copy_dest, &to.tex)) { to.tex = {}; return false; }
+        if (!dev->create_resource_view(to.tex, resource_usage::shader_resource, resource_view_desc(format::r16g16b16a16_float), &to.srv)) {
+            dev->destroy_resource(to.tex); to.tex = {}; to.srv = {};
             return false;
         }
-        g_lab.w = w; g_lab.h = h;
+        to.w = w; to.h = h;
         Log("hud: the interface left over is copied for D2R_DepthFog.fx (labels on their plane from above, the fog's mask otherwise)");
     }
     cl->barrier(layer, resource_usage::render_target, resource_usage::copy_source);
-    if (!g_lab.fresh) cl->barrier(g_lab.tex, resource_usage::shader_resource, resource_usage::copy_dest);
-    cl->copy_resource(layer, g_lab.tex);
-    cl->barrier(g_lab.tex, resource_usage::copy_dest, resource_usage::shader_resource);
+    if (!to.fresh) cl->barrier(to.tex, resource_usage::shader_resource, resource_usage::copy_dest);
+    cl->copy_resource(layer, to.tex);
+    cl->barrier(to.tex, resource_usage::copy_dest, resource_usage::shader_resource);
     cl->barrier(layer, resource_usage::copy_source, resource_usage::render_target);
-    g_lab.fresh = false;
+    to.fresh = false;
     return true;
 }
 
@@ -837,7 +846,8 @@ void OnBind(command_list* cl, uint32_t count, const resource_view* rtvs, resourc
                     framevr::journal::Crop({native[0],native[1],native[2],native[3]},desc.texture.width,desc.texture.height,g_uiScale.load());
                 const rect crop{region.x,region.y,region.x+region.w,region.y+region.h};
                 if(crop.right>crop.left&&crop.bottom>crop.top) {
-                    if(uiEye.load()<=0&&CopyLayer(cl,tex,desc.texture.width,desc.texture.height)) {
+                    if(uiEye.load()<=0&&CopyLayer(cl,tex,desc.texture.width,desc.texture.height,g_lab)) {
+                        g_labInRight=false;g_lab.eye=-1;
                         uiCrop[0]=crop.left;uiCrop[1]=crop.top;uiCrop[2]=crop.right-crop.left;uiCrop[3]=crop.bottom-crop.top;
                         uiCaptured=true;++g_diagCopies;
                     }
@@ -877,7 +887,10 @@ void OnBind(command_list* cl, uint32_t count, const resource_view* rtvs, resourc
         const bool labels = g_labels.load() && g_picReady.load() && !g_menu.load();
         const bool turns = !labels && g_takeOut.load() && !g_menu.load();   // out, for the transport to lay back
         const bool mask = !labels && g_uiMask.load() && g_picReady.load() && !g_menu.load();   // copied, left in
-        g_lab.on = (labels || turns || mask) && CopyLayer(cl, layerResource, it->second.w, it->second.h);
+        const int pairEye = turns ? g_pairEye.load() : -1;   // -1: one texture for both eyes, as with the switch off
+        Labels& to = pairEye == 1 ? g_labRight : g_lab;
+        g_lab.on = (labels || turns || mask) && CopyLayer(cl, layerResource, it->second.w, it->second.h, to);
+        if (g_lab.on) { g_labInRight = &to == &g_labRight; to.eye = pairEye; }
         if (g_lab.on && (labels || turns)) cl->clear_render_target_view(layerRtv, kEmpty);
         if (g_lab.on && turns) {
             if (g_taken.exchange(true)) {
@@ -941,10 +954,22 @@ void NativeGameplay(bool active){g_nativeGameplay.store(active);}
 void EndNativeEye(){g_nativeGameplay=false;}
 bool NativeToolbarHidden(){return g_nativeSession.load();}
 void TakeInterface(bool on){g_takeOut.store(on);}
+void PairInterface(bool on,int eye){g_pairEye.store(on&&g_rightReadable.load()?(eye&1):-1);}
+void SetRightLayerReadable(bool on){g_rightReadable.store(on);}
+uint64_t InterfaceHeld(int eye) {
+    std::lock_guard lock(g_lock);
+    const Labels& l=eye==1?g_labRight:g_lab;
+    return l.eye==eye?l.tex.handle:0;
+}
+uint64_t RightLayer(bool* inUse) {
+    std::lock_guard lock(g_lock);
+    *inUse=g_labInRight;return g_labRight.srv.handle;
+}
 uint64_t TakenInterface(uint32_t& width,uint32_t& height) {
     std::lock_guard lock(g_lock);
-    if(!g_taken.load()||!g_lab.on||!g_lab.tex.handle)return 0;
-    width=g_lab.w;height=g_lab.h;return g_lab.tex.handle;
+    const Labels& l=LastCopy();
+    if(!g_taken.load()||!g_lab.on||!l.tex.handle)return 0;
+    width=l.w;height=l.h;return l.tex.handle;
 }
 uint64_t UiTexture(uint32_t& width,uint32_t& height,int32_t crop[4]) {
     std::lock_guard lock(g_lock);
@@ -998,7 +1023,7 @@ void SetLabels(bool on) { g_labels.store(on); }
 void SetUiMask(bool on) { g_uiMask.store(on); }
 bool UiMaskNow() {
     std::lock_guard g(g_lock);
-    return g_lab.on && !g_labels.load() && g_uiMask.load() && g_lab.srv.handle && GetTickCount64() - g_lab.at < 250;
+    return g_lab.on && !g_labels.load() && g_uiMask.load() && LastCopy().srv.handle && GetTickCount64() - g_lab.at < 250;
 }
 // For D2R_DepthFog.fx: the interface left over this frame, and the boxes (uv) it keeps flat - the toolbar, the map.
 bool LabelsNow(float keepBar[4], float keepMap[4], uint64_t* srv) {

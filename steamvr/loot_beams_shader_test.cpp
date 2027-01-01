@@ -59,6 +59,7 @@ static const float3 BodyGlowShape=float3(-2,0.17,2.5),BodyGlowCol=float3(1,0.66,
 #define UiMaskOn (samples[fixture].view.w > 0)
 static const bool UiMaskOff=false;
 #define GameLayerSmp 0
+#define GameLayer(at) tex2Dlod(GameLayerSmp,float4(at,0,0))
 #define tex2Dlod(s, p) float4(0, 0, 0, 1.0 - samples[fixture].view.w)
 static const float4 SkyProj0=float4(1,1,0,0), SkyProj1=float4(1,1,0,0);
 static const float3 CamRight0=float3(1,0,0),CamRight1=float3(1,0,0);

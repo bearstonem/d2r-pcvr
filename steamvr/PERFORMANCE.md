@@ -2754,3 +2754,41 @@ shows until the picture is loaded.
 
 The log names each: `ceiling picture ... loaded`,
 `Frame memory saver: ... freed`.
+
+## Interface optimization, December 31
+
+`[render] interface_optimization`, Off by default, VR Settings > Graphics >
+Optimization > Faster sky and labels. One switch for two savings, one in each stereo mode. It applies
+while playing. Off runs the code from before. Nothing here has been measured.
+
+One by turns:
+
+- The game's interface was copied whole out of its layer for the effect, and then
+  whole again for the eye's next turn (8 bytes a pixel, 50 MB at 2560 x 2560).
+  Now each eye's first copy has a texture of its own (`hud::PairInterface`) and
+  stays there until that eye is drawn again, so the second copy is left out
+  (`HoldLayer`). The effect has both textures bound and a uniform says which one
+  to read: ReShade waits for the card whenever a binding changes.
+- The card counts whether laying the interface over the drawn eye changed any
+  pixel. If it did not, nothing is laid over that eye when it is turned, which
+  also saves the turn's extra target and its copy. The answer is read after that
+  eye's work is done. Until then the interface counts as not empty.
+
+The first copy stays, also when the interface is empty: whether it is can only be
+told by reading it.
+
+Both eyes: with the added sky the effect ran its Mask size, 29 passes and five
+picture copies an eye. Four of the passes compare pictures to find the interface
+in the bottom 30%. The effect already has the game's own layer for the fog
+(`UiMaskOn`), which is exact, so the sky uses it too and the size falls to Bare,
+11 passes and one copy, or Marks. Where the layer is missing, in menus for
+example, Mask runs as before. With the fog off the layer is now copied for the
+sky alone.
+
+It needs the shaders of setup generation 10. With older ones the by turns copy
+stays as it was.
+
+To compare: stand still, Off, On, Off, 30 seconds each, with `[debug] lens_gpu=1`.
+By turns read `prepare`, `copy+overlays` and `interface+copy`; with both eyes
+`effects`. `Frame effects: optional passes on:` names the passes an eye.
+Look at labels while turning the head, chat, and text against the sky.
