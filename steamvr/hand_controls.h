@@ -7,6 +7,7 @@ namespace framevr::skills {
 // of native pointers. No queued casts: losing arbitration requires a release.
 struct HandInput {
     bool active=false,occupied=false,click[2]{},face[2][2]{};
+    bool tracked=true;   // both controllers, grip and aim
     float trigger[2]{},grip[2]{};
     uint64_t context=0,layout=0;
     unsigned independentSlots=0; // only bindings supported by the physical spell adapter
@@ -29,6 +30,10 @@ template<class Assigned> FacePress QuiverFace(const HandInput& in,Assigned assig
 // session at 10 fps (2026-12-22) could not open or keep the wheel, and so not reach VR Settings; nor at .25 s one at
 // 3 to 6 fps (2026-12-24, frames of up to 560 ms).
 constexpr double LongestStep=.75;
+// An open wheel stays open this long while a controller is not tracked. The pointing hand passes in front of the
+// one that holds the wheel, and a headset that tracks with its own cameras loses that one for about half a second:
+// each time the wheel closed, and the skill being picked with it (Piotrek, 2027-01-01).
+constexpr double WheelUntracked=5;
 class HandControls {
     bool clickWas[2]{},held[2][3]{},blocked[2][3]{{true,true,true},{true,true,true}};
     bool primed=false;
@@ -38,20 +43,36 @@ class HandControls {
     bool spellGrip[2]{};
     uint64_t activation[2]{};
     uint64_t context=0,layout=0;
-    double at=0;
+    double at=0,lostAt=0;
 public:
     void Suspend(){primed=false;Close();}
-    void Close(){wheel=cast=spell[0]=spell[1]=-1;for(auto& h:blocked)for(auto& b:h)b=true;}
+    void Close(){lostAt=0;wheel=cast=spell[0]=spell[1]=-1;for(auto& h:blocked)for(auto& b:h)b=true;}
     int Wheel()const{return wheel;}
+    bool Held()const{return lostAt>0;}   // the wheel is open through lost tracking: nothing is pressed meanwhile
     HandOutput Step(const HandInput& in) {
         HandOutput out;
         const bool changed=!primed||in.context!=context||!std::isfinite(in.time)||in.time<=at||in.time-at>LongestStep;
-        const bool valid=in.active&&in.context&&!changed&&std::isfinite(in.trigger[0]+in.trigger[1]+in.grip[0]+in.grip[1]);
+        const bool live=in.active&&in.context&&!changed&&std::isfinite(in.trigger[0]+in.trigger[1]+in.grip[0]+in.grip[1]);
+        const bool valid=live&&in.tracked;
+        if(!live||in.tracked||wheel<0)lostAt=0;
+        else {
+            if(!(lostAt>0))lostAt=in.time;
+            if(in.time-lostAt<=WheelUntracked&&!(in.click[wheel]&&!clickWas[wheel])) {   // its own stick still closes it
+                layout=in.layout;at=in.time;
+                for(int h=0;h<2;++h){
+                    clickWas[h]=in.click[h];held[h][0]=in.trigger[h]>.55f;
+                    for(int b=0;b<2;++b)held[h][b+1]=in.face[h][b];
+                    for(auto& b:blocked[h])b=true;
+                }
+                out.wheel=wheel;return out;
+            }
+            lostAt=0;
+        }
         if(!valid){Close();}
         const bool reassigned=layout!=in.layout;
         if(reassigned){const int prior=wheel;Close();wheel=prior;}
         layout=in.layout;
-        primed=in.active&&std::isfinite(in.time);context=in.context;at=in.time;
+        primed=in.active&&in.tracked&&std::isfinite(in.time);context=in.context;at=in.time;
         bool edge[2][3]{};bool toggled=false;
         for(int h=0;h<2;++h) {
             for(int b=0;b<3;++b) {

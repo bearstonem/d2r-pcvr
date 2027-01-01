@@ -6644,7 +6644,8 @@ void Input() {
     for(const int slot:glyphDrawSlots)if(slot>=0)handInput.independentSlots&=~(1u<<slot);
     if(crossbowAttack)handInput.independentSlots&=~(1u<<skills::TriggerSlot(0));   // the crossbow's, not a hand spell's
     handInput.layout^=uint64_t(handInput.independentSlots)<<48;
-    handInput.active=motionInput.active&&motionInput.tracked[0]&&motionInput.tracked[1]&&handAimTracked[0]&&handAimTracked[1]&&gamestate::LocalPlayer();
+    handInput.active=motionInput.active&&gamestate::LocalPlayer();
+    handInput.tracked=motionInput.tracked[0]&&motionInput.tracked[1]&&handAimTracked[0]&&handAimTracked[1];
     handInput.occupied=interactionOutput.bottle>=0||interactionOutput.owner[0]==interaction::Owner::Holster||interactionOutput.owner[1]==interaction::Owner::Holster;
     const auto lootNow=GetTickCount64(),lootSession=gamestate::LocalPlayer();
     const bool lootWorld=motionHeadTracked&&!nativeUi&&!settingsOwned&&!settingsChord&&inWorld&&inWorld()&&lootSession;
@@ -6690,7 +6691,25 @@ void Input() {
         handInput.face[h][0]=(controls.buttons&(h?menus::X:menus::A))!=0;
         handInput.face[h][1]=(controls.buttons&(h?menus::Y:menus::B))!=0;
     }
+    const int wheelWas=handControls.Wheel();
     handOutput=handControls.Step(handInput);
+    {   // "Frame wheel:" an open wheel through lost tracking (skills::WheelUntracked), and a wheel closed by no click
+        static double lostSince=0;static char lostWhich[32]="";
+        char line[200];
+        if(handControls.Held()&&!(lostSince>0)) {
+            lostSince=motionInput.time;
+            const bool lost[2]={!motionInput.tracked[0]||!handAimTracked[0],!motionInput.tracked[1]||!handAimTracked[1]};
+            std::snprintf(lostWhich,sizeof lostWhich,"%s",lost[0]&&lost[1]?"both controllers":lost[PhysicalHand(0)==0?0:1]?"right controller":"left controller");
+        } else if(!handControls.Held()&&lostSince>0) {
+            std::snprintf(line,sizeof line,"Frame wheel: %s not tracked for %.2f s; the wheel %s",lostWhich,motionInput.time-lostSince,
+                handControls.Wheel()>=0?"stayed open":"closed");
+            Say(line);lostSince=0;
+        } else if(wheelWas>=0&&handControls.Wheel()<0&&!handInput.click[0]&&!handInput.click[1]) {
+            std::snprintf(line,sizeof line,"Frame wheel: closed without a stick click (active=%d tracked=%d bank=%d session=%d; else the hands' items or a long frame)",
+                int(handInput.active),int(handInput.tracked),bindingSnapshot.bindingBank,int(bindingSnapshot.session==gamestate::LocalPlayer()));
+            Say(line);
+        }
+    }
     {
         // Diagnostics: a bow face press that never became a hand slot was
         // taken earlier (wheel, holster, potion, loot shortcut or a block).
@@ -6823,8 +6842,11 @@ void Input() {
     if(!interactionPaintValid||!interaction::SameChoices(interactionPaintContext,interaction::Context(interactionInput.snapshot,interactionOutput,
         interaction::Fresh(interactionInput.snapshot,interactionInput.session,interactionInput.at),controllerLabels)))interactionInput.hover=-1;
     interactionInput.spellGrips=spellGripsArmed.load();   // both grips cast spells: a grip grabs only alone
-    for(int i=0;i<2;++i){interactionInput.tracked[i]=motionInput.tracked[i];interactionInput.grip[i]=motionInput.grip[i];
-        interactionInput.hand[i]={motionInput.hand[i].p,motionInput.hand[i].q};
+    static interaction::Pose wheelHands[2]{};   // a hand lost under the open wheel stays where it was last tracked, so its page stays too
+    for(int i=0;i<2;++i){const bool kept=handControls.Held()&&!motionInput.tracked[i];
+        interactionInput.tracked[i]=motionInput.tracked[i]||kept;interactionInput.grip[i]=motionInput.grip[i];
+        if(motionInput.tracked[i])wheelHands[i]={motionInput.hand[i].p,motionInput.hand[i].q};
+        interactionInput.hand[i]=kept?wheelHands[i]:interaction::Pose{motionInput.hand[i].p,motionInput.hand[i].q};
         interactionInput.handVelocity[i]=handVelocity[i];interactionInput.velocityKnown[i]=handVelocityKnown[i];}
     // Thrown potions fly in the bottles' physics world while it is on; the
     // engine follows the last one's body and lands it where it first touches.
