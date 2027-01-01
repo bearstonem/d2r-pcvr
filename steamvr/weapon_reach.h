@@ -29,13 +29,18 @@ inline bool FlailCode(std::string_view code) {
 // rigid, so the capsule stays straight along the handle: the head flies out that way in a swing, which is when it hits.
 constexpr float FlailLength=.9f;
 
+// m: an Assassin's claws, grip to tip. Two claws come with their plain kind and used to reach 28 cm; a single claw's
+// kind carries the grip's key bits above its low byte (vr/vrcam.cpp) and used to get the default 65 cm.
+constexpr float TwoClawsLength=.45f,OneClawLength=.75f;
+
 // The capsule for a weapon kind (D2RVR_TYPE_*), held in both hands or not, a flail or not.
 inline Capsule Contact(uint32_t kind,bool twoHandsOn,bool flail) {
     Capsule c;
     if(flail){c.length=FlailLength;return c;}
+    if((kind&0xFFu)==D2RVR_TYPE_CLAW){c.length=kind>0xFFu?OneClawLength:TwoClawsLength;return c;}
     switch(kind) {
         case D2RVR_TYPE_UNARMED:c.length=.04f;c.radius=.08f;break;
-        case D2RVR_TYPE_DAGGER:case D2RVR_TYPE_CLAW:case D2RVR_TYPE_ORB:c.length=.28f;break;
+        case D2RVR_TYPE_DAGGER:case D2RVR_TYPE_ORB:c.length=.28f;break;
         case D2RVR_TYPE_WAND:c.length=.38f;break;
         case D2RVR_TYPE_STAFF:c.length=1.2f;break;
         case D2RVR_TYPE_SPEAR:case D2RVR_TYPE_POLEARM:c.length=1.5f;break;

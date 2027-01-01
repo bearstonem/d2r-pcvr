@@ -15,7 +15,9 @@ int main() {
     }
     {   // The capsule by kind, as melee contact always sized it.
         Check(Near(Contact(D2RVR_TYPE_UNARMED,false,false).length,.04f)&&Near(Contact(D2RVR_TYPE_UNARMED,false,false).radius,.08f),"a fist");
-        for(uint32_t short_:{D2RVR_TYPE_DAGGER,D2RVR_TYPE_CLAW,D2RVR_TYPE_ORB})Check(Near(Contact(short_,false,false).length,.28f),"daggers, claws and orbs");
+        for(uint32_t short_:{D2RVR_TYPE_DAGGER,D2RVR_TYPE_ORB})Check(Near(Contact(short_,false,false).length,.28f),"daggers and orbs");
+        Check(Near(Contact(D2RVR_TYPE_CLAW,false,false).length,.45f)&&Near(Contact(D2RVR_TYPE_CLAW,false,false).radius,.065f),"each of two claws");
+        Check(Near(Contact(D2RVR_TYPE_CLAW+(0x1234u<<16),false,false).length,.75f)&&Near(Contact(D2RVR_TYPE_CLAW+(0x1234u<<16),false,false).radius,.065f),"a single claw, its kind with key bits");
         Check(Near(Contact(D2RVR_TYPE_WAND,false,false).length,.38f),"a wand");
         Check(Near(Contact(D2RVR_TYPE_STAFF,true,false).length,1.2f),"a staff");
         Check(Near(Contact(D2RVR_TYPE_SPEAR,true,false).length,1.5f)&&Near(Contact(D2RVR_TYPE_POLEARM,true,false).length,1.5f),"spears and polearms");
