@@ -56,6 +56,15 @@ inline bool SheetPage(std::string_view name) {
         if(name.starts_with(key))return true;
     return false;
 }
+// The skill tree, or the game's skill list opened from it: read at length with the hand still, so not
+// looking at the menu's middle does not close it after a while (AutoClose; Piotrek, 2027-01-01).
+template<class Names> inline bool SkillPage(const Names& open) {
+    for(const auto& name:open) {
+        const std::string_view n(name);
+        if(n.starts_with("SkillsTree")||n.starts_with("SkillSelect"))return true;
+    }
+    return false;
+}
 inline bool OwnBack(std::string_view name) {   // a dialog over the menu answers B itself
     if(SheetPage(name))return false;
     for(auto key:{"Modal","Dialog","Popup","Prompt","Settings"})if(name.find(key)!=name.npos)return true;
@@ -370,7 +379,8 @@ public:
 // elsewhere: the menu's middle AwayCos off the way the head looks, or further; BackCos of it
 // again is looking back. A trigger pull on the menu is using it: the wait starts over, and for
 // a menu just opened and not looked at yet it is twice as long. A lost hand leaves the menu
-// where it was last held (Holder), and that is where it is looked for.
+// where it was last held (Holder), and that is where it is looked for. On a skill page (SkillPage)
+// no wait runs, only the swing closes it; the wait starts over on leaving the page.
 // [interactions] leather_auto_close: the seconds (0.5 to 10), 0 never, swings included.
 constexpr float DefaultAutoClose=2,MinAutoClose=.5f,MaxAutoClose=10;
 constexpr float AwayCos=.8660f,BackCos=.9063f;           // 30 and 25 degrees off the look
@@ -383,6 +393,7 @@ struct AutoCloseInput {
     SwingInput swing;            // the other hand; swing.open and swing.held stand for both ways
     bool struck=false;           // its weapon hit something under the menu (transport menuMelee): a swing too
     bool used=false;             // the trigger is pulled with the laser on the menu
+    bool skills=false;           // a skill page is open (SkillPage): no closing after a while
     bool tracked=false;          // the head, with the menu placed
     math::Vec head{},menu{};math::Quat look{0,0,0,1};
     float seconds=DefaultAutoClose;
@@ -407,6 +418,7 @@ public:
         if(!away){if(swung)swing.Rearm();return Closing::None;}
         if(in.swing.held||in.used){since=now;return Closing::None;}   // the wait starts over once the hands are free
         if((swung||in.struck)&&now>=askedUntil){since=now;askedUntil=now+SwingAgain;return Closing::Swing;}
+        if(in.skills){since=now;return Closing::None;}
         if(now-since<in.seconds*(seen?1:2))return Closing::None;
         since=now;return Closing::Unseen;   // still open after as long again (the game refused): asked again
     }

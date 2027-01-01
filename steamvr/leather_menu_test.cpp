@@ -346,6 +346,13 @@ int main(){
         item.in.swing.held=false;item.Move(0,170);Check(!item.closed,"let go: the two seconds start then");
         item.Move(0,20);Check(item.closed==1,"and then it closes");
         Auto used;used.Ahead();used.Move(0,150);used.in.used=true;used.Move(0,3);used.in.used=false;used.Move(0,150);Check(!used.closed,"a trigger pull on it starts them over");
+        Auto skills;skills.Ahead();skills.in.skills=true;skills.Move(0,900);Check(!skills.closed,"a skill page stays open, looked at or not");
+        skills.in.skills=false;skills.Move(0,170);Check(!skills.closed,"another page: the two seconds start then");
+        skills.Move(0,20);Check(skills.closed==1,"and it closes as before");
+        Auto struck;struck.Ahead();struck.in.skills=true;struck.Move(0,200);struck.Move(4,12);Check(struck.swings==1,"a swing while looking elsewhere closes a skill page too");
+        using Pages=std::vector<std::string>;
+        Check(leather::SkillPage(Pages{"UISwitcher","SkillsTreePanel"})&&leather::SkillPage(Pages{"UISwitcher","SkillSelect"})&&
+              !leather::SkillPage(Pages{"UISwitcher","PlayerInventoryExpansionLayout"})&&!leather::SkillPage(Pages{}),"the skill pages, not the inventory");
         Auto fresh;fresh.g.Reset();fresh.Ahead();fresh.Move(0,350);Check(!fresh.closed,"just opened and not looked at yet: twice as long");
         fresh.Move(0,20);Check(fresh.closed==1,"then it closes too");
         Auto lost;lost.Ahead();lost.Move(0,5);lost.in.tracked=false;lost.Look();lost.Move(0,190);Check(lost.closed==1,"a lost head keeps looking where it did");

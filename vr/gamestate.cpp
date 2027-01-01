@@ -343,7 +343,7 @@ std::atomic<uint32_t> g_menuEpoch{0};
 std::atomic<bool> g_journalOnly{false};
 std::atomic<bool> g_opaqueMenu{false};
 std::atomic<bool> g_upperBandMenu{false},g_deathMenu{false},g_endScreen{false};
-std::atomic<bool> g_leatherMenu{false};
+std::atomic<bool> g_leatherMenu{false},g_skillPage{false};
 std::atomic<bool> g_stashButtons{false};
 std::atomic<bool> g_statsButton{false};   // the tabbed menu alone: its Advanced Stats button (stats_button.h)
 // An item on the game's cursor (the laser picked it up in a menu), read with the hands
@@ -1260,6 +1260,7 @@ SharedEvents::UiMessageAction __cdecl OnUiMessage(const PluginContext* ctx, cons
         g_opaqueMenu.store(std::any_of(g_panels.begin(),g_panels.end(),
             [](const auto& name){return framevr::panels::OpaqueBackground(name);}));
         g_leatherMenu.store(framevr::leather::OnSheet(g_panels));
+        g_skillPage.store(framevr::leather::SkillPage(g_panels));
         g_statsButton.store(framevr::statsbutton::Shown(g_panels));
         if(std::any_of(g_panels.begin(),g_panels.end(),[](const auto& n){return n.starts_with("QuestLog");}))g_tabAlerts.VisitQuest();
         g_stashButtons.store(framevr::stashbuttons::Shown(g_panels));
@@ -1574,6 +1575,7 @@ bool UpperBandMenuOpen(){return g_upperBandMenu.load();}
 bool DeathMenuOpen(){return g_deathMenu.load();}
 bool EndScreenOpen(){return g_endScreen.load();}
 bool LeatherMenuOpen(){return g_leatherMenu.load();}
+bool SkillPageOpen(){return g_skillPage.load();}
 bool StashButtonsShown(){return g_stashButtons.load();}
 // All WidgetHandle values stay inside the SDK. Draw the persistent marks as
 // small XR layers so the loader's tab scissor cannot crop the overhanging +.

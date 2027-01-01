@@ -6590,7 +6590,7 @@ void Input() {
         swing.velocityKnown=handVelocityKnown[swingRole];swing.velocity=handVelocity[swingRole];
         swing.held=mouseDown||rightMouseDown||settingsOwned||settingsChord||gamestate::CursorItemHeld();
         leatherHeld=swing.held;in.struck=std::exchange(leatherStruck,false);
-        in.used=pointerHit&&(Float(trigger,swingRole)>.2f);
+        in.used=pointerHit&&(Float(trigger,swingRole)>.2f);in.skills=gamestate::SkillPageOpen();
         in.tracked=motionHeadTracked&&leatherHolder.Placed();
         in.head=motionInput.head.p;in.look=motionInput.head.q;
         in.menu=leatherHolder.Get().menu.p;in.seconds=leatherAutoClose.load();
