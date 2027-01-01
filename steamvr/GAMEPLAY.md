@@ -1925,6 +1925,12 @@ included yet.
 - Drawing the string, a held trigger, a menu or the wheel ends the bash lane;
   a stroke sampled just before drawing is dropped.
 
+### Claw reach
+
+An Assassin's claws reach 65 cm from the grip whether equipped alone or in a pair
+(`weapon_reach.h`, `ClawLength`). Weapons collide (below) and the crossed-claws block keep the drawn
+length, and a Druid form's claws are measured on their own.
+
 ### Flails
 
 A flail strikes with its head (a player with two flails, 2026-11-19: the hits
@@ -2032,8 +2038,8 @@ the controller when they part. Pure logic and its fixtures: `held_collision.h`,
 applies it.
 
 - **Shapes.** A weapon is a capsule from its grip along its attachment's +Y, the
-  melee contact's lengths (28 cm daggers, claws and orbs, 38 cm wands, 65 cm the
-  rest, a flail's handle too) and a 3 cm radius (a blade's half width; the melee capsule is padded for
+  melee contact's lengths (28 cm daggers and orbs, 38 cm wands, 65 cm the
+  rest, a flail's handle too; claws 28 cm, as drawn) and a 3 cm radius (a blade's half width; the melee capsule is padded for
   reach, this one is not). The shield is the box of its rendered mesh, the same
   bounds the physical guard measures, held in its attach bone's frame so later
   poses carry it; its half thickness is kept between 1 and 4 cm. Until the mesh has
