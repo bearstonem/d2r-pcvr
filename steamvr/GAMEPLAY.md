@@ -2108,7 +2108,7 @@ applies it.
 
 A physical swing runs no native attack animation, so the game never played its
 swish. `[gameplay] swing_sound` (1 by default, 0 is silent) plays it at the hero
-when the weapon's tip reaches `swing_sound_speed` (6 m/s by default, 1 or more),
+when a swing reaches `swing_sound_speed` (6 m/s by default, 1 or more),
 once per swing and again on the backswing, whether or not anything is hit. It never
 changes what hits: that is Swing speed to hit, with its own threshold. Pure logic
 and its fixtures: `swing_sound.h`, `swing_sound_test.cpp`.
@@ -2123,12 +2123,15 @@ and its fixtures: `swing_sound.h`, `swing_sound_test.cpp`.
   sound (Zeal, Sacrifice, Impale) still plays when it lands. While a trigger or
   button attack's animation runs, the game sounds it and this stays silent. Two
   weapons swung within 0.1 s of each other make one swish.
-- **Speed.** Measured in tracking space from the controller and the drawn weapon's
-  axis, so walking, stick turns and rolling the weapon make no sound.
+- **Speed.** The melee engine's own measure, so it compares with Swing speed to hit:
+  the controller's travel plus the drawn weapon's turn at its length, in tracking
+  space, so walking, stick turns and rolling the weapon make no sound.
 - **Left out.** Fists, bows, crossbows, a Druid form, the shield, menus, and whenever
   the weapon cannot strike (a trigger held, a throw or potion in hand).
 - **Log.** `Frame swing sound: hand=0 swing 8.4 m/s (from 6.0), row 262`, at most
-  once a second: the evidence for tuning the threshold.
+  once a second, and every ten seconds the weapon moved `Frame swing sound: ten
+  seconds: fastest 9.1 m/s, 7 swings from 6.0 m/s - 7 played, 0 left to the game's own
+  attack, 0 refused (weapon kind 4)`, which tells a silent swing from a quiet one.
 
 ### Weapons hit walls
 

@@ -7,10 +7,10 @@ static void Check(bool ok,const char* why){if(!ok){std::fprintf(stderr,"FAIL: %s
 // A weapon .65 m long, turned about the vertical and moved by the hand, at 90 poses a second.
 struct Sim {
     Detector detector;Swing swing;double time=1;float yaw=0,length=.65f,threshold=DefaultSpeed;math::Vec hand{0,1,-.4f};
-    static constexpr float Dt=1/90.f;
+    float dt=1/90.f;
     math::Vec Axis() const {return math::Rotate(math::Yaw(yaw),{0,0,-1});}
-    bool Step(math::Vec move,float turn){time+=Dt;hand=hand+move;yaw+=turn;return detector.Step(time,hand,Axis(),length,threshold,swing);}
-    int Turn(float tipSpeed,int poses){int n=0;for(int i=0;i<poses;++i)n+=Step({},tipSpeed*Dt/length);return n;}
+    bool Step(math::Vec move,float turn){time+=dt;hand=hand+move;yaw+=turn;return detector.Step(time,hand,Axis(),length,threshold,swing);}
+    int Turn(float tipSpeed,int poses){int n=0;for(int i=0;i<poses;++i)n+=Step({},tipSpeed*dt/length);return n;}
     int Rest(int poses=10){return Turn(0,poses);}
 };
 int main() {
@@ -48,16 +48,22 @@ int main() {
         Sim s;s.Rest();
         Check(s.Turn(8,22)==1&&s.Turn(-8,22)==1&&s.Turn(8,22)==1,"a backswing sounds too");
     }
+    {   // A flick at 36 poses a second: only one pose reaches the threshold.
+        Sim s;s.dt=1/36.f;s.Rest();
+        Check(s.Turn(4,1)+s.Turn(7,1)+s.Turn(4,1)==1,"a short peak still sounds");
+        s.Rest();Check(s.Turn(4,1)+s.Turn(5.5f,1)+s.Turn(4,1)==0,"one below the threshold does not");
+    }
     {   // Not swings.
         Sim s;s.Rest();
         Check(!s.Step({0,0,.3f},0)&&s.Rest()==0,"one jumping pose is a glitch");
+        Check(!s.Step({0,0,.3f},0)&&!s.Step({0,0,-.3f},0)&&s.Rest()==0,"nor one that jumps and comes back");
         for(int i=0;i<60;++i)Check(!s.detector.Step(s.time,s.hand+math::Vec{float(i),0,0},s.Axis(),s.length,s.threshold,s.swing),"the same pose twice");
         s.Rest();s.time+=1;Check(!s.Step({.5f,0,0},1),"a tracking gap starts afresh");
         Check(!s.detector.Step(s.time+.01,s.hand,{},s.length,s.threshold,s.swing),"no axis, no sound");
     }
     {   // A stab along the weapon.
         Sim s;s.Rest();bool heard=false;
-        for(int i=0;i<10&&!heard;++i)heard=s.Step(s.Axis()*(8*Sim::Dt),0);
+        for(int i=0;i<10&&!heard;++i)heard=s.Step(s.Axis()*(8*s.dt),0);
         Check(heard&&s.swing.thrust,"a fast stab is a thrust");
     }
     std::puts("swing sound: ok");

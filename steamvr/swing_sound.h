@@ -6,7 +6,7 @@
 
 // Swing sound: a weapon swung through the air fast enough plays the game's own swish at the hero. A physical swing
 // runs no native attack animation, so the game never plays it itself. Only the sound: hits are melee_contact.h's.
-// [gameplay] swing_sound (1 by default), swing_sound_speed (m/s at the weapon's tip).
+// [gameplay] swing_sound (1 by default), swing_sound_speed (m/s).
 namespace framevr::swingsound {
 inline constexpr float DefaultSpeed=6.f,MinSpeed=1.f;
 inline constexpr float Rearm=.5f;       // slower than this share of the threshold, the swing is over
@@ -47,13 +47,14 @@ public:
     }
 };
 
-struct Swing {float speed=0;bool thrust=false;};
-// One hand's weapon. hand and axis (grip to tip, unit) are in tracking space, so walking, turning the camera and
-// rolling the weapon about its shaft are not swings. One sound per swing: it is ready again once the tip slows down
-// or turns back.
+struct Swing {float speed=0;bool thrust=false;};   // speed: this pose's, whether it sounds or not
+// One hand's weapon. hand and axis (grip to tip) are in tracking space, so walking, turning the camera and rolling the
+// weapon about its shaft are not swings. Speed is the melee engine's own measure (melee_contact.h: the hand's travel
+// plus the weapon's turn at its length), so it compares with Swing speed to hit. One sound per swing: it is ready again
+// once the weapon slows down or turns back.
 class Detector {
-    bool primed=false,armed=true;double at=0,soundedAt=-1;
-    math::Vec tip{},direction{};float path=0;int fast=0;
+    bool primed=false,armed=true,moving=false;double at=0,soundedAt=-1;
+    math::Vec grip{},pointing{},direction{};float path=0;
     static float Length(math::Vec v){return std::sqrt(math::Dot(v,v));}
     static bool Finite(math::Vec v){return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z);}
 public:
@@ -62,22 +63,26 @@ public:
         out={};
         if(!std::isfinite(time)||!Finite(hand)||!Finite(axis)||math::Dot(axis,axis)<.9f||!std::isfinite(length)||length<=0){Reset();return false;}
         if(primed&&time==at)return false;   // the same pose again
-        const math::Vec now=hand+axis*length,delta=now-tip;
+        axis=math::Normalized(axis);
+        const math::Vec moved=hand-grip,tip=moved+(axis-pointing)*length;
+        const float turned=std::acos(std::clamp(math::Dot(axis,pointing),-1.f,1.f))*length;
         const double dt=time-at;const bool fresh=!primed||dt<=0||dt>MaxStep;
-        tip=now;at=time;primed=true;
-        if(fresh){armed=true;path=0;fast=0;direction={};soundedAt=dt<=0?-1:soundedAt;return false;}
-        const float step=Length(delta),speed=step/float(dt),needed=Threshold(threshold);
-        if(speed<needed*Rearm){armed=true;path=0;fast=0;return false;}
-        const math::Vec heading=math::Normalized(delta);
+        grip=hand;pointing=axis;at=time;primed=true;
+        if(fresh){armed=true;moving=false;path=0;soundedAt=dt<=0?-1:soundedAt;return false;}
+        const float step=Length(moved)+turned,needed=Threshold(threshold);
+        out.speed=step/float(dt);
+        if(out.speed<needed*Rearm){armed=true;moving=false;path=0;return false;}
+        const math::Vec heading=math::Normalized(tip);
+        const float along=moving?math::Dot(heading,direction):0;
         // The backswing, turned within one pose. Against the last pose's heading: a wide arc turns far, but gradually.
-        if(!armed&&math::Dot(heading,direction)<-.3f){armed=true;path=0;fast=0;}
-        direction=heading;
-        path+=step;
-        fast=speed>=needed?fast+1:0;
-        // Two fast poses in a row: one alone may be a tracking glitch.
-        if(!armed||fast<2||path<MinTravel||(soundedAt>=0&&time-soundedAt<MinGap))return false;
+        if(moving&&along<-.3f){armed=true;path=0;}
+        // The pose before already moved the same way: one jumping pose may be a tracking glitch. One pose at full
+        // speed is enough, or a quick flick at a low frame rate, whose peak is a single pose, stays silent.
+        const bool follows=moving&&along>0;
+        moving=true;direction=heading;path+=step;
+        if(!armed||!follows||out.speed<needed||path<MinTravel||(soundedAt>=0&&time-soundedAt<MinGap))return false;
         armed=false;soundedAt=time;
-        out={speed,math::Dot(heading,axis)>=.85f};
+        out.thrust=turned<step*.5f&&math::Dot(heading,axis)>=.85f;
         return true;
     }
 };
