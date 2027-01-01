@@ -68,12 +68,12 @@ public:
     // The part of an eye's picture the quad covers, as the renderer draws it (narrower to its tail: TailWidth).
     static float Share(const elements::Particle& p,const Sight& s) {
         const auto d=math::Rotate(math::Conjugate(s.head.q),p.p-s.head.p);
-        const float ahead=-d.z,far=std::sqrt(math::Dot(d,d)),edge=p.size*3+.05f;   // edge: the quad's reach and the eye's own place
+        const float ahead=-d.z,away=std::sqrt(math::Dot(d,d)),edge=p.size*3+.05f;   // edge: the quad's reach and the eye's own place
         if(ahead<-edge||d.x>ahead*s.side+edge*2||-d.x>ahead*s.side+edge*2||d.y>ahead*s.up+edge*2||-d.y>ahead*s.down+edge*2)return 0;   // out of view: no pixel
-        const float z=std::max(ahead,std::max(far*.5f,.08f));
-        const auto to=p.p-s.head.p;const auto across=p.v-to*(math::Dot(p.v,to)/std::max(far*far,1e-6f));
+        const float z=std::max(ahead,std::max(away*.5f,.08f));
+        const auto to=p.p-s.head.p;const auto across=p.v-to*(math::Dot(p.v,to)/std::max(away*away,1e-6f));
         const float half=p.size+std::sqrt(math::Dot(across,across))*p.stretch*.5f;
-        return 2*(1+TailWidth)*p.size*p.aspect*half*std::max(far,.08f)/(z*z*z)/std::max(s.picture,.5f);
+        return 2*(1+TailWidth)*p.size*p.aspect*half*std::max(away,.08f)/(z*z*z)/std::max(s.picture,.5f);
     }
 private:
     struct Live {
