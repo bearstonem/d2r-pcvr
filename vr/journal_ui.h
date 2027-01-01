@@ -14,6 +14,7 @@ bool UpperBandMenuOpen();
 bool DeathMenuOpen();
 bool EndScreenOpen();     // the picture with OK after a finished difficulty (native_panels.h EndScreen)
 bool LeatherMenuOpen();   // the tabbed menu (or a cube from it) with no world-opened panel: leather_menu.h
+bool SkillPageOpen();     // the skill tree or the skill list from it: leather::SkillPage
 bool CursorItemHeld();    // an item on the game's cursor, read in the last 600 ms (a drop outside the menu)
 uint64_t CursorItemReadAt();   // when CursorItemHeld's value was read (GetTickCount64)
 bool StashButtonsShown(); // VR previous/next stash tabs, stash_buttons.h

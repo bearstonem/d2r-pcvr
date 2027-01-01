@@ -1657,6 +1657,18 @@ menudrop::Drop menuDrop;
 // back by reaching over left shoulder and pressing grab"): the same reach that takes it out
 // (leather::Reach), watched while it is held; off with Dominant hand = Left, as the reach out is.
 leather::Reach leatherStow;
+// The held menu closes itself when it is out of view ([interactions] leather_auto_close, leather::AutoClose).
+leather::AutoClose leatherAuto;
+std::atomic<float> leatherAutoClose{leather::DefaultAutoClose};
+// The swing that closes the forgotten menu strikes too (Piotrek, 2026-12-30: "wrist down and attack so
+// that attack is immediately recognized and menu off"). The game takes a few frames to close it and the
+// stroke detector (melee_contact.h) 80 ms more to trust a hand it was not watching, which outlasts a
+// swing: so while the head points past the menu the main hand's weapon is followed, and strikes, under the open menu,
+// and on until the ordinary gameplay hands are back (MenuMeleeBridge seconds at most).
+// menuMeleeAt: when it last was so (MenuMelee, any thread). leatherHeld: an item or VR Settings, no strikes.
+constexpr double MenuMeleeBridge=.5;
+bool menuMelee=false,leatherHeld=false,leatherStruck=false;double menuMeleeUntil=0;
+std::atomic<uint64_t> menuMeleeAt{0};
 // Left-handed play (hand_role.h, #307). Inside this file every hand index is a ROLE (0 main, 1 off):
 // motionInput, handAim, handVelocity, the pad, the engines, MotionPulse. The physical hand (0 right,
 // 1 left) appears only where the hardware or the body does: the OpenXR paths and spaces (hands,
@@ -6346,7 +6358,10 @@ void Input() {
         else if(!taken&&now-bothSince>=500){taken=true;uiShotWanted.store(true);Say("Frame panels: UI screenshot requested (both grips held)");}
     }
     const bool modUi=settingsModel.open||bodyCalibration.Active()||calibrationRelease.blocked;
-    auto controls=menuControls.Step(modUi?menus::Mode::Blocked:nativeUi?menus::Mode::Native:menus::Mode::World,inputEpoch,physical);
+    // The sticks walk and turn in the world and with the menu on the leather alike: held as the menu comes or
+    // goes, they carry on (Piotrek, 2027-01-01: "you should continue your movement like nothing happened").
+    const bool sticksMove=!modUi&&(!nativeUi||(leatherMode&&leatherShown.load()));
+    auto controls=menuControls.Step(modUi?menus::Mode::Blocked:nativeUi?menus::Mode::Native:menus::Mode::World,inputEpoch,physical,sticksMove,Milliseconds()/1000.);
     // The laser's pad (MenuPointer, SettingsPointer): RT and RB are the laser hand's own trigger and grip
     // (click, grab) and LT and LB the other hand's (Ctrl, the context click). The laser is the main hand's
     // (handrole::System::Laser, mirrored since phase 2), so this is the pad as it is; were the laser pinned
@@ -6564,6 +6579,36 @@ void Input() {
             const auto rot=math::Multiply(undo,Q(loc.pose.orientation));
             float* dest=i==0?s.rightHand:s.leftHand;dest[0]=p.x;dest[1]=p.y;dest[2]=p.z;
             float* r=i==0?s.rightRot:s.leftRot;r[0]=rot.x;r[1]=rot.y;r[2]=rot.z;r[3]=rot.w;
+        }
+    }
+    {   // The held menu left open and out of view: closed after a while, or at once by the weapon hand's
+        // swing (leather::AutoClose) or its weapon's hit. That swing strikes as well (menuMelee).
+        const int menuRole=UiRole(leather::Hand,handrole::System::LeatherMenu),swingRole=1-menuRole;
+        leather::AutoCloseInput in;auto& swing=in.swing;
+        swing.time=motionInput.time;swing.open=leatherMode;
+        swing.tracked=motionInput.tracked[swingRole];swing.hand=motionInput.hand[swingRole].p;
+        swing.velocityKnown=handVelocityKnown[swingRole];swing.velocity=handVelocity[swingRole];
+        swing.held=mouseDown||rightMouseDown||settingsOwned||settingsChord||gamestate::CursorItemHeld();
+        leatherHeld=swing.held;in.struck=std::exchange(leatherStruck,false);
+        in.used=pointerHit&&(Float(trigger,swingRole)>.2f);in.skills=gamestate::SkillPageOpen();
+        in.tracked=motionHeadTracked&&leatherHolder.Placed();
+        in.head=motionInput.head.p;in.look=motionInput.head.q;
+        in.menu=leatherHolder.Get().menu;in.menuWidth=leatherMenuWidth.load();in.seconds=leatherAutoClose.load();
+        for(int i=0;i<2;++i) {   // the headset's own pictures: the menu is a compositor layer, not cut by what the game draws
+            const auto& eye=allyRuntimeViews[i];const auto& f=eye.fov;
+            in.eyes[i]={V(eye.pose.position),Q(eye.pose.orientation),std::tan(f.angleLeft),std::tan(f.angleRight),std::tan(f.angleDown),std::tan(f.angleUp)};
+        }
+        const auto closing=leatherAuto.Step(in);
+        if(closing!=leather::Closing::None) {
+            const bool swung=closing==leather::Closing::Swing,queued=gamestate::StowLeatherMenu();
+            if(queued) {
+                if(swung)for(int role=0;role<2;++role)MotionPulse(role,haptics::Category::Interaction,.6f,90000000);
+                else MotionPulse(menuRole,haptics::Category::Interaction,.25f,35000000);
+            }
+            char line[200];std::snprintf(line,sizeof line,"Frame leather: %s with the menu out of view - %s (%.0f%% of it in view, head %.0f degrees past its edge)",
+                swung?"a swing":"a while",queued?"closing it":"the game's UI thread refused to close it",
+                leatherAuto.Share()*100,std::acos(std::clamp(leatherAuto.Facing(),-1.f,1.f))*kRadToDeg);
+            Say(line);
         }
     }
     CalibrationInput();
@@ -8757,7 +8802,19 @@ void Input() {
     {
         melee::Sample sample;
         sample.time=motionInput.time;sample.hand=motionInput.hand[0];sample.epoch=meleeEpoch;
-        sample.equipment=motionInput.equipment;sample.active=motionInput.active&&motionOutput.meleeContact;
+        const bool handsLive=motionInput.active&&motionOutput.meleeContact;
+        {   // The main hand's weapon under the menu while the head points past it (menuMelee above): not the off hand's,
+            // which holds the menu, nor with the trigger pulled, as in play.
+            const bool under=leatherMode&&leatherAuto.Away()&&!leatherHeld;
+            if(under)menuMeleeUntil=motionInput.time+MenuMeleeBridge;
+            const bool after=!spatialMode&&!panelMode&&!interactionOutput.block&&motionInput.time<menuMeleeUntil;
+            menuMelee=(under||after)&&motionControls.load()&&gameplayChain&&motionHeadTracked&&!settingsOwned&&!settingsChord&&
+                inWorld&&inWorld()&&UiRole(leather::Hand,handrole::System::LeatherMenu)==1&&motionInput.tracked[0]&&
+                (motionInput.weapon==gameplay::Weapon::Melee||motionInput.weapon==gameplay::Weapon::Javelin)&&
+                motionInput.trigger<.2f&&!whirlActive.load();
+            if(menuMelee)menuMeleeAt=GetTickCount64();
+        }
+        sample.equipment=motionInput.equipment;sample.active=handsLive||menuMelee;
         sample.minWeaponSpeed=gestureSettings[settings::MeleeHitSpeed];
         sample.minThrustSpeed=gestureSettings[settings::MeleeThrustSpeed];
         sample.minShieldBashSpeed=gestureSettings[settings::ShieldBashSpeed];
@@ -8808,7 +8865,7 @@ void Input() {
         meleePoses.Push(s.sampleStamp,sample);
         sample.hand=motionInput.hand[1];sample.handIndex=1;
         sample.bowBash=bowBash;
-        sample.active=((sample.active&&(dual||claws))||bowBash)&&controls.lt<51&&controls.rt<51;
+        sample.active=((handsLive&&(dual||claws))||bowBash)&&controls.lt<51&&controls.rt<51;
         sample.heft=bowBash?0.f:heftNeed(1);
         sample.weight=bowBash?0.f:heftNeed(1,true);
         propWeaponWeight[1]=sample.weight;
@@ -8896,7 +8953,8 @@ void Input() {
             Say(line);toldAt[int(surface)]=now+1000;
         }
     };
-    for(int hand=0;hand<2;++hand)if(const auto at=meleeImpactAt[hand].exchange(0);at&&motionInput.active&&GetTickCount64()-at<150) {
+    for(int hand=0;hand<2;++hand)if(const auto at=meleeImpactAt[hand].exchange(0);at&&(motionInput.active||(hand==0&&menuMelee))&&GetTickCount64()-at<150) {
+        if(hand==0&&leatherMode)leatherStruck=true;   // a hit under the forgotten menu closes it, out of view (leather::AutoClose)
         const int surface=meleeImpactSurface[hand].exchange(int(haptics::Surface::Flesh));
         surfacePulse(hand,surface>=0&&surface<haptics::SurfaceCount?haptics::Surface(surface):haptics::Surface::Flesh,meleeImpactFlags[hand].exchange(0));
     }
@@ -12909,10 +12967,12 @@ bool LeftHandedWanted(){return leftHandedWanted.load(std::memory_order_relaxed);
 int HandSide(int role){return PhysicalHand(role);}
 int HandRole(int physical){return RoleHand(physical);}
 void ConfigureBottlePhysics(bool on){bottlePhysics=on;}
-void ConfigureLeatherMenu(bool on,float menuWidth,float tilt,bool world,bool backdrop,bool hide) {
+void ConfigureLeatherMenu(bool on,float menuWidth,float tilt,bool world,bool backdrop,bool hide,float autoClose) {
+    leatherAutoClose=leather::NormalizeAutoClose(autoClose);
     leatherOn=on;leatherHide=hide;leatherMenuWidth=leather::NormalizeMenuWidth(menuWidth);leatherTilt=leather::NormalizeTilt(tilt);leatherWorld=world;leatherBackdrop=backdrop;
 }
 bool LeatherMenuWorld(){return leatherShown.load();}
+bool MenuMelee(){const auto at=menuMeleeAt.load(),now=GetTickCount64();return at&&now>=at&&now-at<150;}
 void ConfigurePropPhysics(bool on){propPhysics=on;propscan::Configure(on);}
 void ConfigurePropHeft(bool on){propHeft=on;}
 void ConfigureBodyPhysics(bool on){bodyPhysics=on;}
@@ -13195,11 +13255,12 @@ int PointSpellSkill() {
 }
 bool MeleeSample(uint32_t poseStamp,melee::Sample& sample,int hand) {
     std::lock_guard lock(mutex);
-    if(!motionControls.load()||!motionInput.active||GetTickCount64()-motionAt>100)return false;
+    const bool under=hand==0&&menuMelee;
+    if(!motionControls.load()||(!motionInput.active&&!under)||GetTickCount64()-motionAt>100)return false;
     if(hand<0||hand>1||!(hand?offhandPoses:meleePoses).Find(poseStamp,Milliseconds()/1000.,sample))return false;
     // A bow never makes melee contact; its bash lane (bow_bash.h) runs on the off hand instead.
     const bool bash=hand==1&&sample.bowBash;
-    if(!motionOutput.meleeContact&&!bash)return false;
+    if(!motionOutput.meleeContact&&!bash&&!under)return false;
     // the off hand strikes with a second weapon - or, in a druid's form, with the left claw
     if(hand==1&&!sample.claws&&!bash&&!dualwield::Eligible(skel::HeroClass(),gamestate::MeleeEquipment()))return false;
     return sample.epoch==meleeEpoch&&sample.equipment==motionInput.equipment;

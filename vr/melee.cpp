@@ -320,7 +320,7 @@ bool Allowed(const Request& r) {
             r.sample.bowBash!=now.bowBash)why=StaleEquipment;   // a bow bash swung, then the string drawn: dropped
     else if(r.sample.skillSlot!=now.skillSlot||r.sample.skillOwner!=now.skillOwner||r.sample.skillContext!=now.skillContext||r.sample.strikeSkill!=now.strikeSkill)why=StaleSkill;
     else if(age>150)why=StaleAge;
-    else if(gamestate::MenuOpen())why=StaleMenu;
+    else if(gamestate::MenuOpen()&&!(r.sample.handIndex==0&&!r.sample.shield&&framevr::MenuMelee()))why=StaleMenu;
     else if(r.sample.equipment!=(gamestate::HandsKey()^(gamestate::WeaponSet()<<30)))why=StaleHands;
     if(why>=0){++staleWhy[why];if(why==StaleAge&&age>staleOldestMs.load())staleOldestMs=unsigned(age);}
     return why<0;
@@ -2330,7 +2330,7 @@ void TickNetwork() {
     meleedispatch::Tick(feedbackSession);
     meleedispatch::Feedback feedback;
     while(meleedispatch::TakeFeedback(feedbackSession,feedback)) {
-        if(!clientcombat::NativeOnly(feedbackSession)||gamestate::MenuOpen())continue;
+        if(!clientcombat::NativeOnly(feedbackSession)||(gamestate::MenuOpen()&&!(feedback.hand==0&&!feedback.shield&&framevr::MenuMelee())))continue;
         std::lock_guard lock(queueMutex);
         const int lane=feedback.shield?1:feedback.hand==1?2:0;
         const auto& sample=current[lane];

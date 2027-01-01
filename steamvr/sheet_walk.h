@@ -5,6 +5,9 @@
 
 // Menu walking uses ground clicks; release uses the native controller stop (type 6),
 // at the current truncated grid position. Never issue another walk on release.
+// The menu opening with the stick at rest counts as a release: under it the game runs no
+// walk, so nothing of its own stops a hero still on his way (the stick let go, or taken
+// from the walk, in the moment the menu came). Still moving a sample later, he is stopped.
 namespace framevr::sheetwalk {
 constexpr uint64_t ClickMs=50,SampleMs=100,CheckMs=300,SettleMs=600;
 // Movement threshold for detecting a stop the game did not accept.
@@ -30,7 +33,8 @@ struct Click{Kind kind=Kind::None;int x=0,y=0;bool held=false;};
 // A stop watched to its end: how far he went on after the let-go and when he stood
 // (moving: still walking when the watch gave up).
 struct Settled{bool due=false;float cells=0;uint64_t ms=0;int repeats=0;bool moving=false;};
-struct Output{Click click{};Settled settled{};bool repeated=false;};
+// opening: this stop is the menu's opening, not a repeat.
+struct Output{Click click{};Settled settled{};bool repeated=false,opening=false;};
 
 // (sx, sy) on the isometric screen as a grid direction: right = +x -y, up = -x -y.
 inline bool GridDirection(float sx,float sy,float& gx,float& gy) {
@@ -53,15 +57,18 @@ class Walker {
     enum class State{Idle,Walking,Stopping} state=State::Idle;
     uint64_t lastClick=0,stopAt=0,releaseAt=0,sampleAt=0,stoodAt=0;
     float dx=0,dy=0,fromX=0,fromY=0,sampleX=0,sampleY=0;
-    bool moving=false;int repeats=0;
+    bool moving=false,held=false,opening=false;int repeats=0;
+    void Idle(){const bool was=held;*this=Walker{};held=was;}
 public:
     bool Busy() const{return state!=State::Idle;}
     bool Walking() const{return state==State::Walking;}
     bool Stopping() const{return state==State::Stopping;}
+    bool Opens(bool menu) const{return menu&&!held;}   // Step needs the hero's place for it
     void Reset(){*this=Walker{};}
     Output Step(const Input& in) {
         Output out;
         const bool hero=in.hero&&std::isfinite(in.px)&&std::isfinite(in.py);
+        const bool opened=in.held&&!held;held=in.held;
         float gx=0,gy=0;
         if(in.world&&in.held&&in.pushed&&hero&&GridDirection(in.sx,in.sy,gx,gy)) {
             if(state==State::Walking&&in.now-lastClick<ClickMs)return out;
@@ -70,22 +77,28 @@ public:
             int x=0,y=0;
             if(!Cell(in.px+gx*lead,in.py+gy*lead,x,y))return out;
             out.click={Kind::Walk,x,y,state==State::Walking};
-            state=State::Walking;lastClick=in.now;dx=gx;dy=gy;
+            state=State::Walking;opening=false;lastClick=in.now;dx=gx;dy=gy;
             return out;
         }
         if(state==State::Walking) {   // let go, the menu gone or the hero lost: stop him now
             int x=0,y=0;
-            if(!in.world||!hero||!StopCell(in.px,in.py,x,y)){Reset();return out;}
+            if(!in.world||!hero||!StopCell(in.px,in.py,x,y)){Idle();return out;}
             out.click={Kind::Stop,x,y,false};
             // The stick still pushed (the menu closed under it): the game's own walk takes
             // him on from here, so the stop is not watched and never sent again.
-            if(in.pushed){Reset();return out;}
+            if(in.pushed){Idle();return out;}
             state=State::Stopping;stopAt=releaseAt=sampleAt=in.now;
             fromX=sampleX=in.px;fromY=sampleY=in.py;repeats=0;moving=true;
             return out;
         }
+        if(state==State::Idle&&opened&&in.world&&hero&&!in.pushed) {
+            state=State::Stopping;opening=moving=true;repeats=0;releaseAt=sampleAt=in.now;
+            stopAt=in.now>CheckMs?in.now-CheckMs:0;   // no stop sent yet: due at the first sample he moves in
+            fromX=sampleX=in.px;fromY=sampleY=in.py;
+            return out;
+        }
         if(state!=State::Stopping)return out;
-        if(!in.world||!hero||in.pushed){Reset();return out;}   // gone, or walking some other way
+        if(!in.world||!hero||in.pushed){Idle();return out;}   // gone, or walking some other way
         if(in.now-sampleAt<SampleMs)return out;
         // Every SampleMs: still on his way? Decided only here, on a whole sample.
         const float mx=in.px-sampleX,my=in.py-sampleY,m=std::sqrt(mx*mx+my*my);
@@ -95,14 +108,14 @@ public:
         sampleX=in.px;sampleY=in.py;sampleAt=in.now;
         if(moving&&repeats<MaxRepeats&&in.now-stopAt>=CheckMs) {
             int x=0,y=0;
-            if(StopCell(in.px,in.py,x,y)){out.click={Kind::Stop,x,y,false};out.repeated=true;}
+            if(StopCell(in.px,in.py,x,y)){out.click={Kind::Stop,x,y,false};(opening&&!repeats?out.opening:out.repeated)=true;}
             ++repeats;stopAt=in.now;
             return out;
         }
         if(in.now-stopAt>=SettleMs&&(!moving||repeats>=MaxRepeats)) {
             const float ox=in.px-fromX,oy=in.py-fromY;
-            out.settled={true,std::sqrt(ox*ox+oy*oy),(moving||!stoodAt?in.now:stoodAt)-releaseAt,repeats,moving};
-            Reset();
+            out.settled={!opening||repeats>0,std::sqrt(ox*ox+oy*oy),(moving||!stoodAt?in.now:stoodAt)-releaseAt,repeats,moving};
+            Idle();
         }
         return out;
     }

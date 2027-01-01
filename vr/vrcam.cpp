@@ -1288,7 +1288,8 @@ void LoadSettings() {
         const auto style=framevr::leather::NormalizeStyle(IniF(L"interactions",L"leather_menu",1));
         framevr::ConfigureLeatherMenu(style!=framevr::leather::Style::Off,IniF(L"interactions",L"leather_menu_width",framevr::leather::DefaultMenuWidth),
             IniF(L"interactions",L"leather_tilt",framevr::leather::DefaultTilt),IniB(L"interactions",L"leather_world",true),
-            IniB(L"interactions",L"leather_backdrop",false),style==framevr::leather::Style::Hide);
+            IniB(L"interactions",L"leather_backdrop",false),style==framevr::leather::Style::Hide,
+            IniF(L"interactions",L"leather_auto_close",framevr::leather::DefaultAutoClose));
     }
     projectiles::Configure(IniB(L"gameplay",L"motion_controls",false),IniF(L"gameplay",L"arrow_speed",2.f),IniB(L"gameplay",L"arrow_direct_release",true));
     // Movement speed (VR Settings > Comfort > Moving): % of the way from the no-gear base run speed to the gear's (-10 walks).
@@ -7396,7 +7397,7 @@ void __cdecl Click(const D2RL::PluginContext*, void*) noexcept {
 void Tick(ULONGLONG now) {
     const bool world = g_enabled.load() && g_inWorld.load() && g_mapClick.load() == 1;
     const bool held = world && gamestate::MenuOpen() && framevr::LeatherMenuWorld();
-    if (!held && !g_walker.Busy()) return;   // nothing to walk, nothing to stop
+    if (!held && !g_walker.Busy()) { g_walker.Reset(); return; }   // nothing to walk, nothing to stop
     sw::Input in;
     in.now = now; in.world = world; in.held = held;
     BWPadMirror m{};
@@ -7410,13 +7411,14 @@ void Tick(ULONGLONG now) {
         }
     }
     uintptr_t hero = 0;
-    if (world && (in.pushed || g_walker.Busy()) && combat::LocalPlayerUnit(hero) && hero)
+    if (world && (in.pushed || g_walker.Busy() || g_walker.Opens(held)) && combat::LocalPlayerUnit(hero) && hero)
         in.hero = SpellPlayerPosition(reinterpret_cast<void*>(hero), in.px, in.py);
     const auto out = g_walker.Step(in);
     if (out.click.kind != sw::Kind::None) g_post.store(Pack(out.click));
     if (g_post.load() && !g_queued.exchange(true) && !gamestate::RunOnUi(&Click)) g_queued.store(false);
     // Each let-go, how far the hero went on (the first 12 of a session, then one a minute).
     static ULONGLONG toldAt = 0;
+    if (out.opening) Log("vrcam: walking with the tabbed menu on the leather: it opened with the stick at rest and the hero still on his way - stop sent");
     if (out.repeated && g_stops.load() < 12)
         LogF("vrcam: walking with the tabbed menu on the leather: the hero walked on after the stop - stop sent again");
     if (out.settled.due) {
@@ -7739,6 +7741,8 @@ template <int I> DWORD WINAPI XDetour(DWORD idx, XINPUT_STATE* s) {
         // A panel can open/close between XR publication and this poll. Require
         // the same context AND UI epoch before accepting either kind of pad.
         const bool allowed=!tagged||framevr::menus::Allowed(report.reserved[0],report.reserved[1],gamestate::MenuEpoch(),nativeUi,framevr::SettingsOpen());
+        static std::atomic<ULONGLONG> agreedAt{0};const auto polled=GetTickCount64();   // the last report taken
+        if(idx==0&&allowed)agreedAt.store(polled);
         if(!allowed||nativeUi||framevr::SettingsOpen()) {
             if(idx==0){SequenceSkillPad(s,false);InteractButton(false,ActionsHeld());}
             // The menu held in the hand (the world kept): the left stick walks (DirectWalkNow) and the
@@ -7747,7 +7751,11 @@ template <int I> DWORD WINAPI XDetour(DWORD idx, XINPUT_STATE* s) {
             const float turn=held&&mirror&&g_set.rightTurn.load()?s->Gamepad.sThumbRX/32767.0f:0.f;
             if(!allowed||framevr::SettingsOpen())s->Gamepad={};
             else if(held){s->Gamepad.sThumbLX=s->Gamepad.sThumbLY=0;s->Gamepad.sThumbRX=s->Gamepad.sThumbRY=0;}
-            if(idx==0){g_aHeld.store(false);g_skillHeld.store(false);g_rightX.store(turn);}
+            // As the held menu comes or goes the report and the game disagree for a few polls: the turn goes on
+            // through them (a snap turn would take a drop to 0 for a fresh push and turn again).
+            const bool keepTurn=!allowed&&!framevr::SettingsOpen()&&(!gamestate::MenuOpen()||gamestate::LeatherMenuOpen())&&
+                polled-agreedAt.load()<100;
+            if(idx==0){g_aHeld.store(false);g_skillHeld.store(false);if(!keepTurn)g_rightX.store(turn);}
             // Native menu buttons/sticks bypass gameplay action translation
             // and camera-relative movement. Laser reports are already empty.
             return r;
@@ -10415,7 +10423,7 @@ void MeleeContactHand(int hand) {
     // no melee weapon; its lane runs only while the input thread marks the string not drawn (bowBash).
     const bool bow=hand==1&&gamestate::WeaponType()==D2RVR_TYPE_BOW;
     if(!g_enabled.load()||!g_inWorld.load()||ThirdPerson()||Overhead()||!g_eyeOk.load()||
-       gamestate::MenuOpen()||!skel::MeleeWeapon(pose,hand)||(!pose.weaponType&&!bow)||pose.worldEpoch!=g_meleeTurnEpoch.load()||
+       (gamestate::MenuOpen()&&!(hand==0&&framevr::MenuMelee()))||!skel::MeleeWeapon(pose,hand)||(!pose.weaponType&&!bow)||pose.worldEpoch!=g_meleeTurnEpoch.load()||
        !framevr::MeleeSample(pose.poseStamp,sample,hand)||sample.bowBash!=bow) {
         melee::CancelWeapon(hand);framevr::BottleWeapon(hand,nullptr);return;
     }
