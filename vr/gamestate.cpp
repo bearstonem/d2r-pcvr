@@ -633,7 +633,7 @@ bool IsThrowingPotion(const std::string& code) {
 // leaves the cycle unknown, and an unknown cycle never gates melee.
 int g_wsmOffset = -2, g_wsmWidth = 0;        // -2 not tried yet, -1 failed
 int g_wclassOffset = -1, g_wclass2Offset = -1;
-std::atomic<int> g_attackWeapon{-1}, g_attackWsm{0},g_offAttackWeapon{-1},g_offAttackWsm{0};
+std::atomic<int> g_attackWeapon{-1}, g_attackWeaponTwo{-1}, g_attackWsm{0},g_offAttackWeapon{-1},g_offAttackWsm{0};
 int SignedAt(const uint8_t* p, int width) {
     if (width == 4) { int32_t v; memcpy(&v, p, 4); return (int)v; }
     if (width == 2) { int16_t v; memcpy(&v, p, 2); return (int)v; }
@@ -967,14 +967,18 @@ void __cdecl ReadItems(const PluginContext* ctx, void* token) noexcept {
     g_flails.store((framevr::reach::FlailCode(code[0])?1u:0u)|(framevr::reach::FlailCode(code[1])?2u:0u)|(framevr::reach::FlailCode(code[from])?4u:0u));
     if (g_wsmOffset == -2 && g_typeOffset >= 0) CalibrateAttack();
     {   // The melee attack cycle's weapon: nothing but shields or a grimoire in hand is hand-to-hand.
-        // A Warlock's levitated two-handed weapon beside his grimoire is in one hand: its one-handed class
-        // (a two-handed sword's 1hs; a polearm, staff or spear has the same class either way).
+        // A two-handed weapon's two-handed class is kept apart: a Warlock swings with it even beside his
+        // grimoire (attack_speed.h MainWeapon), where a Barbarian's sword takes its one-handed class.
         const auto bare = [](const std::string& c) {return c.empty() || IsShield(c) || IsGrimoire(c);};
-        int weapon = -1, wsm = 0;
+        int weapon = -1, wsm = 0, weaponTwo = -1;
         if (bare(code[0]) && bare(code[1]))
             weapon = (int)framevr::attackspeed::Weapon::HandToHand;
-        else AttackInputs(code[from], (two & D2RVR_TWO_HANDS_ON) != 0, weapon, wsm);
+        else {
+            if (two & D2RVR_TWO_HANDED) AttackInputs(code[from], true, weaponTwo, wsm);
+            AttackInputs(code[from], (two & D2RVR_TWO_HANDS_ON) != 0, weapon, wsm);
+        }
         g_attackWeapon.store(weapon);
+        g_attackWeaponTwo.store(weaponTwo);
         g_attackWsm.store(wsm);
         AttackInputs(code[1],false,weapon,wsm);g_offAttackWeapon=weapon;g_offAttackWsm=wsm;
     }
@@ -1513,6 +1517,7 @@ void SetMeleeOrder(uint32_t right,uint32_t left) {
     if(framevr::dualwield::SamePair(right,left,g_meleeEquipment)){g_meleeEquipment.displayed[0]=right;g_meleeEquipment.displayed[1]=left;}
 }
 int AttackWeapon(int hand) { return hand==1?g_offAttackWeapon.load():g_attackWeapon.load(); }
+int AttackWeaponTwo() { return g_attackWeaponTwo.load(); }   // the main weapon's two-handed class, -1 for a one-handed weapon
 int AttackWsm(int hand) { return hand==1?g_offAttackWsm.load():g_attackWsm.load(); }
 bool MenuOpen() { return g_menu.load() != 0; }
 // A cinematic plays and goes on the cinema screen ([cinema] enabled): steamvr/cinema_screen.h.

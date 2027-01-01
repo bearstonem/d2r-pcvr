@@ -34,7 +34,7 @@
 #include "bow.h"
 #include "../steamvr/attack_speed.h"
 #include "../steamvr/light_radius.h"
-namespace gamestate {framevr::dualwield::Equipment MeleeEquipment();void SetMeleeOrder(uint32_t,uint32_t);uint32_t DataBank();bool MenuOpen();int AttackWeapon(int hand=0);int AttackWsm(int hand=0);uint32_t HandsKey();uint32_t WeaponSet();}
+namespace gamestate {framevr::dualwield::Equipment MeleeEquipment();void SetMeleeOrder(uint32_t,uint32_t);uint32_t DataBank();bool MenuOpen();int AttackWeapon(int hand=0);int AttackWeaponTwo();int AttackWsm(int hand=0);uint32_t HandsKey();uint32_t WeaponSet();}
 namespace melee {void SetAttackCycle(uint64_t session,uint32_t milliseconds,int hand=0);void SetDualSpeed(uint64_t session,int classId,const int weaponClass[2],const int wsm[2]);}
 namespace interactionstate {int ShapeForm(uint64_t session,uint64_t now);}
 namespace nativeui {
@@ -566,7 +566,7 @@ void Capture(framevr::interaction::Snapshot& s) {
             uint32_t rightId=0,leftId=0;
             if(right&&left&&Read(right+8,rightId)&&Read(left+8,leftId))gamestate::SetMeleeOrder(rightId,leftId);
         }
-        const int weapon=gamestate::AttackWeapon(),wsm=gamestate::AttackWsm(),ias=stat(player,93,0);
+        const int weapon=framevr::attackspeed::MainWeapon(int(h[1]),gamestate::AttackWeapon(),gamestate::AttackWeaponTwo()),wsm=gamestate::AttackWsm(),ias=stat(player,93,0);
         // A druid in Werewolf / Werebear form attacks with the form's normal attack (D2R 2.4,
         // attack_speed.h): its speed sum takes the unit's attackrate (ItemStatCost 68: 100 plus
         // Werewolf / Maul / aura skill speed, less WSM and slows). Both claws share the cycle.

@@ -1889,8 +1889,10 @@ favour either weapon, but never faster than native dual wield. The log reports
 shared beat) when their inputs change, and `native speed strokes=`/`unknown=` on
 `Frame dual wield:`; an unknown read keeps the UI thread's per-arm cycles (averaged
 WSM), averaged the same way. Double Swing, Frenzy and Double Throw sequences are not read yet. The Warlock has his own row
-(2026-12-30; sources in `attack_speed.h`). A two-handed sword levitated beside a
-grimoire is timed as a one-handed one, not yet checked against the game's own swing; a
+(2026-12-30; sources in `attack_speed.h`). His two-handed sword levitated beside a
+grimoire keeps its two-handed class (`2hs`, 18 frames at no speed; 2027-01-01, `MainWeapon`),
+as the game's own code picks the animation; a Barbarian's beside another item stays
+one-handed (`1hs`). Axes, hammers, polearms, staves and spears have one class either way. A
 grimoire with no weapon is hand-to-hand. An unknown class or weapon class leaves the
 cycle unknown, which does not gate hits. Unleashed restores unlimited free-swing contacts. The log
 reports the cycle inputs (`Frame melee attack speed:`) and refused contacts

@@ -113,6 +113,22 @@ int main(){
     Check(Frames(3,Weapon::OneHandSwing,200,0,SkillSpeed(200,0))==Frames(3,Weapon::OneHandSwing,200,0,1000),"the human 75 EIAS cap still holds");
     Check(Frames(-1,Weapon::OneHandSwing,0,0)==0&&Frames(8,Weapon::OneHandSwing,0,0)==0&&Frames(7,Weapon::Claw,0,0)==0&&Frames(0,Weapon::Claw,0,0)==0,
           "unknown class or unusable weapon class has no cycle");
+    {   // The main weapon's class: a Warlock's levitated two-handed weapon keeps its two-handed class
+        constexpr int one=int(Weapon::OneHandSwing),two=int(Weapon::TwoHandSwing),staff=int(Weapon::Staff),spear=int(Weapon::TwoHandThrust),
+                      fists=int(Weapon::HandToHand);
+        Check(MainWeapon(Warlock,one,two)==two,"Warlock, two-handed sword beside a grimoire: 2hs");
+        Check(MainWeapon(Warlock,two,two)==two,"Warlock, two-handed sword alone: 2hs");
+        Check(Frames(Warlock,Weapon(MainWeapon(Warlock,one,two)),0,0)==18&&Milliseconds(18)==720,"its cycle is 18 frames, not the one-handed 15");
+        Check(MainWeapon(Warlock,staff,staff)==staff&&MainWeapon(Warlock,spear,spear)==spear,"polearm, staff, axe, hammer and spear keep their class");
+        Check(MainWeapon(Warlock,one,-1)==one&&MainWeapon(Warlock,int(Weapon::OneHandThrust),-1)==int(Weapon::OneHandThrust),
+              "Warlock, one-handed weapon beside a grimoire: its own class");
+        Check(MainWeapon(Warlock,fists,-1)==fists,"a grimoire with no weapon is hand-to-hand");
+        Check(MainWeapon(Warlock,-1,-1)==-1,"an unknown weapon stays unknown");
+        Check(MainWeapon(4,one,two)==one,"Barbarian, two-handed sword beside another item: still 1hs");
+        Check(MainWeapon(4,two,two)==two,"Barbarian, two-handed sword alone: still 2hs");
+        for(int c=0;c<Warlock;++c)for(int held=-1;held<int(Weapon::Count);++held)
+            Check(MainWeapon(c,held,two)==held&&MainWeapon(c,held,-1)==held,"every other class is as held");
+    }
     Check(Milliseconds(15)==600&&Milliseconds(8)==320&&Milliseconds(0)==0,"25 frames per second");
     Weapon w{};
     Check(FromCode("1hs ",w)&&w==Weapon::OneHandSwing&&FromCode("ht1",w)&&w==Weapon::Claw&&FromCode("xbw\0",w)&&w==Weapon::Crossbow,
