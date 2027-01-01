@@ -223,6 +223,27 @@ float4 TintFadePS(Pixel p):SV_Target {
     return float4(Stored(faded)*over.a+over.rgb,seen.a);
 }
 )";
+// The comfort vignette (Vignette, comfort_vignette.h): a ring round the middle of the view, from where the darkness
+// starts to past the picture's corners. Only its pixels run. Blended as dest * a, as TintShader.
+constexpr char VignetteShader[]=R"(
+cbuffer Vignette : register(b0) {
+    float4 span;    // this eye's view tangents: left, right, up, down
+    float4 visor;   // xy: the visor's half extent, as tangents; the ring's radii in it: z where it starts, w its outside
+    float4 shade;   // x: how far from the start it is full; y: how dark then; z: 1 for a linear target
+};
+struct Pixel {float4 position:SV_Position;float2 at:TEXCOORD0;};
+Pixel VignetteVS(uint id:SV_VertexID) {   // a strip: inside, outside, inside, ... 64 segments (comfort::Segments)
+    const float angle=float((id/2)%64)*(6.28318531/64);
+    Pixel p;p.at=float2(cos(angle),sin(angle))*((id&1)!=0?visor.w:visor.z);
+    const float2 way=p.at*visor.xy;
+    p.position=float4((way.x-span.x)/(span.y-span.x)*2-1,(way.y-span.w)/(span.z-span.w)*2-1,0,1);
+    return p;
+}
+float4 VignettePS(Pixel p):SV_Target {
+    const float rest=1-shade.y*smoothstep(visor.z,visor.z+shade.x,length(p.at));
+    return float4(0,0,0,shade.z>0?rest*rest:rest);   // linear light: about as dark to the eye as encoded
+}
+)";
 // Rasterize the held mesh and reject obscured fragments. Both eyes use the same
 // weapon-local pattern, including when the player turns their wrist.
 constexpr char BloodShader[]=R"(
@@ -750,6 +771,26 @@ const Compiled& Shaders() {
     return c;
 }
 D3D12_SHADER_BYTECODE Code(const std::vector<uint8_t>& code){return {code.data(),code.size()};}
+// Vignette's two shaders, compiled once for the process when it is first on.
+struct VignetteCompiled {std::vector<uint8_t> vs,ps;std::string errors;};
+const VignetteCompiled& VignetteShaders() {
+    static std::once_flag once;static VignetteCompiled c;
+    std::call_once(once,[]{
+        const HMODULE module=LoadLibraryW(L"d3dcompiler_47.dll");
+        const auto compile=module?reinterpret_cast<decltype(&D3DCompile)>(GetProcAddress(module,"D3DCompile")):nullptr;
+        if(!compile)return;
+        const auto build=[&](const char* entry,const char* target,std::vector<uint8_t>& out) {
+            ComPtr<ID3DBlob> code,messages;
+            if(SUCCEEDED(compile(VignetteShader,sizeof(VignetteShader)-1,"comfort-vignette",nullptr,nullptr,entry,target,D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&code,&messages))) {
+                const auto* p=static_cast<const uint8_t*>(code->GetBufferPointer());out.assign(p,p+code->GetBufferSize());return;
+            }
+            if(c.errors.empty()&&messages)c.errors=static_cast<const char*>(messages->GetBufferPointer());
+        };
+        build("VignetteVS","vs_5_0",c.vs);
+        build("VignettePS","ps_5_0",c.ps);
+    });
+    return c;
+}
 // One half of the source image, mirrored about the middle. Round counts up
 // so the central 56 percent never exceeds the ordinary four pixel step.
 struct GridAxis {
@@ -1499,6 +1540,48 @@ bool TurnWarp::Shock(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D12
     list->RSSetViewports(1,&viewport);list->RSSetScissorRects(1,&rect);
     list->SetPipelineState(shockPipeline.Get());
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);list->DrawInstanced(3,1,0,0);
+    return true;
+}
+bool TurnWarp::PrepareVignette(ID3D12Device* device,void (*log)(const char*)) {
+    if(vignetteTried)return vignettePipeline!=nullptr;
+    if(!root||!device)return false;   // before Initialize
+    vignetteTried=true;
+    const auto& shaders=VignetteShaders();
+    if(!shaders.vs.empty()&&!shaders.ps.empty()) {
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC state{};
+        state.pRootSignature=root.Get();state.VS=Code(shaders.vs);state.PS=Code(shaders.ps);
+        auto& blend=state.BlendState.RenderTarget[0];   // as Tint's
+        blend.BlendEnable=TRUE;blend.SrcBlend=D3D12_BLEND_ONE;blend.DestBlend=D3D12_BLEND_SRC_ALPHA;blend.BlendOp=D3D12_BLEND_OP_ADD;
+        blend.SrcBlendAlpha=D3D12_BLEND_ZERO;blend.DestBlendAlpha=D3D12_BLEND_ONE;blend.BlendOpAlpha=D3D12_BLEND_OP_ADD;
+        blend.RenderTargetWriteMask=D3D12_COLOR_WRITE_ENABLE_RED|D3D12_COLOR_WRITE_ENABLE_GREEN|D3D12_COLOR_WRITE_ENABLE_BLUE;
+        state.SampleMask=UINT_MAX;state.RasterizerState.FillMode=D3D12_FILL_MODE_SOLID;
+        state.RasterizerState.CullMode=D3D12_CULL_MODE_NONE;state.RasterizerState.DepthClipEnable=TRUE;
+        state.PrimitiveTopologyType=D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        state.NumRenderTargets=1;state.RTVFormats[0]=format;state.SampleDesc.Count=1;
+        if(FAILED(device->CreateGraphicsPipelineState(&state,IID_PPV_ARGS(&vignettePipeline))))vignettePipeline.Reset();
+    }
+    if(log) {
+        if(!shaders.errors.empty())log(shaders.errors.c_str());
+        log(vignettePipeline?"Frame comfort vignette: ready":"Frame comfort vignette: unavailable (no shader or pipeline); the view stays clear");
+    }
+    return vignettePipeline!=nullptr;
+}
+bool TurnWarp::Vignette(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D12Resource* target,const comfort::Constants& vignette,const DrawnArea* area) {
+    static_assert(comfort::ConstantCount<=TurnConstants&&comfort::Segments==64);   // the shader's 64
+    if(!vignettePipeline||!target)return false;
+    const auto t=target->GetDesc();
+    if(!RenderTargetCompatible(t.Format,format)||t.SampleDesc.Count!=1)return false;
+    D3D12_RENDER_TARGET_VIEW_DESC rtv{};rtv.Format=format;rtv.ViewDimension=D3D12_RTV_DIMENSION_TEXTURE2D;
+    const auto handle=targetHeap->GetCPUDescriptorHandleForHeapStart();
+    device->CreateRenderTargetView(target,&rtv,handle);
+    auto constants=vignette;constants[10]=UnormView(format)!=format||format==DXGI_FORMAT_R16G16B16A16_FLOAT?1.f:0.f;
+    list->SetGraphicsRootSignature(root.Get());   // its texture table stays unset: the shader reads none
+    list->SetGraphicsRoot32BitConstants(1,UINT(constants.size()),constants.data(),0);
+    list->OMSetRenderTargets(1,&handle,FALSE,nullptr);
+    const D3D12_VIEWPORT viewport{0,0,float(t.Width),float(t.Height),0,1};const D3D12_RECT rect=AreaRect(area,t);
+    list->RSSetViewports(1,&viewport);list->RSSetScissorRects(1,&rect);
+    list->SetPipelineState(vignettePipeline.Get());
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);list->DrawInstanced(2*(comfort::Segments+1),1,0,0);
     return true;
 }
 // Called after waiting for this eye's copy fence. Buffers for the other

@@ -1,5 +1,6 @@
 #pragma once
 #include "frame_math.h"
+#include "comfort_vignette.h"
 #include "edge_culling.h"
 #include "visor_tint.h"
 #include "weapon_surface.h"
@@ -199,6 +200,7 @@ class TurnWarp {
     Microsoft::WRL::ComPtr<ID3D12RootSignature> lookRoot;   // Look
     Microsoft::WRL::ComPtr<ID3D12PipelineState> lookPipeline;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> tintPipeline,fadePipeline;   // Tint, over the target and from a picture, with root
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> vignettePipeline;bool vignetteTried=false;   // Vignette, with root
     Microsoft::WRL::ComPtr<ID3D12RootSignature> shockRoot;   // Shock
     Microsoft::WRL::ComPtr<ID3D12PipelineState> shockPipeline;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> rimTargets;
@@ -275,6 +277,11 @@ public:
     bool TintReady() const {return tintPipeline!=nullptr;}
     bool FadeReady() const {return fadePipeline!=nullptr;}
     bool Tint(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12Resource* target,const visortint::Constants&,ID3D12Resource* picture=nullptr,int at=0);
+    // The comfort vignette (comfort_vignette.h), blended over target as Tint is, on a ring that leaves the middle of
+    // the view alone. Reads nothing. area: only inside that drawn area ([render] lens_culling). Its shaders and
+    // pipeline are not built with the others: PrepareVignette builds them, once, the first time the vignette is on.
+    bool PrepareVignette(ID3D12Device*,void (*log)(const char*));
+    bool Vignette(ID3D12Device*,ID3D12GraphicsCommandList*,ID3D12Resource* target,const comfort::Constants&,const DrawnArea* area=nullptr);
     // The kill moment's look and wave (boss_kill.h) over target as Look is
     // laid. shock: the shader's constants (ring, span, look, body; four floats
     // each).

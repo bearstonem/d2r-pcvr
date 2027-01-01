@@ -1032,6 +1032,16 @@ int main(int argc,char** argv){
         for(const auto& d:Definitions)for(const wchar_t* old:{L"fog_passes",L"turn_passes",L"culling_checks",L"small_objects"})
             Check(std::wstring(d.key)!=old,"a taken out switch's key is not used again");
     }
+    {   // Comfort vignette (comfort_vignette.h): Off by default, 0 - 100% in tens, on Comfort > Moving, saved alone
+        const auto* row=content::RowOf(ComfortVignette);const auto& d=Definitions[ComfortVignette];
+        Check(Defaults()[ComfortVignette]==0&&std::wstring(d.section)==L"gameplay"&&std::wstring(d.key)==L"comfort_vignette_pct"&&d.min==0&&d.max==100&&
+              HelpText(ComfortVignette)[0]!=0&&ComfortVignette<ChangeMask::Bits&&row&&row->page==View::Moving&&row->kind==content::RowKind::Slider,
+              "Comfort vignette: Off by default, a strength slider on Comfort > Moving, explained, its own change bit");
+        Check(content::ValueText(*row,0)=="Off"&&Normalize(ComfortVignette,NAN)==0&&Normalize(ComfortVignette,-5)==0&&
+              Normalize(ComfortVignette,44)==40&&Normalize(ComfortVignette,900)==100,"0 reads Off; whole tens, nothing past 100%");
+        Model m;Snapshot ready;ready.ready=true;m.Open(ready);m.Click(Step(ComfortVignette));
+        Check(m.Get()[ComfortVignette]==10&&m.Click({Kind::Apply}).changed==(ChangeMask{1}<<ComfortVignette),"a step turns it on at 10%, and Apply saves only it");
+    }
     {   // Hit direction glow (hit_indicator.h): On by default, [hud] hit_indicator, explained, its own change bit
         Check(Defaults()[HitIndicator]==1&&std::wstring(Definitions[HitIndicator].section)==L"hud"&&
               std::wstring(Definitions[HitIndicator].key)==L"hit_indicator"&&Definitions[HitIndicator].min==0&&Definitions[HitIndicator].max==1&&
@@ -1101,7 +1111,7 @@ int main(int argc,char** argv){
     {   // Left-handed (#307, hand_role.h): Off by default, experimental, a row of its own, saved alone
         Check(Defaults()[LeftHanded]==0&&std::wstring(Definitions[LeftHanded].section)==L"interactions"&&
               std::wstring(Definitions[LeftHanded].key)==L"left_handed"&&Definitions[LeftHanded].min==0&&Definitions[LeftHanded].max==1&&
-              HelpText(LeftHanded)[0]!=0&&LeftHanded<ChangeMask::Bits&&LeftHanded+1==HeldCollisions&&ControllerMenuSize<AllyHealthBars&&AllyHealthBars+1==DetachedMapPlacement&&GroundMapDistance+1==TeleportSkillAiming&&TeleportSkillAiming+1==LootBeamRuneMin&&LootBeamClassWarlock+1==LootBeamPopularNormal&&LootBeamPopularElite+1==GpuCrashReport&&AdvancedStats+1==HitIndicator&&HitIndicator+1==DeathCamera&&DeathCamera+1==DeathDrain&&DeathDrain+1==DeathSpotlight&&DeathSpotlight+1==WeaponBlood&&WeaponBlood+1==AllyBarStyle&&AllyBarStyle+1==AllyBarScope&&AllyBarScope+1==AllyWristScope&&AllyWristScope+1==WristPortraits&&WristPortraits+1==SeeThroughDetail&&SeeThroughDetail+1==GameMessagePanel&&GameMessagePanel+1==KillEffects&&KillEffects+1==MessageChat&&MessageChat+1==MessageGameInfo&&MessageGameInfo+1==MessageQuotes&&MessageQuotes+1==EffectsProximity&&EffectsProximity+1==CorpseBeam&&CorpseBeam+1==LensCulling&&LensCulling+1==CullingOptimization&&CullingOptimization+1==SkyMemory&&SkyMemory==Count-1,
+              HelpText(LeftHanded)[0]!=0&&LeftHanded<ChangeMask::Bits&&LeftHanded+1==HeldCollisions&&ControllerMenuSize<AllyHealthBars&&AllyHealthBars+1==DetachedMapPlacement&&GroundMapDistance+1==TeleportSkillAiming&&TeleportSkillAiming+1==LootBeamRuneMin&&LootBeamClassWarlock+1==LootBeamPopularNormal&&LootBeamPopularElite+1==GpuCrashReport&&AdvancedStats+1==HitIndicator&&HitIndicator+1==DeathCamera&&DeathCamera+1==DeathDrain&&DeathDrain+1==DeathSpotlight&&DeathSpotlight+1==WeaponBlood&&WeaponBlood+1==AllyBarStyle&&AllyBarStyle+1==AllyBarScope&&AllyBarScope+1==AllyWristScope&&AllyWristScope+1==WristPortraits&&WristPortraits+1==SeeThroughDetail&&SeeThroughDetail+1==GameMessagePanel&&GameMessagePanel+1==KillEffects&&KillEffects+1==MessageChat&&MessageChat+1==MessageGameInfo&&MessageGameInfo+1==MessageQuotes&&MessageQuotes+1==EffectsProximity&&EffectsProximity+1==CorpseBeam&&CorpseBeam+1==LensCulling&&LensCulling+1==CullingOptimization&&CullingOptimization+1==SkyMemory&&SkyMemory+1==ComfortVignette&&ComfortVignette==Count-1,
               "Left-handed: Off by default, [interactions] left_handed Off / On, explained, its own change bit, appended after the haptics (Weapons collide after it)");
         const auto* row=content::RowOf(LeftHanded);
         Check(row&&!row->beside&&row->page==View::Hands&&row->kind==content::RowKind::Toggle&&std::strcmp(row->label,"Left-handed (experimental)")==0&&

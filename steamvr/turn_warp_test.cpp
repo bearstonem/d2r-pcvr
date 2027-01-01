@@ -766,10 +766,42 @@ static void LensBenchmark(Gpu& gpu) {
     }
 }
 
+// The comfort vignette (comfort_vignette.h) over a plain picture: the middle untouched, the rim dark, nothing outside
+// the drawn area of [render] lens_culling.
+static void Vignette(Gpu& gpu,bool typeless) {
+    framevr::TurnWarp warp;
+    Check(!warp.PrepareVignette(gpu.device.Get(),nullptr),"no vignette before the warp is set up");
+    Check(warp.Initialize(gpu.device.Get(),DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,nullptr),"pipeline");
+    constexpr UINT side=128;constexpr uint32_t plain=0xffb0b0b0u;
+    auto source=gpu.Texture(side,side,DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,D3D12_RESOURCE_FLAG_NONE,D3D12_RESOURCE_STATE_COPY_DEST);
+    gpu.Upload(source.Get(),std::vector<uint32_t>(side*side,plain),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    auto target=gpu.Texture(side,side,typeless?DXGI_FORMAT_R8G8B8A8_TYPELESS:DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,D3D12_RESOURCE_STATE_RENDER_TARGET);
+    const framevr::math::Fov fov{-.8f,.8f,-.8f,.8f};
+    framevr::comfort::Constants ring{};
+    Check(framevr::comfort::Make(100,1,fov,fov,fov,ring),"a ring to draw");
+    const auto before=gpu.Warp(warp,source.Get(),target.Get(),Identity,0);
+    Check(!warp.Vignette(gpu.device.Get(),gpu.list.Get(),target.Get(),ring),"nothing is drawn, or built, until it is prepared");
+    Check(warp.PrepareVignette(gpu.device.Get(),+[](const char* s){std::puts(s);}),"the vignette is built");
+    const auto draw=[&](const framevr::DrawnArea* area){
+        gpu.Warp(warp,source.Get(),target.Get(),Identity,0);
+        return gpu.Drawn(target.Get(),[&]{Check(warp.Vignette(gpu.device.Get(),gpu.list.Get(),target.Get(),ring,area),"vignette");});
+    };
+    const auto red=[](uint32_t c){return int(c&255);};
+    const auto whole=draw(nullptr);
+    Check(whole[side/2*side+side/2]==before[side/2*side+side/2],"the middle of the view is untouched");
+    for(UINT at:{0u,side-1,(side-1)*side,side*side-1,side/2,side/2*side})Check(red(whole[at])<=2&&(whole[at]>>24)==255,"the rim is dark all round, its alpha kept");
+    int last=255;
+    for(UINT x=side/2;x<side;++x){const int now=red(whole[side/2*side+x]);Check(now<=last+1,"darker toward the rim, without a seam");last=now;}
+    const framevr::DrawnArea right{64,0,128,128,0};   // the right half
+    const auto half=draw(&right);
+    Check(half[side/2*side]==before[side/2*side]&&half[side/2*side+side-1]==whole[side/2*side+side-1],"only inside the drawn area");
+    std::puts("Comfort vignette passed: the middle, the rim, the drawn area");
+}
+
 int main(int argc,char** argv) {try {
     if(argc>1&&!std::strcmp(argv[1],"--lens-benchmark")){Gpu gpu;LensBenchmark(gpu);return 0;}
     const bool typeless=argc>1&&!std::strcmp(argv[1],"--typeless");
-    Math();Gpu gpu;Precompiled(gpu);
+    Math();Gpu gpu;Precompiled(gpu);Vignette(gpu,typeless);
     for(bool on:{true,false}){
         quick=on;std::printf("[render] turn_all_passes=%d\n",on?0:1);
         Turn(gpu,typeless);Move(gpu,typeless);KeepNear(gpu,typeless);KeepEffects(gpu,typeless);Rims(gpu,typeless);Sharpness(gpu,typeless);DrawnAreas(gpu,typeless);Lay(gpu,typeless);

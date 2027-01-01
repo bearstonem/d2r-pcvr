@@ -376,6 +376,13 @@ int main(){
         Check(saved.values[SkyMemory]==on&&Int(path,L"render",L"sky_memory")==on&&saved.values[CullingOptimization]==0&&
               Int(path,L"render",L"small_objects")==3,"it survives reload and changes no other");
     }
+    Check(saved.values[ComfortVignette]==0,"profiles without the key have no comfort vignette");
+    for(int percent:{70,0}){
+        model.Open(saved);model.Set(ComfortVignette,float(percent));request=model.Click({Kind::Apply});
+        Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"save the comfort vignette");
+        saved=vrsettings::Read();
+        Check(saved.values[ComfortVignette]==percent&&Int(path,L"gameplay",L"comfort_vignette_pct")==percent,"its strength survives reload");
+    }
     for(int level:{8,0}){
         model.Open(saved);model.Set(LensCulling,float(level));request=model.Click({Kind::Apply});
         Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"save lens culling");
