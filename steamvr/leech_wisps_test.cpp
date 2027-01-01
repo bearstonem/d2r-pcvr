@@ -1,6 +1,6 @@
 // Life and mana leech's wisps (leech_wisps.h): the monster's place in the room, a haze on it and a glow along the
 // weapon and the arm wherever they go, in that order, nothing between; red and blue counted, bounded, sharing a burst,
-// gone in half a second, dropped on a gap, a lost hand or another hero. No Direct3D.
+// gone in 0.66 s, dropped on a gap, a lost hand or another hero. No Direct3D.
 #include "leech_wisps.h"
 #include <algorithm>
 #include <cmath>
@@ -40,14 +40,14 @@ int main() {
         Check(w.Count()==Wisps::One,"one kind");
         leech::Route moving[2]={routes[0],routes[1]};
         int hazeAt=-1,tipAt=-1,armAt=-1;float hand=9;unsigned most=0;
-        for(int i=0;i<50;++i) {   // 0.55 s
+        for(int i=0;i<60;++i) {   // 0.66 s
             at+=11;moving[0].hand.x+=.002f;moving[0].tip.x+=.002f;w.Step(7,at,moving,chest,scene);
             most=std::max(most,scene.count);
             Check(Of(scene,1)==0,"life alone is never blue");
             for(unsigned k=0;k<scene.count;++k) {
                 const auto& p=scene.drawn[k];
                 Check(p.kind==elements::Leech&&p.blend>.5f&&p.blend<1,"see-through wisps: they partly cover, partly add light, drawn back to front");
-                Check(std::isfinite(p.p.x+p.p.y+p.p.z+p.v.x+p.v.y+p.v.z+p.size)&&p.life>0&&p.life<1&&p.size<.17f,"finite, small, aging");
+                Check(std::isfinite(p.p.x+p.p.y+p.p.z+p.v.x+p.v.y+p.v.z+p.size)&&p.life>0&&p.life<1&&p.size<.19f,"finite, small, aging");
                 if(p.size>.06f) {   // haze
                     Check(Far(p.p,monster)<.45f,"the haze stays on the monster");
                     if(hazeAt<0)hazeAt=i;
@@ -61,7 +61,7 @@ int main() {
         }
         Check(most>=Wisps::One/2,"most show at once");
         Check(hazeAt>=0&&tipAt>hazeAt&&armAt>tipAt&&hand<.15f,"the monster first, then the weapon's tip, the hand, the arm last");
-        Check(w.Count()==0&&!scene.Visible(),"all within 0.55 s");
+        Check(w.Count()==0&&!scene.Visible(),"all within 0.66 s");
     }
     {   // both kinds at once, shared bursts, quick hits
         Wisps w;elements::Scene scene;uint64_t at=9000;
@@ -124,7 +124,7 @@ int main() {
             for(unsigned k=0;k<scene.count;++k)Check(Far(scene.drawn[k].p,again.drawn[k].p)==0&&scene.drawn[k].size==again.drawn[k].size,"the same in both eyes");
             Check(Far(scene.drawn[0].p,last)>1e-5f,"not the hit before");
             last=scene.drawn[0].p;
-            for(int i=0;i<50;++i){at+=11;w.Step(7,at,routes,chest,scene);}
+            for(int i=0;i<55;++i){at+=11;w.Step(7,at,routes,chest,scene);}
             Check(!scene.Visible(),"gone before the next");
         }
     }

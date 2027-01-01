@@ -260,8 +260,8 @@ float4 PS(Pixel i):SV_Target {
         float2 d=uv*2-1;d.x+=.18*sin(d.y*2.5+q.seed-t*3);
         const float falloff=saturate(1-dot(d,d));
         v=falloff*falloff*(.70+.45*wisp.Sample(edge,cell(uv,uint(q.seed)%4,2,2)));
-        alpha=saturate(v*q.intensity*smoothstep(0,.3,life)*smoothstep(0,.45,1-life));
-        color=q.frame==0?lerp(float3(.24,.005,.004),float3(.62,.018,.011),saturate(v)):lerp(float3(.010,.028,.26),float3(.04,.14,.76),saturate(v));
+        alpha=saturate(v*q.intensity*smoothstep(0,.2,life)*smoothstep(0,.45,1-life));
+        color=q.frame==0?lerp(float3(.30,.006,.005),float3(.85,.030,.018),saturate(v)):lerp(float3(.012,.035,.32),float3(.06,.22,.95),saturate(v));
     } else if(q.kind==Flake||q.kind==Chunk) {   // snowflakes in the left column, ice chunks in the right
         const float twinkle=.7+.3*sin(t*9+q.seed*7);
         v=flakes.Sample(edge,cell(uv,q.frame*2+(q.kind==Chunk?1:0),2,4)).a*q.intensity*fade*twinkle;

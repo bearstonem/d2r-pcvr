@@ -6,13 +6,13 @@
 #include <cstdint>
 
 // Life and mana leech, seen (owner, 2026-12-30): the game plays its own leech animation on the hero, whom
-// the headset stands inside of. Instead a hit that gave life or mana back leaves a faint haze on the struck
+// the headset stands inside of. Instead a hit that gave life or mana back leaves a soft haze on the struck
 // monster, and a soft glow comes in along the weapon that struck, from its tip down to the hand and on up the
 // arm: blood red for life, deep blue for mana, both when it gave both. Nothing flies between the two (owner:
 // "distracting seeing the actual leech trajectory ... less like a direct narrow stream, more like some energy
 // transfer"); the order they light in carries the eye. No two hits look the same (owner: "not stuck looking at
 // exact same animation for hours"): each draws its own shape, swirl, pace and strength once (Burst). Soft by the shape of each wisp, never a blur pass, and
-// over in half a second, so quick hits stay apart. In XR stage metres, the elemental hands' particles
+// over in about 0.6 s, so quick hits stay apart. Three times as visible as it first was (owner, 2027-01-01). In XR stage metres, the elemental hands' particles
 // (elemental_hands.h Particle, kind Leech), drawn by their renderer in one draw an eye, none while no wisp lives.
 //
 // Frame thread only. Burst on a leech, Step before drawing (time based: two calls a frame move them once).
@@ -89,7 +89,7 @@ public:
             std::move(live.begin()+gone,live.begin()+count,live.begin());count-=gone;
         }
         // This hit's own look, within what still reads as the same effect.
-        const float pace=Range(.80f,1.f),strength=Range(.75f,1.15f),scale=Range(.85f,1.1f),wide=Range(.6f,1.3f);
+        const float pace=Range(.80f,1.f),strength=Range(.85f,1.15f),scale=Range(.85f,1.1f),wide=Range(.6f,1.3f);
         const math::Vec middle=from+math::Vec{Range(-.05f,.05f),Range(-.07f,.07f),0},drift{Range(-.03f,.03f),Range(-.02f,.03f),0};
         const float start=Range(0,.15f),spread=Range(.10f,.16f),slide=Range(.25f,.42f),draw=Range(.045f,.10f);
         const float winding=Range(.006f,.030f),turn=Range(2.f,6.f)*(Uniform()<.5f?-1.f:1.f),angle=Range(0,6.2831853f),lead=Range(-.04f,.04f);
@@ -102,11 +102,11 @@ public:
                 l.phase=angle+float(kind)*3.14159265f+Range(-.6f,.6f);l.seed=Uniform()*100;l.turn=turn;   // the two kinds on opposite sides
                 if(i<haze) {
                     l.from=middle+math::Vec{Range(-.07f,.07f)*wide,Range(-.10f,.10f)*(1.9f-wide),Range(-.05f,.05f)};l.drift=drift;
-                    l.age=-Range(0,.05f);l.lifetime=Range(.28f,.34f);l.size=Range(.10f,.13f);l.sway=.02f;l.intensity=.30f;
+                    l.age=-Range(0,.05f);l.lifetime=Range(.34f,.42f);l.size=Range(.115f,.145f);l.sway=.02f;l.intensity=.46f;
                 } else {   // the tip lights first, the arm last
                     l.second=((i-haze+limb)&1)!=0;
                     l.place=start+(1-start)*(float(i-haze)+Range(.1f,.9f))/float(each-haze);
-                    l.age=-(.09f+spread*l.place);l.lifetime=Range(.24f,.29f);l.size=Range(.024f,.036f);l.sway=winding;l.intensity=.34f;
+                    l.age=-(.09f+spread*l.place);l.lifetime=Range(.30f,.35f);l.size=Range(.028f,.040f);l.sway=winding;l.intensity=.54f;
                     l.slide=slide;l.draw=draw;
                 }
                 l.age=l.age*pace-wait;l.lifetime*=pace;l.size*=scale;l.intensity*=strength*Range(.85f,1.f);
@@ -135,7 +135,7 @@ public:
             p.p=Where(l,r,chest,u);p.life=u;p.seed=l.seed;p.intensity=l.intensity;
             p.size=l.size*(.8f+.3f*u);
             if(l.place<0) {   // larger on a far monster, or an arrow's would not be seen
-                const auto away=l.from-chest;p.size*=std::clamp(std::sqrt(math::Dot(away,away))*.25f,1.f,2.5f);
+                const auto away=l.from-chest;p.size*=std::clamp(std::sqrt(math::Dot(away,away))*.25f,1.f,2.f);
             } else {   // drawn out along what it lies on
                 const auto along=Along(l,r,chest,At(l,u)+.1f)-Along(l,r,chest,At(l,u)-.1f);
                 const float length=std::sqrt(math::Dot(along,along));
