@@ -10461,8 +10461,9 @@ void MeleeContactHand(int hand) {
     sample.blade.base={pose.origin[0]/upm,pose.origin[1]/upm,pose.origin[2]/upm};
     sample.blade.tip=sample.blade.base+Vec{pose.axis[0],pose.axis[1],pose.axis[2]}*length;
     sample.thrustAxis=framevr::melee::TrackingThrustAxis({pose.gripAxis[0],pose.gripAxis[1],pose.gripAxis[2]},sample.hand.q);
-    // The game state's two-handed bit is the main hand's weapon.
-    melee::SwingSound(sample,pose.weaponType,hand==0&&(gamestate::TwoHanded()&D2RVR_TWO_HANDED)!=0,length);
+    // The low byte is the kind: above it the main hand's carries how and with what it is held (PushArms). The game
+    // state's two-handed bit is the main hand's weapon.
+    melee::SwingSound(sample,pose.weaponType&0xFF,hand==0&&(gamestate::TwoHanded()&D2RVR_TWO_HANDED)!=0,length);
     sample.blade.radius=radius;framevr::BottleWeapon(hand,&sample.blade);melee::Submit(sample);
 }
 void MeleeContactTick(){MeleeContactHand(0);MeleeContactHand(1);}

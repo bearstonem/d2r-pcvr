@@ -2204,6 +2204,13 @@ void SwingSound(const Sample& sample,uint32_t weaponType,bool twoHanded,float le
     static std::array<framevr::swingsound::Detector,2> detectors;static framevr::swingsound::Pair pair;
     if(sample.handIndex<0||sample.handIndex>1)return;
     auto& detector=detectors[size_t(sample.handIndex)];
+    static std::array<uint32_t,2> toldKind{~0u,~0u};
+    if(toldKind[size_t(sample.handIndex)]!=weaponType) {
+        toldKind[size_t(sample.handIndex)]=weaponType;char line[120];
+        snprintf(line,sizeof line,"Frame swing sound: hand=%d holds weapon kind %u, row %d (0 = silent)",sample.handIndex,weaponType,
+            framevr::swingsound::Row(weaponType,twoHanded,false));
+        framevr::logging::Write(line);
+    }
     // A Druid form's paws are not the weapon it wears.
     if(!swingSound.load()||!sample.active||sample.claws||!framevr::swingsound::Row(weaponType,twoHanded,false)){detector.Reset();return;}
     framevr::swingsound::Swing swing;
