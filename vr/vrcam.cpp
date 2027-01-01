@@ -224,6 +224,7 @@ namespace gamestate {bool RunOnUi(D2RL::Threads::Callback callback);}
 #include "native_belt.h"
 #include "monster_labels.h"
 #include "portal_placement.h"
+#include "../steamvr/portal_placement.h"
 #endif
 #include "../steamvr/panel_input_mode.h"
 #include "pad_mirror_shared.h"
@@ -5774,6 +5775,7 @@ void AlignAreaEntry(float cameraHeading) {
 }
 
 uintptr_t NearbyEntranceInteraction();
+uintptr_t OwnPortalInteraction(bool underMenu=false);
 namespace lootaimvr { uintptr_t Selected(); bool PickInReach(); bool IsItem(uintptr_t unit); uintptr_t Corpse(uintptr_t target); }
 // 0x18DDE0 (controller manager, skill) is the controller's own target for a
 // skill. A on an item casts Interact (357: the A press at 0x14A6F7 swaps it in
@@ -5796,6 +5798,9 @@ uintptr_t HookSpellControllerTarget(uintptr_t manager,int id) {
             else target=pick;
         }
     }
+    // The town portal just opened from the inventory, before the game's nearest; an item pointed at in reach stays.
+    if(id==kInteractSkill&&!(lootaimvr::Selected()&&lootaimvr::PickInReach()))
+        if(const uintptr_t portal=OwnPortalInteraction())target=portal;
     if(id==kInteractSkill)if(const uintptr_t body=lootaimvr::Corpse(target))target=body;   // the hero's own corpse, by its body
     if(id==370&&!lootaimvr::IsItem(target))return 0; // cube pickup never opens doors or talks
     // Interact's common query feeds BOTH the native prompt and its action.
@@ -6282,6 +6287,31 @@ bool InteractButton(bool active,uint32_t held) {
     return out.down;
 }
 
+#ifdef D2RVR_NATIVE_OPENXR
+// A with the held menu still open just after a town portal was opened from it: the menu is put away
+// and that press enters the portal (portal_placement.h MenuEntry). Everything else A does there stays.
+uintptr_t OwnPortalInteraction(bool underMenu);
+std::atomic<uintptr_t> g_ownPortal{0};   // the last OwnPortalInteraction answer in the world
+SRWLOCK g_portalEntryLock=SRWLOCK_INIT;
+framevr::portalplacement::MenuEntry g_portalEntry;
+bool PortalMenuA(bool a) {
+    AcquireSRWLockExclusive(&g_portalEntryLock);
+    const auto out=g_portalEntry.MenuPoll(a,GetTickCount64(),[]{
+        return !gamestate::CursorItemHeld()&&OwnPortalInteraction(true)&&gamestate::StowLeatherMenu();
+    });
+    ReleaseSRWLockExclusive(&g_portalEntryLock);
+    if(out.entered)Log("Frame town portal: A on the held menu - putting it away and entering the portal just opened");
+    return out.swallow;
+}
+bool PortalEntryPress() {
+    const uintptr_t target=GetTickCount64()-g_interactTargetAt.load()<200?g_interactTarget.load():0;
+    AcquireSRWLockExclusive(&g_portalEntryLock);
+    const bool press=g_portalEntry.WorldPoll(target&&target==g_ownPortal.load(),GetTickCount64());
+    ReleaseSRWLockExclusive(&g_portalEntryLock);
+    return press;
+}
+#endif
+
 // A on an NPC while walking (owner 2026-10-30: "instantly stop player movement when the NPC
 // dialogue starts"; talk_stop.h). The conversation opens in the frame A lands, and from then
 // on the game takes no walk command, so the stop goes first: at the press the walk is let go
@@ -6327,7 +6357,10 @@ void ApplyActions(XINPUT_STATE* s) {
     // so a press never also takes what it uncovered and a hold never sweeps the
     // floor. Native menus observe releases separately without changing menu A.
     // Without the hook (another build) it cannot tell, and stays a plain A.
-    const bool interact = InteractButton(true,held);
+    bool interact = InteractButton(true,held);
+#ifdef D2RVR_NATIVE_OPENXR
+    if (PortalEntryPress()) interact = true;   // the press made on the held menu, for the portal just opened from it
+#endif
     const bool interactA = TalkHoldA(interact, s);   // A on an NPC while walking: the walk stops first
     if (interact && !interactA && !(held & D2RVR_ACT_ATTACK)) s->Gamepad.wButtons &= ~XINPUT_GAMEPAD_A;   // held back, the pad's own A too
     if ((held & D2RVR_ACT_ATTACK) || interactA) s->Gamepad.wButtons |= XINPUT_GAMEPAD_A;
@@ -6879,6 +6912,40 @@ uintptr_t NearbyEntranceInteraction() {
             level,result.warps,result.facing,reinterpret_cast<void*>(result.unit),result.id,result.distance,result.visited,result.tiles,result.firstTileClass,
             result.portals,result.portal?" (red portal)":"");
     }
+    if(inDraw)cached={serial,result.unit,true};
+    return result.unit;
+}
+// The player's own town portal, opened from the inventory in the last few seconds and in front of them
+// (portalplacement::JustOpened), for Interact; 0 at any other time. Same facing, reach and wall check as the
+// red portals. underMenu: asked for an A on the held menu, from the pad poll: no native call there, and a
+// portal still opening counts.
+uintptr_t OwnPortalInteraction(bool underMenu) {
+    const auto now=GetTickCount64(),session=gamestate::LocalPlayer();
+    framevr::sewerinteraction::OwnPortal own;own.opening=underMenu;
+    if(!session||!portalplacement::JustOpened(session,own.id)){if(!underMenu)g_ownPortal.store(0);return 0;}
+    if(!g_enabled.load()||!g_inWorld.load()||!g_eyeOk.load()||!FullBody()||ThirdPerson()||(gamestate::MenuOpen()&&!underMenu))return 0;
+    struct Cached {uint32_t serial=0;uintptr_t unit=0;bool valid=false;};   // once a game draw, as NearbyEntranceInteraction
+    static thread_local Cached cached;
+    uint32_t serial=0;
+    const bool inDraw=!underMenu&&GameDrawNow(&serial);
+    if(inDraw&&cached.valid&&cached.serial==serial)return cached.unit;
+    if(!underMenu)cached.valid=false;
+    const int level=interactionstate::CurrentLevel(session,now);
+    uintptr_t player=0;
+    if(level<=0||!combat::LocalPlayerUnit(player)||!SewerInteractionLayoutReady())return 0;
+    float fx=0,fy=0;
+    AcquireSRWLockShared(&g_skyLock);
+    const auto& view=g_skyView[g_eye.load()&1];
+    if(view.axes_ok){fx=-view.axes[6];fy=-view.axes[8];}
+    ReleaseSRWLockShared(&g_skyLock);
+    const auto result=framevr::sewerinteraction::Find(player,level,fx,fy,
+        [](uintptr_t at,auto& value){return at>=0x10000&&at<=UINTPTR_MAX-sizeof value&&SafeRead(&value,reinterpret_cast<const void*>(at),sizeof value);},
+        [&](uintptr_t local,uintptr_t portal){
+            return underMenu||reinterpret_cast<int(*)(uintptr_t,uintptr_t,int,void*)>(d2rsig::Addr(0x348650))(local,portal,RedPortalExtraReach,nullptr)!=0;
+        },true,&own);
+    if(underMenu)return result.unit;
+    if(result.unit&&g_ownPortal.load()!=result.unit)LogF("Frame town portal: A enters the portal just opened, id=%u range=%.2f cells",result.id,result.distance);
+    g_ownPortal.store(result.unit);
     if(inDraw)cached={serial,result.unit,true};
     return result.unit;
 }
@@ -7754,6 +7821,8 @@ template <int I> DWORD WINAPI XDetour(DWORD idx, XINPUT_STATE* s) {
             if(idx==0){g_aHeld.store(false);g_skillHeld.store(false);g_rightX.store(turn);}
             // Native menu buttons/sticks bypass gameplay action translation
             // and camera-relative movement. Laser reports are already empty.
+            // One exception: A for the portal just opened from the held menu.
+            if(idx==0&&held&&PortalMenuA((s->Gamepad.wButtons&XINPUT_GAMEPAD_A)!=0))s->Gamepad.wButtons&=~XINPUT_GAMEPAD_A;
             return r;
         }
         if(idx==0)SequenceSkillPad(s,tagged&&g_enabled.load());

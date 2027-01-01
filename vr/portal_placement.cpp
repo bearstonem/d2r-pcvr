@@ -10,7 +10,7 @@
 #include <windows.h>
 #include <mutex>
 #include <cstdio>
-namespace gamestate {uint64_t LocalPlayer();}
+namespace gamestate {uint64_t LocalPlayer();bool MenuOpen();}
 namespace portalplacement {
 namespace {
 using Point=framevr::portalplacement::Point;
@@ -22,9 +22,12 @@ using Level=int(*)(uintptr_t);
 Create original=nullptr;
 std::mutex mutex;
 framevr::portalplacement::Facing facing;
+framevr::portalplacement::Opened opened;
+uint64_t menuAt=0;   // a menu was last open
 template<class T>bool Read(uintptr_t p,T& v){return p>=0x10000&&framevr::ReadMemory(&v,reinterpret_cast<void*>(p),sizeof v);}
 int OnCreate(uintptr_t game,uintptr_t player,uintptr_t room,int x,int y,int destination,uintptr_t* output,int kind,int skipSearch,int bypassTown) {
-    framevr::portalplacement::Facing f;{std::lock_guard lock(mutex);f=facing;}
+    framevr::portalplacement::Facing f;uint64_t menu=0;{std::lock_guard lock(mutex);f=facing;menu=menuAt;}
+    bool own=false;
     uint32_t local=0,header[3]{};uintptr_t path=0;uint32_t xy[2]{};
     const auto now=GetTickCount64();
     const bool town=destination==1||destination==40||destination==75||destination==103||destination==109;
@@ -32,6 +35,7 @@ int OnCreate(uintptr_t game,uintptr_t player,uintptr_t room,int x,int y,int dest
        f.Current(gamestate::LocalPlayer(),now)&&
        combat::LocalPlayerId(local)&&Read(player,header)&&header[0]==0&&header[2]==local&&
        Read(player+0x38,path)&&Read(path,xy)){
+        own=true;
         const float px=xy[0]/65536.f,py=xy[1]/65536.f;
         const auto free=reinterpret_cast<Free>(d2rsig::Addr(abi::FreeRva));
         const auto roomAt=reinterpret_cast<RoomPoint>(d2rsig::Addr(bowvr::native::RoomPointRva));
@@ -62,14 +66,35 @@ int OnCreate(uintptr_t game,uintptr_t player,uintptr_t room,int x,int y,int dest
         framevr::logging::Write(text);
     }
     // Exactly one creation call: ownership, charge use, link and lifetime stay native.
-    return original(game,player,room,x,y,destination,output,kind,skipSearch,bypassTown);
+    const int result=original(game,player,room,x,y,destination,output,kind,skipSearch,bypassTown);
+    if(own){
+        // Opened from the inventory: A may take it for a moment (JustOpened). Cast
+        // any other way, it has still replaced the one before.
+        const bool fromMenu=gamestate::MenuOpen()||(menu&&now>=menu&&now-menu<=framevr::portalplacement::Opened::MenuMs);
+        uintptr_t unit=0;uint32_t made[3]{};
+        const bool known=fromMenu&&Read(reinterpret_cast<uintptr_t>(output),unit)&&Read(unit,made)&&made[0]==2&&made[1]==59;
+        {std::lock_guard lock(mutex);opened=known?framevr::portalplacement::Opened{f.session,now,made[2]}:framevr::portalplacement::Opened{};}
+        if(fromMenu){
+            char text[120];std::snprintf(text,sizeof text,known?"Frame town portal: opened from the inventory, id=%u; A enters it for %llu ms":
+                "Frame town portal: opened from the inventory, unit unread (%u); A unchanged (%llu)",made[2],(unsigned long long)framevr::portalplacement::Opened::EnterMs);
+            framevr::logging::Write(text);
+        }
+    }
+    return result;
 }
 }
 void Publish(uint64_t session,float x,float y,bool active){
-    std::lock_guard lock(mutex);facing.Publish(session,GetTickCount64(),x,y,active);
+    const bool menu=gamestate::MenuOpen();const auto now=GetTickCount64();
+    std::lock_guard lock(mutex);facing.Publish(session,now,x,y,active);if(menu)menuAt=now;
 }
 void Hold(uint64_t session){
-    std::lock_guard lock(mutex);facing.Hold(session,GetTickCount64());
+    const auto now=GetTickCount64();
+    std::lock_guard lock(mutex);facing.Hold(session,now);menuAt=now;
+}
+bool JustOpened(uint64_t session,uint32_t& id){
+    std::lock_guard lock(mutex);
+    if(!opened.Current(session,GetTickCount64()))return false;
+    id=opened.id;return true;
 }
 void Install(){
     if(original)return;

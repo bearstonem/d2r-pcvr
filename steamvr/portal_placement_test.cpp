@@ -34,5 +34,28 @@ int main(){
     Check(!facing.Current(7,9000)&&!facing.Current(8,9000),"a new session does not inherit the heading");
     facing.Publish(7,9000,1,0,true);facing.Publish(7,9000,1,0,false);
     Check(!facing.Current(7,9000),"other views leave native placement");
+    Opened opened;
+    Check(!opened.Current(0,100)&&!opened.Current(7,100),"no portal opened yet");
+    opened={7,1000,42};
+    Check(opened.Current(7,1000)&&opened.Current(7,1000+Opened::EnterMs),"the portal just opened waits for A");
+    Check(!opened.Current(7,1001+Opened::EnterMs)&&!opened.Current(8,1000)&&!opened.Current(7,999),"not for long, nor for another session");
+    {
+        MenuEntry e;int asked=0;
+        auto yes=[&]{++asked;return true;};auto no=[&]{++asked;return false;};
+        Check(!e.MenuPoll(true,1000,no).swallow,"without a portal A is the menu's");
+        Check(!e.MenuPoll(true,1010,yes).swallow&&asked==1,"the A that used the scroll is not a new press");
+        e.MenuPoll(false,1020,yes);
+        auto m=e.MenuPoll(true,1030,yes);
+        Check(m.entered&&m.swallow,"a fresh A goes to the portal, not the menu");
+        m=e.MenuPoll(true,1040,yes);
+        Check(!m.entered&&m.swallow,"held, it stays hidden from the menu and asks once");
+        Check(!e.WorldPoll(false,1100),"waits until the portal can be taken");
+        Check(e.WorldPoll(true,1200)&&e.WorldPoll(true,1200+MenuEntry::PressMs-1),"then Interact is pressed");
+        Check(!e.WorldPoll(true,1200+MenuEntry::PressMs)&&!e.WorldPoll(true,1400),"once");
+        e.MenuPoll(false,2000,yes);e.MenuPoll(true,2010,yes);
+        Check(!e.WorldPoll(true,2011+MenuEntry::WaitMs)&&!e.WorldPoll(true,2012+MenuEntry::WaitMs),"a menu that stayed open: forgotten");
+        e.MenuPoll(false,6000,yes);e.MenuPoll(true,6010,yes);
+        Check(e.WorldPoll(true,6020)&&!e.WorldPoll(false,6030)&&!e.WorldPoll(true,6040),"another target during the press: let go for good");
+    }
     std::puts("Portal placement headings, collision fallback, native displacement and invalid input checks passed");
 }

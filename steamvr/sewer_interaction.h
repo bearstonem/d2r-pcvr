@@ -27,6 +27,13 @@ inline bool RedPortal(uint32_t type,uint32_t classId,uint32_t mode) {
     // Selectable2 only for 60; Selectable1 and Selectable2 for Tyrael's.
     return classId==60?mode==2:(mode==1||mode==2);
 }
+// The player's own blue town portal, by its unit id, and nothing else: the one
+// just opened from the inventory (portal_placement.h Opened). Selectable once
+// open (mode 2) like 60; opening: still on its way there counts too.
+struct OwnPortal {uint32_t id=0;bool opening=false;};
+inline bool Own(const OwnPortal& own,uint32_t type,uint32_t classId,uint32_t id,uint32_t mode) {
+    return type==2&&classId==59&&id==own.id&&(mode==2||(own.opening&&mode<2));
+}
 struct Result {
     uintptr_t unit=0;
     uint32_t id=0,visited=0,tiles=0,firstTileClass=UINT32_MAX,warps=0,facing=0,portals=0;
@@ -34,7 +41,7 @@ struct Result {
     bool portal=false;
 };
 template<class Read,class Allowed>
-Result Find(uintptr_t player,int level,float forwardX,float forwardY,Read read,Allowed allowed,bool allEntrances=false) {
+Result Find(uintptr_t player,int level,float forwardX,float forwardY,Read read,Allowed allowed,bool allEntrances=false,const OwnPortal* own=nullptr) {
     Result result;
     const float length=std::hypot(forwardX,forwardY);
     if((!allEntrances&&level!=80&&level!=81)||level<=0||!std::isfinite(length)||length<.05f)return result;
@@ -63,9 +70,10 @@ Result Find(uintptr_t player,int level,float forwardX,float forwardY,Read read,A
             if(!read(unit+0x160,next)||!read(unit,h))break;
             if(h[0]==5){++result.tiles;if(result.firstTileClass==UINT32_MAX)result.firstTileClass=h[1];}
             uint32_t mode=UINT32_MAX;
-            const bool portal=allEntrances&&RedPortalClass(h[0],h[1])&&read(unit+0x0c,mode)&&RedPortal(h[0],h[1],mode);
+            const bool portal=own?h[0]==2&&h[1]==59&&read(unit+0x0c,mode)&&Own(*own,h[0],h[1],h[2],mode):
+                allEntrances&&RedPortalClass(h[0],h[1])&&read(unit+0x0c,mode)&&RedPortal(h[0],h[1],mode);
             if(portal)++result.portals;
-            if((h[0]==5&&(allEntrances||h[1]==57))||portal) {
+            if((!own&&h[0]==5&&(allEntrances||h[1]==57))||portal) {
                 uintptr_t staticPath=0,ownerRoom=0;uint32_t position[2]{};
                 if(read(unit+0x38,staticPath)&&read(staticPath,ownerRoom)&&ownerRoom==rooms[r]&&
                    read(staticPath+0x10,position)&&position[0]>0&&position[1]>0&&
