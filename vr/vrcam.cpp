@@ -1310,7 +1310,7 @@ void LoadSettings() {
     melee::ConfigureParrySound((int)IniF(L"gameplay",L"parry_sound",236));
     melee::ConfigureBlockSound((int)IniF(L"gameplay",L"block_sound",398));
     melee::ConfigureHeldClankSound((int)IniF(L"gameplay",L"held_collision_sound",398));   // weapons collide: their metal clank
-    melee::ConfigureSwingSound(IniB(L"gameplay",L"swing_sound",true),IniF(L"gameplay",L"swing_sound_speed",6));
+    melee::ConfigureSwingSound(IniB(L"gameplay",L"swing_sound",true),IniF(L"gameplay",L"swing_sound_speed",12));
     // % of physical blocks and chips that give the shield the game's own 10% wear roll:
     // 22 = its native share of struck wear (2.2% a contact). Parries never.
     combat::ConfigureShieldWear(int(IniF(L"gameplay",L"shield_block_wear",22)));

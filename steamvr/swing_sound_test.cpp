@@ -11,7 +11,7 @@ struct Sim {
     math::Vec Axis() const {return math::Rotate(math::Yaw(yaw),{0,0,-1});}
     bool Step(math::Vec move,float turn){time+=dt;hand=hand+move;yaw+=turn;return detector.Step(time,hand,Axis(),length,threshold,swing);}
     int Turn(float tipSpeed,int poses){int n=0;for(int i=0;i<poses;++i)n+=Step({},tipSpeed*dt/length);return n;}
-    int Rest(int poses=10){return Turn(0,poses);}
+    int Rest(int poses=100){return Turn(0,poses);}
 };
 int main() {
     {   // The rows.
@@ -33,25 +33,36 @@ int main() {
     }
     {   // The threshold.
         Sim s;s.Rest();
-        Check(s.Turn(5,60)==0,"a swing slower than the threshold is silent");
-        s.Rest();Check(s.Turn(8,20)==1&&!s.swing.thrust,"a faster one sounds once");
-        s.Rest();Check(s.Turn(8,20)==1,"and the next one again");
-        s.threshold=10;s.Rest();Check(s.Turn(8,20)==0,"a raised threshold silences it");
-        s.Rest();Check(s.Turn(12,20)==1,"until it is faster still");
+        Check(s.Turn(6,60)==0&&s.Rest()==0&&s.Turn(11,60)==0,"a swing slower than the threshold is silent");
+        s.Rest();Check(s.Turn(16,8)==1&&!s.swing.thrust,"a faster one sounds once");
+        s.Rest();Check(s.Turn(16,8)==1,"and the next one again");
+        s.threshold=20;s.Rest();Check(s.Turn(16,8)==0,"a raised threshold silences it");
+        s.Rest();Check(s.Turn(24,8)==1,"until it is faster still");
         Check(Threshold(NAN)==DefaultSpeed&&Threshold(0)==MinSpeed&&Threshold(9)==9,"unreadable and tiny thresholds");
     }
     {   // A wide arc is one swing, however far its tip's heading turns.
         Sim s;s.Rest();
-        Check(s.Turn(8,60)==1,"a wide arc sounds once");
+        Check(s.Turn(16,30)==1,"a wide arc sounds once");
     }
-    {   // Back and forth without a pause: one sound each way.
+    {   // A strike and the hand brought back: one sound, then the next strike its own.
         Sim s;s.Rest();
-        Check(s.Turn(8,22)==1&&s.Turn(-8,22)==1&&s.Turn(8,22)==1,"a backswing sounds too");
+        Check(s.Turn(16,8)==1&&s.Turn(-14,9)==0,"a quick return is silent");
+        s.Rest(12);Check(s.Turn(16,8)==1,"the next strike sounds");
+        s.Rest(12);Check(s.Turn(-14,9)==0,"a return after a short stop is silent");
+        s.Rest();Check(s.Turn(-16,8)==1,"a backhand later is a strike");
+    }
+    {   // A wind-up fast enough to sound does not silence the faster strike after it.
+        Sim s;s.Rest();
+        Check(s.Turn(-13,8)==1&&s.Rest(30)==0&&s.Turn(20,8)==1,"the strike after a fast wind-up sounds");
+    }
+    {   // A claw's longer hit reach does not make it sound sooner.
+        Check(Lever(D2RVR_TYPE_CLAW,.9f)==ClawLever&&Lever(D2RVR_TYPE_CLAW,.28f)==.28f,"a claw's lever is capped");
+        Check(Lever(D2RVR_TYPE_SWORD,.65f)==.65f&&Lever(D2RVR_TYPE_STAFF,1.2f)==1.2f,"other weapons keep their length");
     }
     {   // A flick at 36 poses a second: only one pose reaches the threshold.
         Sim s;s.dt=1/36.f;s.Rest();
-        Check(s.Turn(4,1)+s.Turn(7,1)+s.Turn(4,1)==1,"a short peak still sounds");
-        s.Rest();Check(s.Turn(4,1)+s.Turn(5.5f,1)+s.Turn(4,1)==0,"one below the threshold does not");
+        Check(s.Turn(8,1)+s.Turn(14,1)+s.Turn(8,1)==1,"a short peak still sounds");
+        s.Rest();Check(s.Turn(8,1)+s.Turn(11,1)+s.Turn(8,1)==0,"one below the threshold does not");
     }
     {   // Not swings.
         Sim s;s.Rest();
@@ -63,7 +74,7 @@ int main() {
     }
     {   // A stab along the weapon.
         Sim s;s.Rest();bool heard=false;
-        for(int i=0;i<10&&!heard;++i)heard=s.Step(s.Axis()*(8*s.dt),0);
+        for(int i=0;i<10&&!heard;++i)heard=s.Step(s.Axis()*(16*s.dt),0);
         Check(heard&&s.swing.thrust,"a fast stab is a thrust");
     }
     std::puts("swing sound: ok");

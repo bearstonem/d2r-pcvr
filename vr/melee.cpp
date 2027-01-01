@@ -2214,7 +2214,7 @@ void SwingSound(const Sample& sample,uint32_t weaponType,bool twoHanded,float le
     // A Druid form's paws are not the weapon it wears.
     if(!swingSound.load()||!sample.active||sample.claws||!framevr::swingsound::Row(weaponType,twoHanded,false)){detector.Reset();return;}
     framevr::swingsound::Swing swing;
-    const bool swung=detector.Step(sample.time,sample.hand.p,sample.thrustAxis,length,swingSoundSpeed.load(),swing);
+    const bool swung=detector.Step(sample.time,sample.hand.p,sample.thrustAxis,framevr::swingsound::Lever(weaponType,length),swingSoundSpeed.load(),swing);
     {   // Every ten seconds the weapon moved: silence is told apart - too slow, left to the game, refused, or played.
         static float fastest=0;static unsigned swings=0;static uint64_t since=0;const auto now=GetTickCount64();
         if(!since)since=now;
