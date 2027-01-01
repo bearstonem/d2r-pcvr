@@ -96,6 +96,12 @@ bool JustOpened(uint64_t session,uint32_t& id){
     if(!opened.Current(session,GetTickCount64()))return false;
     id=opened.id;return true;
 }
+void Entering(uint64_t session){
+    using Entry=framevr::portalplacement::MenuEntry;
+    const auto now=GetTickCount64();
+    std::lock_guard lock(mutex);
+    if(opened.Current(session,now))opened.until=now+Entry::WaitMs+Entry::TryMs;
+}
 void Install(){
     if(original)return;
     static uint64_t retry=0;const auto now=GetTickCount64();if(now<retry)return;retry=now+5000;

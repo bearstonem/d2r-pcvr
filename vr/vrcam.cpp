@@ -6300,14 +6300,27 @@ bool PortalMenuA(bool a) {
         return !gamestate::CursorItemHeld()&&OwnPortalInteraction(true)&&gamestate::StowLeatherMenu();
     });
     ReleaseSRWLockExclusive(&g_portalEntryLock);
-    if(out.entered)Log("Frame town portal: A on the held menu - putting it away and entering the portal just opened");
+    if(out.entered){
+        portalplacement::Entering(gamestate::LocalPlayer());
+        Log("Frame town portal: A on the held menu - putting it away and entering the portal just opened");
+    }
     return out.swallow;
 }
 bool PortalEntryPress() {
-    const uintptr_t target=GetTickCount64()-g_interactTargetAt.load()<200?g_interactTarget.load():0;
+    // The portal must be Interact's target now and still be that unit: once the press took the player
+    // through, a stale target must not press A again beside the portal in town.
+    const auto now=GetTickCount64(),session=gamestate::LocalPlayer();
+    const uintptr_t target=now-g_interactTargetAt.load()<100?g_interactTarget.load():0;
+    uint32_t id=0,h[3]{};
+    const bool onPortal=target&&target==g_ownPortal.load()&&portalplacement::JustOpened(session,id)&&
+        SafeRead(h,reinterpret_cast<const void*>(target),sizeof h)&&h[0]==2&&h[1]==59&&h[2]==id;
+    const int level=interactionstate::CurrentLevel(session,now);
     AcquireSRWLockExclusive(&g_portalEntryLock);
-    const bool press=g_portalEntry.WorldPoll(target&&target==g_ownPortal.load(),GetTickCount64());
+    const int before=g_portalEntry.Presses();
+    const bool press=g_portalEntry.WorldPoll(onPortal,level,now);
+    const int presses=g_portalEntry.Presses();
     ReleaseSRWLockExclusive(&g_portalEntryLock);
+    if(press&&presses!=before)LogF("Frame town portal: Interact pressed for the portal just opened (press %d), id=%u",presses,id);
     return press;
 }
 #endif

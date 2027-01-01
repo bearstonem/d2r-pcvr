@@ -49,13 +49,32 @@ int main(){
         Check(m.entered&&m.swallow,"a fresh A goes to the portal, not the menu");
         m=e.MenuPoll(true,1040,yes);
         Check(!m.entered&&m.swallow,"held, it stays hidden from the menu and asks once");
-        Check(!e.WorldPoll(false,1100),"waits until the portal can be taken");
-        Check(e.WorldPoll(true,1200)&&e.WorldPoll(true,1200+MenuEntry::PressMs-1),"then Interact is pressed");
-        Check(!e.WorldPoll(true,1200+MenuEntry::PressMs)&&!e.WorldPoll(true,1400),"once");
-        e.MenuPoll(false,2000,yes);e.MenuPoll(true,2010,yes);
-        Check(!e.WorldPoll(true,2011+MenuEntry::WaitMs)&&!e.WorldPoll(true,2012+MenuEntry::WaitMs),"a menu that stayed open: forgotten");
-        e.MenuPoll(false,6000,yes);e.MenuPoll(true,6010,yes);
-        Check(e.WorldPoll(true,6020)&&!e.WorldPoll(false,6030)&&!e.WorldPoll(true,6040),"another target during the press: let go for good");
+        using E=MenuEntry;
+        Check(!e.WorldPoll(true,5,1100)&&!e.WorldPoll(true,5,1100+E::SettleMs-1),"not while the menu is still closing");
+        uint64_t t=1100+E::SettleMs;
+        Check(e.WorldPoll(true,5,t)&&e.WorldPoll(true,5,t+E::PressMs-1)&&e.Presses()==1,"then Interact is pressed");
+        t+=E::PressMs;
+        Check(!e.WorldPoll(true,5,t)&&!e.WorldPoll(true,5,t+E::GapMs-1),"and let go");
+        t+=E::GapMs;
+        Check(e.WorldPoll(true,5,t)&&e.Presses()==2,"the game did not take it: pressed again");
+        Check(!e.WorldPoll(true,1,t+10)&&!e.WorldPoll(true,1,t+1000)&&!e.WorldPoll(true,5,t+1010),"in another area: done, for good");
+        auto press=[&](uint64_t now){e.MenuPoll(false,now-10,yes);return e.MenuPoll(true,now,yes).entered;};
+        Check(press(10000)&&!e.WorldPoll(false,5,10020)&&!e.WorldPoll(false,5,11000),"no portal to take yet: remembered");
+        Check(e.WorldPoll(true,0,11010),"pressed as soon as there is one");
+        Check(!e.WorldPoll(false,5,11020)&&!e.WorldPoll(false,5,12000)&&e.WorldPoll(true,5,12010),"another target: let go, never pressed on it");
+        Check(!e.WorldPoll(true,5,10021+E::TryMs)&&!e.WorldPoll(true,5,10030+E::TryMs),"given up in the end");
+        Check(press(20000)&&!e.WorldPoll(true,5,20001+E::WaitMs)&&!e.WorldPoll(true,5,20200+E::WaitMs),"a menu that stayed open: forgotten");
+        Check(press(30000)&&!e.WorldPoll(true,5,30010),"closed again");
+        e.MenuPoll(false,30050,yes);
+        Check(!e.WorldPoll(true,5,30200),"a menu opened meanwhile: forgotten");
+        int held=0,total=0;bool was=false;
+        press(40000);
+        for(uint64_t now=40010;now<45000;now+=10){const bool down=e.WorldPoll(true,5,now);total+=down&&!was;held+=down;was=down;}
+        Check(total>=4&&total<=8&&held<100&&!was,"a few presses, then none");
+    }
+    {
+        Opened late{7,1000,42,10000};
+        Check(late.Current(7,9900)&&!late.Current(7,10001)&&!late.Current(8,9900),"an A in the last moment is still carried out");
     }
     std::puts("Portal placement headings, collision fallback, native displacement and invalid input checks passed");
 }

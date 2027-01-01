@@ -26,37 +26,53 @@ struct Facing {
 struct Opened {
     static constexpr uint64_t EnterMs=8000,MenuMs=1000;   // MenuMs: the menu may close as the scroll is used
     uint64_t session=0,at=0;uint32_t id=0;
+    uint64_t until=0;   // an A in time is still being carried out (MenuEntry)
     bool Current(uint64_t player,uint64_t now) const {
-        return session&&session==player&&now>=at&&now-at<=EnterMs;
+        return session&&session==player&&now>=at&&(now-at<=EnterMs||now<=until);
     }
 };
 // A pressed on the held menu while that portal waits: the menu is put away and
-// the same press goes through the portal once the world has the pad back. The
-// menu never sees it, and an A already down (the one that used the scroll) is
-// not it.
+// the same press goes through the portal. The menu never sees it, and an A
+// already down (the one that used the scroll) is not it.
+// The game takes no Interact in the moment a menu closes, though it reads the
+// button (log 2027-01-01: A down 17-20 ms after the close did nothing six times,
+// the player's own press 0.6 s later went in). So the press is remembered:
+// pressed SettleMs after the close, and again at growing gaps, only ever with
+// the portal as Interact's target, until the area changes or TryMs is over.
 class MenuEntry {
     bool was=false,swallow=false;
-    uint64_t at=0,pressAt=0;
+    uint64_t at=0,closedAt=0,nextAt=0,pressAt=0;
+    int presses=0,from=0;
+    void Forget(){at=closedAt=nextAt=pressAt=0;presses=from=0;}
 public:
-    static constexpr uint64_t WaitMs=2000,PressMs=150;
+    static constexpr uint64_t WaitMs=2000,SettleMs=100,PressMs=120,GapMs=130,TryMs=3000;
     struct Menu {bool swallow=false,entered=false;};
+    int Presses() const {return presses;}
     // ready() is asked on a fresh press only: may this press enter (and is the menu closing)?
     template<class Ready> Menu MenuPoll(bool a,uint64_t now,Ready ready) {
         Menu out;
+        if(closedAt)Forget();   // a menu is open again: whatever was left is off
         if(!a)swallow=false;
-        else if(!was&&ready()){swallow=out.entered=true;at=now;pressAt=0;}
+        else if(!was&&ready()){Forget();swallow=out.entered=true;at=now;}
         was=a;out.swallow=swallow;
         return out;
     }
     // Game poll in the world: true while Interact is to be held for the portal.
-    bool WorldPoll(bool onPortal,uint64_t now) {
+    // level: the area the player is in, 0 not known now.
+    bool WorldPoll(bool onPortal,int level,uint64_t now) {
         was=swallow=false;
         if(!at)return false;
-        if(now<at||(!pressAt&&now-at>WaitMs)){at=0;return false;}
-        if(!onPortal){if(pressAt)at=pressAt=0;return false;}   // gone: never on to what it uncovered
-        if(!pressAt)pressAt=now;
-        if(now-pressAt<PressMs)return true;
-        at=pressAt=0;return false;
+        if(level>0&&!from)from=level;
+        if(now<at||(level>0&&level!=from)||(closedAt?now-closedAt>TryMs:now-at>WaitMs)){Forget();return false;}
+        if(!closedAt){closedAt=now;nextAt=now+SettleMs;}
+        if(pressAt) {
+            if(onPortal&&now-pressAt<PressMs)return true;
+            pressAt=0;nextAt=now+GapMs*uint64_t(presses);
+            return false;
+        }
+        if(!onPortal||now<nextAt)return false;
+        pressAt=now;++presses;
+        return true;
     }
 };
 inline bool InFront(Point p,float x,float y,float fx,float fy) {
