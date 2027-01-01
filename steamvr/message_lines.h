@@ -209,9 +209,9 @@ struct MercenaryVoice {
     static constexpr uint64_t WaitMs=3000;
     static constexpr size_t Remembered=64;
     std::string name;                       // the mercenary's
-    uint64_t until=0;                       // a sound was played: its line may come until then
+    std::vector<uint64_t> until;            // a sound each, oldest first: its line may come until then
     std::vector<std::string> said,seen;     // plain lines: the mercenary's; all others lately, oldest first
-    void Speaks(std::string_view who,uint64_t now) {name=who;until=now+WaitMs;}
+    void Speaks(std::string_view who,uint64_t now) {name=who;until.push_back(now+WaitMs);}
     static bool Has(const std::vector<std::string>& in,const std::string& s) {
         for(const auto& e:in)if(e==s)return true;
         return false;
@@ -228,9 +228,10 @@ struct MercenaryVoice {
         if(at==s.npos)return {};
         const auto words=s.substr(at);
         if(!Has(said,s)) {
+            while(!until.empty()&&now>=until.front())until.erase(until.begin());
             const bool known=Has(seen,s);
-            if(known||!until||now>=until||lines.Spoken(words)!=Kind::Game){if(!known)Add(seen,s);return {};}
-            Add(said,s);until=0;
+            if(known||until.empty()||lines.Spoken(words)!=Kind::Game){if(!known)Add(seen,s);return {};}
+            Add(said,s);until.erase(until.begin());
         }
         if(name.empty())return words;
         for(const auto& f:lines.speaker)if(s.starts_with(f.before)&&s.find(f.between,f.before.size()+1)<at) {

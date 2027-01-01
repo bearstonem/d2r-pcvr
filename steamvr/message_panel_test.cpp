@@ -90,6 +90,10 @@ int main() {
             assert(v.Instead(english,"Sorceress says: Die!",100000+MercenaryVoice::WaitMs).empty());   // too late
             v.Speaks("Paige",200000);
             assert(v.Instead(english,"\xC3\xBF" "c4Hero\xC3\xBF" "c0: Help me!",200010)=="Paige: Help me!");   // the hero's name
+            v.Speaks("Paige",250000);v.Speaks("Paige",250100);                                     // two at once: both lines
+            assert(v.Instead(english,"Sorceress says: Goodbye.",250110)=="Paige says: Goodbye.");
+            assert(v.Instead(english,"Sorceress says: Time to die!",250120)=="Paige says: Time to die!");
+            assert(v.Instead(english,"Sorceress says: Follow me!",250130).empty());
             v.Speaks("Emilio",300000);
             assert(v.Instead(english,"Al: Time to die!",300010)=="Time to die!");                   // never longer than the game's
         }
