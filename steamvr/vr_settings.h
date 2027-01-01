@@ -397,7 +397,7 @@ inline constexpr std::array<Definition,Count> Definitions{{
     // small_objects, switches of this page until 2026-12-29, are no longer read: do not use them again.
     {"Memory saver","Unloads skies not in use from graphics memory, on any card",L"render",L"sky_memory",0,0,1,1},
     // Graphics > Effects (leech_wisps.h).
-    {"Life and mana leech","A soft glow passes from the monster through your weapon into you when a hit gives you life or mana",L"gameplay",L"leech_wisps",1,0,1,1},
+    {"Life and mana leech","Soft wisps flow from the monster through your weapon into you when a hit gives you life or mana",L"gameplay",L"leech_wisps",1,0,1,1},
 }};
 using Values=std::array<float,Count>;
 // The setting holding the skill on glyph shape i (glyph_recognizer.h order): the right hand's (0), or the left's (1).

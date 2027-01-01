@@ -1623,8 +1623,8 @@ weaponblood::Dust wipeDust;elements::Scene wipeDustScene;
 // (StepLeech) and both eyes draw them with the hands'. With none about, a frame reads one atomic.
 leech::Wisps leechWisps;elements::Scene leechScene;
 std::atomic<bool> leechOn{true},leechNew{false};   // VR Settings > Graphics > Effects > Life and mana leech ([gameplay] leech_wisps)
-struct LeechNote {float dx=0,dz=0;bool life=false,mana=false;int hand=0;uint64_t at=0;};
-std::mutex leechMutex;LeechNote leechNote;   // the latest hit's, both kinds kept until a frame takes it
+struct LeechNote {float dx=0,dz=0,life=0,mana=0;int hand=0;uint64_t at=0;};   // life, mana: shares of the hero's whole
+std::mutex leechMutex;LeechNote leechNote;   // the latest hit's, what came before it added until a frame takes it
 // Each spell hand's element (elements::Element), opacity and when (ms; 0 none), for its light on the world
 // (vrcam, another thread: ElementalHandLight).
 std::atomic<int> elementalLightElement[2]{};std::atomic<float> elementalLightOpacity[2]{};std::atomic<uint64_t> elementalLightAt[2]{};
@@ -9790,7 +9790,7 @@ void LayVisorTint(ID3D12GraphicsCommandList* list,ID3D12Resource* image,int eye,
     b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_RENDER_TARGET;
     list->ResourceBarrier(1,b);
 }
-// Leeched life and mana, on the monster and down the weapon that struck (leech_wisps.h), before an eye is drawn.
+// Leeched life and mana, from the monster down the weapon that struck into the hero (leech_wisps.h), before an eye is drawn.
 void StepLeech() {
     const bool fresh=leechNew.exchange(false);
     if(!fresh&&!leechWisps.Count()){if(leechScene.count)leechScene.count=0;return;}
@@ -9802,7 +9802,7 @@ void StepLeech() {
         math::Vec from{};
         if(note.at&&now>=note.at&&now-note.at<=250&&in.tracked[note.hand]&&
            leech::From(note.dx,note.dz,w.base,w.origin,w.eyeHeight,w.upm,from)) {
-            leechWisps.Burst(session,now,from,note.hand,note.life,note.mana);
+            leechWisps.Burst(session,now,from,in.hand[note.hand].p,note.hand,note.life,note.mana);
             static bool told=false;
             if(!told&&leechWisps.Count()){told=true;Say(elementalRenderer.Sprites()?"Frame leech wisps: first leech shown":
                 "Frame leech wisps: the spell textures are missing, so none show (run Update / repair)");}
@@ -13327,13 +13327,13 @@ bool GuardBroken() {return guardBroken.load();}
 void HitFrom(uint32_t source,bool missile,float dx,float dy) {
     std::lock_guard lock(hitMutex);hitBoard.Note(source,missile,dx,dy,GetTickCount64());   // false: on the player's spot, no way to show
 }
-void Leeched(float dx,float dz,bool life,bool mana,int hand) {
-    if(!leechOn.load(std::memory_order_relaxed)||(!life&&!mana)||!std::isfinite(dx+dz))return;
+void Leeched(float dx,float dz,float life,float mana,int hand) {
+    if(!leechOn.load(std::memory_order_relaxed)||!std::isfinite(dx+dz+life+mana)||(life<=0&&mana<=0))return;
     const auto now=GetTickCount64();
     {
         std::lock_guard lock(leechMutex);
-        const bool waiting=leechNote.at&&now-leechNote.at<=250;   // another hit no frame has shown yet: its kinds stay
-        leechNote={dx,dz,life||(waiting&&leechNote.life),mana||(waiting&&leechNote.mana),hand==1?1:0,now};
+        const bool waiting=leechNote.at&&now-leechNote.at<=250;   // another hit no frame has shown yet: what it gave stays
+        leechNote={dx,dz,life+(waiting?leechNote.life:0),mana+(waiting?leechNote.mana:0),hand==1?1:0,now};
     }
     leechNew=true;
 }

@@ -78,7 +78,7 @@ enum Kind : uint32_t {
     ChargeOrb, // colour index in frame, native count supplied by Assassin charge state
     Grit,    // a flake of dried blood knocked off a wiped weapon (wipe_dust.h; frame: of 4), alpha-blended, matte
     Dust,    // the grime puffed off with it (frame: of 4), alpha-blended
-    Leech,   // a wisp of leeched life or mana (leech_wisps.h; frame: 0 life, 1 mana), a haze or a glow on the weapon, partly covering, partly adding light
+    Leech,   // a wisp of leeched life or mana (leech_wisps.h; frame: 0 life, 1 mana), drawn along its way, partly covering, partly adding light
     KindCount
 };
 struct Particle {

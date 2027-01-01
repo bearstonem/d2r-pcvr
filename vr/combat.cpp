@@ -1120,7 +1120,10 @@ void NoteLeech(uintptr_t attacker,uintptr_t defender,int life,int mana) {
     uint32_t id=0,a[3]{};float ax=0,az=0,dx=0,dz=0;
     if(remotePlayer||!LocalPlayerId(id)||!Read(attacker,a)||a[0]!=0||a[2]!=id||
        !GridPosition(attacker,ax,az)||!GridPosition(defender,dx,dz))return;
-    framevr::Leeched(dx-ax,dz-az,life>0,mana>0,swingTarget!=NoSwing?strikeHand:0);
+    // As shares of the hero's whole life (stat 7) and mana (stat 9); a whole that cannot be read: a small hit's.
+    const auto stat=GetStatFn(&unitstats::GetStat);
+    const auto share=[&](int gain,int whole){return gain<=0?0.f:whole>0?std::min(float(gain)/float(whole),1.f):.01f;};
+    framevr::Leeched(dx-ax,dz-az,share(life,stat(attacker,7,0)),share(mana,stat(attacker,9,0)),swingTarget!=NoSwing?strikeHand:0);
 }
 uint64_t ObservedDamage(uintptr_t game,uintptr_t attacker,uintptr_t defender,int flag,uintptr_t damage){
  uint32_t player=0,d[3]{};int before=0;
