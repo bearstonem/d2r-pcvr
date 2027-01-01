@@ -9790,7 +9790,7 @@ void LayVisorTint(ID3D12GraphicsCommandList* list,ID3D12Resource* image,int eye,
     b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_RENDER_TARGET;
     list->ResourceBarrier(1,b);
 }
-// Leeched life and mana, from the monster down the weapon that struck into the hero (leech_wisps.h), before an eye is drawn.
+// Leeched life and mana, on the monster and down the weapon that struck (leech_wisps.h), before an eye is drawn.
 void StepLeech() {
     const bool fresh=leechNew.exchange(false);
     if(!fresh&&!leechWisps.Count()){if(leechScene.count)leechScene.count=0;return;}
