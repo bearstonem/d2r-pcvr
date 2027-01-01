@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <atomic>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <D2RLPlugin/api.h>
@@ -17,6 +18,8 @@ using framevr::messagelines::Lines;
 std::atomic<unsigned> hidden{0};
 // Published whole and never freed: a label may be set while the language changes. A new one only then.
 std::atomic<const Lines*> lines{nullptr};
+std::mutex voiceMutex;
+framevr::messagelines::MercenaryVoice voice;   // voiceMutex
 
 // A widget's name (+0x08) and parent (+0x30), read guarded: a build that moved them finds no list, and
 // then nothing is left out.
@@ -44,6 +47,16 @@ bool LeaveOut(const void* list,std::string_view line) {
     return (out&Bit(known->Of(line)))!=0;
 }
 
+// A line the mercenary spoke, under its own name: written over the game's text, never longer than it.
+void NameMercenary(char* data,size_t& size) {
+    const auto* known=lines.load(std::memory_order_acquire);
+    if(!known||size>4096)return;
+    std::string made;
+    {std::lock_guard lock(voiceMutex);made=voice.Instead(*known,{data,size},GetTickCount64());}
+    if(made.empty()||made.size()>size)return;
+    std::memcpy(data,made.data(),made.size());data[made.size()]=0;size=made.size();
+}
+
 // The game writes a chat list's line here, into its own string, each time it measures or fills a row: the
 // speaker, the words and the links are all in it. Empty, the row has no height, text or link.
 struct String {char* data;size_t size;};   // the head of the game's string
@@ -56,6 +69,7 @@ String* Format(void* list,String* out,const void* entry) {
     while(!call){YieldProcessor();call=slot;}   // the hook is in, its way back is written next
     String* made=call(list,out,entry);
     if(made&&made->data&&made->size&&LeaveOut(list,{made->data,made->size})){made->size=0;made->data[0]=0;}
+    if(made&&made->data&&made->size)NameMercenary(made->data,made->size);
     return made;
 }
 void Install() {
@@ -74,6 +88,10 @@ void Install() {
 }
 }
 void Hide(unsigned kinds){hidden.store(kinds,std::memory_order_relaxed);}
+void MercenarySpeaks(const char* name) {
+    std::lock_guard lock(voiceMutex);
+    voice.Speaks(name?name:"",GetTickCount64());
+}
 void Refresh(const D2RL::PluginContext* context,const D2RL::LocalizationService* strings) {
     namespace ml=framevr::messagelines;
     static uint64_t at=0;static std::string language;   // the first refusal's text stands for the language

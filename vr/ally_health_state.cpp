@@ -56,6 +56,13 @@ uintptr_t MercenaryUnit(uint32_t localId){
  });
  return ok&&matches==1?unit:0;
 }
+std::array<char,64> MercenaryName(){
+ std::array<char,64> name{};std::strcpy(name.data(),"Mercenary");
+ std::lock_guard lock(mutex);
+ for(unsigned i=0;i<snapshot.count;++i)if(snapshot.entries[i].mercenary&&snapshot.entries[i].name[0])
+  std::memcpy(name.data(),snapshot.entries[i].name.data(),name.size()-1);
+ return name;
+}
 void PublishMerc(const partyhealth::Report& report){std::lock_guard lock(mutex);
  // A missed lookup does not extend the lifetime of the last actual measurement.
  if(!report.known&&serverMerc.Current(report.session,report.at))return;

@@ -12,6 +12,7 @@
 #include <cstring>
 #include "bow.h"
 #include "ally_health_state.h"
+#include "message_lines.h"
 #include "crossbow.h"
 #include "skeletons.h"
 #include "bow_signatures.h"
@@ -1348,6 +1349,7 @@ bool PlayMercenarySound(int sound) {
     if(!soundIn||!originalMissileSound||sound<=0||!combat::LocalPlayerId(id))return false;
     const auto unit=allyhealthstate::MercenaryUnit(id);
     if(!unit)return false;
+    messagelines::MercenarySpeaks(allyhealthstate::MercenaryName().data());   // the game would print it as the hero's
     originalMissileSound(sound,unit,0,0,false);return true;
 }
 void Update(const Gate& gate,uintptr_t hero) {

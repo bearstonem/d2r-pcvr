@@ -79,7 +79,7 @@ Reverse engineering of `D2R.exe` (`3.3.93787 / 3.3.93847`) revealed that `AITHIN
 ## 3. Core Behavioral Systems
 
 ### 3.1. Survival, Tactical Retreat & Physical Potion Synergy
-- **Critical Health Trigger (`< 50%` HP):** Synchronized with `MercLowHealth` (`0.50f`). Upon dropping below 50% life, `TacticalRetreatController` enters retreat, auto-cancels any active tactical order (`HealthRetreat`), and plays the archetype's native high-priority *"Help!"* emote (`2937` Amazon, `3171` Paladin, `3093` Necromancer, `3015` Barbarian). Every companion voice line plays on the mercenary's client unit (`bowvr::PlayMercenarySound`), so the game does not name the hero as its speaker.
+- **Critical Health Trigger (`< 50%` HP):** Synchronized with `MercLowHealth` (`0.50f`). Upon dropping below 50% life, `TacticalRetreatController` enters retreat, auto-cancels any active tactical order (`HealthRetreat`), and plays the archetype's native high-priority *"Help!"* emote (`2937` Amazon, `3171` Paladin, `3093` Necromancer, `3015` Barbarian). Every companion voice line plays on the mercenary's client unit (`bowvr::PlayMercenarySound`). The game still prints the line with the hero as its speaker, so `MercenaryVoice` (`steamvr/message_lines.h`) puts the mercenary's name there.
 - **Receiving Stance (`CalculateReceivingStancePosition`):** Positions the companion `6.5` sub-tiles (~2.6m) ahead of the player at a `+20°` forward flank angle and suppresses combat targeting via `TryOverrideCombatTarget`, providing a stable target for physical 3D belt potion throws.
 - **Instant Potion Recovery (`OnPotionReceived`):** Hitting the companion with a thrown healing/rejuvenation potion (`Action::FeedMerc`) immediately exits retreat and restores offensive AI.
 

@@ -9,6 +9,8 @@ void Clear();
 uint32_t OwnedMercenary(uint64_t session,uint64_t now);
 // UI thread only, used at once and never kept: the living mercenary's client unit, 0 when there is none.
 uintptr_t MercenaryUnit(uint32_t localId);
+// Its name as the ally bars show it ("Mercenary" until the game's is known).
+std::array<char,64> MercenaryName();
 void PublishMerc(const framevr::partyhealth::Report&);
 framevr::allyhealth::List Current(uint64_t session,uint64_t now,framevr::allyhealth::List* identities=nullptr);
 }
