@@ -397,7 +397,7 @@ inline constexpr std::array<Definition,Count> Definitions{{
     // small_objects, switches of this page until 2026-12-29, are no longer read: do not use them again.
     {"Memory saver","Unloads skies not in use from graphics memory, on any card",L"render",L"sky_memory",0,0,1,1},
     // By turns each eye's interface kept in place instead of copied again; Both eyes the sky keeps off it by its own layer.
-    {"Interface optimization","Less work to keep labels and text over the picture and the sky",L"render",L"interface_optimization",0,0,1,1},
+    {"Faster sky and labels","Both eyes: less work for the outdoor sky. One by turns: one copy of the labels fewer",L"render",L"interface_optimization",0,0,1,1},
 }};
 using Values=std::array<float,Count>;
 // The setting holding the skill on glyph shape i (glyph_recognizer.h order): the right hand's (0), or the left's (1).

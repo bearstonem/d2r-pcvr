@@ -1028,12 +1028,12 @@ int main(int argc,char** argv){
             Model o;o.Open(ready);layout::Press(o,{Kind::Set,SkyMemory,0,1},0);
             Check(o.Get()[SkyMemory]==1&&o.Click({Kind::Apply}).changed==(ChangeMask{1}<<SkyMemory),"and saved alone");
         }
-        {   // Interface optimization: the same.
+        {   // Faster sky and labels: the same.
             const auto* its=content::RowOf(InterfaceOptimization);
             Check(Defaults()[InterfaceOptimization]==0&&std::wstring(Definitions[InterfaceOptimization].section)==L"render"&&
                   std::wstring(Definitions[InterfaceOptimization].key)==L"interface_optimization"&&HelpText(InterfaceOptimization)[0]!=0&&
                   its&&its->page==View::Optimization&&its->kind==content::RowKind::Toggle&&!its->beside&&
-                  Normalize(InterfaceOptimization,2)==0&&Normalize(InterfaceOptimization,1)==1,"Interface optimization: Off by default, a row of its own on Graphics > Optimization");
+                  Normalize(InterfaceOptimization,2)==0&&Normalize(InterfaceOptimization,1)==1,"Faster sky and labels: Off by default, a row of its own on Graphics > Optimization");
             Model o;o.Open(ready);layout::Press(o,{Kind::Set,InterfaceOptimization,0,1},0);
             Check(o.Get()[InterfaceOptimization]==1&&o.Click({Kind::Apply}).changed==(ChangeMask{1}<<InterfaceOptimization),"and saved alone");
         }

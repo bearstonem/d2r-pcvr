@@ -2758,7 +2758,7 @@ The log names each: `ceiling picture ... loaded`,
 ## Interface optimization, December 31
 
 `[render] interface_optimization`, Off by default, VR Settings > Graphics >
-Optimization. One switch for two savings, one in each stereo mode. It applies
+Optimization > Faster sky and labels. One switch for two savings, one in each stereo mode. It applies
 while playing. Off runs the code from before. Nothing here has been measured.
 
 One by turns:

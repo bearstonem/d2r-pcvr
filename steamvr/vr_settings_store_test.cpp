@@ -378,7 +378,7 @@ int main(){
     }
     for(int on:{1,0}){
         model.Open(saved);model.Set(InterfaceOptimization,float(on));request=model.Click({Kind::Apply});
-        Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"save Interface optimization");
+        Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"save Faster sky and labels");
         saved=vrsettings::Read();
         Check(saved.values[InterfaceOptimization]==on&&Int(path,L"render",L"interface_optimization")==on&&saved.values[SkyMemory]==0,"it survives reload and changes no other");
     }
