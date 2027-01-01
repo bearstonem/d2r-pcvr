@@ -1024,15 +1024,15 @@ int main(int argc,char** argv){
             const auto* its=content::RowOf(SkyMemory);
             Check(Defaults()[SkyMemory]==0&&std::wstring(Definitions[SkyMemory].section)==L"render"&&std::wstring(Definitions[SkyMemory].key)==L"sky_memory"&&
                   HelpText(SkyMemory)[0]!=0&&its&&its->page==View::Optimization&&its->kind==content::RowKind::Toggle&&!its->beside&&
-                  Normalize(SkyMemory,2)==0&&Normalize(SkyMemory,1)==1,"Memory saver: Off by default, a row of its own on Graphics > Optimization");
+                  Normalize(SkyMemory,2)==0&&Normalize(SkyMemory,1)==1,"Memory saver: Off by default, a row on Graphics > Optimization");
             Model o;o.Open(ready);layout::Press(o,{Kind::Set,SkyMemory,0,1},0);
             Check(o.Get()[SkyMemory]==1&&o.Click({Kind::Apply}).changed==(ChangeMask{1}<<SkyMemory),"and saved alone");
         }
-        {   // Unload old locations: the same.
+        {   // Unload old locations: the same, on the right half of its row.
             const auto* its=content::RowOf(AreaUnload);
             Check(Defaults()[AreaUnload]==0&&std::wstring(Definitions[AreaUnload].section)==L"render"&&std::wstring(Definitions[AreaUnload].key)==L"area_unload"&&
-                  HelpText(AreaUnload)[0]!=0&&its&&its->page==View::Optimization&&its->kind==content::RowKind::Toggle&&!its->beside&&
-                  Normalize(AreaUnload,2)==0&&Normalize(AreaUnload,1)==1,"Unload old locations: Off by default, a row of its own on Graphics > Optimization");
+                  HelpText(AreaUnload)[0]!=0&&its&&its->page==View::Optimization&&its->kind==content::RowKind::Toggle&&its->beside&&
+                  Normalize(AreaUnload,2)==0&&Normalize(AreaUnload,1)==1,"Unload old locations: Off by default, beside Memory saver");
             Model o;o.Open(ready);layout::Press(o,{Kind::Set,AreaUnload,0,1},0);
             Check(o.Get()[AreaUnload]==1&&o.Click({Kind::Apply}).changed==(ChangeMask{1}<<AreaUnload),"and saved alone");
         }

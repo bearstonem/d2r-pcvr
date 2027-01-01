@@ -2688,7 +2688,7 @@ the place for it is that group test, with the lens planes, for the eye alone.
 ## Sky pictures in graphics memory, December 28
 
 `[render] sky_memory`, Off by default, VR Settings > Graphics > Optimization >
-Memory saver. It saves graphics memory and nothing else. Sizes are worked out
+Memory saver > Skies. It saves graphics memory and nothing else. Sizes are worked out
 from the textures' declared sizes; nothing here has been measured.
 
 ReShade loads every texture with a file when it builds the effect, and keeps it:
@@ -2758,7 +2758,7 @@ The log names each: `ceiling picture ... loaded`,
 ## Old areas in graphics memory, December 31
 
 `[render] area_unload`, Off by default, VR Settings > Graphics > Optimization >
-Unload old locations. Experimental: not built, run or measured yet.
+Memory saver > Old locations. Experimental: not built, run or measured yet.
 
 The game takes an area's objects out when it is left. Whether their textures and
 models go too is the game's decision, and it asks Windows for its graphics memory

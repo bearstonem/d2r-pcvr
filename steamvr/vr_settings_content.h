@@ -981,9 +981,11 @@ inline constexpr Override Overrides[]={
      .help="Lowers effect quality based on distance: the farther a flame, spell or smoke is, the less detail it gets. Close ones stay sharp.",
      FRAMEVR_OPTIONS(EffectsProximityOptions)},
     {.id="render.sky_memory",.page=View::Optimization,.section="Effects",.kind=RowKind::Toggle,.label="Memory saver",
-     .help="Frees about 500 MB of graphics memory, on any card. Helps most when it is full. Turning it On or Off may freeze the game for a while."},
+     .help="Frees about 500 MB of graphics memory, on any card. Helps most when it is full. Turning it On or Off may freeze the game for a while.",
+     .besideLabel="Skies",.rowLabel="Memory saver"},   // one row, two named switches: the skies and the old locations (owner 2027-01-01)
     {.id="render.area_unload",.page=View::Optimization,.section="Effects",.kind=RowKind::Toggle,.label="Unload old locations",
-     .help="Experimental, for cards with little memory. When it is nearly full, frees places you left. Going back may load slower."},
+     .help="Experimental, for cards with little memory. When it is nearly full, frees places you left. Going back may load slower.",
+     .beside=true,.besideLabel="Old locations"},
     {.id="render.lens_culling",.page=View::Optimization,.section="Culling",.kind=RowKind::Choice,.label="Lens culling",
      .help="Can raise FPS when the graphics card is the limit. The lens shape is a guess: black edges mean too high. Streams and videos show black borders: turn it Off.",
      FRAMEVR_OPTIONS(LensCullingOptions),.warnWhen={4.5f,"Cuts into your view: speed test"}},

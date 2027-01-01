@@ -192,7 +192,7 @@ static const GoldenRow Golden[]={
     {"render.foveation_see_through",View::Optimization,0,content::RowKind::Choice,"Effects quality",9,0},
     {"render.effects_proximity",View::Optimization,0,content::RowKind::Choice,"Proximity effect optimization",4,0},
     {"render.sky_memory",View::Optimization,0,content::RowKind::Toggle,"Memory saver",0,0},
-    {"render.area_unload",View::Optimization,0,content::RowKind::Toggle,"Unload old locations",0,0},
+    {"render.area_unload",View::Optimization,0,content::RowKind::Toggle,"Unload old locations",0,0},   // inside Memory saver's row
     {"render.lens_culling",View::Optimization,1,content::RowKind::Choice,"Lens culling",9,0},
     {"render.culling_optimization",View::Optimization,1,content::RowKind::Toggle,"Culling optimization",0,0},
     {"sky.enabled",View::Environment,0,content::RowKind::Toggle,"Outdoor sky",0,0},
@@ -349,7 +349,25 @@ int main(int argc,char** argv){
             const std::vector<Key> order={SeeThroughDetail,EffectsProximity,SkyMemory,AreaUnload,LensCulling,CullingOptimization};
             Check(rows.count==int(order.size()),"Optimization: every switch shows");
             for(int i=0;i<int(order.size())&&i<rows.count;++i)Check(rows.keys[size_t(i)]==order[size_t(i)],"Optimization's rows in order");
-            for(const Key k:order)Check(besideOf(k)==-1,"a row of its own");
+            for(const Key k:order)Check(besideOf(k)==(k==AreaUnload?int(SkyMemory):-1),"a row of its own, Unload old locations beside Memory saver");
+            // One row, two named switches, each its own setting: saved files keep both.
+            Model e;e.Open(Ready());L::Press(e,{Kind::Open,int(View::Optimization),-1},0);
+            auto page=L::Build(e,{},{});
+            const auto* name=FindRole(page,L::Role::Label,SkyMemory);
+            const auto* skies=FindRole(page,L::Role::Value,SkyMemory);const auto* places=FindRole(page,L::Role::Value,AreaUnload);
+            Check(name&&name->text=="Memory saver"&&!FindRole(page,L::Role::Toggle,SkyMemory)&&!FindRole(page,L::Role::Label,AreaUnload),"the row is Memory saver, with no nameless switch");
+            Check(skies&&skies->text=="Skies Off"&&places&&places->text=="Old locations Off"&&skies->rect.x+skies->rect.w<places->rect.x,"Skies, then Old locations");
+            if(places)L::Press(e,places->hit,0);
+            Check(e.Get()[AreaUnload]==1&&e.Get()[SkyMemory]==0,"a press turns on the old locations alone");
+            // The page's description reads whole, also with the taller readout and a save line above the footer.
+            for(const bool generating:{false,true})for(const bool saved:{false,true}){
+                Model i;i.Open(Ready());L::Press(i,{Kind::Open,int(View::Optimization),-1},0);
+                if(saved)i.result=Result::Saved;
+                L::LayoutInput in;if(generating)in.frameGen={framevr::framegen::State::Active,1,1,2,1,1,0,0,0};
+                const auto l=L::Build(i,{},in);const auto* text=FindRole(l,L::Role::CardText);
+                const std::string intro=content::PageOf(View::Optimization).intro;
+                Check(FindRole(l,L::Role::Intro)||(text&&text->text.find(intro)!=std::string::npos),"Optimization keeps its description");
+            }
         }
         Check(besideOf(CeilingTorches)==Ceiling,"Dungeon torchlight beside Dungeon ceilings");
         Check(besideOf(KillEffects)==WeaponBlood,"Kill effects beside Weapon stains (the Environment page is full)");
@@ -1066,7 +1084,7 @@ int main(int argc,char** argv){
             const auto page=L::Build(optimize,{},{});CheckLayout(page,"optimization");
             const auto* fps=FindRole(page,L::Role::ReadoutBox);
             Check(fps&&CountRole(page,L::Role::ReadoutBox)==1,"one FPS box on Optimization");
-            for(Key k:{SeeThroughDetail,EffectsProximity,SkyMemory,AreaUnload,LensCulling,CullingOptimization}){
+            for(Key k:{SeeThroughDetail,EffectsProximity,SkyMemory,LensCulling,CullingOptimization}){
                 const auto* label=FindRole(page,L::Role::Label,k);
                 Check(label&&fps&&!label->Has(L::Locked)&&label->rect.y+label->rect.h<=fps->rect.y,"its controls above the FPS box");
             }
