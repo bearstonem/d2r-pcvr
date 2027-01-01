@@ -1310,6 +1310,7 @@ void LoadSettings() {
     melee::ConfigureParrySound((int)IniF(L"gameplay",L"parry_sound",236));
     melee::ConfigureBlockSound((int)IniF(L"gameplay",L"block_sound",398));
     melee::ConfigureHeldClankSound((int)IniF(L"gameplay",L"held_collision_sound",398));   // weapons collide: their metal clank
+    melee::ConfigureSwingSound(IniB(L"gameplay",L"swing_sound",true),IniF(L"gameplay",L"swing_sound_speed",12));
     // % of physical blocks and chips that give the shield the game's own 10% wear roll:
     // 22 = its native share of struck wear (2.2% a contact). Parries never.
     combat::ConfigureShieldWear(int(IniF(L"gameplay",L"shield_block_wear",22)));
@@ -10460,6 +10461,9 @@ void MeleeContactHand(int hand) {
     sample.blade.base={pose.origin[0]/upm,pose.origin[1]/upm,pose.origin[2]/upm};
     sample.blade.tip=sample.blade.base+Vec{pose.axis[0],pose.axis[1],pose.axis[2]}*length;
     sample.thrustAxis=framevr::melee::TrackingThrustAxis({pose.gripAxis[0],pose.gripAxis[1],pose.gripAxis[2]},sample.hand.q);
+    // The low byte is the kind: above it the main hand's carries how and with what it is held (PushArms). The game
+    // state's two-handed bit is the main hand's weapon.
+    melee::SwingSound(sample,pose.weaponType&0xFF,hand==0&&(gamestate::TwoHanded()&D2RVR_TWO_HANDED)!=0,length);
     sample.blade.radius=radius;framevr::BottleWeapon(hand,&sample.blade);melee::Submit(sample);
 }
 void MeleeContactTick(){MeleeContactHand(0);MeleeContactHand(1);}

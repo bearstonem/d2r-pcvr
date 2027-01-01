@@ -46,6 +46,7 @@
 #include "../steamvr/callback_ticket.h"
 #include "../steamvr/world_coordinates.h"
 #include "../steamvr/attack_speed.h"
+#include "../steamvr/swing_sound.h"
 #include "../steamvr/strike_skills.h"
 #include "../steamvr/bow_bash.h"
 #include "../steamvr/weapon_heft.h"
@@ -2179,6 +2180,68 @@ void ConfigureBlockSound(int sound) {
     loaded=true;
 }
 void ConfigureHeldClankSound(int sound) {heldClankSound=sound;}
+namespace {
+std::atomic<bool> swingSound{true};std::atomic<float> swingSoundSpeed{framevr::swingsound::DefaultSpeed};
+std::atomic<unsigned> swingPlayed{0},swingLeftToGame{0},swingFailed{0};   // since the last summary line
+void __cdecl PlaySwingSound(const D2RL::PluginContext*,void* row) noexcept {
+    const int sound=int(reinterpret_cast<uintptr_t>(row));
+    // A trigger or button attack is under way: the game plays that attack's swing sounds itself.
+    uintptr_t hero=0;uint32_t mode=0;
+    if(combat::LocalPlayerUnit(hero)&&Read(hero+0xc,mode)&&framevr::swingsound::NativeAttack(mode)) {
+        ++swingLeftToGame;static uint64_t mutedAt=0;const auto now=GetTickCount64();   // UI thread only
+        if(now-mutedAt>=1000){mutedAt=now;char line[100];snprintf(line,sizeof line,"Frame swing sound: left to the game's own attack (mode %u)",mode);framevr::logging::Write(line);}
+        return;
+    }
+    if(bowvr::PlayHeroSound(sound))++swingPlayed;
+    else {
+        ++swingFailed;static uint64_t toldAt=0;const auto now=GetTickCount64();   // UI thread only
+        if(now-toldAt>10000){toldAt=now;char line[80];snprintf(line,sizeof line,"Frame swing sound: row %d did not play",sound);framevr::logging::Write(line);}
+    }
+}
+}
+void ConfigureSwingSound(bool on,float speed){swingSoundSpeed=framevr::swingsound::Threshold(speed);swingSound=on;}
+void SwingSound(const Sample& sample,uint32_t weaponType,bool twoHanded,float length) {
+    static std::array<framevr::swingsound::Detector,2> detectors;static framevr::swingsound::Pair pair;
+    if(sample.handIndex<0||sample.handIndex>1)return;
+    auto& detector=detectors[size_t(sample.handIndex)];
+    static std::array<uint32_t,2> toldKind{~0u,~0u};
+    if(toldKind[size_t(sample.handIndex)]!=weaponType) {
+        toldKind[size_t(sample.handIndex)]=weaponType;char line[120];
+        snprintf(line,sizeof line,"Frame swing sound: hand=%d holds weapon kind %u, row %d (0 = silent)",sample.handIndex,weaponType,
+            framevr::swingsound::Row(weaponType,twoHanded,false));
+        framevr::logging::Write(line);
+    }
+    // A Druid form's paws are not the weapon it wears.
+    if(!swingSound.load()||!sample.active||sample.claws||!framevr::swingsound::Row(weaponType,twoHanded,false)){detector.Reset();return;}
+    framevr::swingsound::Swing swing;
+    const bool swung=detector.Step(sample.time,sample.hand.p,sample.thrustAxis,framevr::swingsound::Lever(weaponType,length),swingSoundSpeed.load(),swing);
+    {   // Every ten seconds the weapon moved: silence is told apart - too slow, left to the game, refused, or played.
+        static float fastest=0;static unsigned swings=0;static uint64_t since=0;const auto now=GetTickCount64();
+        if(!since)since=now;
+        fastest=std::max(fastest,swing.speed);swings+=swung;
+        if(now-since>=10000) {
+            const unsigned played=swingPlayed.exchange(0),left=swingLeftToGame.exchange(0),failed=swingFailed.exchange(0);
+            if(fastest>=1) {
+                char line[220];snprintf(line,sizeof line,"Frame swing sound: ten seconds: fastest %.1f m/s, %u swings from %.1f m/s - %u played, %u left to the game's own attack, %u refused (weapon kind %u)",
+                    fastest,swings,swingSoundSpeed.load(),played,left,failed,weaponType);
+                framevr::logging::Write(line);
+            }
+            since=now;fastest=0;swings=0;
+        }
+    }
+    if(!swung||!pair.Sounds(sample.time,sample.handIndex)||
+       !context||!threads||!threads->runOnUiThread)return;
+    const int sound=framevr::swingsound::Row(weaponType,twoHanded,swing.thrust);
+    // The row rides the callback: both hands may swing within one tick.
+    threads->runOnUiThread(context,&PlaySwingSound,reinterpret_cast<void*>(uintptr_t(sound)));
+    static uint64_t toldAt=0;const auto now=GetTickCount64();
+    if(now-toldAt>=1000) {
+        toldAt=now;char line[160];
+        snprintf(line,sizeof line,"Frame swing sound: hand=%d %s %.1f m/s (from %.1f), row %d",sample.handIndex,
+            swing.thrust?"stab":"swing",swing.speed,swingSoundSpeed.load(),sound);
+        framevr::logging::Write(line);
+    }
+}
 void ConfigureParrySound(int sound) {
     static bool loaded=false; // settings thread only
     const int previous=parrySound.exchange(sound);
