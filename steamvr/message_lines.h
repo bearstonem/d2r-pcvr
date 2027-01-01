@@ -187,5 +187,60 @@ struct Lines {
         for(const auto& w:chatWords)if(const auto at=s.find(w);at!=s.npos&&at>0&&at<=80)return Kind::Chat;
         return Speaks(s)?Kind::Chat:Kind::Game;
     }
+    // Where the words begin in a plain line that names its speaker, in the game's own form or "Name: words";
+    // npos for any other line.
+    size_t WordsAt(std::string_view s) const {
+        for(const auto& f:speaker)if(s.starts_with(f.before)) {
+            auto at=s.find(f.between,f.before.size()+1);
+            if(at==s.npos||at-f.before.size()>LongestSpeaker)continue;
+            at+=f.between.size();
+            if(at<s.size()&&s[at]==' ')++at;
+            if(at<s.size())return at;
+        }
+        return Speaks(s)?BehindColon(s):s.npos;
+    }
+};
+
+// The mercenary's voice lines (companion_ai.cpp) are a character's recordings, and the game prints them
+// with the hero as their speaker, whichever unit they are played on. The line that comes with one is found
+// by its time: the first new spoken line after the sound that is none of the hero's refusals or quotes. From
+// then on that exact line is the mercenary's. The hero saying the very same by the game's emotes is not told apart.
+struct MercenaryVoice {
+    static constexpr uint64_t WaitMs=3000;
+    static constexpr size_t Remembered=64;
+    std::string name;                       // the mercenary's
+    std::vector<uint64_t> until;            // a sound each, oldest first: its line may come until then
+    std::vector<std::string> said,seen;     // plain lines: the mercenary's; all others lately, oldest first
+    void Speaks(std::string_view who,uint64_t now) {name=who;until.push_back(now+WaitMs);}
+    static bool Has(const std::vector<std::string>& in,const std::string& s) {
+        for(const auto& e:in)if(e==s)return true;
+        return false;
+    }
+    static void Add(std::vector<std::string>& to,const std::string& s) {
+        if(to.size()>=Remembered)to.erase(to.begin());
+        to.push_back(s);
+    }
+    // What to print instead of a line, never longer than it (it is written over the game's own text): the
+    // game's form with the mercenary's name, else "Name: words", else the words alone. Empty: as it is.
+    std::string Instead(const Lines& lines,std::string_view line,uint64_t now) {
+        const auto s=Plain(line);
+        const auto at=lines.WordsAt(s);
+        if(at==s.npos)return {};
+        const auto words=s.substr(at);
+        if(!Has(said,s)) {
+            while(!until.empty()&&now>=until.front())until.erase(until.begin());
+            const bool known=Has(seen,s);
+            if(known||until.empty()||lines.Spoken(words)!=Kind::Game){if(!known)Add(seen,s);return {};}
+            Add(said,s);until.erase(until.begin());
+        }
+        if(name.empty())return words;
+        for(const auto& f:lines.speaker)if(s.starts_with(f.before)&&s.find(f.between,f.before.size()+1)<at) {
+            auto made=f.before+name+f.between+" "+words;
+            if(made.size()<=line.size())return made;
+            break;
+        }
+        auto made=name+": "+words;
+        return made.size()<=line.size()?made:words;
+    }
 };
 }

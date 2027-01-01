@@ -76,6 +76,27 @@ int main() {
         Lines english=l;english.SpeakerForm("%s says: %s");
         assert(english.Of("Sorceress says: Rest now, Blood Raven.")==Kind::Quote&&english.Of("Hero: Not in town.")==Kind::Chat&&
                english.Of("Sorceress says: Not in town. Really.")==Kind::Game);
+        {   // The mercenary's voice: the line that comes with it gets its name, the hero's own lines keep theirs
+            MercenaryVoice v;
+            assert(v.Instead(english,"Sorceress says: Follow me.",1000).empty());                   // no voice was played
+            v.Speaks("Paige",2000);
+            assert(v.Instead(english,"Sorceress says: Follow me.",2001).empty());                   // there before it
+            assert(v.Instead(english,"Sorceress says: Rest now, Blood Raven.",2002).empty());       // the hero's quote
+            assert(v.Instead(english,"Diablo has invaded Sanctuary!",2003).empty());                // nobody speaks
+            assert(v.Instead(english,"Sorceress says: Help!",2050)=="Paige says: Help!");
+            assert(v.Instead(english,"Sorceress says: Help!",90000)=="Paige says: Help!");          // drawn again
+            assert(v.Instead(english,"Sorceress says: Thanks.",2060).empty());                      // one line a voice
+            v.Speaks("Paige",100000);
+            assert(v.Instead(english,"Sorceress says: Die!",100000+MercenaryVoice::WaitMs).empty());   // too late
+            v.Speaks("Paige",200000);
+            assert(v.Instead(english,"\xC3\xBF" "c4Hero\xC3\xBF" "c0: Help me!",200010)=="Paige: Help me!");   // the hero's name
+            v.Speaks("Paige",250000);v.Speaks("Paige",250100);                                     // two at once: both lines
+            assert(v.Instead(english,"Sorceress says: Goodbye.",250110)=="Paige says: Goodbye.");
+            assert(v.Instead(english,"Sorceress says: Time to die!",250120)=="Paige says: Time to die!");
+            assert(v.Instead(english,"Sorceress says: Follow me!",250130).empty());
+            v.Speaks("Emilio",300000);
+            assert(v.Instead(english,"Al: Time to die!",300010)=="Time to die!");                   // never longer than the game's
+        }
         std::unordered_set<std::string> keys;size_t count=0;
         for(const char* key:RefusalKeys){keys.insert(key);++count;}
         assert(count==100);

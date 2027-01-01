@@ -49,6 +49,20 @@ uint32_t OwnedMercenary(uint64_t session,uint64_t now){std::lock_guard lock(mute
  if(snapshot.Current(session,now))for(unsigned i=0;i<snapshot.count;++i)if(snapshot.entries[i].mercenary)return snapshot.entries[i].id;
  return 0;
 }
+uintptr_t MercenaryUnit(uint32_t localId){
+ uintptr_t unit=0;unsigned matches=0;
+ const bool ok=allynative::Scan(ClientTable(),1,Read,[&](const allynative::Unit& u){
+  if(allynative::OwnMercenary(u,localId)){++matches;unit=u.pointer;}
+ });
+ return ok&&matches==1?unit:0;
+}
+std::array<char,64> MercenaryName(){
+ std::array<char,64> name{};std::strcpy(name.data(),"Mercenary");
+ std::lock_guard lock(mutex);
+ for(unsigned i=0;i<snapshot.count;++i)if(snapshot.entries[i].mercenary&&snapshot.entries[i].name[0])
+  std::memcpy(name.data(),snapshot.entries[i].name.data(),name.size()-1);
+ return name;
+}
 void PublishMerc(const partyhealth::Report& report){std::lock_guard lock(mutex);
  // A missed lookup does not extend the lifetime of the last actual measurement.
  if(!report.known&&serverMerc.Current(report.session,report.at))return;
