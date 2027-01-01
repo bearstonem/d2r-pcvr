@@ -377,6 +377,12 @@ int main(){
               Int(path,L"render",L"small_objects")==3,"it survives reload and changes no other");
     }
     for(int on:{1,0}){
+        model.Open(saved);model.Set(AreaUnload,float(on));request=model.Click({Kind::Apply});
+        Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"save Unload old locations");
+        saved=vrsettings::Read();
+        Check(saved.values[AreaUnload]==on&&Int(path,L"render",L"area_unload")==on&&saved.values[SkyMemory]==0,"it survives reload and leaves Memory saver");
+    }
+    for(int on:{1,0}){
         model.Open(saved);model.Set(InterfaceOptimization,float(on));request=model.Click({Kind::Apply});
         Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"save Faster sky and labels");
         saved=vrsettings::Read();

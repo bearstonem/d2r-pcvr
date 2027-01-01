@@ -1024,9 +1024,17 @@ int main(int argc,char** argv){
             const auto* its=content::RowOf(SkyMemory);
             Check(Defaults()[SkyMemory]==0&&std::wstring(Definitions[SkyMemory].section)==L"render"&&std::wstring(Definitions[SkyMemory].key)==L"sky_memory"&&
                   HelpText(SkyMemory)[0]!=0&&its&&its->page==View::Optimization&&its->kind==content::RowKind::Toggle&&!its->beside&&
-                  Normalize(SkyMemory,2)==0&&Normalize(SkyMemory,1)==1,"Memory saver: Off by default, a row of its own on Graphics > Optimization");
+                  Normalize(SkyMemory,2)==0&&Normalize(SkyMemory,1)==1,"Memory saver: Off by default, a row on Graphics > Optimization");
             Model o;o.Open(ready);layout::Press(o,{Kind::Set,SkyMemory,0,1},0);
             Check(o.Get()[SkyMemory]==1&&o.Click({Kind::Apply}).changed==(ChangeMask{1}<<SkyMemory),"and saved alone");
+        }
+        {   // Unload old locations: the same, on the right half of its row.
+            const auto* its=content::RowOf(AreaUnload);
+            Check(Defaults()[AreaUnload]==0&&std::wstring(Definitions[AreaUnload].section)==L"render"&&std::wstring(Definitions[AreaUnload].key)==L"area_unload"&&
+                  HelpText(AreaUnload)[0]!=0&&its&&its->page==View::Optimization&&its->kind==content::RowKind::Toggle&&its->beside&&
+                  Normalize(AreaUnload,2)==0&&Normalize(AreaUnload,1)==1,"Unload old locations: Off by default, beside Memory saver");
+            Model o;o.Open(ready);layout::Press(o,{Kind::Set,AreaUnload,0,1},0);
+            Check(o.Get()[AreaUnload]==1&&o.Click({Kind::Apply}).changed==(ChangeMask{1}<<AreaUnload),"and saved alone");
         }
         {   // Faster sky and labels: the same.
             const auto* its=content::RowOf(InterfaceOptimization);
@@ -1110,7 +1118,7 @@ int main(int argc,char** argv){
     {   // Left-handed (#307, hand_role.h): Off by default, experimental, a row of its own, saved alone
         Check(Defaults()[LeftHanded]==0&&std::wstring(Definitions[LeftHanded].section)==L"interactions"&&
               std::wstring(Definitions[LeftHanded].key)==L"left_handed"&&Definitions[LeftHanded].min==0&&Definitions[LeftHanded].max==1&&
-              HelpText(LeftHanded)[0]!=0&&LeftHanded<ChangeMask::Bits&&LeftHanded+1==HeldCollisions&&ControllerMenuSize<AllyHealthBars&&AllyHealthBars+1==DetachedMapPlacement&&GroundMapDistance+1==TeleportSkillAiming&&TeleportSkillAiming+1==LootBeamRuneMin&&LootBeamClassWarlock+1==LootBeamPopularNormal&&LootBeamPopularElite+1==GpuCrashReport&&AdvancedStats+1==HitIndicator&&HitIndicator+1==DeathCamera&&DeathCamera+1==DeathDrain&&DeathDrain+1==DeathSpotlight&&DeathSpotlight+1==WeaponBlood&&WeaponBlood+1==AllyBarStyle&&AllyBarStyle+1==AllyBarScope&&AllyBarScope+1==AllyWristScope&&AllyWristScope+1==WristPortraits&&WristPortraits+1==SeeThroughDetail&&SeeThroughDetail+1==GameMessagePanel&&GameMessagePanel+1==KillEffects&&KillEffects+1==MessageChat&&MessageChat+1==MessageGameInfo&&MessageGameInfo+1==MessageQuotes&&MessageQuotes+1==EffectsProximity&&EffectsProximity+1==CorpseBeam&&CorpseBeam+1==LensCulling&&LensCulling+1==CullingOptimization&&CullingOptimization+1==SkyMemory&&SkyMemory==Count-1,
+              HelpText(LeftHanded)[0]!=0&&LeftHanded<ChangeMask::Bits&&LeftHanded+1==HeldCollisions&&ControllerMenuSize<AllyHealthBars&&AllyHealthBars+1==DetachedMapPlacement&&GroundMapDistance+1==TeleportSkillAiming&&TeleportSkillAiming+1==LootBeamRuneMin&&LootBeamClassWarlock+1==LootBeamPopularNormal&&LootBeamPopularElite+1==GpuCrashReport&&AdvancedStats+1==HitIndicator&&HitIndicator+1==DeathCamera&&DeathCamera+1==DeathDrain&&DeathDrain+1==DeathSpotlight&&DeathSpotlight+1==WeaponBlood&&WeaponBlood+1==AllyBarStyle&&AllyBarStyle+1==AllyBarScope&&AllyBarScope+1==AllyWristScope&&AllyWristScope+1==WristPortraits&&WristPortraits+1==SeeThroughDetail&&SeeThroughDetail+1==GameMessagePanel&&GameMessagePanel+1==KillEffects&&KillEffects+1==MessageChat&&MessageChat+1==MessageGameInfo&&MessageGameInfo+1==MessageQuotes&&MessageQuotes+1==EffectsProximity&&EffectsProximity+1==CorpseBeam&&CorpseBeam+1==LensCulling&&LensCulling+1==CullingOptimization&&CullingOptimization+1==SkyMemory&&SkyMemory+1==AreaUnload&&AreaUnload+1==InterfaceOptimization&&InterfaceOptimization==Count-1,
               "Left-handed: Off by default, [interactions] left_handed Off / On, explained, its own change bit, appended after the haptics (Weapons collide after it)");
         const auto* row=content::RowOf(LeftHanded);
         Check(row&&!row->beside&&row->page==View::Hands&&row->kind==content::RowKind::Toggle&&std::strcmp(row->label,"Left-handed (experimental)")==0&&

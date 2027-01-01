@@ -192,6 +192,7 @@ static const GoldenRow Golden[]={
     {"render.foveation_see_through",View::Optimization,0,content::RowKind::Choice,"Effects quality",9,0},
     {"render.effects_proximity",View::Optimization,0,content::RowKind::Choice,"Proximity effect optimization",4,0},
     {"render.sky_memory",View::Optimization,0,content::RowKind::Toggle,"Memory saver",0,0},
+    {"render.area_unload",View::Optimization,0,content::RowKind::Toggle,"Unload old locations",0,0},   // inside Memory saver's row
     {"render.interface_optimization",View::Optimization,0,content::RowKind::Toggle,"Faster sky and labels",0,0},
     {"render.lens_culling",View::Optimization,1,content::RowKind::Choice,"Lens culling",9,0},
     {"render.culling_optimization",View::Optimization,1,content::RowKind::Toggle,"Culling optimization",0,0},
@@ -322,7 +323,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==184,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains, the effects quality, the game message panel and its three kinds of lines, the kill effects, the proximity optimization, the corpse beam, lens culling and its optimization, the interface optimization");
+        Check(tables.rowCount==185,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains, the effects quality, the game message panel and its three kinds of lines, the kill effects, the proximity optimization, the corpse beam, lens culling and its optimization, the interface optimization");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};
@@ -346,10 +347,28 @@ int main(int argc,char** argv){
         Check(besideOf(BoneArmorVisual)==IceArmorVisual,"Bone Armor beside Ice Armor");
         {   // Graphics > Optimization (owner 2026-12-27): his four rows in his order, Memory saver and Faster sky and labels; only what is worth a switch (2026-12-29)
             const auto rows=L::RowsOf(View::Optimization,Defaults(),{});
-            const std::vector<Key> order={SeeThroughDetail,EffectsProximity,SkyMemory,InterfaceOptimization,LensCulling,CullingOptimization};
+            const std::vector<Key> order={SeeThroughDetail,EffectsProximity,SkyMemory,AreaUnload,InterfaceOptimization,LensCulling,CullingOptimization};
             Check(rows.count==int(order.size()),"Optimization: every switch shows");
             for(int i=0;i<int(order.size())&&i<rows.count;++i)Check(rows.keys[size_t(i)]==order[size_t(i)],"Optimization's rows in order");
-            for(const Key k:order)Check(besideOf(k)==-1,"a row of its own");
+            for(const Key k:order)Check(besideOf(k)==(k==AreaUnload?int(SkyMemory):-1),"a row of its own, Unload old locations beside Memory saver");
+            // One row, two named switches, each its own setting: saved files keep both.
+            Model e;e.Open(Ready());L::Press(e,{Kind::Open,int(View::Optimization),-1},0);
+            auto page=L::Build(e,{},{});
+            const auto* name=FindRole(page,L::Role::Label,SkyMemory);
+            const auto* skies=FindRole(page,L::Role::Value,SkyMemory);const auto* places=FindRole(page,L::Role::Value,AreaUnload);
+            Check(name&&name->text=="Memory saver"&&!FindRole(page,L::Role::Toggle,SkyMemory)&&!FindRole(page,L::Role::Label,AreaUnload),"the row is Memory saver, with no nameless switch");
+            Check(skies&&skies->text=="Skies Off"&&places&&places->text=="Old locations Off"&&skies->rect.x+skies->rect.w<places->rect.x,"Skies, then Old locations");
+            if(places)L::Press(e,places->hit,0);
+            Check(e.Get()[AreaUnload]==1&&e.Get()[SkyMemory]==0,"a press turns on the old locations alone");
+            // The page's description reads whole, also with the taller readout and a save line above the footer.
+            for(const bool generating:{false,true})for(const bool saved:{false,true}){
+                Model i;i.Open(Ready());L::Press(i,{Kind::Open,int(View::Optimization),-1},0);
+                if(saved)i.result=Result::Saved;
+                L::LayoutInput in;if(generating)in.frameGen={framevr::framegen::State::Active,1,1,2,1,1,0,0,0};
+                const auto l=L::Build(i,{},in);const auto* text=FindRole(l,L::Role::CardText);
+                const std::string intro=content::PageOf(View::Optimization).intro;
+                Check(FindRole(l,L::Role::Intro)||(text&&text->text.find(intro)!=std::string::npos),"Optimization keeps its description");
+            }
         }
         Check(besideOf(CeilingTorches)==Ceiling,"Dungeon torchlight beside Dungeon ceilings");
         Check(besideOf(KillEffects)==WeaponBlood,"Kill effects beside Weapon stains (the Environment page is full)");

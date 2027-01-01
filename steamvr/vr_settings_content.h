@@ -981,7 +981,11 @@ inline constexpr Override Overrides[]={
      .help="Lowers effect quality based on distance: the farther a flame, spell or smoke is, the less detail it gets. Close ones stay sharp.",
      FRAMEVR_OPTIONS(EffectsProximityOptions)},
     {.id="render.sky_memory",.page=View::Optimization,.section="Effects",.kind=RowKind::Toggle,.label="Memory saver",
-     .help="Frees about 500 MB of graphics memory, on any card. Helps most when it is full. Turning it On or Off may freeze the game for a while."},
+     .help="Frees about 500 MB of graphics memory, on any card. Helps most when it is full. Turning it On or Off may freeze the game for a while.",
+     .besideLabel="Skies",.rowLabel="Memory saver"},   // one row, two named switches: the skies and the old locations (owner 2027-01-01)
+    {.id="render.area_unload",.page=View::Optimization,.section="Effects",.kind=RowKind::Toggle,.label="Unload old locations",
+     .help="Experimental, for cards with little memory. When it is nearly full, frees places you left. Going back may load slower.",
+     .beside=true,.besideLabel="Old locations"},
     {.id="render.interface_optimization",.page=View::Optimization,.section="Effects",.kind=RowKind::Toggle,.label="Faster sky and labels",
      .help="Helps Both eyes most: less work for the outdoor sky. One by turns: labels are copied once, not twice. Turn it Off if labels flicker or vanish."},
     {.id="render.lens_culling",.page=View::Optimization,.section="Culling",.kind=RowKind::Choice,.label="Lens culling",
