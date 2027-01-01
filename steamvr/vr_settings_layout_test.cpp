@@ -191,9 +191,9 @@ static const GoldenRow Golden[]={
     {"render.defer_gpu_wait",View::Frames,0,content::RowKind::Offer,"Defer GPU wait",0,0},
     {"render.foveation_see_through",View::Optimization,0,content::RowKind::Choice,"Effects quality",9,0},
     {"render.effects_proximity",View::Optimization,0,content::RowKind::Choice,"Proximity effect optimization",4,0},
-    {"render.sky_memory",View::Optimization,0,content::RowKind::Toggle,"Memory saver",0,0},
-    {"render.area_unload",View::Optimization,0,content::RowKind::Toggle,"Unload old locations",0,0},   // inside Memory saver's row
-    {"render.interface_optimization",View::Optimization,0,content::RowKind::Toggle,"Faster sky and labels",0,0},
+    {"render.sky_memory",View::Optimization,0,content::RowKind::Toggle,"Unload unused skies",0,0},
+    {"render.area_unload",View::Optimization,0,content::RowKind::Toggle,"Unload areas you left",0,0},   // inside the Unload from memory row
+    {"render.interface_optimization",View::Optimization,0,content::RowKind::Toggle,"Draw sky and labels faster",0,0},
     {"render.lens_culling",View::Optimization,1,content::RowKind::Choice,"Lens culling",9,0},
     {"render.culling_optimization",View::Optimization,1,content::RowKind::Toggle,"Culling optimization",0,0},
     {"sky.enabled",View::Environment,0,content::RowKind::Toggle,"Outdoor sky",0,0},
@@ -345,21 +345,21 @@ int main(int argc,char** argv){
         Check(besideOf(FogDistance)==Fog,"Fog distance beside Distance fog");
         Check(besideOf(SummonShoutVisual)==PlayerShoutVisual,"Friendly shout buffs beside Your shout buffs");
         Check(besideOf(BoneArmorVisual)==IceArmorVisual,"Bone Armor beside Ice Armor");
-        {   // Graphics > Optimization (owner 2026-12-27): his four rows in his order, Memory saver and Faster sky and labels; only what is worth a switch (2026-12-29)
+        {   // Graphics > Optimization (owner 2026-12-27): his four rows in his order, Unload from memory and Draw sky and labels faster; only what is worth a switch (2026-12-29)
             const auto rows=L::RowsOf(View::Optimization,Defaults(),{});
             const std::vector<Key> order={SeeThroughDetail,EffectsProximity,SkyMemory,AreaUnload,InterfaceOptimization,LensCulling,CullingOptimization};
             Check(rows.count==int(order.size()),"Optimization: every switch shows");
             for(int i=0;i<int(order.size())&&i<rows.count;++i)Check(rows.keys[size_t(i)]==order[size_t(i)],"Optimization's rows in order");
-            for(const Key k:order)Check(besideOf(k)==(k==AreaUnload?int(SkyMemory):-1),"a row of its own, Unload old locations beside Memory saver");
+            for(const Key k:order)Check(besideOf(k)==(k==AreaUnload?int(SkyMemory):-1),"a row of its own, the areas you left beside the unused skies");
             // One row, two named switches, each its own setting: saved files keep both.
             Model e;e.Open(Ready());L::Press(e,{Kind::Open,int(View::Optimization),-1},0);
             auto page=L::Build(e,{},{});
             const auto* name=FindRole(page,L::Role::Label,SkyMemory);
             const auto* skies=FindRole(page,L::Role::Value,SkyMemory);const auto* places=FindRole(page,L::Role::Value,AreaUnload);
-            Check(name&&name->text=="Memory saver"&&!FindRole(page,L::Role::Toggle,SkyMemory)&&!FindRole(page,L::Role::Label,AreaUnload),"the row is Memory saver, with no nameless switch");
-            Check(skies&&skies->text=="Skies Off"&&places&&places->text=="Old locations Off"&&skies->rect.x+skies->rect.w<places->rect.x,"Skies, then Old locations");
+            Check(name&&name->text=="Unload from memory"&&!FindRole(page,L::Role::Toggle,SkyMemory)&&!FindRole(page,L::Role::Label,AreaUnload),"the row is Unload from memory, with no nameless switch");
+            Check(skies&&skies->text=="Unused skies Off"&&places&&places->text=="Areas you left Off"&&skies->rect.x+skies->rect.w<places->rect.x,"Unused skies, then Areas you left");
             if(places)L::Press(e,places->hit,0);
-            Check(e.Get()[AreaUnload]==1&&e.Get()[SkyMemory]==0,"a press turns on the old locations alone");
+            Check(e.Get()[AreaUnload]==1&&e.Get()[SkyMemory]==0,"a press turns on the areas you left alone");
             // The page's description reads whole, also with the taller readout and a save line above the footer.
             for(const bool generating:{false,true})for(const bool saved:{false,true}){
                 Model i;i.Open(Ready());L::Press(i,{Kind::Open,int(View::Optimization),-1},0);

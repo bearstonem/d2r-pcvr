@@ -395,11 +395,11 @@ inline constexpr std::array<Definition,Count> Definitions{{
     {"Culling optimization","Skips models and shadows outside the view and simplifies the eye not drawn",L"render",L"culling_optimization",0,0,1,1},
     // vr/sky_memory.h: which sky pictures stay on the graphics card. The keys fog_passes, turn_passes, culling_checks and
     // small_objects, switches of this page until 2026-12-29, are no longer read: do not use them again.
-    {"Memory saver","Unloads skies not in use from graphics memory, on any card",L"render",L"sky_memory",0,0,1,1},
+    {"Unload unused skies","Unloads skies not in use from graphics memory, on any card",L"render",L"sky_memory",0,0,1,1},
     // vr/area_memory.h: on a nearly full card the game is asked to let go of old areas after a change of area.
-    {"Unload old locations","On a nearly full graphics card, has the game free places you have left",L"render",L"area_unload",0,0,1,1},
+    {"Unload areas you left","On a nearly full graphics card, has the game free places you have left",L"render",L"area_unload",0,0,1,1},
     // By turns each eye's interface kept in place instead of copied again; Both eyes the sky keeps off it by its own layer.
-    {"Faster sky and labels","Both eyes: less work for the outdoor sky. One by turns: one copy of the labels fewer",L"render",L"interface_optimization",0,0,1,1},
+    {"Draw sky and labels faster","Both eyes: less work for the outdoor sky. One by turns: one copy of the labels fewer",L"render",L"interface_optimization",0,0,1,1},
 }};
 using Values=std::array<float,Count>;
 // The setting holding the skill on glyph shape i (glyph_recognizer.h order): the right hand's (0), or the left's (1).

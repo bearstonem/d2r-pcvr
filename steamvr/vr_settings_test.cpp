@@ -1020,28 +1020,28 @@ int main(int argc,char** argv){
         Check(m.Get()[LensCulling]==8&&m.Click({Kind::Apply}).changed==(ChangeMask{1}<<LensCulling),"level 8, and Apply saves only it");
         Model n;n.Open(ready);layout::Press(n,{Kind::Set,CullingOptimization,0,1},0);
         Check(n.Get()[CullingOptimization]==1&&n.Click({Kind::Apply}).changed==(ChangeMask{1}<<CullingOptimization),"the switch, and Apply saves only it");
-        {   // Memory saver: Off by default, on the same page, saved alone.
+        {   // Unload unused skies: Off by default, on the same page, saved alone.
             const auto* its=content::RowOf(SkyMemory);
             Check(Defaults()[SkyMemory]==0&&std::wstring(Definitions[SkyMemory].section)==L"render"&&std::wstring(Definitions[SkyMemory].key)==L"sky_memory"&&
                   HelpText(SkyMemory)[0]!=0&&its&&its->page==View::Optimization&&its->kind==content::RowKind::Toggle&&!its->beside&&
-                  Normalize(SkyMemory,2)==0&&Normalize(SkyMemory,1)==1,"Memory saver: Off by default, a row on Graphics > Optimization");
+                  Normalize(SkyMemory,2)==0&&Normalize(SkyMemory,1)==1,"Unload unused skies: Off by default, a row on Graphics > Optimization");
             Model o;o.Open(ready);layout::Press(o,{Kind::Set,SkyMemory,0,1},0);
             Check(o.Get()[SkyMemory]==1&&o.Click({Kind::Apply}).changed==(ChangeMask{1}<<SkyMemory),"and saved alone");
         }
-        {   // Unload old locations: the same, on the right half of its row.
+        {   // Unload areas you left: the same, on the right half of its row.
             const auto* its=content::RowOf(AreaUnload);
             Check(Defaults()[AreaUnload]==0&&std::wstring(Definitions[AreaUnload].section)==L"render"&&std::wstring(Definitions[AreaUnload].key)==L"area_unload"&&
                   HelpText(AreaUnload)[0]!=0&&its&&its->page==View::Optimization&&its->kind==content::RowKind::Toggle&&its->beside&&
-                  Normalize(AreaUnload,2)==0&&Normalize(AreaUnload,1)==1,"Unload old locations: Off by default, beside Memory saver");
+                  Normalize(AreaUnload,2)==0&&Normalize(AreaUnload,1)==1,"Unload areas you left: Off by default, beside the unused skies");
             Model o;o.Open(ready);layout::Press(o,{Kind::Set,AreaUnload,0,1},0);
             Check(o.Get()[AreaUnload]==1&&o.Click({Kind::Apply}).changed==(ChangeMask{1}<<AreaUnload),"and saved alone");
         }
-        {   // Faster sky and labels: the same.
+        {   // Draw sky and labels faster: the same.
             const auto* its=content::RowOf(InterfaceOptimization);
             Check(Defaults()[InterfaceOptimization]==0&&std::wstring(Definitions[InterfaceOptimization].section)==L"render"&&
                   std::wstring(Definitions[InterfaceOptimization].key)==L"interface_optimization"&&HelpText(InterfaceOptimization)[0]!=0&&
                   its&&its->page==View::Optimization&&its->kind==content::RowKind::Toggle&&!its->beside&&
-                  Normalize(InterfaceOptimization,2)==0&&Normalize(InterfaceOptimization,1)==1,"Faster sky and labels: Off by default, a row of its own on Graphics > Optimization");
+                  Normalize(InterfaceOptimization,2)==0&&Normalize(InterfaceOptimization,1)==1,"Draw sky and labels faster: Off by default, a row of its own on Graphics > Optimization");
             Model o;o.Open(ready);layout::Press(o,{Kind::Set,InterfaceOptimization,0,1},0);
             Check(o.Get()[InterfaceOptimization]==1&&o.Click({Kind::Apply}).changed==(ChangeMask{1}<<InterfaceOptimization),"and saved alone");
         }

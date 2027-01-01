@@ -2688,7 +2688,7 @@ the place for it is that group test, with the lens planes, for the eye alone.
 ## Sky pictures in graphics memory, December 28
 
 `[render] sky_memory`, Off by default, VR Settings > Graphics > Optimization >
-Memory saver > Skies. It saves graphics memory and nothing else. Sizes are worked out
+Unload from memory > Unused skies. It saves graphics memory and nothing else. Sizes are worked out
 from the textures' declared sizes; nothing here has been measured.
 
 ReShade loads every texture with a file when it builds the effect, and keeps it:
@@ -2740,7 +2740,7 @@ unused pictures out, so the number can fall by less there.
 
 What else the mod kept after an area was left, and what the switch does now:
 
-| Kept | Graphics memory | With Memory saver |
+| Kept | Graphics memory | With Unused skies On |
 | --- | --- | --- |
 | Eight pictures for the ceilings the shader draws | 43 MB | One, 5 MB, and only where the shader draws the ceiling. By default the game draws them, so none |
 | Two eye-sized copies for the death screen and boss kills | 4 bytes a pixel: about 50 MB for two eyes of 2500 x 2600 | Freed 30 s after their last use |
@@ -2758,7 +2758,7 @@ The log names each: `ceiling picture ... loaded`,
 ## Interface optimization, December 31
 
 `[render] interface_optimization`, Off by default, VR Settings > Graphics >
-Optimization > Faster sky and labels. One switch for two savings, one in each stereo mode. It applies
+Optimization > Draw sky and labels faster. One switch for two savings, one in each stereo mode. It applies
 while playing. Off runs the code from before. Nothing here has been measured.
 
 One by turns:
@@ -2796,7 +2796,7 @@ Look at labels while turning the head, chat, and text against the sky.
 ## Old areas in graphics memory, December 31
 
 `[render] area_unload`, Off by default, VR Settings > Graphics > Optimization >
-Memory saver > Old locations. Experimental: not built, run or measured yet.
+Unload from memory > Areas you left. Experimental: not built, run or measured yet.
 
 The game takes an area's objects out when it is left. Whether their textures and
 models go too is the game's decision, and it asks Windows for its graphics memory
