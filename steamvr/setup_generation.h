@@ -27,7 +27,7 @@
 namespace framevr::setupgen {
 inline constexpr int Current = 10;
 // What the current generation needs that an older Setup did not put there, for the player.
-inline constexpr const char* Needs = "Faster sky and labels, sky, corpse beam and lens culling shaders";
+inline constexpr const char* Needs = "Interface optimization, sky, corpse beam and lens culling shaders";
 
 // The generation an install record says Setup installed: its "setup_generation" number, 0 when the record has none
 // (every Setup before generations were recorded), -1 when there is no record.

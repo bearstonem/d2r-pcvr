@@ -7,7 +7,7 @@ Bump it, in both files, whenever Setup installs or changes anything the DLL alon
 """
 
 CURRENT = 10
-NEEDS = 'Faster sky and labels, sky, corpse beam and lens culling shaders'
+NEEDS = 'Interface optimization, sky, corpse beam and lens culling shaders'
 KEY = 'setup_generation'
 
 
