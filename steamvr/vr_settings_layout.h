@@ -398,7 +398,9 @@ inline bool KeyVisible(Key key,const Values& values,const Context& context,const
 // A Filter row's card (content::RowKind::Filter, Loot beams): the inFilter rows after it,
 // in content order. The row's own setting is its slider, not in the card. Not a Filter row: none.
 // Sought-after bases and Message panel are a switch with a Configure button, which opens theirs.
-inline bool SwitchWithCard(Key key){return key==LootBeamPopular||key==GameMessagePanel;}
+// More optimizations (Memory saver's row) has no switch on the page: its card holds its own setting too.
+inline bool AllInCard(Key key){return key==SkyMemory;}
+inline bool SwitchWithCard(Key key){return key==LootBeamPopular||key==GameMessagePanel||AllInCard(key);}
 struct FilterSwitches {
     std::array<const content::ContentRow*,8> rows{};
     int count=0;
@@ -409,6 +411,7 @@ inline FilterSwitches FilterOf(Key head,const Tables& t=ContentTables()){
     for(size_t i=0;i<t.rowCount;++i){
         if(t.rows[i].key!=head)continue;
         if(t.rows[i].kind!=content::RowKind::Filter&&!SwitchWithCard(head))return f;
+        if(AllInCard(head))f.rows[size_t(f.count++)]=&t.rows[i];
         for(size_t j=i+1;j<t.rowCount&&t.rows[j].inFilter&&f.count<int(f.rows.size());++j)f.rows[size_t(f.count++)]=&t.rows[j];
         return f;
     }
@@ -430,6 +433,10 @@ inline const char* SwitchWord(const content::ContentRow& r){return r.label;}
 // Runes"), or "Off: none" when every one is Off.
 inline std::string FilterSummary(Key head,const Values& values,const Tables& t=ContentTables()){
     const FilterSwitches f=FilterOf(head,t);std::string s;
+    if(AllInCard(head)){
+        int on=0;for(int i=0;i<f.count;++i)on+=values[f.rows[size_t(i)]->key]>.5f;
+        return on?std::to_string(on)+" of "+std::to_string(f.count)+" On":"All Off";
+    }
     if(head==LootBeamClass){
         int n=0;for(int i=0;i<8;++i)n+=values[LootBeamClassAmazon+i]>.5f;
         return n?std::to_string(n)+" classes selected":"Choose classes in Filter";
@@ -845,7 +852,11 @@ struct Builder {
         int left=right;
         using content::RowKind;
         const bool chips=UsesChips(r);
-        if(r.kind==RowKind::Toggle||k==LootBeamClass){
+        if(AllInCard(k)){   // no switch of its own on the page: the button opens the card of them all
+            const int width=std::max(MinTarget,int(std::ceil(W("Configure",draw::TextStyle::Value)))+48);
+            left=right-width;
+            control(Role::Button,{left,cy,width,ctlH},{Kind::Popover,k},uint16_t((live?Enabled:0)|(filterDirty?Changed:0)),"Configure");
+        }else if(r.kind==RowKind::Toggle||k==LootBeamClass){
             const bool on=v>.5f&&!locked;
             // Under a common name (rowLabel) it is a box like the one beside it: "Weapon stains On".
             const int tw=r.rowLabel?BesideWidth(r):ToggleW;
@@ -933,7 +944,7 @@ struct Builder {
         }
         uint16_t labelFlags=rowDirty&&r.kind!=RowKind::Button?Changed:0;
         std::string sub=SubLine(r,locked,labelFlags);
-        if(sub.empty()&&r.kind==RowKind::Filter)sub=FilterSummary(k,m.Get(),t);   // which switches are On
+        if(sub.empty()&&(r.kind==RowKind::Filter||AllInCard(k)))sub=FilterSummary(k,m.Get(),t);   // which switches are On
         if(sub.empty()&&k==GameMessagePanel)sub=v>.5f?FilterSummary(k,m.Get(),t):std::string("Off: top left, as in the game");
         auto& slab=Add(Role::Row,{ContentX,y,ContentW,pitch},{},k,rowDirty?Changed:0);slab.key=k;
         if(std::isfinite(r.recommended)&&!Same(v,r.recommended)&&!locked){slab.flags|=Recommended;labelFlags|=Recommended;slab.sub="Recommended: "+ValueOf(r,r.recommended,c);}
@@ -1152,7 +1163,7 @@ struct Builder {
     std::string OldNew(Key k,float from,float to)const{
         const auto* r=t.Row(k);
         if(!r)return std::string(HelpTitle(k))+": "+Printf("%g",double(from))+Arrow+Printf("%g",double(to));
-        if(const auto* head=FilterHead(k,t))return std::string(LabelOf(*head,c))+" ("+SwitchWord(*r)+"): "+ValueOf(*r,from,c)+Arrow+ValueOf(*r,to,c);   // Loot beams (Set): On -> Off
+        if(const auto* head=FilterHead(k,t);head&&!AllInCard(head->key))return std::string(LabelOf(*head,c))+" ("+SwitchWord(*r)+"): "+ValueOf(*r,from,c)+Arrow+ValueOf(*r,to,c);   // Loot beams (Set): On -> Off
         return std::string(LabelOf(*r,c))+": "+ValueOf(*r,from,c)+Arrow+ValueOf(*r,to,c);
     }
     std::string HiddenTag(Key k)const{
@@ -1203,23 +1214,24 @@ struct Builder {
     // difficulty leads with main's note, or without the adapter main's notice instead.
     std::string RowHelp(Key k)const{
         const auto* r=t.Row(k);
-        std::string help=r&&r->help?r->help:HelpText(k);
+        std::string help=AllInCard(k)?content::MoreOptimizationsHelp:r&&r->help?r->help:HelpText(k);
         if(hooks::OfflineAdapterNotice(k))help=std::string(m.offlineDifficultyAvailable?content::OfflineNote:content::OfflineUnavailable)+" "+help;
         return help;
     }
+    const char* RowName(const content::ContentRow& r)const{return AllInCard(r.key)&&r.rowLabel?r.rowLabel:LabelOf(r,c);}   // More optimizations: the row's name, not its first switch's
     CardSpec RowCard(Key k)const{
         CardSpec s;s.subject=k;
         const auto* r=t.Row(k);const float v=m.Get()[k];const auto& d=Definitions[k];
-        s.title=r?LabelOf(*r,c):HelpTitle(k);
+        s.title=r?RowName(*r):HelpTitle(k);
         std::string help=RowHelp(k);
         if(!r||r->kind==content::RowKind::Button){s.text=help;return s;}
-        if(r->kind==content::RowKind::Filter||k==GameMessagePanel){   // the whole row's subject: its slider or switch, and the switches in its card
+        if(r->kind==content::RowKind::Filter||k==GameMessagePanel||AllInCard(k)){   // the whole row's subject: its slider or switch, and the switches in its card
             s.text=help;
             const FilterSwitches f=FilterOf(k,t);
             bool dirty=Dirty(k);for(int i=0;i<f.count;++i)dirty=dirty||Dirty(f.rows[size_t(i)]->key);
             // "70%, Unique, Set, Runes"; in the button column "all On" / "all Off" when every switch is alike
-            auto full=[&](const Values& vs){return ValueOf(*r,vs[k],c)+", "+FilterSummary(k,vs,t);};
-            auto brief=[&](const Values& vs){int on=0;for(int i=0;i<f.count;++i)on+=vs[f.rows[size_t(i)]->key]>.5f;
+            auto full=[&](const Values& vs){return AllInCard(k)?FilterSummary(k,vs,t):ValueOf(*r,vs[k],c)+", "+FilterSummary(k,vs,t);};
+            auto brief=[&](const Values& vs){if(AllInCard(k))return FilterSummary(k,vs,t);int on=0;for(int i=0;i<f.count;++i)on+=vs[f.rows[size_t(i)]->key]>.5f;
                                              return ValueOf(*r,vs[k],c)+", "+(on==f.count?std::string("all On"):on==0?std::string("all Off"):FilterSummary(k,vs,t));};
             Values defaults=m.Get();defaults[k]=d.defaultValue;bool atDefault=Same(v,d.defaultValue);
             for(int i=0;i<f.count;++i){const Key key=f.rows[size_t(i)]->key;defaults[key]=Definitions[key].defaultValue;atDefault=atDefault&&Same(m.Get()[key],defaults[key]);}
@@ -1231,7 +1243,7 @@ struct Builder {
             // Undo and Default take the slider and every switch in the card at once (Press)
             if(dirty){const std::string was=brief(m.Applied());s.buttons.push_back({{"Undo: back to "+was,"Undo: "+was,"Undo"},{Kind::Undo,k},draw::Icon::Undo,Armed(),1});}
             if(!atDefault){const std::string def=brief(defaults);
-                s.buttons.push_back({{std::string(LabelOf(*r,c))+" to "+def,"Default: "+def,"Default"},{Kind::Default,k},draw::Icon::Default,Armed()&&Editable(m,k),2});}
+                s.buttons.push_back({{std::string(RowName(*r))+" to "+def,"Default: "+def,"Default"},{Kind::Default,k},draw::Icon::Default,Armed()&&Editable(m,k),2});}
             return s;
         }
         // A pointed chip: its hint, and whether it is chosen.
@@ -1619,6 +1631,7 @@ struct Builder {
         const Key k=Key(m.popoverKey);const auto* r=t.Row(k);
         if(!r||out.popoverRow.w<=0)return;
         if(k==LootBeamPopular){PopularBasesPopover();return;}
+        if(AllInCard(k)){ExplainedPopover(*r);return;}
         if(r->kind==content::RowKind::Swatch){ColorPopover(*r);return;}
         if(r->kind==content::RowKind::Filter||k==GameMessagePanel){FilterPopover(*r);return;}
         const float v=m.Get()[k];const auto& d=Definitions[k];
@@ -1702,6 +1715,33 @@ struct Builder {
               "\n\nZero sockets only. Normal or superior quality; ethereal also qualifies. No inferior, magic, rare, set, unique or runeword items."
               "\n\nIndependent of socketed-base type/tier filters. No skill-bonus or enhanced-defense/damage requirement.";
         Add(Role::PopoverHint,{card.x+24,card.y+168,card.w-48,card.h-192},{},k,0,text);
+    }
+    // More optimizations: a card as wide as the page, a block a switch: its name, its whole help under it and its
+    // On / Off pill at the right; the whole block is the pill's hit box. Like the bases' card it covers the row it came
+    // from and has a Close button; an outside press closes it too.
+    void ExplainedPopover(const content::ContentRow& r){
+        const Key k=r.key;const FilterSwitches f=FilterOf(k,t);
+        constexpr int headH=84,blockH=168,nameH=44;
+        const int h=headH+f.count*blockH+PopPad;
+        out.popoverRow={};
+        const Rect card{ContentX,ViewTop+(FooterY-ViewTop-h)/2,ContentW,h};out.popover=card;
+        Add(Role::PopoverDim,PanelInner,{Kind::PopoverClose},k,Enabled);
+        Add(Role::Popover,card,{Kind::Card},k,Enabled);
+        Add(Role::PopoverTitle,{card.x+PopPad+124,card.y+PopPad+10,card.w-2*(PopPad+124),nameH},{},k,0,RowName(r));
+        Add(Role::PopoverOption,{card.x+card.w-PopPad-112,card.y+PopPad,112,64},{Kind::PopoverClose},k,Enabled,"Close");
+        for(int i=0;i<f.count;++i){
+            const auto& s=*f.rows[size_t(i)];const Key key=s.key;const float v=m.Get()[key];
+            const bool on=v>.5f,armed=in.nowMs>=m.popoverAt+Model::PopoverGuardMs&&Editable(m,key);
+            const Rect cell{card.x+PopPad,card.y+headH+i*blockH,card.w-2*PopPad,blockH};
+            const int textW=cell.w-ToggleW-48;
+            auto& name=Add(Role::PopoverLabel,{cell.x+12,cell.y+8,textW,nameH},{},k,uint16_t(Dirty(key)?Changed:0),SwitchWord(s));
+            name.key=key;
+            auto& help=Add(Role::PopoverHint,{cell.x+12,cell.y+8+nameH,textW,blockH-nameH-16},{},k,0,s.help);
+            help.key=key;help.option=1;   // drawn from the left edge, under its name
+            auto& e=Add(Role::PopoverSwitch,{cell.x+cell.w-12-ToggleW,cell.y+(blockH-MinTarget)/2,ToggleW,MinTarget},{Kind::Set,key,0,on?0.f:1.f},k,
+                        uint16_t((armed?Enabled:0)|(on?Selected:0)|(Same(v,Definitions[key].defaultValue)?IsDefault:0)|(Dirty(key)?Changed:0)),on?"On":"Off");
+            e.key=key;e.option=i;e.hitRect=cell;
+        }
     }
     void FilterPopover(const content::ContentRow& r){
         const Key k=r.key;const FilterSwitches f=FilterOf(k,t);const int n=f.count;

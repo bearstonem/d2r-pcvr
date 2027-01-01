@@ -106,7 +106,8 @@ namespace hud { void SetWorkspaceBand(float top, float bottom); void SetBoardCle
                 void SetClassicView(bool on); void SetPictureZoom(float bar, float map); bool PictureWanted(); void SetPictureReady(bool ready);
                 bool PictureNow(int i, float box[4], uint64_t* srv); void SetPictureBarMoved(bool moved); void SetPictureBarOffset(float x, float y); void SetPictureMapMoved(bool moved); void SetPictureMapOffset(float x, float y);
                 void SetLabels(bool on); bool LabelsNow(float keepBar[4], float keepMap[4], uint64_t* srv); void SetUiMask(bool on); bool UiMaskNow();
-                uint64_t TakenInterface(uint32_t& width, uint32_t& height); }
+                uint64_t TakenInterface(uint32_t& width, uint32_t& height);
+                uint64_t RightLayer(bool* inUse); void SetRightLayerReadable(bool on); }
 #include "d2rcam.h"
 #include "monster_bars.h"
 #ifdef D2RVR_NATIVE_OPENXR
@@ -215,6 +216,7 @@ namespace gamestate {bool RunOnUi(D2RL::Threads::Callback callback);}
 #include "billboards.h"
 #include "sky_plan.h"
 #include "sky_memory.h"   // [render] sky_memory: only the sky pictures in use on the graphics card
+#include "area_memory.h"   // [render] area_unload: the game lets go of old areas on a full graphics card
 #include "aura_filter.h"
 #include "engine_units.h"
 #include "../shared/game_ceiling.h"
@@ -666,6 +668,8 @@ struct Settings {
     std::atomic<bool>  pairPerTick{false};  // AFR: both eyes drawn from one game frame (the frame drawn twice), not by turns
     std::atomic<bool> fogPasses{true};          // off with [render] fog_all_passes=1
     std::atomic<bool> skyMemory{false};         // [render] sky_memory
+    std::atomic<bool> areaUnload{false};        // [render] area_unload
+    std::atomic<bool> interfaceOptimization{false};   // [render] interface_optimization
     std::atomic<float> rightDtMs{0.01f};    // [stereo] right_dt_ms: the frame time the right pass of a pair gets (0 = none)
     std::atomic<bool>  bgFullSpeed{true};   // no Sleep(10) per frame while the game window is not in front
     std::atomic<bool>  gameHeightFog{false};   // [render] game_height_fog: keep the game's own height fog (gamefog::)
@@ -1226,10 +1230,12 @@ void LoadSettings() {
     framevr::ConfigureTurnAllPasses(IniB(L"render",L"turn_all_passes",false));
 #endif
     if(const bool own=IniF(L"render",L"sky_memory",0)==1.f;g_set.skyMemory.exchange(own)!=own)g_skyCfgGen.fetch_add(1);   // the effect is built again (ApplySkyPictures)
+    g_set.areaUnload.store(IniF(L"render",L"area_unload",0)==1.f);
+    g_set.interfaceOptimization.store(IniF(L"render",L"interface_optimization",0)==1.f);
     {   // which of them a stretch of the log was measured with
         static std::string told;
         std::string now;
-        for(const wchar_t* key:{L"lens_culling",L"culling_optimization",L"sky_memory",L"fog_all_passes",L"turn_all_passes"}){
+        for(const wchar_t* key:{L"lens_culling",L"culling_optimization",L"sky_memory",L"area_unload",L"interface_optimization",L"fog_all_passes",L"turn_all_passes"}){
             if(!now.empty())now+=' ';
             for(const wchar_t* c=key;*c;++c)now+=char(*c);
             now+='='+std::to_string(int(IniF(L"render",key,0)));
@@ -12188,6 +12194,9 @@ void Install() {
 
 // The views of the toolbar's and the map's copies bound to the effect (hud::PictureNow), 0 = none yet.
 uint64_t g_pieceBound[3] = {};   // the toolbar, the map, the labels' layer
+uint64_t g_rightLayerBound = 0;  // the right eye's own copy of that layer ([render] interface_optimization)
+// The effect's last frame had the interface's own mask (UiMaskOn), so it needs none found in the picture.
+bool g_uiMaskDrawn = false;
 
 // The effect's uniforms by name, looked up once per load of the effect: every frame set some 150 of them, each
 // with a search of ReShade's ~200 by name. A handle lives as long as the technique handles above - ReShade
@@ -12218,7 +12227,8 @@ void CheckUniforms(reshade::api::effect_runtime* rt) {
 void Forget(reshade::api::effect_runtime* rt) {
     framevr::gripsurface::readback.Reset(rt);
     for (auto& size : g_tech) size[0] = size[1] = {0};
-    g_pieceBound[0] = g_pieceBound[1] = g_pieceBound[2] = 0;
+    g_pieceBound[0] = g_pieceBound[1] = g_pieceBound[2] = g_rightLayerBound = 0;
+    g_uiMaskDrawn = false;
     g_uniforms.clear();
     skymemory::Rebind();
 }
@@ -12644,6 +12654,9 @@ void OnFinishEffects(reshade::api::effect_runtime* rt, reshade::api::command_lis
     bool interfaceOut = false;
 #ifdef D2RVR_NATIVE_OPENXR
     { uint32_t w = 0, h = 0; interfaceOut = fewer && (installed & 1u << fxp::Bare) && hud::TakenInterface(w, h) != 0; }
+    // [render] interface_optimization, Both eyes: it is in the picture, but the effect has the game's own layer to tell
+    // where, exactly (UiMaskOn). Finding it by comparing pictures has nothing to add. Without the layer, as before.
+    if (g_set.interfaceOptimization.load() && fewer && (installed & 1u << fxp::Bare) && g_uiMaskDrawn && hud::UiMaskNow()) interfaceOut = true;
 #endif
     const fxp::Size wantedSize = fxp::SizeFor(uses, interfaceOut, fewer), size = fxp::Available(wantedSize, installed);
     // The campfire's night alone: one technique for both eyes (it reads the depth alone).
@@ -12980,6 +12993,15 @@ void OnReshadePresent(reshade::api::effect_runtime* rt) {
     SkyMemoryTick(rt);
 #ifdef D2RVR_NATIVE_OPENXR
     framevr::gpucrash::Watch(reinterpret_cast<ID3D12Device*>(rt->get_device()->get_native()));   // once a device
+    {   // [render] area_unload: the area by its biome, read anew only when the game set one
+        static int gen = -1;
+        static char area[96] = {};
+        if (const int now = int(g_biomeGen.load()); now != gen) {
+            gen = now;
+            AcquireSRWLockShared(&g_biomeLock); memcpy(area, g_biome, sizeof area); ReleaseSRWLockShared(&g_biomeLock);
+        }
+        areamemory::Tick(reinterpret_cast<ID3D12Device*>(rt->get_device()->get_native()), g_set.areaUnload.load(), area);
+    }
 #endif
     const double t = pairtime::UsNow();
     pairtime::g_presentAt.store(t);
@@ -13556,8 +13578,20 @@ void OnBeginEffects(reshade::api::effect_runtime* rt, reshade::api::command_list
         }
         SetBool(rt, "LabelsOn", on && srv == g_pieceBound[2]);
         if (on && srv == g_pieceBound[2]) uses |= fxp::GamePieces;
-        const bool mask = srv && srv == g_pieceBound[2] && hud::UiMaskNow();
+        // By turns with [render] interface_optimization the right eye's copy is a texture of its own, bound beside the
+        // other: changing one binding every frame would make ReShade wait for the GPU every frame.
+        hud::SetRightLayerReadable(Uniform(rt, "GameLayerRight").handle != 0);
+        bool inRight = false;
+        const uint64_t right = hud::RightLayer(&inRight);
+        if (right && right != g_rightLayerBound) {
+            rt->update_texture_bindings("D2R_GAME_LAYER_RIGHT", reshade::api::resource_view{right}, reshade::api::resource_view{right});
+            g_rightLayerBound = right;
+        }
+        SetBool(rt, "GameLayerRight", inRight);
+        const bool bound = inRight ? right && right == g_rightLayerBound : srv && srv == g_pieceBound[2];
+        const bool mask = bound && hud::UiMaskNow();
         SetBool(rt, "UiMaskOn", mask);
+        g_uiMaskDrawn = mask;
         if (on) {   // on the floor (or for the plate alone) flat where the game puts them, each eye's own: only faded
             const bool floor = FloorView();
             const bool tilted = !floor && LabelsTilted();
@@ -14175,6 +14209,7 @@ void TryRegister() {
     hud::SetLogger(&Log);
     dlssmv::SetLogger(&Log);
     skymemory::SetLogger(&Log);
+    areamemory::SetLogger(&Log);
     hud::Register();       // the interface's own layer: [hud] hide
 #ifdef D2RVR_NATIVE_OPENXR
     framevr::Register(&Log, +[](){return gamestate::MenuOpen()||!g_inWorld.load()||(g_campfire.load()&&g_campfireShown.load()&&g_set.campfireMenuBoard.load())||gamestate::CinemaPlaying();}, +[](){return g_inWorld.load();}, &gamestate::ToggleMenus);
@@ -14424,7 +14459,9 @@ DWORD WINAPI UpdateThread(void*) {
         }
         hud::SetLabels(LabelsWanted());
         // the fog leaves the interface alone; the floor's key never takes its text for the void
-        hud::SetUiMask((fx::FogWanted() || fx::TableKeyWanted() || fx::ImmunityWanted()) && !LabelsWanted());
+        // and with [render] interface_optimization the sky and the shader's ceiling, which else look for it in the picture
+        const bool voidFilled = g_set.interfaceOptimization.load() && (g_skyPalette.load() >= 0 || g_arcaneSky.load() || fx::CeilWanted());
+        hud::SetUiMask((fx::FogWanted() || fx::TableKeyWanted() || fx::ImmunityWanted() || voidFilled) && !LabelsWanted());
         SkyTick();
         flog::Tick(g_set.frameLog.load());
         gamecmd::Tick();   // skills, potions, Alt... held in BodyWalk: pressed on the UI thread

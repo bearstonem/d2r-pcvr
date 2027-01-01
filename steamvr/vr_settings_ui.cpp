@@ -217,7 +217,7 @@ void Draw(Painter& p,const Layout& l,bool monoAudio){
                 if(e.hue!=draw::SwatchNone)p.Swatch({r.x+18,r.y+r.h/2-15,30,30},e.hue,s);
                 break;
             case Role::ColorDot:p.Dot(r,e.hue,s);break;
-            case Role::PopoverHint:p.TextFit(e.text,TextStyle::Help,r,Color::TipBody,Align::Center,true);break;
+            case Role::PopoverHint:p.TextFit(e.text,TextStyle::Help,r,Color::TipBody,e.option==1?Align::Leading:Align::Center,true);break;   // 1: a switch's help under its name
             case Role::PopoverLabel:p.Label(r,e.text,"",s,Icon::None,Color::Quiet);break;   // a Filter card's switch word (its ember when changed)
             case Role::PopoverSwitch:
                 if(e.text=="On"||e.text=="Off")p.Toggle(r,e.Has(Selected),s);

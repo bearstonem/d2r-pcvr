@@ -213,7 +213,7 @@ static int PagesCheck(){
 // --fit-check
 static std::string Expected(Key k,bool adapter){
     const auto* r=C::RowOf(k);
-    std::string help=r&&r->help?r->help:HelpText(k);
+    std::string help=L::AllInCard(k)?C::MoreOptimizationsHelp:r&&r->help?r->help:HelpText(k);
     if(k==OfflinePlayers)help=std::string(adapter?C::OfflineNote:C::OfflineUnavailable)+" "+help;
     return help;
 }
@@ -257,6 +257,13 @@ static int FitCheck(){
         const auto l=MeasuredLayout(x.m,x.in);
         Report("sought-after base list",FitProblems(l));
         if(!FindRole(l,L::Role::PopoverHint))Fail("sought-after base list missing");
+    }
+    for(bool on:{false,true})for(Key k:{SkyMemory,AreaUnload,InterfaceOptimization}){   // More optimizations' card: every switch's whole help, at its default and changed
+        Setup x=Base(View::Optimization,-1);x.m.popoverKey=SkyMemory;x.m.popoverAt=0;if(on)x.m.Set(k,1);
+        const auto l=MeasuredLayout(x.m,x.in);
+        Report("more optimizations card",FitProblems(l));
+        bool shown=false;for(const auto& e:l.elements)if(e.role==L::Role::PopoverHint&&e.key==k&&e.text==C::RowOf(k)->help)shown=true;
+        if(!shown)Fail(std::string("more optimizations card: no help for ")+C::RowOf(k)->label);
     }
     int cards=0;
     auto check=[&](const Setup& x,const std::string& where)->L::Layout{

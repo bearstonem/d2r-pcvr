@@ -54,7 +54,7 @@ float4 PS_TeleportArc(ArcVertex i) : SV_Target
     const float scene = d > 0 ? NearPlane / max(d, 1e-6) : 1e7;
     const float seen = scene + ArcShape.x * 4 >= i.depth ? 1.0 : 0.33;
     float shade = smoothstep(0.0, 0.12, i.along) * seen * ArcShape.y;
-    if (UiMaskOn && !UiMaskOff) shade *= saturate(tex2Dlod(GameLayerSmp, float4(uv, 0, 0)).a);
+    if (UiMaskOn && !UiMaskOff) shade *= saturate(GameLayer(uv).a);
     const float across = abs(i.uv.y);
     const float core = pow(saturate(1 - across), 3), glow = pow(saturate(1 - across), 1.2) * 0.35;
     const float pulse = 0.75 + 0.25 * sin(i.along * 40.0 - Timer * 0.006);

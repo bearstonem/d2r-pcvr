@@ -2688,7 +2688,7 @@ the place for it is that group test, with the lens planes, for the eye alone.
 ## Sky pictures in graphics memory, December 28
 
 `[render] sky_memory`, Off by default, VR Settings > Graphics > Optimization >
-Memory saver. It saves graphics memory and nothing else. Sizes are worked out
+More optimizations > Unload unused skies. It saves graphics memory and nothing else. Sizes are worked out
 from the textures' declared sizes; nothing here has been measured.
 
 ReShade loads every texture with a file when it builds the effect, and keeps it:
@@ -2740,7 +2740,7 @@ unused pictures out, so the number can fall by less there.
 
 What else the mod kept after an area was left, and what the switch does now:
 
-| Kept | Graphics memory | With Memory saver |
+| Kept | Graphics memory | With Unload unused skies On |
 | --- | --- | --- |
 | Eight pictures for the ceilings the shader draws | 43 MB | One, 5 MB, and only where the shader draws the ceiling. By default the game draws them, so none |
 | Two eye-sized copies for the death screen and boss kills | 4 bytes a pixel: about 50 MB for two eyes of 2500 x 2600 | Freed 30 s after their last use |
@@ -2754,3 +2754,85 @@ shows until the picture is loaded.
 
 The log names each: `ceiling picture ... loaded`,
 `Frame memory saver: ... freed`.
+
+## Interface optimization, December 31
+
+`[render] interface_optimization`, Off by default, VR Settings > Graphics >
+Optimization > More optimizations > Draw sky and labels faster. One switch for two savings, one in each stereo mode. It applies
+while playing. Off runs the code from before. Nothing here has been measured.
+
+One by turns:
+
+- The game's interface was copied whole out of its layer for the effect, and then
+  whole again for the eye's next turn (8 bytes a pixel, 50 MB at 2560 x 2560).
+  Now each eye's first copy has a texture of its own (`hud::PairInterface`) and
+  stays there until that eye is drawn again, so the second copy is left out
+  (`HoldLayer`). The effect has both textures bound and a uniform says which one
+  to read: ReShade waits for the card whenever a binding changes.
+- The card counts whether laying the interface over the drawn eye changed any
+  pixel. If it did not, nothing is laid over that eye when it is turned, which
+  also saves the turn's extra target and its copy. The answer is read after that
+  eye's work is done. Until then the interface counts as not empty.
+
+The first copy stays, also when the interface is empty: whether it is can only be
+told by reading it.
+
+Both eyes: with the added sky the effect ran its Mask size, 29 passes and five
+picture copies an eye. Four of the passes compare pictures to find the interface
+in the bottom 30%. The effect already has the game's own layer for the fog
+(`UiMaskOn`), which is exact, so the sky uses it too and the size falls to Bare,
+11 passes and one copy, or Marks. Where the layer is missing, in menus for
+example, Mask runs as before. With the fog off the layer is now copied for the
+sky alone.
+
+It needs the shaders of setup generation 10. With older ones the by turns copy
+stays as it was.
+
+To compare: stand still, Off, On, Off, 30 seconds each, with `[debug] lens_gpu=1`.
+By turns read `prepare`, `copy+overlays` and `interface+copy`; with both eyes
+`effects`. `Frame effects: optional passes on:` names the passes an eye.
+Look at labels while turning the head, chat, and text against the sky.
+
+## Old areas in graphics memory, December 31
+
+`[render] area_unload`, Off by default, VR Settings > Graphics > Optimization >
+More optimizations > Unload old areas. Experimental: not built, run or measured yet.
+
+The game takes an area's objects out when it is left. Whether their textures and
+models go too is the game's decision, and it asks Windows for its graphics memory
+limit (`IDXGIAdapter3::QueryVideoMemoryInfo`) all the time. Two observations say
+that it goes by the answer; neither is proof:
+
+- A test build on the 4 GB laptop that answered 8 GB: 5.0 to 5.3 GB in use,
+  against 3.2 to 4.4 GB in other runs with the real 3.1 GB.
+- natpoh/diablo2-vr-port, notes in `vr/diag/budget_asks.cpp`: on a 4 GB card the
+  slow first minute in town ended when the limit fell.
+
+Against it: with the real 3.09 GB the game was once at 4.41 GB, so it does not
+keep to the limit strictly.
+
+With the switch on (`vr/area_memory.cpp`, the times and sizes in `vr/area_trim.h`):
+
+- 3 s after the biome changed, if at least 80% of the limit is in use, the game is
+  told a quarter less than the smaller of the limit and what is in use, never
+  below 1 GB. 5 s later it is told the real limit again.
+- Below 80% nothing is told. Areas of one biome, such as a cave's levels, share
+  their textures and count as no change.
+- Another change of area lifts the lower limit at once, so an area never starts
+  loading under it. If the presents stop, it ends after 10 s.
+- Only that one answer is changed. The game frees its own resources by its own
+  rules; the mod frees nothing of the game's.
+
+What can be seen: textures blurry for some seconds, and a slower way back.
+
+The log, for each change of area:
+
+```
+vrcam: old locations: act1_... to act1_..., 3.40 of 3.08 GB in use: the game is told 2.31 GB for 5 s
+vrcam: old locations: 2.90 GB in use after it, 3.40 before (-512 MB); the lower limit was read 900 times
+vrcam: old locations: 3.00 of 3.08 GB in use 20 s later (-410 MB)
+```
+
+(The numbers are an example.) Read many times and no less in use: the game does
+not free anything this way, and the switch should go. Read 0 times: the game did
+not ask, and the same holds.

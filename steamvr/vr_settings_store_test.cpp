@@ -371,10 +371,22 @@ int main(){
           WritePrivateProfileStringW(L"render",L"culling_checks",L"1",name)&&WritePrivateProfileStringW(L"render",L"small_objects",L"3",name),"write the switches taken out");
     for(int on:{1,0}){
         model.Open(saved);model.Set(SkyMemory,float(on));request=model.Click({Kind::Apply});
-        Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"save Memory saver");
+        Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"save Unload unused skies");
         saved=vrsettings::Read();
         Check(saved.values[SkyMemory]==on&&Int(path,L"render",L"sky_memory")==on&&saved.values[CullingOptimization]==0&&
               Int(path,L"render",L"small_objects")==3,"it survives reload and changes no other");
+    }
+    for(int on:{1,0}){
+        model.Open(saved);model.Set(AreaUnload,float(on));request=model.Click({Kind::Apply});
+        Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"save Unload old areas");
+        saved=vrsettings::Read();
+        Check(saved.values[AreaUnload]==on&&Int(path,L"render",L"area_unload")==on&&saved.values[SkyMemory]==0,"it survives reload and leaves the unused skies");
+    }
+    for(int on:{1,0}){
+        model.Open(saved);model.Set(InterfaceOptimization,float(on));request=model.Click({Kind::Apply});
+        Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"save Draw sky and labels faster");
+        saved=vrsettings::Read();
+        Check(saved.values[InterfaceOptimization]==on&&Int(path,L"render",L"interface_optimization")==on&&saved.values[SkyMemory]==0,"it survives reload and changes no other");
     }
     for(int level:{8,0}){
         model.Open(saved);model.Set(LensCulling,float(level));request=model.Click({Kind::Apply});

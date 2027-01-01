@@ -302,7 +302,7 @@ float3 Beams(float3 c, float2 uv, int eye, float3 p, float ok)
     light += BeamLight(e, dir, tSurf, p, ok, BeamPos6, BeamCol6);
     light += BeamLight(e, dir, tSurf, p, ok, BeamPos7, BeamCol7);
     // Not over the game's interface left in the picture (names, labels, chat), as the fog.
-    if (UiMaskOn && !UiMaskOff) light *= saturate(tex2Dlod(GameLayerSmp, float4(uv, 0, 0)).a);
+    if (UiMaskOn && !UiMaskOff) light *= saturate(GameLayer(uv).a);
     return saturate(c + light);
 }
 // Teleport's pillar, its own pass beside the beams (loot-beams-shader-test compiles Beams alone).
@@ -312,7 +312,7 @@ float3 TelePillar(float3 c, float2 uv, int eye, float3 p, float ok)
     BeamRay(uv, eye, e, dir);
     const float tSurf = ok > 0.0 ? dot(p - e, dir) / max(dot(dir, dir), 1e-6) : 1e7;
     float3 light = TeleLight(e, dir, tSurf);
-    if (UiMaskOn && !UiMaskOff) light *= saturate(tex2Dlod(GameLayerSmp, float4(uv, 0, 0)).a);
+    if (UiMaskOn && !UiMaskOff) light *= saturate(GameLayer(uv).a);
     return saturate(c + light);
 }
 // The corpse beam (vr/corpse_beam.cpp, steamvr/corpse_beam.h): a small, faint pillar over the hero's own corpse, a
@@ -336,7 +336,7 @@ float3 CorpsePillar(float3 c, float2 uv, int eye, float3 p, float ok)
     const float tSurf = ok > 0.0 ? dot(p - e, dir) / max(dot(dir, dir), 1e-6) : 1e7;
     const float along = smoothstep(0.0, 0.03, h) * (1.0 - smoothstep(0.35, 1.0, h));
     float a = (0.7 * exp(-d * d) + 0.3 * exp(-d * d / 6.0)) * along * smoothstep(-1.0, 0.5, tSurf - t) * CorpseBeamPos.w;
-    if (UiMaskOn && !UiMaskOff) a *= saturate(tex2Dlod(GameLayerSmp, float4(uv, 0, 0)).a);
+    if (UiMaskOn && !UiMaskOff) a *= saturate(GameLayer(uv).a);
     return saturate(c + CorpseBeamCol * a);
 }
 // The campfire's sparks (vrcam: a click on the fire, [campfire] sparks): a burst of embers out of the
@@ -500,7 +500,7 @@ float3 BodyGlow(float3 c, float2 uv, float3 p)
     const float h = p.y - BodyGlowShape.x;
     float a = (1.0 - smoothstep(0.6, 1.0, d)) * smoothstep(BodyGlowShape.y * 0.5, BodyGlowShape.y, h)
             * (1.0 - smoothstep(BodyGlowShape.z * 0.75, BodyGlowShape.z, h)) * BodyGlowA.w;
-    if (UiMaskOn && !UiMaskOff) a *= saturate(tex2Dlod(GameLayerSmp, float4(uv, 0, 0)).a);
+    if (UiMaskOn && !UiMaskOff) a *= saturate(GameLayer(uv).a);
     return saturate(c + (c + 0.05) * BodyGlowCol * a);   // the small share shows it in the dark too
 }
 float3 Outline(float2 uv, int eye)

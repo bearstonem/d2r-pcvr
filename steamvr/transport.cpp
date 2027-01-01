@@ -299,6 +299,7 @@ std::atomic<int> turnsKeepOwn{3};   // ConfigureTurnsKeepOwn: 0 off, 1 near thin
 bool adaptiveGrid=false; // latched with the other settings before the eye passes
 std::atomic<bool> turnAllPasses{false};   // ConfigureTurnAllPasses
 bool quickTurn=true;     // not turnAllPasses, latched there too
+bool interfaceOptimization=false; // [render] interface_optimization, latched there too
 std::atomic<float> turnsKeepGap{48},turnsKeepReach{96};   // ConfigureTurnsKeepNear: a 4096-wide eye's pixels
 std::atomic<float> turnsEffectsLevel{.02f},turnsEffectsReach{32};   // ConfigureTurnsKeepEffects: the layer's level; a 4096-wide eye's pixels
 std::atomic<bool> turnsSharp{true};   // ConfigureTurnsSharp: the pictures read Catmull-Rom (TurnWarp::Sharpen)
@@ -1537,6 +1538,53 @@ std::array<KeptDepth,2> turnDepths;
 // goes over it UNORM as the game blends it), then to its swapchain image.
 std::array<ComPtr<ID3D12Resource>,2> turnLayers;
 std::array<bool,2> layerKept{};
+// [render] interface_optimization: turnLayers[eye] is the interface's own copy for that eye (hud::InterfaceHeld), not ours.
+std::array<bool,2> layerShared{};
+// And whether anything is in it: the GPU counts what LayInterface blended over the drawn eye (its shader discards empty
+// places). An eye whose interface came out empty needs none laid when it is turned, nor turnTarget and its copy. Read
+// once that eye's list is done, so never guessed: until then it counts as not empty.
+// With Lens culling only the drawn area is counted; what lies outside it that eye's lens hides.
+struct LayerCount {
+    ComPtr<ID3D12QueryHeap> heap;ComPtr<ID3D12Resource> readback;bool failed=false;
+    std::array<uint64_t,2> fence{};std::array<bool,2> open{},pending{},empty{};
+    bool Make(ID3D12Device* d) {
+        if(heap&&readback)return true;
+        if(failed||!d)return false;
+        D3D12_QUERY_HEAP_DESC q{};q.Type=D3D12_QUERY_HEAP_TYPE_OCCLUSION;q.Count=2;
+        D3D12_HEAP_PROPERTIES props{};props.Type=D3D12_HEAP_TYPE_READBACK;
+        D3D12_RESOURCE_DESC r{};r.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;r.Width=2*sizeof(uint64_t);
+        r.Height=r.DepthOrArraySize=r.MipLevels=r.SampleDesc.Count=1;r.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        if(FAILED(d->CreateQueryHeap(&q,IID_PPV_ARGS(&heap)))||
+           FAILED(d->CreateCommittedResource(&props,D3D12_HEAP_FLAG_NONE,&r,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&readback)))) {
+            heap.Reset();readback.Reset();failed=true;return false;
+        }
+        return true;
+    }
+    void Forget(int eye){open[eye]=pending[eye]=empty[eye]=false;}
+    void Begin(ID3D12Device* d,ID3D12GraphicsCommandList* list,int eye) {
+        Forget(eye);
+        if(!Make(d))return;
+        list->BeginQuery(heap.Get(),D3D12_QUERY_TYPE_BINARY_OCCLUSION,UINT(eye));open[eye]=true;
+    }
+    void End(ID3D12GraphicsCommandList* list,int eye) {
+        if(!open[eye])return;
+        list->EndQuery(heap.Get(),D3D12_QUERY_TYPE_BINARY_OCCLUSION,UINT(eye));
+        list->ResolveQueryData(heap.Get(),D3D12_QUERY_TYPE_BINARY_OCCLUSION,UINT(eye),1,readback.Get(),UINT64(eye)*sizeof(uint64_t));
+    }
+    void Sent(int eye,uint64_t value){if(open[eye]){open[eye]=false;pending[eye]=true;fence[eye]=value;}}
+    template<class Done> bool Empty(int eye,Done done) {
+        if(pending[eye]&&done(fence[eye])) {
+            pending[eye]=false;
+            uint64_t* data=nullptr;const D3D12_RANGE range{SIZE_T(eye)*sizeof(uint64_t),SIZE_T(eye+1)*sizeof(uint64_t)};
+            if(SUCCEEDED(readback->Map(0,&range,reinterpret_cast<void**>(&data)))) {
+                empty[eye]=data[eye]==0;
+                const D3D12_RANGE none{};readback->Unmap(0,&none);
+            }
+        }
+        return empty[eye];
+    }
+};
+LayerCount layerCount;
 ComPtr<ID3D12Resource> turnTarget;
 bool layersFailed=false;
 TurnCounts turnCounts;
@@ -9207,6 +9255,7 @@ void LatchDrawnAreas(bool world) {
     const bool preview=settingsModel.open&&settingsModel.ready;
     const auto savedGraphics=vrsettings::Read();
     adaptiveGrid=world&&savedGraphics.values[settings::CullingOptimization]>.5f;
+    interfaceOptimization=savedGraphics.values[settings::InterfaceOptimization]>.5f;
     quickTurn=!turnAllPasses.load(std::memory_order_relaxed);
     turnWarp.Quick(quickTurn);
     FreeLookCopies(savedGraphics.values[settings::SkyMemory]>.5f);
@@ -9638,6 +9687,7 @@ void KeepEffects(ID3D12GraphicsCommandList* list,int eye) {
 // beside its image, for TurnEye to lay over the eye when it is not drawn.
 bool KeepLayer(ID3D12GraphicsCommandList* list,ID3D12Resource* layer,int eye) {
     auto& kept=turnLayers[eye];
+    if(layerShared[eye]){kept.Reset();layerShared[eye]=false;}   // the interface's own: a copy must not go into it
     const auto desc=layer->GetDesc();
     if(kept) {   // the game's interface took a new size: the last turn may still read the old one
         const auto k=kept->GetDesc();
@@ -9659,6 +9709,26 @@ bool KeepLayer(ID3D12GraphicsCommandList* list,ID3D12Resource* layer,int eye) {
     for(auto& x:b)std::swap(x.Transition.StateBefore,x.Transition.StateAfter);
     list->ResourceBarrier(2,b);
     return true;
+}
+// [render] interface_optimization: the eye's interface kept without a copy, as its texture is this eye's alone and stays
+// as it is until the eye is drawn again. False: KeepLayer copies it.
+bool HoldLayer(ID3D12Resource* layer,int eye) {
+    if(!interfaceOptimization||!layer||reinterpret_cast<uint64_t>(layer)!=hud::InterfaceHeld(eye))return false;
+    auto& kept=turnLayers[eye];
+    if(kept.Get()!=layer) {
+        if(kept&&!layerShared[eye]&&!WaitGpu())return false;   // our own copy: the last turn may still read it
+        kept=layer;
+        static bool told=false;
+        if(!told){told=true;Say("Frame OpenXR: by turns - each eye's interface kept in place, not copied again ([render] interface_optimization)");}
+    }
+    layerShared[eye]=true;
+    return true;
+}
+// An eye's kept interface is to be laid: there is one, its texture still holds it, and it is not empty.
+bool LayKept(int eye) {
+    if(!layerKept[eye])return false;
+    if(layerShared[eye]&&hud::InterfaceHeld(eye)!=reinterpret_cast<uint64_t>(turnLayers[eye].Get()))return false;
+    return !layerCount.Empty(eye,[](uint64_t value){return CopyComplete(value);});
 }
 // The interface over target (in `state`, and left in it): TurnWarp::Interface.
 bool LayInterface(ID3D12GraphicsCommandList* list,ID3D12Resource* layer,ID3D12Resource* target,const std::array<float,9>& homography,int at,D3D12_RESOURCE_STATES state,const DrawnArea* areas=nullptr) {
@@ -9846,7 +9916,8 @@ bool TurnEye(int i) {
     const bool plate=DeathPlateWanted();   // the killer's plate goes over the turned eye too
     const bool look=DeathLookWanted();     // and the death screen's look under it
     const bool bossLook=BossLookWanted();  // or a kill's
-    const bool layered=(layerKept[i]||plate||look||bossLook)&&TurnTarget(image);
+    const bool ownLayer=LayKept(i);
+    const bool layered=(ownLayer||plate||look||bossLook)&&TurnTarget(image);
     turnWarp.Sharpen(turnsSharp.load());turnWarp.Fill(turnsFill.load());turnWarp.Rims(turnsRims.load());
     const TurnDrawnAreas areas{turnAreas[i],turnAreas[i^1],eyeAreas[i],profile::LensMask(),
         adaptiveGrid};
@@ -9866,7 +9937,7 @@ bool TurnEye(int i) {
             here.ok=w.valid&&w.upm>0&&GetTickCount64()-w.at<250;
             LayBossLook(e.commands.Get(),turnTarget.Get(),i,here,D3D12_RESOURCE_STATE_RENDER_TARGET);
         }
-        if(layerKept[i])LayInterface(e.commands.Get(),turnLayers[i].Get(),turnTarget.Get(),h,i*2,D3D12_RESOURCE_STATE_RENDER_TARGET,&eyeAreas[i]);
+        if(ownLayer&&layerKept[i])LayInterface(e.commands.Get(),turnLayers[i].Get(),turnTarget.Get(),h,i*2,D3D12_RESOURCE_STATE_RENDER_TARGET,&eyeAreas[i]);
         if(plate)LayDeathPlate(e.commands.Get(),turnTarget.Get(),i,D3D12_RESOURCE_STATE_RENDER_TARGET);
         D3D12_RESOURCE_BARRIER c[2]{};
         for(auto& x:c){x.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;x.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;}
@@ -10387,11 +10458,15 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     // the game lays it, before the headset and the window get the picture.
     uint32_t layerWidth=0,layerHeight=0;
     auto* layer=reinterpret_cast<ID3D12Resource*>(hud::TakenInterface(layerWidth,layerHeight));
-    layerKept[eye]=layer&&turnKept[eye]&&KeepLayer(e.commands.Get(),layer,int(eye));
+    layerKept[eye]=layer&&turnKept[eye]&&(HoldLayer(layer,int(eye))||KeepLayer(e.commands.Get(),layer,int(eye)));
+    layerCount.Forget(int(eye));
+    const bool counted=interfaceOptimization&&layerKept[eye];
+    if(counted)layerCount.Begin(device.Get(),e.commands.Get(),int(eye));
     if(layer&&!LayInterface(e.commands.Get(),layerKept[eye]?turnLayers[eye].Get():layer,src,TurnIdentity,int(eye)*2,D3D12_RESOURCE_STATE_COPY_SOURCE,&eyeAreas[eye])) {
         layersFailed=true;layerKept={};
         Say("Frame OpenXR: by turns - the game's interface could not be laid back; from the next frame it stays in the picture");
     }
+    if(counted)layerCount.End(e.commands.Get(),int(eye));
     if(deathMenuMode)LayDeathPlate(e.commands.Get(),src,int(eye),D3D12_RESOURCE_STATE_COPY_SOURCE);
     if(timeEye)lensTimers.Mark(e.commands.Get(),eye,3);
     e.commands->CopyResource(dest,src);
@@ -10407,7 +10482,7 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
         e.commands->ResourceBarrier(2,m);e.commands->CopyResource(src,m[1].Transition.pResource);
         std::swap(m[1].Transition.StateBefore,m[1].Transition.StateAfter);e.commands->ResourceBarrier(1,&m[1]);
         // By turns the kept left image is the scene alone: its interface over it.
-        if(!pairLeft&&layerKept[0])LayInterface(e.commands.Get(),turnLayers[0].Get(),src,TurnIdentity,3,D3D12_RESOURCE_STATE_COPY_DEST);
+        if(!pairLeft&&LayKept(0))LayInterface(e.commands.Get(),turnLayers[0].Get(),src,TurnIdentity,3,D3D12_RESOURCE_STATE_COPY_DEST);
         barriers[0].Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_DEST;
     }
     for(auto& b:barriers)std::swap(b.Transition.StateBefore,b.Transition.StateAfter);
@@ -10458,6 +10533,7 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     if(!Hr(e.commands->Close(),"close copy list"))return false;
     ID3D12CommandList* lists[]={e.commands.Get()};queue->ExecuteCommandLists(1,lists);
     if(!SignalCopy("signal copy fence"))return false;
+    layerCount.Sent(int(eye),fenceValue);
     if(timeEye)lensTimers.slots[eye].pending=fenceValue;
     e.copyFence=fenceValue;
     timing.copySubmitMs[eye]+=Milliseconds()-copyStart;
@@ -11778,6 +11854,7 @@ void BeginEye(int eye) {
     // By turns the game's interface comes out of the picture: Copy and TurnEye lay it back.
     hud::TakeInterface(Active()&&keepDepth&&!layersFailed&&turnWarp.InterfaceReady()&&
         RenderTargetCompatible(format,UnormView(turnFormat))&&TypelessFamily(turnFormat)!=DXGI_FORMAT_UNKNOWN);
+    hud::PairInterface(interfaceOptimization&&keepDepth,eye);
     hud::NativeGameplay(nativehud::Gameplay(Active(),inWorld&&inWorld(),wantsPanel&&wantsPanel(),spatialMode));
     lightbounds::SetActive(Active()&&inWorld&&inWorld());
     groundstencil::SetActive(Active()&&inWorld&&inWorld());
@@ -13697,7 +13774,7 @@ void Shutdown(bool preserveResolution) {
     mirrorSupported=mirrorMono=false;
     stainedWeaponVisible.store(false,std::memory_order_relaxed);
     turnFrame=keepTurns=keepDepth=false;lastEyes={};viewBase={{{0,0,0,1},{0,0,0,1}}};viewWorld={};turnDepths={};turnCounts={};turnImages={};turnKept={};eyeAreas={};turnAreas={};turnImagesFailed=turnWarpTried=false;turnWarp={};
-    turnLayers={};layerKept={};turnTarget.Reset();layersFailed=false;deathPlate.Reset();plateWarp={};plateWarpTried=false;plateFollow={};deathLookCopy={};fadeCanvas.Reset();fadeCanvasFailed=false;deathCorpseOk=false;placesKept={};placesKeptCount=0;
+    turnLayers={};layerKept={};layerShared={};layerCount={};turnTarget.Reset();layersFailed=false;deathPlate.Reset();plateWarp={};plateWarpTried=false;plateFollow={};deathLookCopy={};fadeCanvas.Reset();fadeCanvasFailed=false;deathCorpseOk=false;placesKept={};placesKeptCount=0;
     turnCapture.left=0;turnCapture.buffer.Reset();turnCapture.size=0;turnCapture.list.Reset();turnCapture.allocator.Reset();
     for(auto& s:handSpaces){if(s&&pDestroySpace)pDestroySpace(s);s=XR_NULL_HANDLE;}
     if(headSpace&&pDestroySpace)pDestroySpace(headSpace);if(space&&pDestroySpace)pDestroySpace(space);

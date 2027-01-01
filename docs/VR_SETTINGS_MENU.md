@@ -86,6 +86,12 @@ setting's label is its word in the card (14 characters at most). The pending
 list names them "Loot beams (Set): On -> Off", Reset page resets them all, and
 the row's help card's Undo and Default take the number and every switch.
 
+**More optimizations** (Graphics > Optimization) is one row for three switches
+that need explaining: no switch on the page, a **Configure** button, and a line
+that counts them ("All Off", "1 of 3 On"). Its card is as wide as the page and
+gives each switch a block: its name, its whole help and its On / Off pill
+(`AllInCard`, `ExplainedPopover`).
+
 **Popover:** opens over the page beside its row without moving any row, the
 rest dimmed. One press on an option picks it and closes; options take presses
 300 ms after it opens; a press outside it, Right B, or pointing away for

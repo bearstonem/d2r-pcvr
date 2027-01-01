@@ -191,7 +191,9 @@ static const GoldenRow Golden[]={
     {"render.defer_gpu_wait",View::Frames,0,content::RowKind::Offer,"Defer GPU wait",0,0},
     {"render.foveation_see_through",View::Optimization,0,content::RowKind::Choice,"Effects quality",9,0},
     {"render.effects_proximity",View::Optimization,0,content::RowKind::Choice,"Proximity effect optimization",4,0},
-    {"render.sky_memory",View::Optimization,0,content::RowKind::Toggle,"Memory saver",0,0},
+    {"render.sky_memory",View::Optimization,0,content::RowKind::Toggle,"Unload unused skies",0,0},
+    {"render.area_unload",View::Optimization,0,content::RowKind::Toggle,"Unload old areas",0,0},   // in More optimizations' card, as the next
+    {"render.interface_optimization",View::Optimization,0,content::RowKind::Toggle,"Draw sky and labels faster",0,0},
     {"render.lens_culling",View::Optimization,1,content::RowKind::Choice,"Lens culling",9,0},
     {"render.culling_optimization",View::Optimization,1,content::RowKind::Toggle,"Culling optimization",0,0},
     {"sky.enabled",View::Environment,0,content::RowKind::Toggle,"Outdoor sky",0,0},
@@ -321,7 +323,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==183,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains, the effects quality, the game message panel and its three kinds of lines, the kill effects, the proximity optimization, the corpse beam, lens culling and its optimization");
+        Check(tables.rowCount==185,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains, the effects quality, the game message panel and its three kinds of lines, the kill effects, the proximity optimization, the corpse beam, lens culling and its optimization, the interface optimization");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};
@@ -343,12 +345,48 @@ int main(int argc,char** argv){
         Check(besideOf(FogDistance)==Fog,"Fog distance beside Distance fog");
         Check(besideOf(SummonShoutVisual)==PlayerShoutVisual,"Friendly shout buffs beside Your shout buffs");
         Check(besideOf(BoneArmorVisual)==IceArmorVisual,"Bone Armor beside Ice Armor");
-        {   // Graphics > Optimization (owner 2026-12-27): his four rows in his order, and Memory saver; only what is worth a switch (2026-12-29)
+        {   // Graphics > Optimization (owner 2026-12-27): his four rows in his order, then More optimizations; only what is worth a switch (2026-12-29)
             const auto rows=L::RowsOf(View::Optimization,Defaults(),{});
-            const std::vector<Key> order={SeeThroughDetail,EffectsProximity,SkyMemory,LensCulling,CullingOptimization};
+            const std::vector<Key> order={SeeThroughDetail,EffectsProximity,SkyMemory,AreaUnload,InterfaceOptimization,LensCulling,CullingOptimization};
             Check(rows.count==int(order.size()),"Optimization: every switch shows");
             for(int i=0;i<int(order.size())&&i<rows.count;++i)Check(rows.keys[size_t(i)]==order[size_t(i)],"Optimization's rows in order");
-            for(const Key k:order)Check(besideOf(k)==-1,"a row of its own");
+            for(const Key k:order)Check(besideOf(k)==-1,"none beside another");
+            Check(L::CountRows(View::Optimization,Defaults(),{})==5,"More optimizations is one row for three switches");
+            // More optimizations: a row with a Configure button; its card holds the three switches, each its own setting with its help.
+            const std::vector<Key> extra={SkyMemory,AreaUnload,InterfaceOptimization};
+            Check(L::FilterOf(SkyMemory).count==3&&L::FilterHead(AreaUnload)&&L::FilterHead(AreaUnload)->key==SkyMemory,"its card holds three switches, its own setting first");
+            Model e;e.Open(Ready());L::Press(e,{Kind::Open,int(View::Optimization),-1},0);
+            const auto page=L::Build(e,{},{});CheckLayout(page,"optimization");
+            const auto* name=FindRole(page,L::Role::Label,SkyMemory);const auto* configure=FindRole(page,L::Role::Button,SkyMemory);
+            Check(name&&name->text=="More optimizations"&&name->sub=="All Off","the row's name, and that all are Off");
+            Check(configure&&configure->text=="Configure"&&configure->hit==Hit{Kind::Popover,SkyMemory}&&configure->Has(L::Enabled),"a Configure button");
+            for(const Key k:extra)Check(!FindRole(page,L::Role::Toggle,k)&&!FindRole(page,L::Role::Value,k),"no switch on the page");
+            L::Press(e,{Kind::Popover,SkyMemory},1000);Check(e.popoverKey==SkyMemory,"Configure opens the card");
+            L::LayoutInput later;later.nowMs=1400;
+            for(size_t i=0;i<extra.size();++i){
+                const Key k=extra[i];
+                const auto card=L::Build(e,{},later);CheckLayout(card,"more optimizations open");
+                const auto* word=FindRole(card,L::Role::PopoverLabel,k);const auto* help=FindRole(card,L::Role::PopoverHint,k);const auto* pill=FindRole(card,L::Role::PopoverSwitch,k);
+                Check(word&&word->text==content::RowOf(k)->label&&help&&help->text==content::RowOf(k)->help&&help->rect.y>=word->rect.y+word->rect.h,"its name, then its whole help");
+                Check(pill&&pill->text=="Off"&&pill->hit==Hit{Kind::Set,k,0,1}&&pill->Has(L::Enabled),"and its switch, Off");
+                if(pill)L::Press(e,pill->hit,1400);
+                Check(e.popoverKey==SkyMemory&&e.Get()[k]==1,"a press turns it On and the card stays open");
+                for(size_t j=i+1;j<extra.size();++j)Check(e.Get()[extra[j]]==0,"and no other");
+                Check(L::FilterSummary(SkyMemory,e.Get())==std::to_string(i+1)+" of 3 On","the row counts them");
+            }
+            L::Press(e,{Kind::PopoverClose},1500);Check(e.popoverKey<0,"Close closes it");
+            {L::LayoutInput help;help.card=SkyMemory;const auto card=L::Build(e,{},help);CheckLayout(card,"more optimizations help");
+             Check(FindRole(card,L::Role::CardTitle)->text=="More optimizations"&&FindRole(card,L::Role::CardText)&&FindRole(card,L::Role::CardText)->text==content::MoreOptimizationsHelp,"the row's help card is the row's own");}
+            L::Press(e,{Kind::Undo,SkyMemory},1600);Check(!e.Dirty(),"Undo takes all three");
+            // The page's description reads whole, also with the taller readout and a save line above the footer.
+            for(const bool generating:{false,true})for(const bool saved:{false,true}){
+                Model i;i.Open(Ready());L::Press(i,{Kind::Open,int(View::Optimization),-1},0);
+                if(saved)i.result=Result::Saved;
+                L::LayoutInput in;if(generating)in.frameGen={framevr::framegen::State::Active,1,1,2,1,1,0,0,0};
+                const auto l=L::Build(i,{},in);const auto* text=FindRole(l,L::Role::CardText);
+                const std::string intro=content::PageOf(View::Optimization).intro;
+                Check(FindRole(l,L::Role::Intro)||(text&&text->text.find(intro)!=std::string::npos),"Optimization keeps its description");
+            }
         }
         Check(besideOf(CeilingTorches)==Ceiling,"Dungeon torchlight beside Dungeon ceilings");
         Check(besideOf(KillEffects)==WeaponBlood,"Kill effects beside Weapon stains (the Environment page is full)");
@@ -1266,7 +1304,7 @@ int main(int argc,char** argv){
             const auto* label=FindRole(page,L::Role::Label,CullingOptimization);
             Check(label&&(label->sub=="Restart the game to apply")==(on&&restart)&&label->Has(L::Warn)==(on&&restart),"on and not in the game yet: a restart is asked for, else nothing");
             const auto* other=FindRole(page,L::Role::Label,SkyMemory);
-            Check(other&&other->sub.empty(),"the other switch needs none");
+            Check(other&&other->sub==(on?"1 of 3 On":"All Off"),"the other row needs none");
         }
     }
     {   // Warn lines come from the data (an override's warnWhen), not from Key checks in the layout.

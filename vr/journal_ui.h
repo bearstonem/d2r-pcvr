@@ -74,4 +74,9 @@ uint64_t UiTexture(uint32_t& width,uint32_t& height,int32_t crop[4]);
 // out; 0 if the interface is still in the picture.
 void TakeInterface(bool on);
 uint64_t TakenInterface(uint32_t& width,uint32_t& height);
+// [render] interface_optimization, called with TakeInterface for the eye about to be drawn: that eye's copy goes to a
+// texture of its own, left alone until the eye is drawn again. InterfaceHeld: that texture while it still holds the
+// eye's interface, else 0 (switched off, an effect too old to read two, or something else copied there since).
+void PairInterface(bool on,int eye);
+uint64_t InterfaceHeld(int eye);
 }
