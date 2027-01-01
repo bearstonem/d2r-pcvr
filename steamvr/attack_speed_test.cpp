@@ -5,7 +5,8 @@ using namespace framevr::attackspeed;
 static void Check(bool ok,const char* why){if(!ok){std::fprintf(stderr,"FAIL: %s\n",why);std::exit(1);}}
 int main(){
     // Attack cycle lengths at 0 IAS / 0 WSM, as listed by the Amazon Basin
-    // wiki's A1 tables (ACL column), for every class and weapon class.
+    // wiki's A1 tables (ACL column), for every class and weapon class; the
+    // Warlock's from d2r.org's breakpoint page (attack_speed.h).
     constexpr int acl[ClassCount][int(Weapon::Count)]={
         {11,13,12,17,15,17,13,19,0},   // Amazon
         {14,17,16,21,20,15,16,19,0},   // Sorceress
@@ -14,6 +15,7 @@ int main(){
         {11,15,15,17,18,18,14,19,0},   // Barbarian
         {15,18,18,20,22,16,15,19,0},   // Druid
         {10,14,14,22,22,18,15,20,13},  // Assassin (claws: animation speed 208)
+        {15,15,15,18,20,16,16,17,0},   // Warlock
     };
     for(int c=0;c<ClassCount;++c)for(int w=0;w<int(Weapon::Count);++w)
         Check(Frames(c,Weapon(w),0,0)==acl[c][w],"base cycle matches the published table");
@@ -28,6 +30,21 @@ int main(){
         {Weapon::TwoHandSwing,12,58},{Weapon::TwoHandSwing,11,86},{Weapon::TwoHandSwing,10,138}};
     for(const auto& b:barbarian)
         Check(Frames(4,b.weapon,b.ias,0)==b.frames&&Frames(4,b.weapon,b.ias-1,0)==b.frames+1,"Barbarian IAS breakpoints match the published tables");
+    // The Warlock's, published by d2r.org (WSM 0), one row per animation length.
+    constexpr Breakpoint warlock[]={
+        {Weapon::OneHandSwing,14,9},{Weapon::OneHandSwing,13,18},{Weapon::OneHandSwing,12,30},{Weapon::OneHandSwing,11,48},
+        {Weapon::OneHandSwing,10,75},{Weapon::OneHandSwing,9,125},
+        {Weapon::TwoHandSwing,17,7},{Weapon::TwoHandSwing,16,15},{Weapon::TwoHandSwing,15,23},{Weapon::TwoHandSwing,14,35},
+        {Weapon::TwoHandSwing,13,52},{Weapon::TwoHandSwing,12,78},{Weapon::TwoHandSwing,11,117},{Weapon::TwoHandSwing,10,194},
+        {Weapon::TwoHandThrust,19,7},{Weapon::TwoHandThrust,18,13},{Weapon::TwoHandThrust,17,20},{Weapon::TwoHandThrust,16,30},
+        {Weapon::TwoHandThrust,15,44},{Weapon::TwoHandThrust,14,63},{Weapon::TwoHandThrust,13,86},{Weapon::TwoHandThrust,12,129},
+        {Weapon::TwoHandThrust,11,200},
+        {Weapon::Staff,15,8},{Weapon::Staff,14,16},{Weapon::Staff,13,27},{Weapon::Staff,12,42},{Weapon::Staff,11,65},
+        {Weapon::Staff,10,102},{Weapon::Staff,9,174},
+        {Weapon::Crossbow,16,8},{Weapon::Crossbow,15,15},{Weapon::Crossbow,14,26},{Weapon::Crossbow,13,39},
+        {Weapon::Crossbow,12,58},{Weapon::Crossbow,11,86},{Weapon::Crossbow,10,138}};
+    for(const auto& b:warlock)
+        Check(Frames(7,b.weapon,b.ias,0)==b.frames&&Frames(7,b.weapon,b.ias-1,0)==b.frames+1,"Warlock IAS breakpoints match the published tables");
     Check(Eias(0)==0&&Eias(20)==17&&Eias(60)==40&&Eias(120)==60&&Eias(-15)==0,"IAS has diminishing returns, never negative");
     {   // Druid shapeshift forms (D2R 2.4), checked against ChthonVII's wereform calculator
         // (normal attack, total frames) over every weapon class and EIAS -85..150.
@@ -94,8 +111,24 @@ int main(){
     // An off-hand blade keeps the same skill speed with its own WSM.
     Check(Frames(4,Weapon::OneHandSwing,0,20,SkillSpeed(130-0,0))==Frames(4,Weapon::OneHandSwing,0,20,30),"off-hand: its own WSM, the main hand's skill speed");
     Check(Frames(3,Weapon::OneHandSwing,200,0,SkillSpeed(200,0))==Frames(3,Weapon::OneHandSwing,200,0,1000),"the human 75 EIAS cap still holds");
-    Check(Frames(-1,Weapon::OneHandSwing,0,0)==0&&Frames(7,Weapon::OneHandSwing,0,0)==0&&Frames(0,Weapon::Claw,0,0)==0,
+    Check(Frames(-1,Weapon::OneHandSwing,0,0)==0&&Frames(8,Weapon::OneHandSwing,0,0)==0&&Frames(7,Weapon::Claw,0,0)==0&&Frames(0,Weapon::Claw,0,0)==0,
           "unknown class or unusable weapon class has no cycle");
+    {   // The main weapon's class: a Warlock's levitated two-handed weapon keeps its two-handed class
+        constexpr int one=int(Weapon::OneHandSwing),two=int(Weapon::TwoHandSwing),staff=int(Weapon::Staff),spear=int(Weapon::TwoHandThrust),
+                      fists=int(Weapon::HandToHand);
+        Check(MainWeapon(Warlock,one,two)==two,"Warlock, two-handed sword beside a grimoire: 2hs");
+        Check(MainWeapon(Warlock,two,two)==two,"Warlock, two-handed sword alone: 2hs");
+        Check(Frames(Warlock,Weapon(MainWeapon(Warlock,one,two)),0,0)==18&&Milliseconds(18)==720,"its cycle is 18 frames, not the one-handed 15");
+        Check(MainWeapon(Warlock,staff,staff)==staff&&MainWeapon(Warlock,spear,spear)==spear,"polearm, staff, axe, hammer and spear keep their class");
+        Check(MainWeapon(Warlock,one,-1)==one&&MainWeapon(Warlock,int(Weapon::OneHandThrust),-1)==int(Weapon::OneHandThrust),
+              "Warlock, one-handed weapon beside a grimoire: its own class");
+        Check(MainWeapon(Warlock,fists,-1)==fists,"a grimoire with no weapon is hand-to-hand");
+        Check(MainWeapon(Warlock,-1,-1)==-1,"an unknown weapon stays unknown");
+        Check(MainWeapon(4,one,two)==one,"Barbarian, two-handed sword beside another item: still 1hs");
+        Check(MainWeapon(4,two,two)==two,"Barbarian, two-handed sword alone: still 2hs");
+        for(int c=0;c<Warlock;++c)for(int held=-1;held<int(Weapon::Count);++held)
+            Check(MainWeapon(c,held,two)==held&&MainWeapon(c,held,-1)==held,"every other class is as held");
+    }
     Check(Milliseconds(15)==600&&Milliseconds(8)==320&&Milliseconds(0)==0,"25 frames per second");
     Weapon w{};
     Check(FromCode("1hs ",w)&&w==Weapon::OneHandSwing&&FromCode("ht1",w)&&w==Weapon::Claw&&FromCode("xbw\0",w)&&w==Weapon::Crossbow,
