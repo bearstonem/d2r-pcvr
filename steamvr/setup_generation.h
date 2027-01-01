@@ -11,6 +11,7 @@
 //
 // Bump Current, here and in setup_generation.py, with a line below, whenever Setup installs or changes anything
 // the DLL alone does not carry: the loader, layouts, shaders, prepared art, Windows settings it needs.
+//  10  2026-12-30  The game's durability figure in d2r_vr_icons, beside the held menu (prepare_durability.py)
 //   9  2026-12-28  Shaders: the fog, sky and outline passes keep to the area lens culling draws (D2R_DepthFog.fx)
 //   8  2026-12-27  Shaders: the sky follows Lower detail at edges (D2R_DepthFog.fx, D2R_FogWorld.fxh, D2R_Sky.fxh,
 //                  #738) and the corpse beam in D2R_Targeting.fxh (#740)
@@ -24,9 +25,9 @@
 //   2  2026-12-05  Depth-based grip targeting shaders, including D2R_GripSurface.fxh
 //   1  2026-12-03  D2RLoader 1.4.0-beta, Control Flow Guard on for D2RLoader.exe (#649)
 namespace framevr::setupgen {
-inline constexpr int Current = 9;
+inline constexpr int Current = 10;
 // What the current generation needs that an older Setup did not put there, for the player.
-inline constexpr const char* Needs = "Sky, corpse beam and lens culling shaders";
+inline constexpr const char* Needs = "The durability figure beside the held menu";
 
 // The generation an install record says Setup installed: its "setup_generation" number, 0 when the record has none
 // (every Setup before generations were recorded), -1 when there is no record.

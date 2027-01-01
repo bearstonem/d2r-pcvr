@@ -41,6 +41,7 @@ import setup_generation
 import enemy_health_layout
 import area_banner_layout
 import prepare_stats_pages
+import prepare_durability
 import prepare_native_badge
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -736,6 +737,10 @@ def main():
         payload[mod_identity.PLUGIN.parent / 'd2r_vr_icons' / MENU_BADGE_FILE] = menu_badge_payload(game, args.casclib)
     except (OSError, ValueError, KeyError) as error:
         print(f'Menu stat badge unavailable: {error}')
+    try:
+        payload[mod_identity.PLUGIN.parent / 'd2r_vr_icons' / prepare_durability.FILE] = prepare_durability.payload(game, args.casclib)
+    except (OSError, ValueError, KeyError) as error:
+        print(f'Durability figure beside the held menu unavailable: {error}')
     try:
         payload[mod_identity.MODINFO.parent / prepare_native_badge.RELATIVE_PATH] = prepare_native_badge.payload(game, args.casclib)
     except (OSError, ValueError, KeyError) as error:
