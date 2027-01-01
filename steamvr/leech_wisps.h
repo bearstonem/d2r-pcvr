@@ -51,11 +51,15 @@ class Wisps {
 public:
     // The most of an eye's picture the quads cover together, overlap counted each time: what the graphics card
     // pays for. Past it all of them shrink together, however many hits and however near.
-    static constexpr float MaxCover=.048f;   // 5% with what Share rounds off
-    static constexpr float MaxOne=.011f;     // and one wisp of the strongest hit, a weak one's less: near the eyes it stays this small
-    static constexpr unsigned MaxLive=20;
-    // The wisps of a hit of one kind: 5 for 1%, 6 for 5%, 8 for 25%, with both kinds two thirds of each: few and wide, so soft. Its strength is mostly light (intensity), which costs nothing.
-    static constexpr unsigned Each(float strength){return strength>0?4u+unsigned(strength*4.f+.5f):0u;}
+    // An ordinary hit's stay under SmallCover; the rare large one may take more for its moment, by how much it gave.
+    static constexpr float MaxCover=.33f,SmallCover=.048f;   // 35% and 5% with what Share rounds off
+    // How far past an ordinary hit: 0 for 2% and less, .23 for 5%, .49 for 10%, 1 for 25%. Size, number and limit grow by it.
+    static constexpr float Large(float strength){const float large=(strength-.283f)/.717f;return large>0?large<1?large:1:0;}
+    static constexpr float Limit(float strongest){return SmallCover+(MaxCover-SmallCover)*Large(strongest);}   // the strongest about decides
+    static constexpr float MaxOne=.030f;     // and one wisp of the strongest hit, a weak one's less: near the eyes it stays this small
+    static constexpr unsigned MaxLive=48;
+    // The wisps of a hit of one kind: 5 for 1 and 2%, 7 for 5%, 10 for 10%, 15 for 25%, with both kinds two thirds of each. Wide, so soft.
+    static constexpr unsigned Each(float strength){return strength>0?5u+unsigned(Large(strength)*10.f+.5f):0u;}
     static constexpr uint64_t BurstMs=90;     // a kind's hits closer together (a cleave) add up into the next burst
     static constexpr uint64_t GapMs=250;     // a gap this long drops them (a load, a menu)
     static constexpr float Cover=.60f;       // Particle::blend: it hides this much of what its colour lies on, and lights the rest
@@ -74,7 +78,7 @@ public:
 private:
     struct Live {
         math::Vec from{0,0,0},side{0,0,0};   // where it starts, and how far its way bows out (m)
-        float age=0,lifetime=1,size=.02f,swirl=0,phase=0,turn=9,seed=0,intensity=1,most=MaxOne;   // age below 0: not out yet
+        float age=0,lifetime=1,size=.02f,swirl=0,phase=0,turn=9,seed=0,intensity=1,most=MaxOne,strength=0;   // age below 0: not out yet
         uint32_t mana=0;int hand=0;bool second=false;   // second: on a bow, by the other limb
     };
     struct Owed {float share=0;math::Vec from{0,0,0};int hand=0;};   // what hits too close after a burst gave
@@ -115,13 +119,13 @@ private:
         const float wide=Range(.6f,1.4f),lead=Range(-.04f,.04f);
         const math::Vec bow{Range(-.14f,.14f),Range(-.02f,.14f),Range(-.05f,.05f)};
         for(uint32_t kind=0;kind<2;++kind) {
-            const float s=strength[kind],wait=life>0&&mana>0?std::max(0.f,kind?lead:-lead):0.f;   // both: either colour may come first
+            const float s=strength[kind],large=Large(s),wait=life>0&&mana>0?std::max(0.f,kind?lead:-lead):0.f;   // both: either colour may come first
             for(unsigned i=0;i<each[kind]&&count<MaxLive;++i) {
                 Live l;l.mana=kind;l.hand=into;l.second=(i&1)!=0;
                 l.from=from+math::Vec{Range(-.14f,.14f)*wide,Range(-.20f,.20f)*(2-wide),Range(-.08f,.08f)};
                 l.side=bow+math::Vec{Range(-.05f,.05f),Range(-.03f,.05f),Range(-.05f,.05f)};
                 l.age=-(float(i)+Uniform())/float(each[kind])*(.14f+.18f*s)*pace-wait;l.lifetime=Range(.46f,.54f)*pace;   // more of them come over a longer time
-                l.size=Range(.85f,1.15f)*(.062f+.032f*s);l.most=MaxOne*(.40f+.60f*s);l.intensity=Range(.92f,1.08f)*(.56f+.48f*s);
+                l.size=Range(.85f,1.15f)*(.068f+.048f*large);l.most=MaxOne*(.21f+.79f*large);l.strength=s;l.intensity=Range(.92f,1.08f)*(.56f+.48f*s);
                 l.swirl=Range(.020f,.034f)*swirl*(.8f+.6f*s);l.turn=turn;
                 l.phase=angle+float(kind)*3.14159265f+Range(-.9f,.9f);   // the two kinds on opposite sides
                 l.seed=Uniform()*100;
@@ -159,12 +163,12 @@ public:
         const float dt=std::min(float(now-at)/1000.f,MaxStep);
         at=now;
         for(int kind=0;kind<2;++kind)if(Due(kind,now)){const auto o=owed[kind];Give(now,kind==0,kind==1,o.from,o.hand);}
-        unsigned kept=0;float covered=0;
+        unsigned kept=0;float covered=0,strongest=0;
         for(unsigned i=0;i<count;++i) {
             auto l=live[i];l.age+=dt;
             const auto& r=routes[l.hand];
             if(l.age>=l.lifetime||!r.tracked||!std::isfinite(r.hand.x+r.hand.y+r.hand.z+r.tip.x+r.tip.y+r.tip.z+r.other.x+r.other.y+r.other.z+chest.x+chest.y+chest.z))continue;
-            live[kept++]=l;
+            live[kept++]=l;strongest=std::max(strongest,l.strength);
             if(l.age<=0||scene.count>=elements::MaxDrawn)continue;
             const float u=l.age/l.lifetime;
             const auto start=l.from-chest;const float metres=std::sqrt(math::Dot(start,start)),on=OnWeapon(metres);
@@ -184,8 +188,8 @@ public:
             covered+=share;scene.drawn[scene.count++]=p;
         }
         count=kept;
-        if(covered>MaxCover) {
-            const float k=std::sqrt(MaxCover/covered);
+        if(const float limit=Limit(strongest);covered>limit) {
+            const float k=std::sqrt(limit/covered);
             for(unsigned i=0;i<scene.count;++i){scene.drawn[i].size*=k;scene.drawn[i].v=scene.drawn[i].v*k;}
         }
     }

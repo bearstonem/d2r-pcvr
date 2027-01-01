@@ -36,7 +36,7 @@ int main() {
         Check(Strength(0)==0&&Strength(-1)==0&&Strength(std::numeric_limits<float>::quiet_NaN())==0,"nothing gained: none");
         Check(Strength(.0001f)==leech::LeastStrength&&Strength(.01f)==leech::LeastStrength,"the least still shows");
         Check(Strength(.05f)>Strength(.02f)&&Strength(.10f)>Strength(.05f)&&Strength(.25f)>.999f&&Strength(.9f)==1,"more for more, full at a quarter");
-        Check(Wisps::Each(0)==0&&Wisps::Each(Strength(.01f))>=5&&Wisps::Each(1)==8&&4*Wisps::Each(1)>Wisps::MaxLive,"how many");
+        Check(Wisps::Each(0)==0&&Wisps::Each(Strength(.01f))>=5&&Wisps::Each(1)==15&&4*Wisps::Each(1)>Wisps::MaxLive,"how many");
     }
     for(const float share:{.01f,.25f}) {   // a life leech: monster, weapon, hand, hero, wherever they are now
         Wisps w;elements::Scene scene;uint64_t at=5000;
@@ -53,7 +53,7 @@ int main() {
             for(unsigned k=0;k<scene.count;++k) {
                 const auto& p=scene.drawn[k];
                 Check(p.kind==elements::Leech&&p.blend>.5f&&p.blend<1,"see-through wisps: they partly cover, partly add light, drawn back to front");
-                Check(std::isfinite(p.p.x+p.p.y+p.p.z+p.v.x+p.v.y+p.v.z+p.size)&&p.life>0&&p.life<1&&p.size<.20f,"finite, small, aging");
+                Check(std::isfinite(p.p.x+p.p.y+p.p.z+p.v.x+p.v.y+p.v.z+p.size)&&p.life>0&&p.life<1&&p.size<.25f,"finite, small, aging");
                 if(first==0)first=Far(p.p,moving[0].hand);
                 tip=std::min(tip,Far(p.p,moving[0].tip));hand=std::min(hand,Far(p.p,moving[0].hand));
                 if(p.life>.9f)home=std::min(home,Far(p.p,chest));
@@ -96,6 +96,17 @@ int main() {
                 Check(sum<=Wisps::MaxCover*1.02f,"together under the limit");most=std::max(most,sum);
             }
             Check(most>Wisps::MaxCover*.5f,"the limit was tried");
+        }
+        {   // ordinary hits, however many: the small limit
+            leech::Sight eyes;eyes.head.p={0,1.62f,0};
+            Wisps w;elements::Scene scene;uint64_t at=1000;
+            for(int i=0;i<300;++i) {
+                if(i%9==0)w.Burst(7,at,{.1f,1.2f,-.7f},routes[0].hand,0,.01f,.01f);
+                at+=11;w.Step(7,at,routes,chest,eyes,scene);
+                float sum=0;for(unsigned k=0;k<scene.count;++k)sum+=Wisps::Share(scene.drawn[k],eyes);
+                Check(sum<=Wisps::SmallCover*1.02f,"small hits stay cheap");
+            }
+            Check(Wisps::Limit(.2f)==Wisps::SmallCover&&Wisps::Limit(.45f)>Wisps::SmallCover&&Wisps::Limit(.63f)>Wisps::Limit(.45f)&&Wisps::Limit(1)>Wisps::MaxCover*.999f,"more for more");
         }
         elements::Particle behind;behind.size=.05f;behind.aspect=1;behind.p={0,1.62f,2};
         leech::Sight eyes;eyes.head.p={0,1.62f,0};

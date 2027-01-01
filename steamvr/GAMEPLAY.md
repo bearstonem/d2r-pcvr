@@ -2321,8 +2321,9 @@ instead of a random one. Classic keeps the native roll.
   It is over in 0.6 to 1 s, and no two look the same.
   It shows what the hit really gave, so nothing at full life and mana, on a hit that
   carried no leech or on an undrainable monster. Hits within 0.09 s add up.
-  At most 20 soft particles in one draw an eye, and no draw while none is about. Together
-  they never cover more than 5 % of an eye's picture (overlap counted): past it all shrink.
+  At most 48 soft particles in one draw an eye, and no draw while none is about. Together
+  they never cover more than 5 % of an eye's picture (overlap counted) for ordinary hits of
+  1 to 2 %, and 35 % for the moment of a 25 % hit: past it all shrink.
   They use the game's effect textures the installer prepares and are drawn over the
   picture, so scenery in front does not hide them. It plays in your own games
   (offline or hosted), for your own hits. Log: `Frame leech wisps:`.
