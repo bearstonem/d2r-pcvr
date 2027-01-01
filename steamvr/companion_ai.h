@@ -125,7 +125,8 @@ inline int GetArchetypeVoiceCue(uint16_t classId, TacticalVoiceCue cue) {
             // ~10% probability of saying farewell / "hasta luego" (chat_f_1 / chat_f_2, base + 10)
             // ~90% probability of follow / regroup call (chat_b_1 / chat_b_2, base + 2)
             static std::atomic<unsigned> s_leashCallCount{0};
-            const bool isFarewell = ((s_leashCallCount.fetch_add(1, std::memory_order_relaxed) % 10) == 0);
+            // The tenth of ten, not the first: one call a session is common, and it was always the farewell.
+            const bool isFarewell = ((s_leashCallCount.fetch_add(1, std::memory_order_relaxed) % 10) == 9);
             return base + (isFarewell ? 10 : 2) + int(var);
         }
         default:

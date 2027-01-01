@@ -854,6 +854,7 @@ int main() {
             const int reg = GetArchetypeVoiceCue(MonStatsIndex::Rogue, TacticalVoiceCue::RegroupLeash);
             if (reg == 2937 + 2 || reg == 2937 + 3) sawFollow = true;
             if (reg == 2937 + 10 || reg == 2937 + 11) sawFarewell = true;
+            assert(i != 0 || !sawFarewell); // the first call of a session is a follow call
         }
         assert(sawFollow && sawFarewell);
 
