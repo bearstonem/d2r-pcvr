@@ -560,7 +560,8 @@ or more past the menu's edge. A bow, a throw or a spell from a trigger works onc
 Nothing closes it while an item is on the cursor or being dragged, and a trigger pull on the menu starts the 2 seconds over.
 The skill tree and its skill list never close by the 2 seconds, only by the swing or hit
 (log: `Frame leather: a while with the menu out of view - closing it (...)`, or `a swing with ...`). **Walking and
-turning carry on** as the menu opens or closes: no need to let go of the stick. Below the menu's hint row sits a
+turning carry on** as the menu opens or closes: no need to let go of the stick. A stick only tilted while you
+take the menu out does not walk until let go, and with the menu out a walk starts at a push of 60 %. Below the menu's hint row sits a
 small stone **Advanced Stats** button (three gold bars), the same one the room
 panel shows when the leather is off: laser + trigger sends the game one View
 press, a button VR controllers lack (log:

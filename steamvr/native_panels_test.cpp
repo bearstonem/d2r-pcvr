@@ -416,20 +416,40 @@ int main(){
         Check(shortcut.Update(filtered.buttons&menus::LeftStick,1),"fresh chord can close the inventory menu");
     }
     {   // The menu on the leather comes and goes under a walk: the sticks carry on, nothing else does.
-        menus::ReleaseGate gate;menus::Pad p;
-        gate.Step(menus::Mode::World,0,{},true);
+        menus::ReleaseGate gate;menus::Pad p;double now=5;
+        gate.Step(menus::Mode::World,0,{},true,now);
         p.ly=30000;p.rx=30000;p.ry=5000;p.rt=255;p.buttons=menus::B;
-        gate.Step(menus::Mode::World,0,p,true);
-        auto out=gate.Step(menus::Mode::World,1,p,true);
+        gate.Step(menus::Mode::World,0,p,true,now);now+=.5;
+        auto out=gate.Step(menus::Mode::World,1,p,true,now);
         Check(out.ly==30000&&out.rx==30000&&!out.rt&&!out.buttons,"the menu opens while walking: the walk and the turn carry on, a held trigger does not");
-        out=gate.Step(menus::Mode::Native,1,p,true);Check(out.ly==30000,"on the leather");
-        out=gate.Step(menus::Mode::Native,2,p,true);Check(out.ly==30000,"closed, its surface not gone yet");
-        out=gate.Step(menus::Mode::World,2,p,true);Check(out.ly==30000&&out.rx==30000&&!out.rt&&!out.buttons,"back in the world: still walking");
-        p.rx=0;p.ry=30000;out=gate.Step(menus::Mode::Native,3,p,true);Check(out.ly==30000&&!out.ry,"the turn stick pushed up must be let go");
+        out=gate.Step(menus::Mode::Native,1,p,true,now);Check(out.ly==30000,"on the leather");
+        out=gate.Step(menus::Mode::Native,2,p,true,now);Check(out.ly==30000,"closed, its surface not gone yet");
+        out=gate.Step(menus::Mode::World,2,p,true,now);Check(out.ly==30000&&out.rx==30000&&!out.rt&&!out.buttons,"back in the world: still walking");
+        p.rx=0;p.ry=30000;out=gate.Step(menus::Mode::Native,3,p,true,now);Check(out.ly==30000&&!out.ry,"the turn stick pushed up must be let go");
         out=gate.Step(menus::Mode::Native,4,p,false);Check(!out.ly,"another menu: the walk stops");
-        out=gate.Step(menus::Mode::World,5,p,true);Check(!out.ly,"and a stick held through it must be let go");
-        gate.Step(menus::Mode::World,5,{},true);gate.Suspend();
-        out=gate.Step(menus::Mode::World,5,p,true);Check(!out.ly,"a suspended gate carries nothing");
+        out=gate.Step(menus::Mode::World,5,p,true,now);Check(!out.ly,"and a stick held through it must be let go");
+        gate.Step(menus::Mode::World,5,{},true,now);gate.Suspend();
+        out=gate.Step(menus::Mode::World,5,p,true,now);Check(!out.ly,"a suspended gate carries nothing");
+    }
+    {   // The hand that takes the menu out has the walk stick under its thumb: a tilt by the way is no walk.
+        const auto opened=[](int ly,double held){
+            menus::ReleaseGate gate;menus::Pad p;
+            gate.Step(menus::Mode::World,0,{},true,5);
+            p.ly=int16_t(ly);gate.Step(menus::Mode::World,0,p,true,5);
+            gate.Step(menus::Mode::World,1,p,true,5+held);return gate;
+        };
+        menus::Pad p;p.ly=20000;
+        auto gate=opened(20000,.1);Check(!gate.Step(menus::Mode::Native,1,p,true,5.1).ly,"tilted by the click that opens the menu: no walk");
+        Check(!gate.Step(menus::Mode::Native,1,p,true,7).ly,"nor later, until let go");
+        gate.Step(menus::Mode::Native,1,{},true,7.1);Check(gate.Step(menus::Mode::Native,1,p,true,7.2).ly==20000,"let go and pushed: he walks");
+        p.ly=12000;Check(gate.Step(menus::Mode::Native,1,p,true,7.3).ly==12000,"and on with a lighter push");
+        p.ly=9000;Check(!gate.Step(menus::Mode::Native,1,p,true,7.4).ly,"down to the game's dead zone");
+        p.ly=15000;Check(!gate.Step(menus::Mode::Native,1,p,true,7.5).ly,"a resting thumb starts no walk under the menu");
+        Check(!gate.Step(menus::Mode::World,2,p,true,7.6).ly,"nor as the menu closes");
+        gate.Step(menus::Mode::World,2,{},true,7.7);Check(gate.Step(menus::Mode::World,2,p,true,7.8).ly==15000,"in the world a light push walks as ever");
+        gate=opened(6000,1);p.ly=6000;gate.Step(menus::Mode::Native,1,p,true,6);
+        p.ly=25000;Check(!gate.Step(menus::Mode::Native,1,p,true,6.1).ly,"a thumb at rest on the stick as it opens must let go first");
+        gate=opened(12000,1);p.ly=12000;Check(gate.Step(menus::Mode::Native,1,p,true,6).ly==12000,"a light walk of a while carries on");
     }
     menus::Pad held;held.buttons=menus::A|menus::RightBumper;held.rt=255;held.lx=20000;
     input.Step(menus::Mode::World,0,{});

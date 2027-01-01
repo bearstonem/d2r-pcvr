@@ -6361,7 +6361,7 @@ void Input() {
     // The sticks walk and turn in the world and with the menu on the leather alike: held as the menu comes or
     // goes, they carry on (Piotrek, 2027-01-01: "you should continue your movement like nothing happened").
     const bool sticksMove=!modUi&&(!nativeUi||(leatherMode&&leatherShown.load()));
-    auto controls=menuControls.Step(modUi?menus::Mode::Blocked:nativeUi?menus::Mode::Native:menus::Mode::World,inputEpoch,physical,sticksMove);
+    auto controls=menuControls.Step(modUi?menus::Mode::Blocked:nativeUi?menus::Mode::Native:menus::Mode::World,inputEpoch,physical,sticksMove,Milliseconds()/1000.);
     // The laser's pad (MenuPointer, SettingsPointer): RT and RB are the laser hand's own trigger and grip
     // (click, grab) and LT and LB the other hand's (Ctrl, the context click). The laser is the main hand's
     // (handrole::System::Laser, mirrored since phase 2), so this is the pad as it is; were the laser pinned

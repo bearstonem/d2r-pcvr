@@ -132,6 +132,16 @@ int main(){
         Sim v;v.in.held=false;v.Push(1,0);v.Step(200);Check(v.clicks.empty(),"no held menu: no walk");
         Sim z;z.Push(NAN,1);z.Step(200);Check(z.clicks.empty(),"a bad stick: no walk");
     }
+    // The menu opening over a hero on his way with the stick at rest: nobody else stops him.
+    {
+        Sim s;s.in.held=false;s.tx+=30;s.Step(100);Check(s.clicks.empty(),"the game's own walk is its own");
+        s.in.held=true;s.Step(1500);
+        Check(s.clicks.size()==1&&s.clicks[0].kind==Kind::Stop&&s.repeats==0,"the menu opens, the stick at rest: stopped once");
+        Check(s.settled.size()==1&&s.settled[0].cells<2&&!s.w.Busy(),"and it is reported");
+        Sim p;p.in.held=false;p.tx+=30;p.Step(100);p.in.held=true;p.Push(1,0);p.Step(300);
+        Check(!p.clicks.empty()&&p.clicks[0].kind==Kind::Walk&&p.w.Walking(),"the stick still pushed: the walk goes on");
+        Sim q;q.Step(1000);q.tx+=30;q.Step(1000);Check(q.clicks.empty(),"only at the opening, not for a later move");
+    }
     // Idle: nothing at all.
     {
         Sim s;s.Step(2000);Check(s.clicks.empty()&&s.settled.empty()&&!s.w.Busy(),"idle stays quiet");

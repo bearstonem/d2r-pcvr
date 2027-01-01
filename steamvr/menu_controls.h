@@ -33,18 +33,29 @@ inline uint16_t WorldButtons(const Pad& p){return p.buttons&(B|Y);}
 // moves: the sticks walk and turn here (the world, or the menu on the leather with the
 // world round it). From one such context to another a stick in use stays in use; the turn
 // stick only while it is pushed sideways, its up and down meaning other things in each.
+// The walk stick is on the hand that takes the menu out and holds it, and both the reach and
+// the stick's own click tilt it (Piotrek, 2027-01-01: the menu "sometimes makes a char drift,
+// mostly when you activate the menu"). So the walk carries on only where there was one: the
+// stick past the game's dead zone, and into the menu for WalkingFor seconds already; else it
+// must be let go first. Under the menu a new walk takes a push of WalkStart, not a resting
+// thumb, and then goes on down to the dead zone. now: seconds.
 class ReleaseGate {
     uint32_t phase=0,epoch=0;
     uint16_t buttons=0xffff;
-    bool lt=true,rt=true,left=true,right=true,moved=false;
+    bool lt=true,rt=true,left=true,right=true,moved=false,walks=false;
+    double walkedSince=0;
 public:
-    void Suspend(){phase=0;moved=false;buttons=0xffff;lt=rt=left=right=true;}
-    Pad Step(Mode mode,uint32_t version,Pad p,bool moves=false) {
+    static constexpr int WalkDead=10349,WalkStart=19660;   // of 32767: the game's own dead zone; 60 %
+    static constexpr double WalkingFor=.25;
+    void Suspend(){phase=0;moved=walks=false;buttons=0xffff;lt=rt=left=right=true;}
+    Pad Step(Mode mode,uint32_t version,Pad p,bool moves=false,double now=0) {
+        const double push=std::hypot(double(p.lx),double(p.ly));
         if(phase!=uint32_t(mode)||epoch!=version) {
-            const bool carry=moved&&moves,walking=carry&&!left,
+            const bool carry=moved&&moves,opens=mode==Mode::Native&&phase==uint32_t(Mode::World),
+                walking=carry&&walks&&push>WalkDead&&(!opens||now-walkedSince>=WalkingFor),
                 turning=carry&&!right&&std::abs(int(p.rx))>std::abs(int(p.ry));
             Suspend();phase=uint32_t(mode);epoch=version;
-            if(walking)left=false;
+            if(walking){left=false;walks=true;}
             if(turning)right=false;
         }
         moved=moves;
@@ -52,6 +63,10 @@ public:
         if(p.lt<=25)lt=false;if(lt)p.lt=0;
         if(p.rt<=25)rt=false;if(rt)p.rt=0;
         if(std::max(std::abs(int(p.lx)),std::abs(int(p.ly)))<=4000)left=false;if(left)p.lx=p.ly=0;
+        const bool walked=walks;
+        walks=moves&&!left&&push>(mode==Mode::Native&&!walked?WalkStart:WalkDead);
+        if(walks&&!walked)walkedSince=now;
+        if(moves&&mode==Mode::Native&&!walks)p.lx=p.ly=0;
         if(std::max(std::abs(int(p.rx)),std::abs(int(p.ry)))<=4000)right=false;if(right)p.rx=p.ry=0;
         return p;
     }

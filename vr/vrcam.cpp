@@ -7397,7 +7397,7 @@ void __cdecl Click(const D2RL::PluginContext*, void*) noexcept {
 void Tick(ULONGLONG now) {
     const bool world = g_enabled.load() && g_inWorld.load() && g_mapClick.load() == 1;
     const bool held = world && gamestate::MenuOpen() && framevr::LeatherMenuWorld();
-    if (!held && !g_walker.Busy()) return;   // nothing to walk, nothing to stop
+    if (!held && !g_walker.Busy()) { g_walker.Reset(); return; }   // nothing to walk, nothing to stop
     sw::Input in;
     in.now = now; in.world = world; in.held = held;
     BWPadMirror m{};
@@ -7411,13 +7411,14 @@ void Tick(ULONGLONG now) {
         }
     }
     uintptr_t hero = 0;
-    if (world && (in.pushed || g_walker.Busy()) && combat::LocalPlayerUnit(hero) && hero)
+    if (world && (in.pushed || g_walker.Busy() || g_walker.Opens(held)) && combat::LocalPlayerUnit(hero) && hero)
         in.hero = SpellPlayerPosition(reinterpret_cast<void*>(hero), in.px, in.py);
     const auto out = g_walker.Step(in);
     if (out.click.kind != sw::Kind::None) g_post.store(Pack(out.click));
     if (g_post.load() && !g_queued.exchange(true) && !gamestate::RunOnUi(&Click)) g_queued.store(false);
     // Each let-go, how far the hero went on (the first 12 of a session, then one a minute).
     static ULONGLONG toldAt = 0;
+    if (out.opening) Log("vrcam: walking with the tabbed menu on the leather: it opened with the stick at rest and the hero still on his way - stop sent");
     if (out.repeated && g_stops.load() < 12)
         LogF("vrcam: walking with the tabbed menu on the leather: the hero walked on after the stop - stop sent again");
     if (out.settled.due) {
