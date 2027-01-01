@@ -550,15 +550,16 @@ you hold the grip, until the menu closes (Right B, its close button, putting it
 **back over your left shoulder** - reach there and grip again, the way it came out - or
 anything that closes the native menu); then it is gone. Putting it away leaves it open
 while an item is on the cursor (log: `Frame leather: put away over the left shoulder`). **It also closes itself
-when you stop looking at it**, since nothing can be hit while a menu is open: after 2 seconds of looking
-elsewhere, wherever your hand is, or at once, with a buzz in both controllers, when you swing your weapon or hit
-something with it meanwhile. That first swing strikes too: while you look elsewhere the main hand's melee weapon
-works under the open menu. A bow, a throw or a spell from a trigger works once the menu has closed. Looking
-at the menu means the whole of it: the art, tooltips past its foot, the life and mana orbs above it and the
-durability figure beside them. The 2 seconds run once your head points 12 degrees or more past its nearest edge, a
-swing counts from 5 degrees; look at it and neither closes it. Nor while an item is on the cursor or being dragged, and a trigger pull on the menu starts the 2 seconds over.
+once it has left your view**, since a menu left open blocks shots, throws and spells: 2 seconds after the
+headset shows next to nothing of it (under 5 % of its area, the life and mana orbs and the durability figure above it
+included), wherever your hand is, or at once, with a buzz in both controllers, when you swing your weapon or hit
+something with it meanwhile. That first swing strikes too. While a visible part of it is in the picture it stays open,
+wherever your head points; back in view the 2 seconds start over. Held up like a shield, in view, it stays open
+as well and your hits still land: the main hand's melee weapon works under the open menu while your head points 5 degrees
+or more past the menu's edge. A bow, a throw or a spell from a trigger works once the menu has closed.
+Nothing closes it while an item is on the cursor or being dragged, and a trigger pull on the menu starts the 2 seconds over.
 The skill tree and its skill list never close by the 2 seconds, only by the swing or hit
-(log: `Frame leather: a while without looking at the menu - closing it`, or `a swing without ...`). **Walking and
+(log: `Frame leather: a while with the menu out of view - closing it (...)`, or `a swing with ...`). **Walking and
 turning carry on** as the menu opens or closes: no need to let go of the stick. Below the menu's hint row sits a
 small stone **Advanced Stats** button (three gold bars), the same one the room
 panel shows when the leather is off: laser + trigger sends the game one View
@@ -626,7 +627,7 @@ leather_menu_width=0.57  ; the menu across, metres (0.30 to 0.90); the hide is s
 leather_tilt=0      ; degrees leaned back toward you from the quest log's angle (-45 to 60)
 leather_world=1     ; 0: the old black backdrop behind the leather (if the eyes disagree)
 leather_backdrop=0  ; 1: keep the game's translucent dim under the menu on the hide
-leather_auto_close=2  ; seconds of not looking at the menu until it closes itself, the skill tree apart (0.5 to 10); 0: never, swings included
+leather_auto_close=2  ; seconds out of view until the menu closes itself, the skill tree apart (0.5 to 10); 0: never, swings included
 ```
 
 The log notes `Frame leather: the game's hide, ...` (or `... the painted

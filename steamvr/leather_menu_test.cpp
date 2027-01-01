@@ -313,7 +313,7 @@ int main(){
         shut.in.open=true;Check(shut.Move(4,30)==0,"nor in the moment it opens");
         Swing bad;bad.in.hand.y=NAN;Check(bad.Move(4,30)==0,"a nonfinite hand is no swing");
     }
-    // Left open and not looked at: closed after two seconds, or at once by a swing, wherever the hand is.
+    // Left open and out of view: closed after two seconds, or at once by a swing, wherever the hand is.
     {
         using leather::Closing;
         struct Auto {
@@ -321,12 +321,17 @@ int main(){
             Auto(){in.swing.time=5;in.swing.open=in.swing.tracked=in.swing.velocityKnown=in.tracked=true;in.head={0,1.7f,0};in.swing.hand={.3f,1.2f,-.3f};
                 in.menu={{.05f,1.4f,-.45f},leather::AboutX(-.588f)};Look();Move(0,60);}   // 54 cm off, facing the head
             void Look(){in.look=leather::AboutX(-.5f);}              // down at the menu held in front
-            void Ahead(){in.look=leather::AboutX(.2f);}              // well over it, the hand where it was
+            void Over(){in.look=leather::AboutX(.2f);}               // well over it, its lower half still in the picture
+            void Ahead(){in.look=math::Yaw(-1.9f);}                  // turned away from it, the hand where it was: out of view
+            static std::array<leather::LookEye,2> Eyes(math::Vec head,math::Quat look) {   // a headset's, 54 degrees to every side
+                const auto right=math::Rotate(look,{.032f,0,0});
+                return {{{head-right,look,-1.376f,1.376f,-1.376f,1.376f},{head+right,look,-1.376f,1.376f,-1.376f,1.376f}}};
+            }
             void Move(float speed,int frames) {
                 swings=closed=0;
                 while(frames--) {
                     in.swing.time+=1./90;in.swing.hand.x+=speed/90;in.swing.velocity={speed,0,0};
-                    const auto c=g.Step(in);swings+=c==Closing::Swing;closed+=c==Closing::Unseen;
+                    in.eyes=Eyes(in.head,in.look);const auto c=g.Step(in);swings+=c==Closing::Swing;closed+=c==Closing::Unseen;
                 }
             }
         };
@@ -342,41 +347,55 @@ int main(){
             const auto at=[&](float x,float y){const math::Quat q=math::Multiply(math::Yaw(-std::atan2(x,.36f)),leather::AboutX(std::atan2(y,std::hypot(x,.36f))));return leather::LookCos({},q,menu,.57f);};
             for(const auto& p:{math::Vec{0,0,0},math::Vec{.21f,.15f,0},math::Vec{-.21f,-.15f,0},math::Vec{.05f,.23f,0},math::Vec{.13f,.2f,0},math::Vec{.1f,-.25f,0}})
                 Check(at(p.x,p.y)>leather::BackCos,"corners, orbs, durability and a tooltip past the foot are on the menu");
-            Check(at(.6f,0)<leather::UnseenCos&&at(-.6f,0)<leather::UnseenCos&&at(0,.6f)<leather::UnseenCos,"well past an edge is not");
+            Check(at(.6f,0)<leather::StrikeCos&&at(-.6f,0)<leather::StrikeCos&&at(0,.6f)<leather::StrikeCos,"well past an edge is not");
             Check(leather::LookCos({},{0,1,0,0},menu,.57f)<0,"nor is behind the head");
         }
-        // Straight ahead over a menu held up like a shield: near its edge, so no wait runs, but a swing counts.
-        Auto shield;shield.in.look={0,0,0,1};shield.Move(0,900);Check(shield.g.Away()&&!shield.g.Unseen()&&!shield.closed,"just over its edge: it stays open");
-        shield.Move(4,12);Check(shield.swings==1,"and a swing at what is there closes it and strikes");
-        Auto a;a.Ahead();a.Move(0,170);Check(a.g.Unseen()&&!a.closed,"looking over it, not yet two seconds");
+        {   // what of it the headset shows
+            const leather::Placement menu{{0,0,-.5f},{0,0,0,1}};
+            const auto shown=[&](math::Quat look){return leather::InView(Auto::Eyes({},look),menu,.57f);};
+            Check(shown({0,0,0,1})>1,"faced: all of it, and the orbs over it");
+            Check(shown(leather::AboutX(.9f))>.1f&&shown(leather::AboutX(.9f))<.9f,"the head 52 degrees over it: a part");
+            Check(shown(leather::AboutX(1.15f))>leather::BackShare,"only the orbs and its top: still in view");
+            Check(shown(leather::AboutX(1.5f))==0&&shown(math::Yaw(-1.9f))==0&&shown({0,1,0,0})==0,"past the edge of the picture or behind the head: nothing");
+            Check(leather::InView(Auto::Eyes({0,0,-1},{0,1,0,0}),menu,.57f)==0,"nor from its back, where it is not drawn");
+            auto none=Auto::Eyes({},{0,0,0,1});none[0].right=none[0].left;Check(leather::InView(none,menu,.57f)==1,"no picture yet is not out of view");
+        }
+        // The eyes read on where the head stops (Piotrek, 2027-01-01: "i change skills or check char and it closes").
+        Auto over;over.Over();over.Move(0,900);Check(over.g.Away()&&!over.g.Unseen()&&!over.closed,"the head well over it, part of it in the picture: it stays open");
+        // Straight ahead over a menu held up like a shield: a swing at what is there strikes, and the menu stays.
+        Auto shield;shield.in.look={0,0,0,1};shield.Move(0,900);Check(shield.g.Away()&&!shield.g.Unseen()&&!shield.closed,"held like a shield: it stays open, and the weapon strikes");
+        shield.Move(4,12);shield.in.struck=true;const int swung=shield.swings;shield.Move(0,1);Check(!swung&&!shield.swings,"a swing or a hit past it leaves it open");
+        Auto down;down.in.menu={{-.25f,.75f,-.05f},leather::AboutX(-1.4f)};down.in.look={0,0,0,1};down.Move(0,170);Check(down.g.Unseen()&&!down.closed,"the hand let down, looking ahead: out of view");
+        down.Move(0,20);Check(down.closed==1,"and two seconds later closed");
+        Auto a;a.Ahead();a.Move(0,170);Check(a.g.Unseen()&&!a.closed,"turned away from it, not yet two seconds");
         a.Move(0,20);Check(a.closed==1&&!a.swings,"two seconds with the hand still up: closed, once");
-        Auto s;s.Ahead();s.Move(0,5);s.Move(4,12);Check(s.swings==1&&!s.closed,"a swing while looking elsewhere: closed at once");
+        Auto s;s.Ahead();s.Move(0,5);s.Move(4,12);Check(s.swings==1&&!s.closed,"a swing with it out of view: closed at once");
         Auto hit;hit.Ahead();hit.Move(0,5);hit.in.struck=true;hit.Move(0,1);Check(hit.swings==1,"a hit by the wrist alone closes it as a swing does");
         hit.Move(0,30);Check(!hit.swings,"more hits while the game closes it ask nothing more");
-        Auto seen;seen.in.struck=true;seen.Move(0,90);Check(!seen.swings&&!seen.closed,"no hit counts while it is looked at");
+        Auto seen;seen.in.struck=true;seen.Move(0,90);Check(!seen.swings&&!seen.closed,"no hit closes it in view");
         Auto back;back.Ahead();back.Move(0,150);back.Look();back.Move(0,5);back.Ahead();back.Move(0,150);
-        Check(!back.closed,"a look at it in between: the two seconds start over");
+        Check(!back.closed,"in view again in between: the two seconds start over");
         Auto item;item.Ahead();item.in.swing.held=true;item.Move(0,900);Check(!item.closed,"not with an item on the cursor");
         item.in.swing.held=false;item.Move(0,170);Check(!item.closed,"let go: the two seconds start then");
         item.Move(0,20);Check(item.closed==1,"and then it closes");
         Auto used;used.Ahead();used.Move(0,150);used.in.used=true;used.Move(0,3);used.in.used=false;used.Move(0,150);Check(!used.closed,"a trigger pull on it starts them over");
-        Auto skills;skills.Ahead();skills.in.skills=true;skills.Move(0,900);Check(!skills.closed,"a skill page stays open, looked at or not");
+        Auto skills;skills.Ahead();skills.in.skills=true;skills.Move(0,900);Check(!skills.closed,"a skill page stays open, in view or not");
         skills.in.skills=false;skills.Move(0,170);Check(!skills.closed,"another page: the two seconds start then");
         skills.Move(0,20);Check(skills.closed==1,"and it closes as before");
-        Auto struck;struck.Ahead();struck.in.skills=true;struck.Move(0,200);struck.Move(4,12);Check(struck.swings==1,"a swing while looking elsewhere closes a skill page too");
+        Auto struck;struck.Ahead();struck.in.skills=true;struck.Move(0,200);struck.Move(4,12);Check(struck.swings==1,"a swing with it out of view closes a skill page too");
         using Pages=std::vector<std::string>;
         Check(leather::SkillPage(Pages{"UISwitcher","SkillsTreePanel"})&&leather::SkillPage(Pages{"UISwitcher","SkillSelect"})&&
               !leather::SkillPage(Pages{"UISwitcher","PlayerInventoryExpansionLayout"})&&!leather::SkillPage(Pages{}),"the skill pages, not the inventory");
-        Auto fresh;fresh.g.Reset();fresh.Ahead();fresh.Move(0,350);Check(!fresh.closed,"just opened and not looked at yet: twice as long");
+        Auto fresh;fresh.g.Reset();fresh.Ahead();fresh.Move(0,350);Check(!fresh.closed,"just opened and not in view yet: twice as long");
         fresh.Move(0,20);Check(fresh.closed==1,"then it closes too");
         Auto lost;lost.Ahead();lost.Move(0,5);lost.in.tracked=false;lost.Look();lost.Move(0,190);Check(lost.closed==1,"a lost head keeps looking where it did");
         Auto off;off.Ahead();off.in.seconds=0;off.Move(0,900);off.Move(4,12);Check(!off.closed&&!off.swings,"0: never");
         Auto shut;shut.Ahead();shut.in.swing.open=false;shut.Move(0,900);Check(!shut.closed,"nothing with the menu closed");
-        Auto bad;bad.Ahead();bad.in.menu.p.y=NAN;bad.Move(0,900);Check(!bad.closed,"a nonfinite menu is not looked away from");
+        Auto bad;bad.Ahead();bad.in.menu.p.y=NAN;bad.Move(0,900);Check(!bad.closed,"a nonfinite menu is not out of view");
         Check(leather::NormalizeAutoClose(NAN)==2&&leather::NormalizeAutoClose(-1)==0&&leather::NormalizeAutoClose(0)==0&&
               leather::NormalizeAutoClose(.1f)==.5f&&leather::NormalizeAutoClose(99)==10&&leather::NormalizeAutoClose(3)==3,"leather_auto_close is kept in range");
     }
-    std::puts("Leather menu: not looked at it closes, after two seconds or at once on a swing (travel at speed, one per second; not pointing, drags, lost hands or jumps)");
+    std::puts("Leather menu: out of view it closes, after two seconds or at once on a swing (travel at speed, one per second; not pointing, drags, lost hands or jumps)");
     std::puts("Leather menu: left-handed, the mirror image in the right hand (strap, held HUD, shoulder reach)");
     std::puts("Leather menu: tabbed menu and cube on the sheet, world panels in the room, Right B fallback (unanswered presses, pages only, drags), premultiplied hide, 16:9 band, stand-in and cached hide layouts, cache file, strap at the menu edge and tilt, held/lost hand, left-shoulder grip with fresh-press/dwell/tracking guards, stand-in hide passed");
 }

@@ -57,8 +57,8 @@ inline bool SheetPage(std::string_view name) {
         if(name.starts_with(key))return true;
     return false;
 }
-// The skill tree, or the game's skill list opened from it: read at length with the hand still, so not
-// looking at the menu's middle does not close it after a while (AutoClose; Piotrek, 2027-01-01).
+// The skill tree, or the game's skill list opened from it: read at length with the hand still, so being
+// out of view does not close it after a while (AutoClose; Piotrek, 2027-01-01).
 template<class Names> inline bool SkillPage(const Names& open) {
     for(const auto& name:open) {
         const std::string_view n(name);
@@ -372,25 +372,22 @@ public:
     }
 };
 
-// The menu left open and not looked at closes itself (Piotrek, 2026-12-30: "Players put their
+// The menu left open and out of view closes itself (Piotrek, 2026-12-30: "Players put their
 // wrists down and forget menu is on and they cannot hit": no strike, shot or throw runs under
-// a menu; 2027-01-01: "sometimes you just wont put your hand down but you kind of stop looking
-// at it and then it should disappear after those 2 sec"): after `seconds` of looking elsewhere,
-// wherever the hand is, or at once on a swing meanwhile. Looked at, neither closes it. What is
-// looked at is the whole menu as it is held, with what sits on it (LookCos), so a near or a wide
-// menu covers more of the view (Piotrek, 2027-01-01: "the inv closes too eagerly. i look at the
-// orbs or durability and it disappears"). The head points and the eyes read on round it: the
-// wait runs only UnseenCos or further past the nearest edge, until SeenCos of it again. A swing
-// needs no such room, as nobody swings at what he reads: StrikeCos past the edge will do, so a
-// monster seen over a menu held like a shield is hit. A trigger pull on the menu is using it:
-// the wait starts over, and for a menu just opened and not looked at yet it is twice as long.
-// A lost hand leaves the menu
-// where it was last held (Holder), and that is where it is looked for. On a skill page (SkillPage)
-// no wait runs, only the swing closes it; the wait starts over on leaving the page.
-// [interactions] leather_auto_close: the seconds (0.5 to 10), 0 never, swings included.
+// a menu; 2027-01-01: "you should do it once you can barely see the leather menu - it's like it
+// goes away from the view completly - then you start counting"): `seconds` after it has left both
+// eyes' pictures (InView), or at once on a swing meanwhile. In view, neither closes it, wherever
+// the head points: one reads a menu held low with the eyes alone. Back in view the wait starts
+// over, as it does on a trigger pull on the menu, and for a menu just opened and not in view yet
+// it is twice as long. A lost hand leaves the menu where it was last held (Holder), and that is
+// where it is looked for. On a skill page (SkillPage) no wait runs, only the swing closes it; the
+// wait starts over on leaving the page.
+// A monster seen past a menu held like a shield is hit as well, and the menu stays: the main hand
+// strikes (Away) while the head points StrikeCos or further past the menu's edge (LookCos).
+// [interactions] leather_auto_close: the seconds (0.5 to 10), 0 never, swings and strikes included.
 constexpr float DefaultAutoClose=2,MinAutoClose=.5f,MaxAutoClose=10;
-constexpr float UnseenCos=.9781f,SeenCos=.9903f;         // 12 and 8 degrees past the menu's edge
-constexpr float StrikeCos=.9962f,BackCos=.9986f;         // 5 and 3 degrees
+constexpr float GoneShare=.05f,BackShare=.08f;           // of the menu's art in view: under it gone, over it back
+constexpr float StrikeCos=.9962f,BackCos=.9986f;         // 5 and 3 degrees past the menu's edge
 // What counts as the menu, menu-local metres from its centre (Hud): the art with the tooltips
 // that run past its foot (WithFoot), and above it the life / mana / XP panel with the room
 // beside its mana orb where the durability figure stands (on either side, for either hand).
@@ -422,6 +419,37 @@ inline float LookCos(math::Vec head,math::Quat look,const Placement& menu,float 
     }
     return best;
 }
+// An eye's picture: where it is, and the tangents of its edges (left and down negative).
+struct LookEye {math::Vec p{};math::Quat q{0,0,0,1};float left=0,right=0,down=0,up=0;};
+// How much of the menu the headset shows: the area of the art, and of the panel and durability
+// figure over it, inside the eye's picture that holds more of it, as a share of the art's own.
+// Without the tooltips' room past the foot, mostly empty. The menu is drawn on its front only.
+// 1 for a pose or a picture that makes no sense (never taken for out of view).
+inline float InView(const std::array<LookEye,2>& eyes,const Placement& menu,float menuWidth) {
+    auto rects=LookRects(menuWidth);
+    rects[0].bottom=-rects[0].top;
+    const float art=(rects[0].right-rects[0].left)*(rects[0].top-rects[0].bottom);
+    float best=0;
+    for(const auto& eye:eyes) {
+        const auto inverse=math::Conjugate(eye.q);
+        const auto local=math::Rotate(math::Conjugate(menu.q),eye.p-menu.p);
+        const auto centre=math::Rotate(inverse,menu.p-eye.p),x=math::Rotate(inverse,math::Rotate(menu.q,{1,0,0})),y=math::Rotate(inverse,math::Rotate(menu.q,{0,1,0}));
+        if(!std::isfinite(local.z+centre.x+centre.y+centre.z+x.x+x.y+x.z+y.x+y.y+y.z)||!(eye.right>eye.left)||!(eye.up>eye.down))return 1;
+        if(local.z<=0)continue;
+        float area=0;
+        for(const auto& r:rects) {
+            constexpr int N=16;int inside=0;
+            for(int i=0;i<N;++i)for(int j=0;j<N;++j) {
+                const float u=r.left+(r.right-r.left)*(i+.5f)/N,v=r.bottom+(r.top-r.bottom)*(j+.5f)/N;
+                const auto p=centre+x*u+y*v;
+                inside+=p.z<-.01f&&p.x>=-p.z*eye.left&&p.x<=-p.z*eye.right&&p.y>=-p.z*eye.down&&p.y<=-p.z*eye.up;
+            }
+            area+=(r.right-r.left)*(r.top-r.bottom)*inside/float(N*N);
+        }
+        best=std::max(best,area/art);
+    }
+    return best;
+}
 inline float NormalizeAutoClose(float seconds) {
     if(!std::isfinite(seconds))return DefaultAutoClose;
     return seconds<=0?0:std::clamp(seconds,MinAutoClose,MaxAutoClose);
@@ -434,30 +462,34 @@ struct AutoCloseInput {
     bool skills=false;           // a skill page is open (SkillPage): no closing after a while
     bool tracked=false;          // the head, with the menu placed
     math::Vec head{};math::Quat look{0,0,0,1};Placement menu{};float menuWidth=DefaultMenuWidth;
+    std::array<LookEye,2> eyes{};   // what the headset shows, located with the head
     float seconds=DefaultAutoClose;
 };
 class AutoClose {
-    SwingClose swing;bool away=false,unseen=false,seen=false;   // off it for a strike; for the wait; looked at once
-    double since=0,askedUntil=0;
+    SwingClose swing;bool away=false,unseen=false,seen=false;   // looking past it; out of view; in view once
+    double since=0,askedUntil=0;float share=1,facing=1;
 public:
     void Reset(){*this=AutoClose{};}
-    bool Away() const{return away;}   // the main hand strikes, and a swing closes it
-    bool Unseen() const{return unseen;}
+    bool Away() const{return away||unseen;}   // the main hand strikes
+    bool Unseen() const{return unseen;}       // and a swing closes it
+    float Share() const{return share;}        // InView and LookCos last time, for the log
+    float Facing() const{return facing;}
     Closing Step(const AutoCloseInput& in) {
         const double now=in.swing.time;
         if(!in.swing.open||!(in.seconds>0)||!std::isfinite(now)){Reset();return Closing::None;}
         if(in.tracked) {
-            const float facing=LookCos(in.head,in.look,in.menu,in.menuWidth);
+            facing=LookCos(in.head,in.look,in.menu,in.menuWidth);
+            share=InView(in.eyes,in.menu,in.menuWidth);
             away=facing<=(away?BackCos:StrikeCos);
-            const bool gone=facing<=(unseen?SeenCos:UnseenCos);
+            const bool gone=share<(unseen?BackShare:GoneShare);
             if(gone&&!unseen)since=now;
             unseen=gone;seen=seen||!gone;
         }
         const bool swung=swing.Step(in.swing);
-        if(!away){if(swung)swing.Rearm();return Closing::None;}
+        if(!unseen){if(swung)swing.Rearm();return Closing::None;}
         if(in.swing.held||in.used){since=now;return Closing::None;}   // the wait starts over once the hands are free
         if((swung||in.struck)&&now>=askedUntil){since=now;askedUntil=now+SwingAgain;return Closing::Swing;}
-        if(in.skills||!unseen){since=now;return Closing::None;}
+        if(in.skills){since=now;return Closing::None;}
         if(now-since<in.seconds*(seen?1:2))return Closing::None;
         since=now;return Closing::Unseen;   // still open after as long again (the game refused): asked again
     }
