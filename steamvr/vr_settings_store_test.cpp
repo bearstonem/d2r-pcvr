@@ -378,7 +378,7 @@ int main(){
     }
     for(int on:{1,0}){
         model.Open(saved);model.Set(AreaUnload,float(on));request=model.Click({Kind::Apply});
-        Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"save Unload areas you left");
+        Check(vrsettings::Submit(request)&&vrsettings::Poll(name),"save Unload old areas");
         saved=vrsettings::Read();
         Check(saved.values[AreaUnload]==on&&Int(path,L"render",L"area_unload")==on&&saved.values[SkyMemory]==0,"it survives reload and leaves the unused skies");
     }

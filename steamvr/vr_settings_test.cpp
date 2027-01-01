@@ -1028,11 +1028,11 @@ int main(int argc,char** argv){
             Model o;o.Open(ready);layout::Press(o,{Kind::Set,SkyMemory,0,1},0);
             Check(o.Get()[SkyMemory]==1&&o.Click({Kind::Apply}).changed==(ChangeMask{1}<<SkyMemory),"and saved alone");
         }
-        {   // Unload areas you left: the same, on the right half of its row.
+        {   // Unload old areas: the same, in the card of its row.
             const auto* its=content::RowOf(AreaUnload);
             Check(Defaults()[AreaUnload]==0&&std::wstring(Definitions[AreaUnload].section)==L"render"&&std::wstring(Definitions[AreaUnload].key)==L"area_unload"&&
-                  HelpText(AreaUnload)[0]!=0&&its&&its->page==View::Optimization&&its->kind==content::RowKind::Toggle&&its->beside&&
-                  Normalize(AreaUnload,2)==0&&Normalize(AreaUnload,1)==1,"Unload areas you left: Off by default, beside the unused skies");
+                  HelpText(AreaUnload)[0]!=0&&its&&its->page==View::Optimization&&its->kind==content::RowKind::Toggle&&its->inFilter&&
+                  Normalize(AreaUnload,2)==0&&Normalize(AreaUnload,1)==1,"Unload old areas: Off by default, in More optimizations' card");
             Model o;o.Open(ready);layout::Press(o,{Kind::Set,AreaUnload,0,1},0);
             Check(o.Get()[AreaUnload]==1&&o.Click({Kind::Apply}).changed==(ChangeMask{1}<<AreaUnload),"and saved alone");
         }
@@ -1040,8 +1040,8 @@ int main(int argc,char** argv){
             const auto* its=content::RowOf(InterfaceOptimization);
             Check(Defaults()[InterfaceOptimization]==0&&std::wstring(Definitions[InterfaceOptimization].section)==L"render"&&
                   std::wstring(Definitions[InterfaceOptimization].key)==L"interface_optimization"&&HelpText(InterfaceOptimization)[0]!=0&&
-                  its&&its->page==View::Optimization&&its->kind==content::RowKind::Toggle&&!its->beside&&
-                  Normalize(InterfaceOptimization,2)==0&&Normalize(InterfaceOptimization,1)==1,"Draw sky and labels faster: Off by default, a row of its own on Graphics > Optimization");
+                  its&&its->page==View::Optimization&&its->kind==content::RowKind::Toggle&&its->inFilter&&
+                  Normalize(InterfaceOptimization,2)==0&&Normalize(InterfaceOptimization,1)==1,"Draw sky and labels faster: Off by default, in the same card");
             Model o;o.Open(ready);layout::Press(o,{Kind::Set,InterfaceOptimization,0,1},0);
             Check(o.Get()[InterfaceOptimization]==1&&o.Click({Kind::Apply}).changed==(ChangeMask{1}<<InterfaceOptimization),"and saved alone");
         }

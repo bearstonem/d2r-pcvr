@@ -779,9 +779,9 @@ change at a time to compare results.
 | Effects quality | How sharp flames, spells, smoke and rain look (`[render] foveation_see_through`). | Medium |
 | Proximity effect optimization | Far effects get less detail, close ones stay sharp: Off, Light, Medium, Heavy (`[render] effects_proximity`). | Light |
 | Lens culling | Leaves the edges your lenses hide undrawn, levels 1 to 8 (`[render] lens_culling`). | Off |
-| Unload from memory: Unused skies | Frees about 500 MB of graphics memory while playing, by unloading skies not in use. Works on any card and helps most when its memory is full. It does not raise FPS by itself. Turning it On or Off may freeze the game for a while (`[render] sky_memory`). | Off |
-| Unload from memory: Areas you left | Experimental, for cards with little memory. After a change of area on a nearly full card, asks the game to free what it kept from places you left. Going back may load slower (`[render] area_unload`). | Off |
-| Draw sky and labels faster | Helps Both eyes most: outdoors the added sky needs far fewer passes. In One by turns it saves one copy of the labels and text (`[render] interface_optimization`). | Off |
+| More optimizations: Unload unused skies | Frees about 500 MB of graphics memory while playing, by unloading skies not in use. Works on any card and helps most when its memory is full. It does not raise FPS by itself. Turning it On or Off may freeze the game for a while (`[render] sky_memory`). | Off |
+| More optimizations: Unload old areas | Experimental, for cards with little memory. After a change of area on a nearly full card, asks the game to free what it kept from areas you are no longer in. Going back may load slower (`[render] area_unload`). | Off |
+| More optimizations: Draw sky and labels faster | Helps Both eyes most: outdoors the added sky needs far fewer passes. In One by turns it saves one copy of the labels and text (`[render] interface_optimization`). | Off |
 | Culling optimization | One switch for the four savings below (`[render] culling_optimization`). | Off |
 
 Turning on Culling optimization needs a restart of the game for the corner

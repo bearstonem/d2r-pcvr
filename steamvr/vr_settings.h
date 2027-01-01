@@ -397,7 +397,7 @@ inline constexpr std::array<Definition,Count> Definitions{{
     // small_objects, switches of this page until 2026-12-29, are no longer read: do not use them again.
     {"Unload unused skies","Unloads skies not in use from graphics memory, on any card",L"render",L"sky_memory",0,0,1,1},
     // vr/area_memory.h: on a nearly full card the game is asked to let go of old areas after a change of area.
-    {"Unload areas you left","On a nearly full graphics card, has the game free places you have left",L"render",L"area_unload",0,0,1,1},
+    {"Unload old areas","On a nearly full graphics card, has the game free areas you are no longer in",L"render",L"area_unload",0,0,1,1},
     // By turns each eye's interface kept in place instead of copied again; Both eyes the sky keeps off it by its own layer.
     {"Draw sky and labels faster","Both eyes: less work for the outdoor sky. One by turns: one copy of the labels fewer",L"render",L"interface_optimization",0,0,1,1},
 }};

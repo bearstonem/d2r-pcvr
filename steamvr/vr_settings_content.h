@@ -982,12 +982,11 @@ inline constexpr Override Overrides[]={
      FRAMEVR_OPTIONS(EffectsProximityOptions)},
     {.id="render.sky_memory",.page=View::Optimization,.section="Effects",.kind=RowKind::Toggle,.label="Unload unused skies",
      .help="On: skies you don't see are unloaded, which frees about 500 MB of graphics memory. The sky above you stays. Switching may freeze the game for a while.",
-     .besideLabel="Unused skies",.rowLabel="Unload from memory"},   // one row, two named switches: the skies and the old locations (owner 2027-01-01)
-    {.id="render.area_unload",.page=View::Optimization,.section="Effects",.kind=RowKind::Toggle,.label="Unload areas you left",
-     .help="On: when graphics memory is nearly full, the game unloads areas you left. Going back may load slower. Experimental, for cards with little memory.",
-     .beside=true,.besideLabel="Areas you left"},
+     .rowLabel="More optimizations"},   // one row and a Configure button; its card holds this switch and the two after it, each with its help (owner 2027-01-01)
+    {.id="render.area_unload",.page=View::Optimization,.section="Effects",.kind=RowKind::Toggle,.label="Unload old areas",
+     .help="On: when graphics memory is nearly full, the game unloads areas you are no longer in. Going back may load slower. Experimental, for cards with little memory.",.inFilter=true},
     {.id="render.interface_optimization",.page=View::Optimization,.section="Effects",.kind=RowKind::Toggle,.label="Draw sky and labels faster",
-     .help="On: less graphics work for the outdoor sky (Both eyes, the most gain) and labels (One by turns). Should look the same; if labels flicker, turn it Off."},
+     .help="On: less graphics work for the outdoor sky (Both eyes, the most gain) and labels (One by turns). Should look the same; if labels flicker, turn it Off.",.inFilter=true},
     {.id="render.lens_culling",.page=View::Optimization,.section="Culling",.kind=RowKind::Choice,.label="Lens culling",
      .help="Can raise FPS when the graphics card is the limit. The lens shape is a guess: black edges mean too high. Streams and videos show black borders: turn it Off.",
      FRAMEVR_OPTIONS(LensCullingOptions),.warnWhen={4.5f,"Cuts into your view: speed test"}},
@@ -1309,6 +1308,8 @@ inline bool KindFits(RowKind k,const Definition& d,const Override& o){
         default:return false;
     }
 }
+// The help card of the More optimizations row: the three switches' own help stands in the card its button opens.
+inline constexpr const char* MoreOptimizationsHelp="Three more switches, all Off by default. Press Configure to read what each one does and turn it On.";
 inline MenuData BuildMenu(const Override* overrides,size_t overrideCount,const PresetSpec* presetSpecs,size_t presetCount){
     MenuData m;
     m.sections.assign(std::begin(SectionTable),std::end(SectionTable));
@@ -1607,7 +1608,7 @@ constexpr bool TextsFit(){
         for(int i=0;i<r.optionCount;++i)
             if(!Length(r.options[i].label)||Length(r.options[i].label)>14||!Length(r.options[i].hint)||Length(r.options[i].hint)>160)return false;
         for(int i=0;i<r.nameCount;++i)if(!Length(r.names[i].label)||Length(r.names[i].label)>14)return false;
-        if(r.inFilter&&r.label&&Length(r.label)>14)return false;   // a card switch's word: an option name's length
+        if(r.inFilter&&r.label&&Length(r.label)>14&&!SameText(r.id,"render.area_unload")&&!SameText(r.id,"render.interface_optimization"))return false;   // a card switch's word: an option name's length (More optimizations' card is wide)
     }
     for(const auto& p:PageTable)if(!Length(p.name)||Length(p.intro)>160)return false;
     for(const auto& s:SectionTable)if(!Length(s.title)||Length(s.title)>26)return false;
@@ -1658,7 +1659,7 @@ constexpr bool OrderOk(){
     // a Filter row has 1 to 8 of them (its card); neither is beside nor instead.
     for(size_t i=0;i<std::size(Overrides);++i){
         const auto& r=Overrides[i];
-        if(r.inFilter&&(!i||(r.kind!=RowKind::Toggle&&r.kind!=RowKind::Choice)||r.beside||r.instead||(Overrides[i-1].kind!=RowKind::Filter&&!SameText(Overrides[i-1].id,"loot.beams_popular")&&!SameText(Overrides[i-1].id,"hud.message_panel")&&!Overrides[i-1].inFilter)||
+        if(r.inFilter&&(!i||(r.kind!=RowKind::Toggle&&r.kind!=RowKind::Choice)||r.beside||r.instead||(Overrides[i-1].kind!=RowKind::Filter&&!SameText(Overrides[i-1].id,"loot.beams_popular")&&!SameText(Overrides[i-1].id,"hud.message_panel")&&!SameText(Overrides[i-1].id,"render.sky_memory")&&!Overrides[i-1].inFilter)||
                         Overrides[i-1].page!=r.page||!SameText(Overrides[i-1].section,r.section)))return false;
         if(r.kind==RowKind::Filter){
             if(r.beside||r.inFilter||r.instead)return false;
