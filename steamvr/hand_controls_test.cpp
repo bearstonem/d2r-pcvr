@@ -55,6 +55,23 @@ int main(){
         Sim s;const auto slow=[&]{s.in.time+=frame;s.Step();};
         s.in.click[1]=true;slow();assert(s.out.wheel==1);s.in.click[1]=false;for(int i=0;i<4;++i)slow();assert(s.out.wheel==1);
     }
+    for(int h=0;h<2;++h){   // a controller lost for a moment under an open wheel: it stays, and nothing is pressed
+        Sim s;s.in.click[h]=true;s.Step();s.in.click[h]=false;s.Step();
+        s.in.tracked=false;s.Step(30);assert(s.out.wheel==h&&s.out.slot==-1&&s.e.Held());
+        s.in.trigger[1-h]=1;s.Step(3);s.in.tracked=true;s.Step(3);assert(s.out.wheel==h&&s.out.slot==-1&&!s.e.Held());
+        s.in.trigger[1-h]=0;s.Step();s.in.tracked=false;s.Step(5);
+        s.in.click[h]=true;s.Step();assert(s.out.wheel==-1);                  // its own stick closes it meanwhile
+        s.in.click[h]=false;s.in.tracked=true;s.Step(3);assert(s.out.wheel==-1);
+        s.in.click[h]=true;s.Step();s.in.click[h]=false;s.Step();assert(s.out.wheel==h);
+        s.in.tracked=false;s.Step(int(skills::WheelUntracked/.02)+5);assert(s.out.wheel==-1&&!s.e.Held());   // not for good
+        s.in.tracked=true;s.Step(3);s.in.click[h]=true;s.Step();s.in.click[h]=false;s.Step();
+        s.in.tracked=false;s.Step();s.in.context++;s.Step();assert(s.out.wheel==-1);   // another weapon set or game closes it
+    }
+    {   // with no wheel open a lost controller still drops its press at once
+        Sim s;s.in.trigger[0]=1;s.Step();assert(s.out.slot==0);
+        s.in.tracked=false;s.Step();assert(s.out.slot==-1);s.in.tracked=true;s.Step(4);assert(s.out.slot==-1);
+        s.in.trigger[0]=0;s.Step();s.in.trigger[0]=1;s.Step();assert(s.out.slot==0);
+    }
     static_assert(skills::LongestStep==interaction::LongestStep,"the shorter of the two closes the wheel");
     // The same five wedge centers map to the same logical hand buttons.
     for(int h=0;h<2;++h)for(int b=0;b<5;++b){

@@ -139,7 +139,7 @@ Quest left X/Y correspond to Index left A/B; right A/B labels are the same.
 | Action | VR control |
 | --- | --- |
 | Walk / turn | Left stick / right stick sideways, including with a wheel open; snap by default, with optional smooth turning |
-| Open or close a hand wheel | Click that hand's thumbstick; it stays open without holding, and reopens on that hand's last page (Map, Glyphs, Motions or DEV; **SPELLS** goes back), and its skill editor on the last tree you picked, until a new game |
+| Open or close a hand wheel | Click that hand's thumbstick; it stays open without holding, also while the headset loses sight of a controller for up to 5 seconds, and reopens on that hand's last page (Map, Glyphs, Motions or DEV; **SPELLS** goes back), and its skill editor on the last tree you picked, until a new game |
 | Switch to the other wheel | Click the other thumbstick |
 | Assign a button | Opposite hand's laser + trigger: select a wedge, then a skill |
 | Cast a buff by drawing a glyph | Hold your **Draw glyph** button, draw a shape in the air and let go: the skill that hand has on that shape is cast. See [Glyph casting](#glyph-casting) |
