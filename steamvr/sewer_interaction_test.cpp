@@ -100,6 +100,21 @@ int main() {
         }
         red.Put(Exit+0x0c,1u);assert(!entrance(red,1,0).unit); // Object 60 only once open.
     }
+    // The town portal just opened from the inventory: that unit alone.
+    {
+        auto blue=m;const uint32_t h[]={2,59,30};blue.Put(Exit,h);blue.Put(Exit+0x0c,2u);
+        auto own=[&](Memory& mem,OwnPortal portal,float fx=1,bool allow=true) {
+            return Find(Player,6,fx,0,[&](uintptr_t p,auto& v){return mem.Read(p,v);},[&](uintptr_t,uintptr_t){return allow;},true,&portal).unit;
+        };
+        assert(own(blue,{30})==Exit);
+        assert(!own(blue,{31})); // An older portal, or another player's.
+        assert(!own(blue,{30},-1)&&!own(blue,{30},1,false)); // Behind the player; wall or reach.
+        auto early=blue;early.Put(Exit+0x0c,1u);
+        assert(!own(early,{30})&&own(early,{30,true})==Exit);
+        assert(!own(m,{20})); // Stairs with the same id.
+        auto red=blue;const uint32_t r[]={2,60,30};red.Put(Exit,r);assert(!own(red,{30}));
+        auto far=blue;const uint32_t away[]={109,100};far.Put(ExitPath+0x10,away);assert(!own(far,{30}));
+    }
     assert(!Query(m,80,-1,0).unit); // Behind the player.
     assert(!Query(m,80,0,1).unit); // Beside the player.
     assert(!Query(m,80,0,0).unit);
