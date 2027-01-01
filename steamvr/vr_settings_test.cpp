@@ -1088,6 +1088,17 @@ int main(int argc,char** argv){
         Model t;Snapshot ready;ready.ready=true;t.Open(ready);layout::Press(t,{Kind::Set,KillEffects,0,0},0);
         Check(t.Get()[KillEffects]==0&&t.Click({Kind::Apply}).changed==(ChangeMask{1}<<KillEffects),"the switch turns it Off, and Apply saves only it");
     }
+    {   // Life and mana leech (leech_wisps.h): one switch, On by default, also for a settings file from before it
+        const auto& d=Definitions[LeechEffect];
+        Check(std::wstring(d.section)==L"gameplay"&&std::wstring(d.key)==L"leech_wisps"&&d.defaultValue==1&&d.min==0&&d.max==1&&d.step==1&&
+              Defaults()[LeechEffect]==1&&LeechEffect<ChangeMask::Bits&&HelpText(LeechEffect)[0]!=0,"[gameplay] leech_wisps: On or Off, On by default, explained, its own change bit");
+        const auto* row=content::RowOf(LeechEffect);
+        Check(row&&!row->beside&&row->page==View::Effects&&row->kind==content::RowKind::Toggle&&
+              std::strcmp(row->label,"Life and mana leech")==0&&row->classes==content::AllClasses,"a row of its own on Effects, every class");
+        Check(layout::CountRows(View::Effects,Defaults(),{})<=layout::MaxViewRows,"and it fits the page");
+        Model t;Snapshot ready;ready.ready=true;t.Open(ready);layout::Press(t,{Kind::Set,LeechEffect,0,0},0);
+        Check(t.Get()[LeechEffect]==0&&t.Click({Kind::Apply}).changed==(ChangeMask{1}<<LeechEffect),"the switch turns it Off, and Apply saves only it");
+    }
     {   // Corpse beam (corpse_beam.h): one switch, On by default, also for a settings file from before it
         const auto& d=Definitions[CorpseBeam];
         Check(std::wstring(d.section)==L"loot"&&std::wstring(d.key)==L"corpse_beam"&&d.defaultValue==1&&d.min==0&&d.max==1&&d.step==1&&
@@ -1101,7 +1112,7 @@ int main(int argc,char** argv){
     {   // Left-handed (#307, hand_role.h): Off by default, experimental, a row of its own, saved alone
         Check(Defaults()[LeftHanded]==0&&std::wstring(Definitions[LeftHanded].section)==L"interactions"&&
               std::wstring(Definitions[LeftHanded].key)==L"left_handed"&&Definitions[LeftHanded].min==0&&Definitions[LeftHanded].max==1&&
-              HelpText(LeftHanded)[0]!=0&&LeftHanded<ChangeMask::Bits&&LeftHanded+1==HeldCollisions&&ControllerMenuSize<AllyHealthBars&&AllyHealthBars+1==DetachedMapPlacement&&GroundMapDistance+1==TeleportSkillAiming&&TeleportSkillAiming+1==LootBeamRuneMin&&LootBeamClassWarlock+1==LootBeamPopularNormal&&LootBeamPopularElite+1==GpuCrashReport&&AdvancedStats+1==HitIndicator&&HitIndicator+1==DeathCamera&&DeathCamera+1==DeathDrain&&DeathDrain+1==DeathSpotlight&&DeathSpotlight+1==WeaponBlood&&WeaponBlood+1==AllyBarStyle&&AllyBarStyle+1==AllyBarScope&&AllyBarScope+1==AllyWristScope&&AllyWristScope+1==WristPortraits&&WristPortraits+1==SeeThroughDetail&&SeeThroughDetail+1==GameMessagePanel&&GameMessagePanel+1==KillEffects&&KillEffects+1==MessageChat&&MessageChat+1==MessageGameInfo&&MessageGameInfo+1==MessageQuotes&&MessageQuotes+1==EffectsProximity&&EffectsProximity+1==CorpseBeam&&CorpseBeam+1==LensCulling&&LensCulling+1==CullingOptimization&&CullingOptimization+1==SkyMemory&&SkyMemory==Count-1,
+              HelpText(LeftHanded)[0]!=0&&LeftHanded<ChangeMask::Bits&&LeftHanded+1==HeldCollisions&&ControllerMenuSize<AllyHealthBars&&AllyHealthBars+1==DetachedMapPlacement&&GroundMapDistance+1==TeleportSkillAiming&&TeleportSkillAiming+1==LootBeamRuneMin&&LootBeamClassWarlock+1==LootBeamPopularNormal&&LootBeamPopularElite+1==GpuCrashReport&&AdvancedStats+1==HitIndicator&&HitIndicator+1==DeathCamera&&DeathCamera+1==DeathDrain&&DeathDrain+1==DeathSpotlight&&DeathSpotlight+1==WeaponBlood&&WeaponBlood+1==AllyBarStyle&&AllyBarStyle+1==AllyBarScope&&AllyBarScope+1==AllyWristScope&&AllyWristScope+1==WristPortraits&&WristPortraits+1==SeeThroughDetail&&SeeThroughDetail+1==GameMessagePanel&&GameMessagePanel+1==KillEffects&&KillEffects+1==MessageChat&&MessageChat+1==MessageGameInfo&&MessageGameInfo+1==MessageQuotes&&MessageQuotes+1==EffectsProximity&&EffectsProximity+1==CorpseBeam&&CorpseBeam+1==LensCulling&&LensCulling+1==CullingOptimization&&CullingOptimization+1==SkyMemory&&SkyMemory+1==LeechEffect&&LeechEffect==Count-1,
               "Left-handed: Off by default, [interactions] left_handed Off / On, explained, its own change bit, appended after the haptics (Weapons collide after it)");
         const auto* row=content::RowOf(LeftHanded);
         Check(row&&!row->beside&&row->page==View::Hands&&row->kind==content::RowKind::Toggle&&std::strcmp(row->label,"Left-handed (experimental)")==0&&
@@ -1308,7 +1319,7 @@ int main(int argc,char** argv){
             Check(RowEnabled(defaults,key)&&Normalize(key,0)==0&&defaults[key]==1,"aura controls default visible and allow explicit Off");
         }
         int rows=0;for(const auto& row:content::Menu().rows)if(row.page==View::Effects)++rows;
-        Check(rows==9,"Effects contains four protection, charges, two aura and two shout controls");
+        Check(rows==10,"Effects contains four protection, charges, two aura, two shout controls and leech");
     }
     {
         const int index=content::KeyOfId("interactions.controller_menu_size");

@@ -174,6 +174,8 @@
 #include "turn_warp.h"
 #include "weapon_blood.h"
 #include "wipe_dust.h"
+#include "leech_wisps.h"
+#include "bow_bash.h"
 #include "turn_capture.h"
 #include "dxgi_views.h"
 #include "scene_depth.h"
@@ -1617,6 +1619,12 @@ elements::Scene elementalScene;
 elements::Effects elementalEffects;   // the hands' particles, stepped once a frame into elementalScene.drawn
 // What wiping a bloodied weapon or shield knocks off (wipe_dust.h): burst by PaintBlades, stepped and drawn with the hands'.
 weaponblood::Dust wipeDust;elements::Scene wipeDustScene;
+// Leeched life and mana (leech_wisps.h): the game thread notes a leech (Leeched), Copy steps the wisps
+// (StepLeech) and both eyes draw them with the hands'. With none about, a frame reads one atomic.
+leech::Wisps leechWisps;elements::Scene leechScene;
+std::atomic<bool> leechOn{true},leechNew{false};   // VR Settings > Graphics > Effects > Life and mana leech ([gameplay] leech_wisps)
+struct LeechNote {float dx=0,dz=0,life=0,mana=0;int hand=0;uint64_t at=0;};   // life, mana: shares of the hero's whole
+std::mutex leechMutex;LeechNote leechNote;   // the latest hit's, what came before it added until a frame takes it
 // Each spell hand's element (elements::Element), opacity and when (ms; 0 none), for its light on the world
 // (vrcam, another thread: ElementalHandLight).
 std::atomic<int> elementalLightElement[2]{};std::atomic<float> elementalLightOpacity[2]{};std::atomic<uint64_t> elementalLightAt[2]{};
@@ -2164,7 +2172,7 @@ void ClearInput() {
     interactions.Reset();interactionOutput={};interactionstate::Cancel();skel::SetInteractionHidden(0);
     potionScene={};if(droppedBottles)droppedBottles->Reset();
     bodyStepper.Reset();bodyNow={};   // posted to its worker; the hook eases the bodies' last answers out
-    elementalState.Reset();elementalScene={};elementalEffects.Reset();psychicWardScene={};psychicWardEffects.Reset();cycloneMistScene={};cycloneMistEffects.Reset();assassinChargeScene={};wipeDust.Reset();wipeDustScene={};
+    elementalState.Reset();elementalScene={};elementalEffects.Reset();psychicWardScene={};psychicWardEffects.Reset();cycloneMistScene={};cycloneMistEffects.Reset();assassinChargeScene={};wipeDust.Reset();wipeDustScene={};leechWisps.Reset();leechScene={};
     journalPlacement.LoseTracking();
     meleePoses.Clear();offhandPoses.Clear();CancelShieldCast();
     bowNeedsWorld=bowHasShot=leftNeedsWorld=leftHasShot=false;
@@ -7095,6 +7103,11 @@ void Input() {
         in.time=interactionInput.time;in.session=interactionInput.session;in.epoch=interactionInput.epoch;
         const bool killsOn=hudSettings.values[settings::KillEffects]>.5f;
         if(bossKillOn.exchange(killsOn,std::memory_order_relaxed)!=killsOn)Say(killsOn?"Frame boss kill: on":"Frame boss kill: off (Kill effects)");
+        const bool leechShown=hudSettings.values[settings::LeechEffect]>.5f;
+        if(leechOn.exchange(leechShown,std::memory_order_relaxed)!=leechShown) {
+            if(!leechShown){leechNew=false;leechWisps.Reset();leechScene={};}
+            Say(leechShown?"Frame leech wisps: on":"Frame leech wisps: off (Life and mana leech)");
+        }
         const bool stainsOn=hudSettings.values[settings::WeaponBlood]>.5f;
         if(weaponblood::enabled.exchange(stainsOn,std::memory_order_relaxed)&&!stainsOn){
             wipeDust.Reset();wipeDustScene={};
@@ -9777,6 +9790,50 @@ void LayVisorTint(ID3D12GraphicsCommandList* list,ID3D12Resource* image,int eye,
     b[0].Transition.StateAfter=D3D12_RESOURCE_STATE_RENDER_TARGET;
     list->ResourceBarrier(1,b);
 }
+// Leeched life and mana, on the monster and down the weapon that struck (leech_wisps.h), before an eye is drawn.
+void StepLeech() {
+    if(!leechNew.load(std::memory_order_relaxed)&&!leechWisps.Count()){if(leechScene.count)leechScene.count=0;return;}
+    const bool fresh=leechNew.exchange(false);
+    const auto session=gamestate::LocalPlayer();const auto now=GetTickCount64();
+    const auto& in=interactionInput;const auto& w=stageWorld;
+    if(fresh&&leechOn.load(std::memory_order_relaxed)&&in.active&&w.valid&&now>=w.at&&now-w.at<=250) {
+        LeechNote note;{std::lock_guard lock(leechMutex);note=leechNote;leechNote={};}
+        if(note.hand==0&&gamestate::WeaponType()==D2RVR_TYPE_BOW)note.hand=1;   // an arrow's come home through the bow's hand
+        math::Vec from{};
+        if(note.at&&now>=note.at&&now-note.at<=250&&in.tracked[note.hand]&&
+           leech::From(note.dx,note.dz,w.base,w.origin,w.eyeHeight,w.upm,from)) {
+            leechWisps.Burst(session,now,from,in.hand[note.hand].p,note.hand,note.life,note.mana);
+            static bool told=false;
+            if(!told&&leechWisps.Count()){told=true;Say(elementalRenderer.Sprites()?"Frame leech wisps: first leech shown":
+                "Frame leech wisps: the spell textures are missing, so none show (run Update / repair)");}
+        }
+    }
+    leech::Route routes[2];
+    for(int h=0;h<2;++h){routes[h].hand=in.hand[h].p;routes[h].tracked=in.tracked[h];}
+    if(in.stage.known) {   // each weapon as it strikes (HeldColliders' poses)
+        const bool bow=gamestate::WeaponType()==D2RVR_TYPE_BOW;
+        {
+            std::lock_guard lock(bottleWeaponMutex);
+            for(int h=0;h<2;++h) {
+                const auto& held=bottleWeapons[size_t(h)];
+                if(held.valid&&now>=held.at&&now-held.at<=100&&!(bow&&h==1)){routes[h].tip=in.stage.Room(held.blade.tip);routes[h].weapon=true;}
+            }
+        }
+        // A bow's limbs run both ways from the grip along its attachment's +Y (bow_bash.h). Not known: its hand and arm alone.
+        skel::MeleeWeaponPose pose;
+        if(bow&&skel::MeleeWeapon(pose,1)) {
+            const auto limb=math::Rotate(math::Conjugate(in.stage.base),math::Vec{pose.axis[0],pose.axis[1],pose.axis[2]})*bowbash::HalfLengthM;
+            routes[1].tip=routes[1].hand+limb;routes[1].other=routes[1].hand-limb;routes[1].weapon=routes[1].bow=true;
+        }
+    }
+    leech::Sight sight;sight.head=in.head;
+    const auto& l=views[0].fov;const auto& r=views[1].fov;
+    const float left=std::tan(std::max(-l.angleLeft,-r.angleLeft)),right=std::tan(std::max(l.angleRight,r.angleRight));
+    const float up=std::tan(std::max(l.angleUp,r.angleUp)),down=std::tan(std::max(-l.angleDown,-r.angleDown));
+    const float picture=(std::tan(l.angleRight)-std::tan(l.angleLeft))*(std::tan(l.angleUp)-std::tan(l.angleDown));
+    if(std::isfinite(left+right+up+down+picture)&&std::min({left,right,up,down,picture})>.1f){sight.side=std::max(left,right);sight.up=up;sight.down=down;sight.picture=picture;}
+    leechWisps.Step(session,now,routes,in.head.p-math::Vec{0,leech::ChestDrop,0},sight,leechScene);
+}
 bool BossLookWanted();
 bool LayBossLook(ID3D12GraphicsCommandList* list,ID3D12Resource* target,int eye,const EyeWorld& world,D3D12_RESOURCE_STATES state);
 bool TurnEye(int i) {
@@ -9905,6 +9962,10 @@ bool TurnEye(int i) {
        elements::Current(wipeDustScene,gamestate::LocalPlayer(),GetTickCount64()))
         elementalRenderer.Render(e.commands.Get(),image,unsigned(i),{V(now.pose.position),Q(now.pose.orientation)},
             {now.fov.angleLeft,now.fov.angleRight,now.fov.angleDown,now.fov.angleUp},wipeDustScene);
+    if(!panelMode&&!spatialMode&&!settingsModel.open&&interactionInput.active&&elementalRenderer.Sprites()&&
+       leechScene.count&&elements::Current(leechScene,gamestate::LocalPlayer(),GetTickCount64()))
+        elementalRenderer.Render(e.commands.Get(),image,unsigned(i),{V(now.pose.position),Q(now.pose.orientation)},
+            {now.fov.angleLeft,now.fov.angleRight,now.fov.angleDown,now.fov.angleUp},leechScene);
     if(turned)LayVisorTint(e.commands.Get(),shown,i,canvas);
     if(timeTurn)lensTimers.Finish(e.commands.Get(),i+2);
     if(!Hr(e.commands->Close(),"close turn list")||!turned){failed=true;return false;}
@@ -10375,6 +10436,7 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
     if(blood)PaintBlades(e.commands.Get(),src,eye);
     if(weaponblood::enabled.load(std::memory_order_relaxed))
         wipeDust.Step(gamestate::LocalPlayer(),GetTickCount64(),wipeDustScene);
+    if(!eyes[eye^1].copied)StepLeech();   // once for a pair: both eyes draw the same wisps
     turnKept[eye]=keepTurns&&KeepTurn(e.commands.Get(),src,int(eye),D3D12_RESOURCE_STATE_COPY_SOURCE);
     turnAreas[eye]=eyeAreas[eye];
     // and where the game's effects were in it (TurnDepth::keepEffects)
@@ -10447,6 +10509,12 @@ bool Copy(ID3D12Resource* src,Eye& e,reshade::api::command_queue* rq) {
         const auto& v=views[eye];
         elementalRenderer.Render(e.commands.Get(),dest,eye,{V(v.pose.position),Q(v.pose.orientation)},
             {v.fov.angleLeft,v.fov.angleRight,v.fov.angleDown,v.fov.angleUp},wipeDustScene);
+    }
+    if(!panelMode&&!spatialMode&&!settingsModel.open&&interactionInput.active&&elementalRenderer.Sprites()&&
+       leechScene.count&&elements::Current(leechScene,gamestate::LocalPlayer(),GetTickCount64())) {
+        const auto& v=views[eye];
+        elementalRenderer.Render(e.commands.Get(),dest,eye,{V(v.pose.position),Q(v.pose.orientation)},
+            {v.fov.angleLeft,v.fov.angleRight,v.fov.angleDown,v.fov.angleUp},leechScene);
     }
     LayVisorTint(e.commands.Get(),shown,int(eye),canvas);
     if(gpu){
@@ -13265,6 +13333,16 @@ bool GuardBroken() {return guardBroken.load();}
 void HitFrom(uint32_t source,bool missile,float dx,float dy) {
     std::lock_guard lock(hitMutex);hitBoard.Note(source,missile,dx,dy,GetTickCount64());   // false: on the player's spot, no way to show
 }
+void Leeched(float dx,float dz,float life,float mana,int hand) {
+    if(!leechOn.load(std::memory_order_relaxed)||!std::isfinite(dx+dz+life+mana)||(life<=0&&mana<=0))return;
+    const auto now=GetTickCount64();
+    {
+        std::lock_guard lock(leechMutex);
+        const bool waiting=leechNote.at&&now-leechNote.at<=250;   // another hit no frame has shown yet: what it gave stays
+        leechNote={dx,dz,life+(waiting?leechNote.life:0),mana+(waiting?leechNote.mana:0),hand==1?1:0,now};
+    }
+    leechNew=true;
+}
 void ShieldParryMiss() {parryMissAt=GetTickCount64();}
 void ShieldGuardState(bool eligible,bool raised) {guardStateAt=GetTickCount64();guardEligible=eligible;guardRaised=raised;}
 void ConfigureGuardStrain(float perBlock,float resetSeconds,float clear,float breatheSeconds,float softness,float brightness,uint32_t color,float density) {
@@ -13378,7 +13456,7 @@ void SetBowWorldEpoch(uint32_t epoch) {
     std::lock_guard lock(mutex);
     if(bowWorldEpoch==epoch)return;
     bowWorldEpoch=epoch;bowNeedsWorld=bowHasShot=leftNeedsWorld=leftHasShot=false;CancelShieldCast();
-    elementalState.Reset();elementalScene={};elementalEffects.Reset();psychicWardScene={};psychicWardEffects.Reset();cycloneMistScene={};cycloneMistEffects.Reset();assassinChargeScene={};wipeDust.Reset();wipeDustScene={};
+    elementalState.Reset();elementalScene={};elementalEffects.Reset();psychicWardScene={};psychicWardEffects.Reset();cycloneMistScene={};cycloneMistEffects.Reset();assassinChargeScene={};wipeDust.Reset();wipeDustScene={};leechWisps.Reset();leechScene={};
     if(motionInput.weapon==gameplay::Weapon::Bow||motionInput.weapon==gameplay::Weapon::Javelin){motion.Cancel();motionOutput={};}
 }
 uint64_t BowRenderTime(){return bowRenderTime.load();}
@@ -13649,7 +13727,7 @@ void Shutdown(bool preserveResolution) {
     palettePending.store(0);
     paletteRetirement.fill(0);
     if(uiEye.chain&&pDestroySwapchain)pDestroySwapchain(uiEye.chain);uiEye={};journalMode=spatialMode=workspacePlaced=leatherMode=leatherClosePending=leatherClosePair=false;leatherShown=false;uiworld::ShowWorldBehindMenu(false);hud::UiFrame(false,false,0);uiSupported=false;uiBlit={};potionModels.Reset();potionScene={};
-    elementalRenderer.Reset();elementalState.Reset();elementalScene={};elementalEffects.Reset();psychicWardScene={};psychicWardEffects.Reset();cycloneMistScene={};cycloneMistEffects.Reset();assassinChargeScene={};wipeDust.Reset();wipeDustScene={};
+    elementalRenderer.Reset();elementalState.Reset();elementalScene={};elementalEffects.Reset();psychicWardScene={};psychicWardEffects.Reset();cycloneMistScene={};cycloneMistEffects.Reset();assassinChargeScene={};wipeDust.Reset();wipeDustScene={};leechWisps.Reset();leechScene={};
     if(mapEye.chain&&pDestroySwapchain)pDestroySwapchain(mapEye.chain);mapEye={};mapSupported=false;mapBlit={};gamestate::MenuMap(false);hud::MenuMapCapture(false);
     CancelChatTyping();chatModel.Close();chatShown=chatConsumes=chatAtlasPending=chatImageReady=chatNativeCaptured=false;chatPaintKey.clear();
     wristchatnative::Want(false,0);wristchatnative::Tick();hud::ChatFrame(false);

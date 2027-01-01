@@ -214,6 +214,7 @@ static const GoldenRow Golden[]={
     {"render.summon_aura_visual",View::Effects,1,content::RowKind::Toggle,"Friendly auras",0,0},
     {"render.player_shout_visual",View::Effects,1,content::RowKind::Choice,"Your shout buffs",2,0},
     {"render.summon_shout_visual",View::Effects,1,content::RowKind::Toggle,"Friendly shout buffs",0,0},
+    {"gameplay.leech_wisps",View::Effects,2,content::RowKind::Toggle,"Life and mana leech",0,0},   // leech_wisps.h
     {"debug.gpu_crash_report",View::Diagnostics,0,content::RowKind::Toggle,"GPU crash report",0,0},   // gpu_crash_report.h
     {"debug.log_slow_frames",View::Diagnostics,0,content::RowKind::Toggle,"Log slow frames",0,0},
     {"debug.advanced_stats",View::Diagnostics,0,content::RowKind::Toggle,"Show advanced stats",0,0},
@@ -321,7 +322,7 @@ int main(int argc,char** argv){
     }
     // ---- the map: no row lost, none left to More, the names and the owner's pairs ----
     {
-        Check(tables.rowCount==183,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains, the effects quality, the game message panel and its three kinds of lines, the kill effects, the proximity optimization, the corpse beam, lens culling and its optimization");
+        Check(tables.rowCount==184,"existing settings, expanded loot beam controls, the three Diagnostics switches, the hit direction glow, the death cam, weapon stains, the effects quality, the game message panel and its three kinds of lines, the kill effects, the proximity optimization, the corpse beam, lens culling and its optimization, the leech effect");
         for(size_t i=0;i<tables.rowCount;++i)Check(!tables.rows[i].fallback&&tables.rows[i].page!=View::More,std::string("every setting has its page: ")+tables.rows[i].label);
         Check(content::Menu().report.empty(),"the tidy report is empty");
         struct Want {content::Group group;const char* name;std::vector<const char*> pages;};

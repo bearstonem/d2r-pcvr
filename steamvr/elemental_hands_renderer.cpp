@@ -157,7 +157,7 @@ SamplerState tiled:register(s0);
 SamplerState edge:register(s1);
 static const float Tau=6.2831853;
 // The kinds (elemental_hands.h Kind).
-static const uint Flame=0,Ember=1,Glow=2,Smoke=3,Arc=4,Bolt=5,Spark=6,Mist=7,Flake=8,Chunk=9,Orb=10,Flare=11,Core=12,Plasma=13,PsychicMist=14,WhiteMist=15,ChargeOrb=16,Grit=17,Dust=18;
+static const uint Flame=0,Ember=1,Glow=2,Smoke=3,Arc=4,Bolt=5,Spark=6,Mist=7,Flake=8,Chunk=9,Orb=10,Flare=11,Core=12,Plasma=13,PsychicMist=14,WhiteMist=15,ChargeOrb=16,Grit=17,Dust=18,Leech=19;
 float3 rotate(float4 q,float3 p){return p+2*cross(q.xyz,cross(q.xyz,p)+q.w*p);}
 struct Pixel {float4 position:SV_Position;float2 uv:TEXCOORD0;nointerpolation uint index:TEXCOORD1;};
 Pixel VS(uint vertex:SV_VertexID,uint instance:SV_InstanceID) {
@@ -181,7 +181,9 @@ Pixel VS(uint vertex:SV_VertexID,uint instance:SV_InstanceID) {
     up=dot(up,up)>1e-8?normalize(up):float3(0,1,0);
     float3 right=normalize(cross(view,up));up=cross(right,view);
     if(turned){const float s=sin(q.rotation),k=cos(q.rotation);const float3 r=right*k+up*s;up=up*k-right*s;right=r;}
-    const float3 p=centre+right*c.x*halfWidth+up*c.y*halfHeight;
+    float wide=c.x;
+    if(q.kind==Leech&&c.y<0){wide*=.7;o.uv.x=wide*.5+.5;}   // narrower to its tail: no empty corners drawn (leech_wisps.h TailWidth)
+    const float3 p=centre+right*wide*halfWidth+up*c.y*halfHeight;
     o.position=mul(float4(p,1),projection);
     return o;
 }
@@ -256,6 +258,14 @@ float4 PS(Pixel i):SV_Target {
         float falloff=saturate(1-dot(puff,puff));
         alpha=saturate((.38+.62*v)*falloff*falloff*q.intensity*(1-life)*.85);
         color=lerp(float3(.51,.39,.27),float3(.32,.092,.043),saturate(1-life*3));
+    } else if(q.kind==Leech) {   // leeched life or mana (leech_wisps.h): a soft, see-through streak that fades out to every side: its blur, at no cost
+        const float tail=uv.y;   // 0 its head, 1 the tail's end
+        const float side=(uv.x*2-1-.16*tail*sin(tail*5+q.seed-t*7))/lerp(1.0,.54,tail);   // never past the quad's own edge
+        const float across=saturate(1-side*side);
+        const float body=across*across*pow(saturate(4*tail*(1-tail)),1.5);
+        v=body*(.90+.5*wisp.SampleBias(edge,cell(uv,uint(q.seed)%4,2,2),3));   // the game's wisp from its smaller, blurred copies: cheaper to read as well
+        alpha=saturate(v*.45)*saturate(life*6)*saturate((1-life)*5);
+        color=(q.frame==0?lerp(float3(.6,.010,.007),float3(1.35,.045,.025),saturate(v)):lerp(float3(.02,.07,.65),float3(.09,.32,1.4),saturate(v)))*q.intensity;   // over 1: bright, yet still see-through
     } else if(q.kind==Flake||q.kind==Chunk) {   // snowflakes in the left column, ice chunks in the right
         const float twinkle=.7+.3*sin(t*9+q.seed*7);
         v=flakes.Sample(edge,cell(uv,q.frame*2+(q.kind==Chunk?1:0),2,4)).a*q.intensity*fade*twinkle;
@@ -363,7 +373,7 @@ void UploadSprites(ID3D12Device* device,ID3D12CommandQueue* queue,const std::vec
 }
 // The particles' upload ring: each Render takes the next of RingSlots, so a pass still on the GPU (the
 // other eye's, a frame or two before) is never written over.
-constexpr unsigned RingSlots=48; // elemental hands + two armor mists + charges, both eyes in flight
+constexpr unsigned RingSlots=48; // elemental hands + two armor mists + charges + wipe dust + leech wisps, both eyes in flight
 constexpr size_t SlotBytes=MaxDrawn*sizeof(Particle);
 struct Renderer::Impl {
     ComPtr<ID3D12Device> device;

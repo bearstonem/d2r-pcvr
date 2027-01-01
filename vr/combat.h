@@ -47,6 +47,8 @@ float GameVolume();
 // Game thread (melee.cpp): a physical swing's native attack on this monster id
 // is running (NoSwing UINT32_MAX = none). Returns the previous value.
 uint32_t PhysicalSwing(uint32_t target);
+// Game thread (melee.cpp): the hand that swing is on (0 main, 1 off), for its leech's wisps. Read only while one runs.
+void StrikeHand(int hand);
 // Game thread (melee.cpp), around one physical swing's native attack: that
 // stroke's recovery damage factor (0..1, Unleashed). Returns the previous value.
 float SwingRecovery(float factor);
