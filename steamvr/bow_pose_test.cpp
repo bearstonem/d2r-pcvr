@@ -1,5 +1,6 @@
 #include "../vr/bow_pose.h"
 #include "../vr/hand_swap_pose.h"
+#include "../vr/warlock_bow.h"
 #include "gameplay.h"
 #include "hand_role.h"
 #include <cstdio>
@@ -138,6 +139,55 @@ int main() {
         pull();pull();trigger[1]=1;Check(pull().bowDrawing,"the left trigger nocks");
         framevr::gameplay::Output o;for(int i=0;i<20;++i){controller[1].p.z+=.02f;o=pull();Check(o.bowDrawing&&rig.Draw(Identity(),o.draw,o.bowDrawing,b),"the left hand's pull bends the bow");}
         trigger[1]=0;o=pull();Check(o.bowRelease&&!o.bowDrawing&&o.releaseDirection.z<-.99f,"and its release looses the arrow from the right hand's bow");
+    }
+    {   // The Warlock's bow (warlock_bow.h): laid in the bow hand by its own up and forward, however it hangs on its bone.
+        using namespace skel;
+        const auto V3=[](Vec v){return skel::held::V{v.x,v.y,v.z};};
+        const warlockbow::Hold plain=warlockbow::FromRig(rig,Identity(),Identity());
+        Check(plain.measured&&Near(plain.up,{0,1,0})&&Near(plain.forward,{0,0,1}),"hung straight: limbs up +Y, the arrow out +Z");
+        Check(Near(plain.up,warlockbow::Hold{}.up)&&Near(plain.forward,warlockbow::Hold{}.forward),"the same as with no rig read");
+        Check(!warlockbow::FromRig(Rig{},Identity(),Identity()).measured,"no rig: not measured");
+        const std::array<std::string_view,10> reduced={"cog","topBowBend","botBowBend","top_stringHelper","bot_stringHelper",
+            "arrow","arrow_helper","bowString","bowString_upper_helper","bowString_lower_helper"};
+        const auto few=warlockbow::Find(reduced),full=warlockbow::Find(Names);
+        Check(few.Known()&&few.upper==1&&few.lower==2&&few.string==7,"a reduced rig's limbs and string by name");
+        Check(full.Known()&&full.upper==4&&full.lower==5&&full.string==8,"the whole rig's too");
+        Check(!warlockbow::Find(std::span(reduced).first(5)).Known(),"no string bone: not known");
+        const float nan=std::numeric_limits<float>::quiet_NaN();
+        Check(!warlockbow::FromBones({0,1,0},{0,1,0},{0,0,-1},Identity()).measured&&!warlockbow::FromBones({0,1,0},{0,-1,0},{0,.5f,0},Identity()).measured&&
+              !warlockbow::FromBones({nan,1,0},{0,-1,0},{0,0,-1},Identity()).measured,"no limbs, no string side or a bad number: not measured");
+        // The bow hand out ahead, pointing along the shot, its thumb up and a little askew.
+        const Vec wrist{.4f,5.2f,1.1f},ahead=Normalized({.2f,.1f,1}),knuckle=wrist+ahead*.292f,along{.02f,.2f,-.01f};
+        const Vec thumb=Normalized(along-ahead*Dot(along,ahead));
+        for(const bool leftHand:{true,false})for(const float mirrored:{1.f,-1.f})for(const bool byBones:{false,true}) {
+            Mat item=Rotation({0,0,1},{1,.4f,-.3f});for(int i=0;i<12;++i)item.m[i]*=.8f;Position(item,{.1f,.2f,.3f});   // the item askew on its bone
+            Mat bone=Rotation({0,1,0},{-.6f,.3f,.7f});for(int i=0;i<12;++i)bone.m[i]*=1.2f;for(int i=0;i<3;++i)bone.m[i]*=mirrored;
+            Position(bone,{2,7,-3});   // hung in the air at an angle, as the Warlock's animations have it
+            const auto hold=byBones?warlockbow::FromBones(Position(bind[4]),Position(bind[5]),Position(bind[8]),item):warlockbow::FromRig(rig,Identity(),item);
+            Check(hold.measured,"the bow's up and forward are read");
+            const float size=handswap::Det(bone);
+            Check(warlockbow::Seat(bone.m,V3(wrist),V3(knuckle),V3(along),leftHand,hold),"laid in the hand");
+            const Mat drawn=Multiply(item,bone);
+            Check(Dot(Normalized(Vector(drawn,{0,0,1})),ahead)>.9999f,"the arrow's way out is where the hand points, so along the shot");
+            Check(Dot(Normalized(Vector(drawn,{0,1,0})),thumb)>.9999f,"the upper limb is up the fist");
+            Check(std::fabs(handswap::Det(bone)-size)<.001f*std::fabs(size),"its size and handedness are kept");
+            const Vec from=Position(bone)-(wrist+knuckle)*.5f,side=from-ahead*Dot(from,ahead);
+            Check(std::fabs(Dot(from,ahead)/.292f*7-warlockbow::AheadCm)<.001f&&std::fabs(Length(side)/.292f*7-warlockbow::OutCm)<.001f&&std::fabs(Dot(from,thumb))<.0001f,
+                  "beside the palm's middle, not in the air");
+            Check((Dot(side,Cross(thumb,ahead))>0)==!leftHand,"out of the palm of either hand");
+            // drawn along the way the hand points: the string straight behind the grip, in the bow's own plane
+            Mat undo;Check(Inverse(drawn,undo),"the drawn bow inverts");
+            const Vec grip=Position(drawn),string=grip-ahead*1.3f;Pose pulled;
+            Check(rig.DrawAt(Identity(),Vector(undo,string)+Position(undo),Vector(undo,grip-string),true,pulled),"the draw solves");
+            Check(std::fabs(Position(pulled[String]).x)<.001f&&std::fabs(Position(pulled[7]).x)<.001f&&Length(Vector(drawn,Position(pulled[String]))+grip-string)<.001f,
+                  "the string comes straight back to the hand");
+            Check(Dot(Normalized(Vector(drawn,Vector(pulled[Arrow],{0,0,1}))),ahead)>.9999f,"the nocked arrow points where the bow does");
+        }
+        Mat bone=Identity();const Mat before=bone;const warlockbow::Hold hold{};
+        Check(!warlockbow::Seat(bone.m,V3(wrist),V3(wrist),V3(along),true,hold)&&!warlockbow::Seat(bone.m,V3(wrist),V3(knuckle),V3(ahead*0),true,hold)&&
+              !warlockbow::Seat(bone.m,V3(wrist),{nan,0,0},V3(along),true,hold),"no hand to lay it in: refused");
+        for(int j=0;j<16;++j)Check(bone.m[j]==before.m[j],"and the bone is left alone");
+        Mat flat=Identity();flat.m[0]=0;Check(!warlockbow::Seat(flat.m,V3(wrist),V3(knuckle),V3(along),true,hold),"a bone of no volume: refused");
     }
     std::puts("Bow pose: geometry, draw/release timeline, placement, visibility, invalid-input and left-handed (bow right, string left) tests passed");
 }
