@@ -1928,10 +1928,10 @@ included yet.
 ### Claw reach
 
 An Assassin's claws hit farther than they are drawn (players found them short):
-each of two claws reaches 45 cm from the grip (28 cm before), a single claw 75 cm
+each of two claws reaches 90 cm from the grip (28 cm before), a single claw 1 m
 (65 cm before) (`weapon_reach.h`, `TwoClawsLength` and `OneClawLength`). A
-turning wrist swings a longer claw's tip faster, so it takes a little less wrist
-speed to hit. Weapons collide (below) and the crossed-claws block keep the drawn
+turning wrist swings a longer claw's tip faster, so it takes less wrist speed to
+hit. Weapons collide (below) and the crossed-claws block keep the drawn
 length, and a Druid form's claws are measured on their own.
 
 ### Flails
