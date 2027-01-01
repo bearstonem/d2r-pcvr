@@ -319,9 +319,9 @@ int main(){
         struct Auto {
             leather::AutoClose g;leather::AutoCloseInput in;int swings=0,closed=0;
             Auto(){in.swing.time=5;in.swing.open=in.swing.tracked=in.swing.velocityKnown=in.tracked=true;in.head={0,1.7f,0};in.swing.hand={.3f,1.2f,-.3f};
-                in.menu={.05f,1.4f,-.45f};Look();Move(0,60);}
+                in.menu={{.05f,1.4f,-.45f},leather::AboutX(-.588f)};Look();Move(0,60);}   // 54 cm off, facing the head
             void Look(){in.look=leather::AboutX(-.5f);}              // down at the menu held in front
-            void Ahead(){in.look={0,0,0,1};}                         // over it, the hand where it was: 34 degrees off
+            void Ahead(){in.look=leather::AboutX(.2f);}              // well over it, the hand where it was
             void Move(float speed,int frames) {
                 swings=closed=0;
                 while(frames--) {
@@ -333,8 +333,22 @@ int main(){
         Auto read;read.Move(0,900);Check(!read.g.Away()&&!read.closed,"looked at: it stays open");
         read.Move(4,12);Check(!read.swings&&!read.closed,"a swing while looking at it leaves it open");
         read.Ahead();read.Move(4,12);Check(read.swings==1,"looking away right after: the next swing closes it at once");
-        Auto low;low.in.menu={-.1f,.9f,-.2f};low.in.look=leather::AboutX(-1.3f);low.Move(0,900);Check(!low.closed,"held low and looked at: it stays open");
-        Auto a;a.Ahead();a.Move(0,170);Check(a.g.Away()&&!a.closed,"looking over it, not yet two seconds");
+        Auto low;low.in.menu={{-.1f,.9f,-.2f},leather::AboutX(-1.3f)};low.in.look=leather::AboutX(-1.3f);low.Move(0,900);Check(!low.closed,"held low and looked at: it stays open");
+        // The orbs and the durability figure above the menu, looked at with the head still a little over them.
+        Auto orbs;orbs.in.look=leather::AboutX(-.09f);orbs.Move(0,900);Check(!orbs.g.Unseen()&&!orbs.closed,"the orbs above it are the menu: it stays open");
+        orbs.in.look=math::Multiply(math::Yaw(-.2f),leather::AboutX(-.15f));orbs.Move(0,900);Check(!orbs.closed,"so is the durability figure beside them");
+        {   // near the face the menu is wide: its corners and orbs were more than 30 degrees off its middle
+            const leather::Placement menu{{0,0,-.36f},{0,0,0,1}};
+            const auto at=[&](float x,float y){const math::Quat q=math::Multiply(math::Yaw(-std::atan2(x,.36f)),leather::AboutX(std::atan2(y,std::hypot(x,.36f))));return leather::LookCos({},q,menu,.57f);};
+            for(const auto& p:{math::Vec{0,0,0},math::Vec{.21f,.15f,0},math::Vec{-.21f,-.15f,0},math::Vec{.05f,.23f,0},math::Vec{.13f,.2f,0},math::Vec{.1f,-.25f,0}})
+                Check(at(p.x,p.y)>leather::BackCos,"corners, orbs, durability and a tooltip past the foot are on the menu");
+            Check(at(.6f,0)<leather::UnseenCos&&at(-.6f,0)<leather::UnseenCos&&at(0,.6f)<leather::UnseenCos,"well past an edge is not");
+            Check(leather::LookCos({},{0,1,0,0},menu,.57f)<0,"nor is behind the head");
+        }
+        // Straight ahead over a menu held up like a shield: near its edge, so no wait runs, but a swing counts.
+        Auto shield;shield.in.look={0,0,0,1};shield.Move(0,900);Check(shield.g.Away()&&!shield.g.Unseen()&&!shield.closed,"just over its edge: it stays open");
+        shield.Move(4,12);Check(shield.swings==1,"and a swing at what is there closes it and strikes");
+        Auto a;a.Ahead();a.Move(0,170);Check(a.g.Unseen()&&!a.closed,"looking over it, not yet two seconds");
         a.Move(0,20);Check(a.closed==1&&!a.swings,"two seconds with the hand still up: closed, once");
         Auto s;s.Ahead();s.Move(0,5);s.Move(4,12);Check(s.swings==1&&!s.closed,"a swing while looking elsewhere: closed at once");
         Auto hit;hit.Ahead();hit.Move(0,5);hit.in.struck=true;hit.Move(0,1);Check(hit.swings==1,"a hit by the wrist alone closes it as a swing does");
@@ -358,7 +372,7 @@ int main(){
         Auto lost;lost.Ahead();lost.Move(0,5);lost.in.tracked=false;lost.Look();lost.Move(0,190);Check(lost.closed==1,"a lost head keeps looking where it did");
         Auto off;off.Ahead();off.in.seconds=0;off.Move(0,900);off.Move(4,12);Check(!off.closed&&!off.swings,"0: never");
         Auto shut;shut.Ahead();shut.in.swing.open=false;shut.Move(0,900);Check(!shut.closed,"nothing with the menu closed");
-        Auto bad;bad.Ahead();bad.in.menu.y=NAN;bad.Move(0,900);Check(!bad.closed,"a nonfinite menu is not looked away from");
+        Auto bad;bad.Ahead();bad.in.menu.p.y=NAN;bad.Move(0,900);Check(!bad.closed,"a nonfinite menu is not looked away from");
         Check(leather::NormalizeAutoClose(NAN)==2&&leather::NormalizeAutoClose(-1)==0&&leather::NormalizeAutoClose(0)==0&&
               leather::NormalizeAutoClose(.1f)==.5f&&leather::NormalizeAutoClose(99)==10&&leather::NormalizeAutoClose(3)==3,"leather_auto_close is kept in range");
     }

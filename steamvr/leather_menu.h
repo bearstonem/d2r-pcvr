@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -375,15 +376,52 @@ public:
 // wrists down and forget menu is on and they cannot hit": no strike, shot or throw runs under
 // a menu; 2027-01-01: "sometimes you just wont put your hand down but you kind of stop looking
 // at it and then it should disappear after those 2 sec"): after `seconds` of looking elsewhere,
-// wherever the hand is, or at once on a swing meanwhile. Looked at, neither closes it. Looking
-// elsewhere: the menu's middle AwayCos off the way the head looks, or further; BackCos of it
-// again is looking back. A trigger pull on the menu is using it: the wait starts over, and for
-// a menu just opened and not looked at yet it is twice as long. A lost hand leaves the menu
+// wherever the hand is, or at once on a swing meanwhile. Looked at, neither closes it. What is
+// looked at is the whole menu as it is held, with what sits on it (LookCos), so a near or a wide
+// menu covers more of the view (Piotrek, 2027-01-01: "the inv closes too eagerly. i look at the
+// orbs or durability and it disappears"). The head points and the eyes read on round it: the
+// wait runs only UnseenCos or further past the nearest edge, until SeenCos of it again. A swing
+// needs no such room, as nobody swings at what he reads: StrikeCos past the edge will do, so a
+// monster seen over a menu held like a shield is hit. A trigger pull on the menu is using it:
+// the wait starts over, and for a menu just opened and not looked at yet it is twice as long.
+// A lost hand leaves the menu
 // where it was last held (Holder), and that is where it is looked for. On a skill page (SkillPage)
 // no wait runs, only the swing closes it; the wait starts over on leaving the page.
 // [interactions] leather_auto_close: the seconds (0.5 to 10), 0 never, swings included.
 constexpr float DefaultAutoClose=2,MinAutoClose=.5f,MaxAutoClose=10;
-constexpr float AwayCos=.8660f,BackCos=.9063f;           // 30 and 25 degrees off the look
+constexpr float UnseenCos=.9781f,SeenCos=.9903f;         // 12 and 8 degrees past the menu's edge
+constexpr float StrikeCos=.9962f,BackCos=.9986f;         // 5 and 3 degrees
+// What counts as the menu, menu-local metres from its centre (Hud): the art with the tooltips
+// that run past its foot (WithFoot), and above it the life / mana / XP panel with the room
+// beside its mana orb where the durability figure stands (on either side, for either hand).
+constexpr float LookFoot=.35f,LookBeside=.08f;           // of the menu's height; metres
+struct LookRect {float left=0,right=0,bottom=0,top=0;};
+inline std::array<LookRect,2> LookRects(float menuWidth) {
+    const float w=NormalizeMenuWidth(menuWidth),h=w*9/16,art=w*(.5f-MenuArtInset),hud=HudVitalsWidth*.5f+LookBeside;
+    return {{{-art,art,-h*(.5f+LookFoot),h*.5f},{-hud,hud,h*.5f,h*.5f+HudGap+HudVitalsHeight}}};
+}
+// The cosine of the angle from the way the head looks to the nearest of it; 1 on it, and for a
+// pose that is not finite (never taken for looking elsewhere).
+inline float LookCos(math::Vec head,math::Quat look,const Placement& menu,float menuWidth) {
+    const auto back=math::Conjugate(menu.q);
+    const auto eye=math::Rotate(back,head-menu.p),ahead=math::Rotate(back,math::Rotate(look,{0,0,-1}));
+    if(!std::isfinite(eye.x+eye.y+eye.z+ahead.x+ahead.y+ahead.z))return 1;
+    float best=-1;
+    const auto point=[&](float x,float y) {
+        const math::Vec to{x-eye.x,y-eye.y,-eye.z};
+        const float distance=std::sqrt(math::Dot(to,to));
+        best=std::max(best,distance>1e-3f?math::Dot(to,ahead)/distance:1.f);
+    };
+    for(const auto& r:LookRects(menuWidth)) {
+        if(std::fabs(ahead.z)>1e-3f&&-eye.z/ahead.z>0) {   // where the look meets the menu's plane, brought in to its edge
+            const float t=-eye.z/ahead.z;
+            point(std::clamp(eye.x+ahead.x*t,r.left,r.right),std::clamp(eye.y+ahead.y*t,r.bottom,r.top));
+        }
+        constexpr int N=8;   // and points all over it: far off to a side that one is not the nearest
+        for(int i=0;i<=N;++i)for(int j=0;j<=N;++j)point(r.left+(r.right-r.left)*i/N,r.bottom+(r.top-r.bottom)*j/N);
+    }
+    return best;
+}
 inline float NormalizeAutoClose(float seconds) {
     if(!std::isfinite(seconds))return DefaultAutoClose;
     return seconds<=0?0:std::clamp(seconds,MinAutoClose,MaxAutoClose);
@@ -395,30 +433,31 @@ struct AutoCloseInput {
     bool used=false;             // the trigger is pulled with the laser on the menu
     bool skills=false;           // a skill page is open (SkillPage): no closing after a while
     bool tracked=false;          // the head, with the menu placed
-    math::Vec head{},menu{};math::Quat look{0,0,0,1};
+    math::Vec head{};math::Quat look{0,0,0,1};Placement menu{};float menuWidth=DefaultMenuWidth;
     float seconds=DefaultAutoClose;
 };
 class AutoClose {
-    SwingClose swing;bool away=false,seen=false;double since=0,askedUntil=0;
+    SwingClose swing;bool away=false,unseen=false,seen=false;   // off it for a strike; for the wait; looked at once
+    double since=0,askedUntil=0;
 public:
     void Reset(){*this=AutoClose{};}
-    bool Away() const{return away;}
+    bool Away() const{return away;}   // the main hand strikes, and a swing closes it
+    bool Unseen() const{return unseen;}
     Closing Step(const AutoCloseInput& in) {
         const double now=in.swing.time;
         if(!in.swing.open||!(in.seconds>0)||!std::isfinite(now)){Reset();return Closing::None;}
         if(in.tracked) {
-            const auto to=in.menu-in.head,ahead=math::Rotate(in.look,{0,0,-1});
-            const float distance=std::sqrt(to.x*to.x+to.y*to.y+to.z*to.z);
-            const float facing=distance>1e-3f?(to.x*ahead.x+to.y*ahead.y+to.z*ahead.z)/distance:1;
-            const bool is=facing<=(away?BackCos:AwayCos);   // false for a nonfinite pose
-            if(is&&!away)since=now;
-            away=is;seen=seen||!is;
+            const float facing=LookCos(in.head,in.look,in.menu,in.menuWidth);
+            away=facing<=(away?BackCos:StrikeCos);
+            const bool gone=facing<=(unseen?SeenCos:UnseenCos);
+            if(gone&&!unseen)since=now;
+            unseen=gone;seen=seen||!gone;
         }
         const bool swung=swing.Step(in.swing);
         if(!away){if(swung)swing.Rearm();return Closing::None;}
         if(in.swing.held||in.used){since=now;return Closing::None;}   // the wait starts over once the hands are free
         if((swung||in.struck)&&now>=askedUntil){since=now;askedUntil=now+SwingAgain;return Closing::Swing;}
-        if(in.skills){since=now;return Closing::None;}
+        if(in.skills||!unseen){since=now;return Closing::None;}
         if(now-since<in.seconds*(seen?1:2))return Closing::None;
         since=now;return Closing::Unseen;   // still open after as long again (the game refused): asked again
     }
